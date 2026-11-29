@@ -27,6 +27,7 @@ pub const SKILL_INVOKED_META_ID: &str = "__skill_invoked";
 pub enum Assertion {
     TranscriptCheck(AssertionTranscriptCheck),
     LlmJudge(AssertionLlmJudge),
+    RubricJudge(AssertionRubricJudge),
     CommandCheck(AssertionCommandCheck),
     DiffScope(AssertionDiffScope),
 }
@@ -53,6 +54,58 @@ pub struct AssertionLlmJudge {
     /// through the run-level default and ultimately to one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub samples: Option<u32>,
+}
+
+/// An assertion an LLM judge scores by choosing one point level of its own
+/// rubric, instead of returning pass/fail.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssertionRubricJudge {
+    pub id: String,
+    /// What the judge assesses, such as "Does the review rank defects by impact?".
+    pub question: String,
+    /// The levels the judge chooses between. Validation requires at least two
+    /// with distinct `points`; authored order is preserved.
+    pub levels: Vec<RubricLevel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Independent judge verdicts requested for this assertion. Absence resolves
+    /// through the run-level default and ultimately to one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub samples: Option<u32>,
+}
+
+/// One scoring level of a `rubric_judge` assertion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RubricLevel {
+    pub points: u32,
+    pub criteria: String,
+}
+
+impl AssertionRubricJudge {
+    /// The lowest and highest points any level awards.
+    pub fn point_range(&self) -> (u32, u32) {
+        let points = self.levels.iter().map(|level| level.points);
+        (points.clone().min().unwrap_or(0), points.max().unwrap_or(0))
+    }
+
+    /// Whether `points` is exactly one of the authored levels.
+    pub fn has_level(&self, points: u32) -> bool {
+        self.levels.iter().any(|level| level.points == points)
+    }
+
+    /// The question and its levels, highest first, as one judge-facing text.
+    /// This is also what a cached verdict is compared against, so editing any
+    /// level's points or criteria marks that verdict stale.
+    pub fn rendered_rubric(&self) -> String {
+        let mut levels: Vec<&RubricLevel> = self.levels.iter().collect();
+        levels.sort_by_key(|level| std::cmp::Reverse(level.points));
+        let mut out = format!("{}\n\nScore levels (choose exactly one):", self.question);
+        for level in levels {
+            let unit = if level.points == 1 { "point" } else { "points" };
+            out.push_str(&format!("\n- {} {unit}: {}", level.points, level.criteria));
+        }
+        out
+    }
 }
 
 /// A runner-owned command assertion evaluated against the final task environment.
@@ -954,6 +1007,30 @@ mod tests {
         assert!(matches!(parsed, Assertion::LlmJudge(_)));
         let out = serde_json::to_value(&parsed).unwrap();
         assert_eq!(out.get("type"), Some(&Value::String("llm_judge".into())));
+    }
+
+    #[test]
+    fn assertion_rubric_judge_round_trips_and_renders_levels_highest_first() {
+        let raw = json!({
+            "id": "quality", "type": "rubric_judge", "question": "Is it tested?",
+            "levels": [
+                {"points": 0, "criteria": "No tests."},
+                {"points": 2, "criteria": "Thorough tests."},
+                {"points": 1, "criteria": "Some tests."}
+            ]
+        });
+        let parsed: Assertion = serde_json::from_value(raw.clone()).unwrap();
+        let Assertion::RubricJudge(rubric) = &parsed else {
+            panic!("expected rubric_judge");
+        };
+        assert_eq!(rubric.point_range(), (0, 2));
+        assert!(rubric.has_level(1));
+        assert!(!rubric.has_level(3));
+        assert_eq!(
+            rubric.rendered_rubric(),
+            "Is it tested?\n\nScore levels (choose exactly one):\n- 2 points: Thorough tests.\n- 1 point: Some tests.\n- 0 points: No tests."
+        );
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), raw);
     }
 
     #[test]

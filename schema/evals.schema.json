@@ -264,6 +264,7 @@
       "oneOf": [
         { "$ref": "#/definitions/transcriptCheck" },
         { "$ref": "#/definitions/llmJudge" },
+        { "$ref": "#/definitions/rubricJudge" },
         { "$ref": "#/definitions/commandCheck" },
         { "$ref": "#/definitions/diffScope" }
       ]
@@ -310,6 +311,47 @@
           "type": "integer",
           "minimum": 1,
           "description": "Independent judge verdicts requested for this assertion. Overrides run --judge-samples and defaults to 1."
+        }
+      }
+    },
+    "rubricJudge": {
+      "type": "object",
+      "required": ["id", "type", "question", "levels"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "const": "rubric_judge" },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the judge assesses. The judge answers by choosing exactly one of the levels below, so phrase it as a question with degrees, not a yes/no gate."
+        },
+        "levels": {
+          "type": "array",
+          "minItems": 2,
+          "description": "The point levels the judge chooses between, in any order. Point values must be distinct non-negative integers; the lowest and highest set the score's 0 and 1 when normalized. Two levels worth 0 and 1 reproduce pass/fail. See `eval-magic docs judging`.",
+          "items": {
+            "type": "object",
+            "required": ["points", "criteria"],
+            "additionalProperties": false,
+            "properties": {
+              "points": { "type": "integer", "minimum": 0 },
+              "criteria": {
+                "type": "string",
+                "minLength": 1,
+                "description": "What a run must show to earn this level."
+              }
+            }
+          }
+        },
+        "model": {
+          "type": "string",
+          "description": "Optional judge model override. When absent, defaults to the run-level judge model recorded in conditions.json, or the harness default when no run-level model was selected."
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Independent judge verdicts requested for this assertion. Overrides run --judge-samples and defaults to 1. The assertion's score is the mean over verified verdicts."
         }
       }
     },

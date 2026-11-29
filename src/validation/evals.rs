@@ -75,6 +75,32 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
 
         let visible = ev.files.as_deref().unwrap_or(&[]);
         for assertion in ev.assertions.as_deref().unwrap_or(&[]) {
+            if let Assertion::RubricJudge(rubric) = assertion {
+                let mut points = HashSet::new();
+                for level in &rubric.levels {
+                    if !points.insert(level.points) {
+                        return Err(ValidationError::InvalidConfig {
+                            path: source.to_string(),
+                            message: format!(
+                                "eval '{}', rubric_judge '{}': two levels award {} points; \
+                                 each level needs a distinct point value so a verdict names \
+                                 exactly one",
+                                ev.id, rubric.id, level.points
+                            ),
+                        });
+                    }
+                    if level.criteria.trim().is_empty() {
+                        return Err(ValidationError::InvalidConfig {
+                            path: source.to_string(),
+                            message: format!(
+                                "eval '{}', rubric_judge '{}': the {}-point level needs \
+                                 criteria with non-whitespace text",
+                                ev.id, rubric.id, level.points
+                            ),
+                        });
+                    }
+                }
+            }
             if let Assertion::TranscriptCheck(check) = assertion {
                 if check.check == "assistant_message_matches"
                     && ev.turns.is_none()
@@ -490,6 +516,72 @@ mod tests {
             panic!("expected llm_judge assertion");
         };
         assert_eq!(judge.samples, Some(10));
+    }
+
+    fn rubric_assertion(levels: Value) -> Value {
+        json!([{
+            "id": "tested",
+            "type": "rubric_judge",
+            "question": "How well is the change tested?",
+            "levels": levels
+        }])
+    }
+
+    #[test]
+    fn rubric_judge_accepts_distinct_levels_in_any_order() {
+        let mut config = base();
+        config["evals"][0]["assertions"] = rubric_assertion(json!([
+            {"points": 0, "criteria": "No tests."},
+            {"points": 5, "criteria": "Edge cases covered."},
+            {"points": 3, "criteria": "Happy path only."}
+        ]));
+        let parsed = validate_evals_config(&config, "evals.json").unwrap();
+        let Assertion::RubricJudge(rubric) = &parsed.evals[0].assertions.as_ref().unwrap()[0]
+        else {
+            panic!("expected rubric_judge assertion");
+        };
+        assert_eq!(rubric.point_range(), (0, 5));
+    }
+
+    #[test]
+    fn rubric_judge_rejects_duplicate_point_values() {
+        let mut config = base();
+        config["evals"][0]["assertions"] = rubric_assertion(json!([
+            {"points": 1, "criteria": "Some tests."},
+            {"points": 1, "criteria": "Other tests."}
+        ]));
+        let error = validate_evals_config(&config, "evals.json")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("two levels award 1 points"), "{error}");
+        assert!(error.contains("'tested'"), "{error}");
+    }
+
+    #[test]
+    fn rubric_judge_rejects_a_single_level_and_blank_criteria() {
+        let mut config = base();
+        config["evals"][0]["assertions"] =
+            rubric_assertion(json!([{"points": 1, "criteria": "Tested."}]));
+        assert!(validate_evals_config(&config, "evals.json").is_err());
+
+        config["evals"][0]["assertions"] = rubric_assertion(json!([
+            {"points": 1, "criteria": "Tested."},
+            {"points": 0, "criteria": "   "}
+        ]));
+        let error = validate_evals_config(&config, "evals.json")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("0-point level needs criteria"), "{error}");
+    }
+
+    #[test]
+    fn rubric_judge_rejects_negative_points() {
+        let mut config = base();
+        config["evals"][0]["assertions"] = rubric_assertion(json!([
+            {"points": -1, "criteria": "Broke things."},
+            {"points": 1, "criteria": "Tested."}
+        ]));
+        assert!(validate_evals_config(&config, "evals.json").is_err());
     }
 
     #[test]

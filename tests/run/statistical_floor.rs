@@ -150,3 +150,41 @@ fn sampled_endpoint_resolves_run_default_and_assertion_overrides() {
         "{stdout}"
     );
 }
+
+#[test]
+fn rubric_evals_print_the_stratified_rank_test_floor_instead_of_a_fisher_floor() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let rubric = r#"{"id": "defect", "type": "rubric_judge", "question": "Found it?",
+        "levels": [{"points": 0, "criteria": "No."}, {"points": 1, "criteria": "Yes."}]}"#;
+    let evals = format!(
+        r#"{{ "skill_name": "mr-review", "evals": [
+        {{ "id": "e1", "prompt": "review MR 1", "expected_output": "a review", "runs": 3,
+           "assertions": [{rubric}] }},
+        {{ "id": "e2", "prompt": "review MR 2", "expected_output": "a review", "runs": 3,
+           "assertions": [{rubric}] }},
+        {{ "id": "e3", "prompt": "review MR 3", "expected_output": "a review" }} ] }}"#
+    );
+    let (skill_dir, cwd) = setup(tmp.path(), &evals);
+    let assert = skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
+
+    // 2 / C(6, 3)^2 for two rubric evals at three runs each.
+    assert!(
+        stdout.contains(concat!(
+            "statistical test: 2 rubric evals, 2 conditions × 6 runs in all; aggregate reports ",
+            "a stratified Mann-Whitney test of the per-run rubric score, whose minimum ",
+            "attainable two-sided p is 0.0050"
+        )),
+        "{stdout}"
+    );
+    // The eval without a rubric keeps its Fisher floor; the rubric evals do not.
+    assert_eq!(stdout.matches("statistical floor:").count(), 1, "{stdout}");
+    assert!(stdout.contains(ONE_RUN), "{stdout}");
+    assert!(!stdout.contains(THREE_RUNS), "{stdout}");
+}

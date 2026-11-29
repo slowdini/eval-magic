@@ -30,6 +30,21 @@
         "refreshed": { "type": "boolean", "description": "True when the live file replaced the assertions the run froze." }
       }
     },
+    "score_summary": {
+      "type": "object",
+      "description": "Rubric-score rollup for this run's rubric_judge assertions. Present only when the run graded at least one. Assertions with no verified verdict count as unverifiable and are excluded from points and normalized, so 0 always means a judge chose a level worth 0.",
+      "required": ["total", "scored", "unverifiable", "unverifiable_samples", "points", "max_points", "normalized"],
+      "additionalProperties": false,
+      "properties": {
+        "total": { "type": "integer", "minimum": 1, "description": "rubric_judge assertions in this run." },
+        "scored": { "type": "integer", "minimum": 0, "description": "Rubric assertions with at least one verified verdict." },
+        "unverifiable": { "type": "integer", "minimum": 0, "description": "Rubric assertions with no verified verdict." },
+        "unverifiable_samples": { "type": "integer", "minimum": 0, "description": "Verdicts across all rubric assertions that carry no score." },
+        "points": { "type": "number", "minimum": 0, "description": "Sum of the scored assertions' mean points." },
+        "max_points": { "type": "integer", "minimum": 0, "description": "Sum of the scored assertions' highest level." },
+        "normalized": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Equal-weight mean of the scored assertions' normalized scores; null when none scored. The run-level rubric endpoint that benchmark.json compares." }
+      }
+    },
     "meta_summary": {
       "type": "object",
       "additionalProperties": false,
@@ -57,15 +72,61 @@
         "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "grader": {
           "type": "string",
-          "enum": ["transcript_check", "llm_judge", "command_check", "diff_scope"]
+          "enum": ["transcript_check", "llm_judge", "rubric_judge", "command_check", "diff_scope"]
         }
       }
     },
     "assertionResult": {
       "oneOf": [
         { "$ref": "#/definitions/binaryAssertionResult" },
-        { "$ref": "#/definitions/sampledAssertionResult" }
+        { "$ref": "#/definitions/sampledAssertionResult" },
+        { "$ref": "#/definitions/scoredAssertionResult" }
       ]
+    },
+    "scoredAssertionResult": {
+      "type": "object",
+      "required": ["id", "grader", "min_points", "max_points", "score", "judge_samples"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "description": "Matches the authored rubric_judge assertion id in evals.json." },
+        "grader": { "const": "rubric_judge" },
+        "min_points": { "type": "integer", "minimum": 0, "description": "The lowest authored level." },
+        "max_points": { "type": "integer", "minimum": 0, "description": "The highest authored level." },
+        "score": {
+          "type": "object",
+          "required": ["points", "normalized", "verified", "unverifiable", "total"],
+          "additionalProperties": false,
+          "properties": {
+            "points": { "type": ["number", "null"], "minimum": 0, "description": "Mean points over verified verdicts; null when none verified, which makes the assertion unverifiable." },
+            "normalized": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "points rescaled so min_points is 0 and max_points is 1." },
+            "verified": { "type": "integer", "minimum": 0 },
+            "unverifiable": { "type": "integer", "minimum": 0 },
+            "total": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "judge_samples": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Every requested verdict in sample-index order. A missing, malformed, or off-rubric verdict is kept as unverifiable rather than scored.",
+          "items": { "$ref": "#/definitions/rubricSample" }
+        }
+      }
+    },
+    "rubricSample": {
+      "type": "object",
+      "required": ["sample_index", "points", "evidence", "confidence"],
+      "additionalProperties": false,
+      "properties": {
+        "sample_index": { "type": "integer", "minimum": 1 },
+        "points": { "type": ["integer", "null"], "minimum": 0, "description": "The level the judge chose; null exactly when unverifiable is set." },
+        "unverifiable": {
+          "type": "string",
+          "enum": ["missing", "malformed", "off_rubric", "judge_unverifiable"],
+          "description": "Why this verdict carries no score: no verdict file, a file of the wrong shape, a point value that is not an authored level, or the judge reporting the evidence cannot answer the question."
+        },
+        "evidence": { "type": "string" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
     },
     "binaryAssertionResult": {
       "type": "object",
@@ -89,7 +150,7 @@
         },
         "grader": {
           "type": "string",
-          "enum": ["transcript_check", "llm_judge", "command_check", "diff_scope"],
+          "enum": ["transcript_check", "llm_judge", "rubric_judge", "command_check", "diff_scope"],
           "description": "Which grader produced this result."
         }
       }

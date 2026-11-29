@@ -156,8 +156,11 @@ pub(crate) struct RunArgs {
     /// two-sided Fisher exact p-value for each effective run count, assuming
     /// perfect separation between the two conditions. A run with sampled LLM
     /// assertions instead identifies vote proportion and pass^k as non-binary
-    /// endpoints. eval-magic does not calculate observed p-values or apply a
-    /// significance threshold.
+    /// endpoints. Evals with `rubric_judge` assertions leave the Fisher line;
+    /// one line gives the smallest two-sided p the stratified Mann-Whitney test
+    /// of their rubric score can reach, which multiplies across evals. Only that
+    /// rubric test reports an observed p-value, in `benchmark.json`; eval-magic
+    /// never applies a significance threshold.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
     pub runs: u32,
     /// Agent-under-test model for CLI dispatches; otherwise recorded as
@@ -190,8 +193,9 @@ pub(crate) struct RunArgs {
     /// Default verdict count for authored LLM-judge assertions (default: 1).
     ///
     /// An assertion-level `samples` value overrides this option. Counts above one
-    /// dispatch independent judges over the same bounded evidence bundle and are
-    /// reported as vote proportion p plus pass^k = p^N. The framework-injected
+    /// dispatch independent judges over the same bounded evidence bundle. For
+    /// `llm_judge` they are reported as vote proportion p plus pass^k = p^N; a
+    /// `rubric_judge` score is the mean over its verified verdicts. The framework-injected
     /// skill-invocation meta-check remains single-shot. See
     /// `eval-magic docs judging`.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
