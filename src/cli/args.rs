@@ -381,8 +381,8 @@ pub(crate) enum Commands {
     /// before implementation; `plan_mode: "plan_only"` stops at the plan
     /// instead, costing one round. Both need the `plan-mode` capability
     /// (`eval-magic harness list`). A `plan_source` case costs one ordinary
-    /// act-mode round and needs no capability. Each `llm_judge` assertion creates its effective sample
-    /// count of judge tasks per condition and repetition. Review the printed run
+    /// act-mode round and needs no capability. Each `llm_judge` or `rubric_judge` assertion creates
+    /// its effective sample count of judge tasks per condition and repetition. Review the printed run
     /// summary and obtain confirmation before spending model usage.
     ///
     /// Git is required. Every task environment is initialized as an independent,
@@ -506,8 +506,8 @@ pub(crate) enum Commands {
     /// legacy or stale results are executed again. Diff scope is captured before
     /// held-out files are injected. Then stops at the
     /// judge hand-off, writing one bounded `judge-evidence.md` per recorded run
-    /// and listing the effective sample count of judge tasks per `llm_judge`
-    /// assertion. The exact evidence bundle is shared by that run's tasks and
+    /// and listing the effective sample count of judge tasks per `llm_judge` or
+    /// `rubric_judge` assertion. The exact evidence bundle is shared by that run's tasks and
     /// inlined into their prompts. Requires `--iteration`; reads each task's
     /// `outputs/<harness>-events.jsonl` when the harness exposes transcripts,
     /// under `outputs/turn-<n>/`. Dispatch the judge tasks it lists with
@@ -524,7 +524,9 @@ pub(crate) enum Commands {
     /// `benchmark.json` with per-assertion rollups from observed assertion
     /// results. Binary assertions keep their `passed`/`n` rollup; sampled LLM
     /// assertions retain every verdict, pooled vote counts, vote proportion, and
-    /// pass^k. Raw per-run metrics come from `diff-scope.json`.
+    /// pass^k; `rubric_judge` assertions report per-run score means, their
+    /// unverifiable counts, and the distribution of chosen levels. Raw per-run
+    /// metrics come from `diff-scope.json`.
     /// The per-run changed-file list and `diff.patch` stay beside each run rather
     /// than being rolled up. If a live
     /// guard remains armed — the cwd guard, or any per-task Cli env guard — prints
@@ -612,6 +614,14 @@ pub(crate) enum Commands {
     /// proportion plus pass^k; one missing response fails only that sample. An
     /// effective count of one preserves the binary grading artifact.
     ///
+    /// A `rubric_judge` assertion asks its judge to choose one of its authored
+    /// point levels, writing `{"points": N | null, "evidence", "confidence"}`.
+    /// Its score is the mean over verified verdicts, normalized so the lowest
+    /// level is 0 and the highest is 1. A missing, malformed, or off-rubric
+    /// verdict, or `points: null`, is recorded as unverifiable and excluded from
+    /// the score, so 0 always means a judge chose a level worth 0. Rubric scores
+    /// go in `grading.json`'s `score_summary` and never change `pass_rate`.
+    ///
     /// Injects one `__skill_invoked` meta-check per treatment member. Deterministic
     /// harnesses match each member's staged slug using the invocation signature in
     /// the harness descriptor; other harnesses emit one LLM fallback task per
@@ -636,8 +646,8 @@ pub(crate) enum Commands {
     ///
     /// Reads grading + timing from an iteration and writes `benchmark.json` with
     /// grading / duration / token stats per condition, a per-assertion binary
-    /// `passed`/`n` or sampled-vote rollup from observed assertion results, the
-    /// delta,
+    /// `passed`/`n`, sampled-vote, or rubric-score rollup from observed assertion
+    /// results, the delta,
     /// `validity_warnings` (including incomplete timing sample counts, one per
     /// task in `guard-denials.json`, and one per task in
     /// `permission-denials.json` whose refusals were not the guard's own, plus
@@ -655,6 +665,14 @@ pub(crate) enum Commands {
     /// is omitted for compatible older iterations that predate metric capture.
     /// Source-mixing warnings are evaluated separately for token and duration
     /// metrics, so consistently split provenance is not treated as a mismatch.
+    ///
+    /// A campaign with `rubric_judge` assertions also reports each condition's
+    /// per-run `rubric_score` and `rubric_unverifiable` counts, the score's
+    /// delta, and `rubric_test`: a Mann-Whitney test stratified by eval, with an
+    /// exact two-sided p-value and the probability that a run of the first
+    /// condition outscores a run of the second on the same eval. Runs whose
+    /// only assertions are rubrics add no `pass_rate` sample. See
+    /// `eval-magic docs judging`.
     ///
     /// Read `validity_warnings` before trusting the delta. Raw `diff_scope` entries
     /// are diagnostic context rather than an optimization target: smaller is not

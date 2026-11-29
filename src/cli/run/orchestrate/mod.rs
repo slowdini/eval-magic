@@ -25,7 +25,9 @@ use crate::core::{
 use crate::source::ResolvedSource;
 
 use super::RunError;
-use super::statistics::format_minimum_attainable_fisher_p_value;
+use super::statistics::{
+    format_minimum_attainable_fisher_p_value, format_minimum_attainable_rank_p_value,
+};
 use super::util::mode_str;
 
 mod build;
@@ -385,8 +387,19 @@ fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) {
     }
     let mut binary_run_counts = BTreeSet::new();
     let mut sampled_endpoints: BTreeSet<(u32, Vec<u32>)> = BTreeSet::new();
+    // Runs per condition of each eval whose endpoint is a rubric score. Those
+    // evals are the strata of the rank test, so they leave the Fisher floor.
+    let mut rubric_runs: Vec<u32> = Vec::new();
     for eval in &r.selected_evals {
         let runs = eval.runs.unwrap_or(opts.runs);
+        let assertions = eval.assertions.as_deref().unwrap_or(&[]);
+        if assertions
+            .iter()
+            .any(|assertion| matches!(assertion, Assertion::RubricJudge(_)))
+        {
+            rubric_runs.push(runs);
+            continue;
+        }
         let sample_counts: BTreeSet<u32> = eval
             .assertions
             .as_deref()
@@ -424,6 +437,22 @@ fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) {
             "  statistical endpoint: 2 conditions × {runs} {run_label}; LLM judge sample counts \
              per assertion: {counts}; report vote proportion and pass^k; the binary Fisher exact \
              floor does not apply"
+        );
+    }
+    if !rubric_runs.is_empty() {
+        let total: u32 = rubric_runs.iter().sum();
+        let eval_label = if rubric_runs.len() == 1 {
+            "eval"
+        } else {
+            "evals"
+        };
+        let run_label = if total == 1 { "run" } else { "runs" };
+        println!(
+            "  statistical test: {} rubric {eval_label}, 2 conditions × {total} {run_label} in \
+             all; aggregate reports a stratified Mann-Whitney test of the per-run rubric score, \
+             whose minimum attainable two-sided p is {}",
+            rubric_runs.len(),
+            format_minimum_attainable_rank_p_value(&rubric_runs)
         );
     }
     if opts.no_stage {

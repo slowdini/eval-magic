@@ -1,7 +1,8 @@
 //! Judge-task emission.
 //!
 //! For each
-//! `(eval, condition)` it builds judge prompts for `llm_judge` assertions and a
+//! `(eval, condition)` it builds judge prompts for `llm_judge` (pass/fail) and
+//! `rubric_judge` (point-level) assertions and a
 //! skill invocation/access meta-check (code-checked from the transcript when
 //! possible, else emitted as a behavioral-influence judge task), writing
 //! `judge-tasks.json` plus the per-assertion prompt files. `transcript_check`
@@ -16,7 +17,9 @@ use serde_json::json;
 
 use crate::adapters::SkillEvidenceSignature;
 use crate::core::fs::{artifact_path, write_json};
-use crate::core::{Assertion, ConditionSkill, RunRecord, SKILL_INVOKED_META_ID};
+use crate::core::{
+    Assertion, AssertionRubricJudge, ConditionSkill, RunRecord, SKILL_INVOKED_META_ID,
+};
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::io::now_iso8601;
 use crate::pipeline::slots::run_slots;
@@ -92,6 +95,15 @@ pub struct EmitSummary {
     pub warnings: Vec<String>,
 }
 
+/// Response/prompt filename stem for an authored judge assertion: its id, plus
+/// `__sample-N` when more than one verdict is requested.
+pub(super) fn judge_response_stem(assertion_id: &str, sample_index: Option<u32>) -> String {
+    sample_index.map_or_else(
+        || assertion_id.to_string(),
+        |sample| format!("{assertion_id}__sample-{sample}"),
+    )
+}
+
 pub(super) fn meta_response_stem(index: usize, multi_skill: bool) -> String {
     if multi_skill {
         format!("{SKILL_INVOKED_META_ID}__skill-{}", index + 1)
@@ -100,17 +112,92 @@ pub(super) fn meta_response_stem(index: usize, multi_skill: bool) -> String {
     }
 }
 
-/// Assemble one bounded judge prompt around its persisted evidence bundle.
+/// What a judge is asked to return: a pass/fail verdict on a rubric, or one
+/// point level of a scored rubric.
+#[derive(Debug, Clone, Copy)]
+enum Verdict<'a> {
+    PassFail,
+    Points(&'a AssertionRubricJudge),
+}
+
+/// Assemble one bounded pass/fail judge prompt around its persisted evidence
+/// bundle.
 fn build_judge_prompt(
     assertion_id: &str,
     rubric: &str,
     evidence_bundle: &str,
     response_path: &Path,
 ) -> Result<String, PipelineError> {
-    let prompt = [
+    assemble_judge_prompt(
+        assertion_id,
+        rubric,
+        Verdict::PassFail,
+        evidence_bundle,
+        response_path,
+    )
+}
+
+/// Assemble one bounded rubric-scoring judge prompt. The assertion section is
+/// the question with its levels listed highest first.
+fn build_rubric_judge_prompt(
+    rubric: &AssertionRubricJudge,
+    evidence_bundle: &str,
+    response_path: &Path,
+) -> Result<String, PipelineError> {
+    assemble_judge_prompt(
+        &rubric.id,
+        &rubric.rendered_rubric(),
+        Verdict::Points(rubric),
+        evidence_bundle,
+        response_path,
+    )
+}
+
+fn assemble_judge_prompt(
+    assertion_id: &str,
+    rubric: &str,
+    verdict: Verdict<'_>,
+    evidence_bundle: &str,
+    response_path: &Path,
+) -> Result<String, PipelineError> {
+    let (principles, verdict_schema) = match verdict {
+        Verdict::PassFail => (
+            vec![
+                "- PASS requires concrete evidence: a direct quote or specific reference from the evidence bundle's `final_message`, diff, conversation transcript, tool invocation summary, or a named source. Don't infer behavior not present in the evidence.".to_string(),
+                "- A correct response expressed in different words from what the assertion implies is still a PASS if the substance matches.".to_string(),
+                "- If the assertion is unverifiable from the available material (e.g. requires the tool-invocation list and the run record has none), return `passed: false`, `evidence: 'assertion is unverifiable from available material'`, `confidence: 1.0`.".to_string(),
+            ],
+            "{ \"passed\": true|false, \"evidence\": \"direct quote or reference\", \"confidence\": 0.0-1.0 }".to_string(),
+        ),
+        Verdict::Points(rubric) => {
+            let mut points: Vec<u32> = rubric.levels.iter().map(|level| level.points).collect();
+            points.sort_unstable_by(|a, b| b.cmp(a));
+            let choices = points
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            (
+                vec![
+                    "- Choose exactly one level. Its points must be one of the listed values; any other number is discarded as off-rubric.".to_string(),
+                    "- Award a level only when the evidence shows what its criteria describe: a direct quote or specific reference from the evidence bundle's `final_message`, diff, conversation transcript, tool invocation summary, or a named source. Don't infer behavior not present in the evidence.".to_string(),
+                    "- When the evidence sits between two levels, choose the higher one only if the evidence meets all of its criteria.".to_string(),
+                    "- A response expressed in different words from the criteria earns the same level if the substance matches.".to_string(),
+                    "- The lowest level is a score the run earned, not a placeholder. If the question cannot be answered from the available material (e.g. it requires the tool-invocation list and the run record has none), return `points: null`, with `evidence` naming what is missing, and `confidence: 1.0`. Such a verdict is recorded as unverifiable and kept out of the score.".to_string(),
+                ],
+                format!(
+                    "{{ \"points\": one of {choices}, or null when unverifiable, \"evidence\": \"direct quote or reference supporting the chosen level\", \"confidence\": 0.0-1.0 }}"
+                ),
+            )
+        }
+    };
+    let response = artifact_path(response_path);
+    let limit_line = format!("This complete prompt is capped at {JUDGE_PROMPT_BYTE_LIMIT} bytes.");
+    let write_line = format!("Write your verdict as a JSON file to: {response}");
+    let mut lines: Vec<&str> = vec![
         "You are grading one assertion for a skill evaluation run. Be strict but fair.",
         "Grade only this one assertion. Do not run eval-magic. Do not dispatch other judge tasks. Do not wait for other workers.",
-        &format!("This complete prompt is capped at {JUDGE_PROMPT_BYTE_LIMIT} bytes."),
+        &limit_line,
         "",
         "# Evidence handling",
         "",
@@ -126,23 +213,23 @@ fn build_judge_prompt(
         "",
         "# Grading principles",
         "",
-        "- PASS requires concrete evidence: a direct quote or specific reference from the evidence bundle's `final_message`, diff, conversation transcript, tool invocation summary, or a named source. Don't infer behavior not present in the evidence.",
-        "- A correct response expressed in different words from what the assertion implies is still a PASS if the substance matches.",
-        "- If the assertion is unverifiable from the available material (e.g. requires the tool-invocation list and the run record has none), return `passed: false`, `evidence: 'assertion is unverifiable from available material'`, `confidence: 1.0`.",
+    ];
+    lines.extend(principles.iter().map(String::as_str));
+    lines.extend([
         "",
         "# Task",
         "",
-        &format!("Write your verdict as a JSON file to: {}", artifact_path(response_path)),
+        &write_line,
         "",
         "The JSON must match this schema (exactly these keys, no extra prose in the file):",
         "",
         "```json",
-        "{ \"passed\": true|false, \"evidence\": \"direct quote or reference\", \"confidence\": 0.0-1.0 }",
+        &verdict_schema,
         "```",
         "",
         "After writing the file, your final user-facing reply should be one sentence summarising the verdict.",
-    ]
-    .join("\n");
+    ]);
+    let prompt = lines.join("\n");
     if prompt.len() > JUDGE_PROMPT_BYTE_LIMIT {
         return Err(PipelineError::Message(format!(
             "judge prompt for assertion '{assertion_id}' requires {} bytes, exceeding the {JUDGE_PROMPT_BYTE_LIMIT}-byte limit; shorten the assertion rubric or skill content",
@@ -249,8 +336,14 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
 
                 let mut task_stem_owners: HashMap<String, String> = HashMap::new();
                 for assertion in assertions {
-                    let j = match assertion {
-                        Assertion::LlmJudge(j) => j,
+                    // An authored judge assertion, reduced to what emission
+                    // needs: its id, sample count, model, and the text that
+                    // identifies its definition.
+                    let (id, samples, model, rubric_text) = match assertion {
+                        Assertion::LlmJudge(j) => (&j.id, j.samples, &j.model, j.rubric.clone()),
+                        Assertion::RubricJudge(r) => {
+                            (&r.id, r.samples, &r.model, r.rendered_rubric())
+                        }
                         Assertion::TranscriptCheck(_) => {
                             unverifiable += 1;
                             continue;
@@ -259,40 +352,42 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                         // task emission and is folded in during finalize.
                         Assertion::CommandCheck(_) | Assertion::DiffScope(_) => continue,
                     };
-                    let sample_count = j.samples.or(ctx.conditions.judge_samples).unwrap_or(1);
+                    let sample_count = samples.or(ctx.conditions.judge_samples).unwrap_or(1);
                     for index in 1..=sample_count {
                         let sampled_index = (sample_count > 1).then_some(index);
-                        let stem = sampled_index.map_or_else(
-                            || j.id.clone(),
-                            |sample| format!("{}__sample-{sample}", j.id),
-                        );
+                        let stem = judge_response_stem(id, sampled_index);
                         if let Some(first_assertion) =
-                            task_stem_owners.insert(stem.clone(), j.id.clone())
+                            task_stem_owners.insert(stem.clone(), id.clone())
                         {
                             return Err(PipelineError::Message(format!(
                                 "judge task filename collision for {}/{cond}: assertions '{}' and '{}' both resolve to '{stem}'. Rename one assertion id.",
-                                ev.id, first_assertion, j.id
+                                ev.id, first_assertion, id
                             )));
                         }
                         let response_path = judge_responses_dir.join(format!("{stem}.json"));
-                        let dispatch_prompt = build_judge_prompt(
-                            &j.id,
-                            &j.rubric,
-                            &evidence.content,
-                            &response_path,
-                        )?;
+                        let dispatch_prompt = match assertion {
+                            Assertion::RubricJudge(r) => {
+                                build_rubric_judge_prompt(r, &evidence.content, &response_path)?
+                            }
+                            _ => build_judge_prompt(
+                                id,
+                                &rubric_text,
+                                &evidence.content,
+                                &response_path,
+                            )?,
+                        };
                         let prompt_path = judge_prompts_dir.join(format!("{stem}.txt"));
                         fs::write(&prompt_path, &dispatch_prompt)?;
                         tasks.push(JudgeTask {
                             eval_id: ev.id.clone(),
                             condition: cond.clone(),
                             run_index: slot.run_index,
-                            assertion_id: j.id.clone(),
+                            assertion_id: id.clone(),
                             skill_name: None,
                             sample_index: sampled_index,
                             sample_count: (sample_count > 1).then_some(sample_count),
-                            rubric: j.rubric.clone(),
-                            model: j.model.clone().or_else(|| default_judge_model.clone()),
+                            rubric: rubric_text.clone(),
+                            model: model.clone().or_else(|| default_judge_model.clone()),
                             is_meta: false,
                             run_record_path: artifact_path(&run_record_path),
                             outputs_dir: artifact_path(&outputs_dir),

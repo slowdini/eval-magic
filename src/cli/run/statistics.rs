@@ -1,5 +1,7 @@
 //! Statistical planning helpers for the pre-dispatch run summary.
 
+use crate::pipeline::aggregate::log10_minimum_attainable_p;
+
 /// Format the smallest two-sided Fisher exact p-value attainable from two
 /// equally sized binary samples: perfect separation, `runs/runs` versus `0/runs`.
 pub(super) fn format_minimum_attainable_fisher_p_value(runs: u32) -> String {
@@ -8,14 +10,24 @@ pub(super) fn format_minimum_attainable_fisher_p_value(runs: u32) -> String {
         return "1.0".to_string();
     }
 
-    // At perfect separation p = 2 / C(2n, n). Summing the binomial's factors
-    // in log space keeps useful scientific notation long after f64 would
-    // underflow the probability itself to zero.
-    let log10_binomial = (1..=runs)
-        .map(|k| ((runs as f64 + k as f64) / k as f64).log10())
-        .sum::<f64>();
-    let log10_p = 2.0_f64.log10() - log10_binomial;
+    // At perfect separation p = 2 / C(2n, n), the same floor the stratified
+    // rank test reaches with one eval.
+    format_log10_p_value(log10_minimum_attainable_p(&[runs]))
+}
 
+/// Format the smallest two-sided p-value the stratified Mann-Whitney test of
+/// the rubric score can reach: every rubric eval perfectly separated in the
+/// same direction. `runs_per_eval` holds each rubric eval's runs per condition.
+pub(super) fn format_minimum_attainable_rank_p_value(runs_per_eval: &[u32]) -> String {
+    format_log10_p_value(log10_minimum_attainable_p(runs_per_eval))
+}
+
+/// Render a p-value given as log10, keeping useful scientific notation long
+/// after f64 would underflow the probability itself to zero.
+fn format_log10_p_value(log10_p: f64) -> String {
+    if log10_p >= 0.0 {
+        return "1.0".to_string();
+    }
     if log10_p >= -3.0 {
         let p = 10.0_f64.powf(log10_p);
         // Absorb accumulated error at exact powers of ten, such as n=3's 0.10.
@@ -36,7 +48,7 @@ pub(super) fn format_minimum_attainable_fisher_p_value(runs: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::format_minimum_attainable_fisher_p_value;
+    use super::{format_minimum_attainable_fisher_p_value, format_minimum_attainable_rank_p_value};
 
     #[test]
     fn attainable_fisher_floor_formats_known_run_counts() {
@@ -44,6 +56,16 @@ mod tests {
         assert_eq!(format_minimum_attainable_fisher_p_value(3), "0.10");
         assert_eq!(format_minimum_attainable_fisher_p_value(4), "0.029");
         assert_eq!(format_minimum_attainable_fisher_p_value(10), "1.1e-5");
+    }
+
+    #[test]
+    fn attainable_rank_floor_multiplies_across_rubric_evals() {
+        assert_eq!(format_minimum_attainable_rank_p_value(&[3]), "0.10");
+        // 2 / 20^3: three evals at three runs each.
+        assert_eq!(format_minimum_attainable_rank_p_value(&[3, 3, 3]), "2.5e-4");
+        // One run per eval still gains a factor of two per eval.
+        assert_eq!(format_minimum_attainable_rank_p_value(&[1, 1, 1]), "0.25");
+        assert_eq!(format_minimum_attainable_rank_p_value(&[1]), "1.0");
     }
 
     #[test]

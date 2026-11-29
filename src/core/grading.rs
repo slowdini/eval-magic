@@ -59,11 +59,117 @@ pub struct SampledAssertionResult {
     pub judge_samples: Vec<JudgeSampleResult>,
 }
 
+/// Why a rubric verdict carries no score. Kept apart from every point value so
+/// a judge that chose the lowest level is never confused with one whose
+/// verdict is absent or unusable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnverifiableReason {
+    /// No verdict file was written.
+    Missing,
+    /// The verdict file is not JSON of the requested shape.
+    Malformed,
+    /// The judge chose a point value that is not one of the authored levels.
+    OffRubric,
+    /// The judge reported that the evidence cannot answer the question.
+    JudgeUnverifiable,
+}
+
+impl UnverifiableReason {
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Malformed => "malformed",
+            Self::OffRubric => "off_rubric",
+            Self::JudgeUnverifiable => "judge_unverifiable",
+        }
+    }
+}
+
+/// One verdict inside a rubric-scored assertion result. `points` is `None`
+/// exactly when `unverifiable` names why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RubricSampleResult {
+    pub sample_index: u32,
+    pub points: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverifiable: Option<UnverifiableReason>,
+    pub evidence: String,
+    pub confidence: f64,
+}
+
+/// The score of one rubric assertion across its verified verdicts.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RubricScore {
+    /// Mean points over verified verdicts; `None` when none verified.
+    pub points: Option<f64>,
+    /// `points` rescaled so the lowest level is 0 and the highest is 1.
+    pub normalized: Option<f64>,
+    pub verified: u32,
+    pub unverifiable: u32,
+    pub total: u32,
+}
+
+/// A `rubric_judge` result: the levels' range, the score, and every verdict.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScoredAssertionResult {
+    pub id: String,
+    pub grader: Grader,
+    pub min_points: u32,
+    pub max_points: u32,
+    pub score: RubricScore,
+    pub judge_samples: Vec<RubricSampleResult>,
+}
+
+impl ScoredAssertionResult {
+    /// Build the result from its verdicts, deriving the score from those that
+    /// verified.
+    pub fn from_samples(
+        id: String,
+        min_points: u32,
+        max_points: u32,
+        judge_samples: Vec<RubricSampleResult>,
+    ) -> Self {
+        let verified: Vec<f64> = judge_samples
+            .iter()
+            .filter_map(|sample| sample.points.map(f64::from))
+            .collect();
+        let total = judge_samples.len() as u32;
+        let points =
+            (!verified.is_empty()).then(|| verified.iter().sum::<f64>() / verified.len() as f64);
+        let span = f64::from(max_points) - f64::from(min_points);
+        let normalized = points.map(|points| {
+            if span > 0.0 {
+                (points - f64::from(min_points)) / span
+            } else {
+                0.0
+            }
+        });
+        Self {
+            id,
+            grader: Grader::RubricJudge,
+            min_points,
+            max_points,
+            score: RubricScore {
+                points,
+                normalized,
+                verified: verified.len() as u32,
+                unverifiable: total - verified.len() as u32,
+                total,
+            },
+            judge_samples,
+        }
+    }
+}
+
 /// A substantive assertion result. The untagged variants preserve the exact
-/// legacy boolean shape while admitting sampled LLM results.
+/// legacy boolean shape while admitting sampled LLM and rubric-scored results.
+/// `Scored` is tried first: only it carries `score`, so it never captures the
+/// other shapes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum GradedAssertionResult {
+    Scored(ScoredAssertionResult),
     Sampled(SampledAssertionResult),
     Binary(AssertionResult),
 }
@@ -77,13 +183,23 @@ impl From<AssertionResult> for GradedAssertionResult {
 impl GradedAssertionResult {
     pub fn id(&self) -> &str {
         match self {
+            Self::Scored(result) => &result.id,
             Self::Sampled(result) => &result.id,
             Self::Binary(result) => &result.id,
         }
     }
 
+    /// Whether this result is a pass/fail endpoint. Rubric scores are reported
+    /// in their own summary and never enter pass rates.
+    pub fn is_pass_fail(&self) -> bool {
+        !matches!(self, Self::Scored(_))
+    }
+
+    /// Pass proportion of a pass/fail result. A rubric score has none and
+    /// reads as 0; callers filter with [`Self::is_pass_fail`] first.
     pub fn vote_proportion(&self) -> f64 {
         match self {
+            Self::Scored(_) => 0.0,
             Self::Sampled(result) => result.votes.proportion,
             Self::Binary(result) => {
                 if result.passed {
@@ -97,6 +213,7 @@ impl GradedAssertionResult {
 
     pub fn pass_power_k(&self) -> f64 {
         match self {
+            Self::Scored(_) => 0.0,
             Self::Sampled(result) => result.votes.pass_power_k,
             Self::Binary(result) => {
                 if result.passed {
@@ -115,6 +232,7 @@ impl GradedAssertionResult {
 pub enum Grader {
     TranscriptCheck,
     LlmJudge,
+    RubricJudge,
     CommandCheck,
     DiffScope,
 }
@@ -151,6 +269,71 @@ pub struct GradingResult {
     /// written before the source was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assertion_source: Option<AssertionSource>,
+    /// Rubric-score rollup, present only when the run graded at least one
+    /// `rubric_judge` assertion. Appended last so gradings without one keep
+    /// their exact shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score_summary: Option<ScoreSummary>,
+}
+
+/// Per-run rollup of the `rubric_judge` assertions. Assertions with no
+/// verified verdict are counted as unverifiable and excluded from every score,
+/// so a 0 here always means a judge chose a level worth 0.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ScoreSummary {
+    /// Rubric assertions in this run.
+    pub total: u32,
+    /// Rubric assertions with at least one verified verdict.
+    pub scored: u32,
+    /// Rubric assertions with no verified verdict.
+    pub unverifiable: u32,
+    /// Verdicts, across every rubric assertion, that carry no score.
+    pub unverifiable_samples: u32,
+    /// Sum of the scored assertions' mean points.
+    pub points: f64,
+    /// Sum of the scored assertions' highest level.
+    pub max_points: u32,
+    /// Equal-weight mean of the scored assertions' normalized scores; `None`
+    /// when no assertion scored. The run-level rubric endpoint.
+    pub normalized: Option<f64>,
+}
+
+impl ScoreSummary {
+    /// Roll up the rubric results among `results`; `None` when there are none.
+    pub fn from_results(results: &[GradedAssertionResult]) -> Option<Self> {
+        let scored: Vec<&ScoredAssertionResult> = results
+            .iter()
+            .filter_map(|result| match result {
+                GradedAssertionResult::Scored(scored) => Some(scored),
+                _ => None,
+            })
+            .collect();
+        if scored.is_empty() {
+            return None;
+        }
+        let verified: Vec<&ScoredAssertionResult> = scored
+            .iter()
+            .copied()
+            .filter(|result| result.score.points.is_some())
+            .collect();
+        let normalized: Vec<f64> = verified
+            .iter()
+            .filter_map(|result| result.score.normalized)
+            .collect();
+        Some(Self {
+            total: scored.len() as u32,
+            scored: verified.len() as u32,
+            unverifiable: (scored.len() - verified.len()) as u32,
+            unverifiable_samples: scored.iter().map(|result| result.score.unverifiable).sum(),
+            points: verified
+                .iter()
+                .filter_map(|result| result.score.points)
+                .sum(),
+            max_points: verified.iter().map(|result| result.max_points).sum(),
+            normalized: (!normalized.is_empty())
+                .then(|| normalized.iter().sum::<f64>() / normalized.len() as f64),
+        })
+    }
 }
 
 /// Legacy pass/fail tallies for an entirely binary grading.
@@ -182,6 +365,14 @@ pub enum GradingSummary {
 }
 
 impl GradingSummary {
+    /// Pass/fail assertions this summary covers.
+    pub fn total(self) -> u32 {
+        match self {
+            Self::Sampled(summary) => summary.total,
+            Self::Binary(summary) => summary.total,
+        }
+    }
+
     pub fn pass_rate(self) -> f64 {
         match self {
             Self::Sampled(summary) => summary.pass_rate,

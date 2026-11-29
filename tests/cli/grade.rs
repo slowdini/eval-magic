@@ -7,6 +7,7 @@ use predicates::str::contains;
 use std::fs;
 
 mod assertion_source;
+mod rubric;
 mod sampling;
 
 /// Write `<skill_sub>/SKILL.md` and `<skill_sub>/evals/evals.json`.

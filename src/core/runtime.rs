@@ -243,6 +243,35 @@ pub(crate) fn report_skip(test: &str, reason: &str) -> bool {
     true
 }
 
+/// The `eval-magic` binary a unit test spawns as its `__fixture` child.
+///
+/// Cargo sets `CARGO_BIN_EXE_<name>` only for integration tests, so a unit
+/// test finds the binary beside its own build output instead. That output no
+/// longer always sits next to the binary: newer Cargo keeps it under
+/// `<target>/<profile>/build/<crate>/<hash>/out/`, a layout assert_cmd's
+/// `cargo_bin` fallback does not search. Walking up from the test executable
+/// finds `<target>/<profile>/eval-magic` under both layouts. The binary is
+/// built by `cargo test`; `cargo test --lib` alone does not build it.
+#[cfg(test)]
+pub(crate) fn test_binary_path() -> std::path::PathBuf {
+    let name = format!("eval-magic{}", std::env::consts::EXE_SUFFIX);
+    if let Some(path) = std::env::var_os("CARGO_BIN_EXE_eval-magic") {
+        return path.into();
+    }
+    let exe = std::env::current_exe().expect("test executable path");
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join(&name))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "no eval-magic binary above {}; run `cargo test`, which builds bins, or \
+                 `cargo build` first",
+                exe.display()
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -359,7 +388,7 @@ mod tests {
     /// Build a `__fixture` command line for `sh -c`. Quoting every argument keeps
     /// paths with spaces and literal fixture values intact.
     fn fixture(args: &[&str]) -> String {
-        let exe = assert_cmd::cargo::cargo_bin("eval-magic");
+        let exe = super::test_binary_path();
         assert!(
             exe.is_file(),
             "the __fixture command needs the eval-magic binary at {}; \
