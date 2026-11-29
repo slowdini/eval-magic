@@ -24,7 +24,7 @@ fn check(command: &str) -> AssertionCommandCheck {
 /// `execute_command_check` hands the string to `sh -c`. Double-quoting the
 /// program path and arguments preserves spaces and literal fixture values.
 fn fixture(args: &[&str]) -> String {
-    let exe = assert_cmd::cargo::cargo_bin("eval-magic");
+    let exe = crate::core::runtime::test_binary_path();
     assert!(
         exe.is_file(),
         "the __fixture command needs the eval-magic binary at {}; \
