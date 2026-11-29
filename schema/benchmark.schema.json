@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://slow-powers.dev/schemas/benchmark.schema.json",
   "title": "Benchmark",
-  "description": "Output of evals:aggregate. The before/after comparison across the two conditions, with per-condition grading stats, per-assertion binary pass or sampled vote counts, the a-b delta, and validity warnings. Lives at <workspace>/iteration-N/benchmark.json.",
+  "description": "Output of evals:aggregate. The before/after comparison across the two conditions, with per-condition grading stats, per-assertion binary pass, sampled vote, or rubric score counts, the a-b delta, a rank test of the rubric score when there is one, and validity warnings. Lives at <workspace>/iteration-N/benchmark.json.",
   "type": "object",
   "required": [
     "generated",
@@ -39,7 +39,7 @@
     },
     "assertions": {
       "type": "object",
-      "description": "Observed substantive assertion results, keyed by eval id, assertion id, then condition. Binary assertions carry passed/n; sampled assertions carry pooled votes, run count, samples per run, and pass^k. Omitted from historical benchmarks generated before this rollup was available.",
+      "description": "Observed substantive assertion results, keyed by eval id, assertion id, then condition. Binary assertions carry passed/n; sampled assertions carry pooled votes, run count, samples per run, and pass^k; rubric_judge assertions carry per-run score means, unverifiable counts, and the distribution of chosen levels. Omitted from historical benchmarks generated before this rollup was available.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": {
@@ -47,7 +47,8 @@
           "additionalProperties": {
             "oneOf": [
               { "$ref": "#/definitions/assertionCount" },
-              { "$ref": "#/definitions/sampledAssertionCount" }
+              { "$ref": "#/definitions/sampledAssertionCount" },
+              { "$ref": "#/definitions/scoredAssertionCount" }
             ]
           }
         }
@@ -74,6 +75,23 @@
         "items": { "$ref": "#/definitions/diffScopeRun" }
       }
     },
+    "rubric_test": {
+      "type": "object",
+      "description": "Stratified Mann-Whitney test of the per-run rubric score: runs are ranked only against runs of the same eval, the within-eval U statistics are summed, and the p-value comes from the exact permutation distribution of that sum (normal approximation for very large evals). Omitted when no eval has a scored run in both conditions. See `eval-magic docs judging`.",
+      "required": ["endpoint", "direction", "method", "strata", "n_a", "n_b", "u", "probability_of_superiority", "p_value"],
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": { "const": "rubric_score" },
+        "direction": { "type": "string", "description": "'<condition A> vs <condition B>', naming which condition n_a, u, and probability_of_superiority describe." },
+        "method": { "type": "string", "enum": ["stratified_mann_whitney_exact", "stratified_mann_whitney_normal"] },
+        "strata": { "type": "integer", "minimum": 1, "description": "Evals with at least one scored run in each condition." },
+        "n_a": { "type": "integer", "minimum": 1 },
+        "n_b": { "type": "integer", "minimum": 1 },
+        "u": { "type": "number", "minimum": 0, "description": "Summed within-eval U for condition A: same-eval (A run, B run) pairs in which A scored higher, ties counting half." },
+        "probability_of_superiority": { "type": "number", "minimum": 0, "maximum": 1, "description": "u divided by the number of same-eval pairs: the chance an A run outscores a B run of the same eval. 0.5 is no difference." },
+        "p_value": { "type": "number", "minimum": 0, "maximum": 1, "description": "Two-sided p-value for no difference between the conditions." }
+      }
+    },
     "delta": {
       "type": "object",
       "required": ["direction", "pass_rate", "duration_ms", "total_tokens"],
@@ -83,6 +101,7 @@
         "pass_rate": { "type": "number" },
         "vote_proportion": { "type": "number", "description": "Condition A mean vote proportion minus condition B mean vote proportion." },
         "pass_power_k": { "type": "number", "description": "Condition A mean pass^k minus condition B mean pass^k." },
+        "rubric_score": { "type": "number", "description": "Condition A mean rubric score minus condition B mean rubric score; present when the campaign graded rubric_judge assertions." },
         "duration_ms": { "type": "number" },
         "total_tokens": { "type": "number" }
       }
@@ -224,6 +243,26 @@
         "pass_power_k": { "type": "number", "minimum": 0, "maximum": 1, "description": "Pooled vote proportion raised to samples_per_run." }
       }
     },
+    "scoredAssertionCount": {
+      "type": "object",
+      "required": ["min_points", "max_points", "mean_points", "normalized", "scored_runs", "unverifiable_runs", "run_count", "unverifiable_samples", "distribution"],
+      "additionalProperties": false,
+      "properties": {
+        "min_points": { "type": "integer", "minimum": 0 },
+        "max_points": { "type": "integer", "minimum": 0 },
+        "mean_points": { "type": ["number", "null"], "description": "Mean of per-run scores over scored runs; null when none scored." },
+        "normalized": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "mean_points rescaled so min_points is 0 and max_points is 1." },
+        "scored_runs": { "type": "integer", "minimum": 0 },
+        "unverifiable_runs": { "type": "integer", "minimum": 0, "description": "Runs where this assertion had no verified verdict. Excluded from the means, not counted as 0." },
+        "run_count": { "type": "integer", "minimum": 1 },
+        "unverifiable_samples": { "type": "integer", "minimum": 0 },
+        "distribution": {
+          "type": "object",
+          "description": "How many verified verdicts chose each level, keyed by points.",
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
     "voteCount": {
       "type": "object",
       "required": ["passed", "failed", "total", "proportion"],
@@ -262,6 +301,17 @@
         "pass_rate": { "$ref": "#/definitions/stats" },
         "vote_proportion": { "$ref": "#/definitions/stats", "description": "Per-run equal-weight mean of substantive assertion vote proportions; present when the campaign contains sampled grading." },
         "pass_power_k": { "$ref": "#/definitions/stats", "description": "Per-run equal-weight mean of substantive assertion pass^k values; present when the campaign contains sampled grading." },
+        "rubric_score": { "$ref": "#/definitions/stats", "description": "Per-run normalized rubric score (grading.json score_summary.normalized); present when the campaign graded rubric_judge assertions. Runs with no scored rubric assertion are left out, so n counts scored runs." },
+        "rubric_unverifiable": {
+          "type": "object",
+          "description": "Rubric verdicts excluded from rubric_score; present beside it.",
+          "required": ["assertions", "samples"],
+          "additionalProperties": false,
+          "properties": {
+            "assertions": { "type": "integer", "minimum": 0, "description": "Rubric assertion results with no verified verdict." },
+            "samples": { "type": "integer", "minimum": 0, "description": "Verdicts that were missing, malformed, off-rubric, or reported unverifiable by the judge." }
+          }
+        },
         "duration_ms": { "$ref": "#/definitions/stats" },
         "total_tokens": { "$ref": "#/definitions/stats" },
         "skill_invocation_n": { "type": "integer" },

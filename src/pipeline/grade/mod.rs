@@ -17,6 +17,7 @@ pub mod evidence;
 pub mod finalize;
 pub mod instrument;
 pub mod judge_tasks;
+mod rubric_verdict;
 pub mod stale_verdicts;
 pub mod transcript_check;
 

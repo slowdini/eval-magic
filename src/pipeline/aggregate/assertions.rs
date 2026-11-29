@@ -1,10 +1,10 @@
 //! Per-assertion counts for `benchmark.json`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Map, Value, json};
 
-use crate::core::{GradedAssertionResult, SampledAssertionResult};
+use crate::core::{GradedAssertionResult, SampledAssertionResult, ScoredAssertionResult};
 use crate::pipeline::error::PipelineError;
 
 #[derive(Debug)]
@@ -19,6 +19,21 @@ enum AssertionCount {
         samples_per_run: u32,
         run_count: u32,
     },
+    Scored(ScoredCount),
+}
+
+/// One rubric assertion's cell: per-run scores over the runs that verified,
+/// plus every verified verdict's level so the ordinal distribution survives.
+#[derive(Debug)]
+struct ScoredCount {
+    min_points: u32,
+    max_points: u32,
+    run_count: u32,
+    run_points: Vec<f64>,
+    run_normalized: Vec<f64>,
+    unverifiable_runs: u32,
+    unverifiable_samples: u32,
+    distribution: BTreeMap<u32, u32>,
 }
 
 type Counts = HashMap<String, HashMap<String, HashMap<String, AssertionCount>>>;
@@ -52,6 +67,24 @@ impl AssertionRollup {
                     if result.passed {
                         *passed += 1;
                     }
+                }
+                GradedAssertionResult::Scored(scored) => {
+                    let count = condition_counts.or_insert_with(|| {
+                        AssertionCount::Scored(ScoredCount {
+                            min_points: scored.min_points,
+                            max_points: scored.max_points,
+                            run_count: 0,
+                            run_points: Vec::new(),
+                            run_normalized: Vec::new(),
+                            unverifiable_runs: 0,
+                            unverifiable_samples: 0,
+                            distribution: BTreeMap::new(),
+                        })
+                    });
+                    let AssertionCount::Scored(cell) = count else {
+                        return Err(inconsistent_shape(eval_id, scored.id.as_str(), condition));
+                    };
+                    cell.record(eval_id, condition, scored)?;
                 }
                 GradedAssertionResult::Sampled(SampledAssertionResult { votes, .. }) => {
                     let count = condition_counts.or_insert(AssertionCount::Sampled {
@@ -113,9 +146,65 @@ impl AssertionRollup {
     }
 }
 
+impl ScoredCount {
+    fn record(
+        &mut self,
+        eval_id: &str,
+        condition: &str,
+        result: &ScoredAssertionResult,
+    ) -> Result<(), PipelineError> {
+        if (self.min_points, self.max_points) != (result.min_points, result.max_points) {
+            return Err(PipelineError::Message(format!(
+                "inconsistent rubric levels for {eval_id}/{}/{condition}: one grading spans {}-{} points, another {}-{}; re-grade the iteration so every run uses the same rubric",
+                result.id, self.min_points, self.max_points, result.min_points, result.max_points
+            )));
+        }
+        self.run_count += 1;
+        self.unverifiable_samples += result.score.unverifiable;
+        match (result.score.points, result.score.normalized) {
+            (Some(points), Some(normalized)) => {
+                self.run_points.push(points);
+                self.run_normalized.push(normalized);
+            }
+            _ => self.unverifiable_runs += 1,
+        }
+        for points in result
+            .judge_samples
+            .iter()
+            .filter_map(|sample| sample.points)
+        {
+            *self.distribution.entry(points).or_default() += 1;
+        }
+        Ok(())
+    }
+
+    fn to_value(&self) -> Value {
+        let mean = |values: &[f64]| {
+            (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+        };
+        let distribution: Map<String, Value> = self
+            .distribution
+            .iter()
+            .map(|(points, count)| (points.to_string(), json!(count)))
+            .collect();
+        json!({
+            "min_points": self.min_points,
+            "max_points": self.max_points,
+            "mean_points": mean(&self.run_points),
+            "normalized": mean(&self.run_normalized),
+            "scored_runs": self.run_points.len(),
+            "unverifiable_runs": self.unverifiable_runs,
+            "run_count": self.run_count,
+            "unverifiable_samples": self.unverifiable_samples,
+            "distribution": distribution
+        })
+    }
+}
+
 impl AssertionCount {
     fn to_value(&self) -> Value {
         match self {
+            Self::Scored(cell) => cell.to_value(),
             Self::Binary { passed, n } => json!({ "passed": passed, "n": n }),
             Self::Sampled {
                 passed,
@@ -142,6 +231,6 @@ impl AssertionCount {
 
 fn inconsistent_shape(eval_id: &str, assertion_id: &str, condition: &str) -> PipelineError {
     PipelineError::Message(format!(
-        "inconsistent grading shapes for {eval_id}/{assertion_id}/{condition}: cannot combine binary and sampled assertion results"
+        "inconsistent grading shapes for {eval_id}/{assertion_id}/{condition}: cannot combine binary, sampled, and rubric-scored assertion results"
     ))
 }

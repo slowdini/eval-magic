@@ -3,9 +3,11 @@
 //! For each
 //! `(eval, condition)` it grades `transcript_check` assertions directly, folds in
 //! persisted `command_check` results, deterministic `diff_scope` thresholds,
-//! and the `llm_judge` responses written by the orchestrator (a missing response
-//! fails only that verdict), assembles the skill-invocation meta result, and
-//! writes a schema-valid `grading.json` with binary or sampled vote summaries.
+//! the `llm_judge` responses written by the orchestrator (a missing response
+//! fails only that verdict), and `rubric_judge` point verdicts (a missing or
+//! unusable one is unverifiable, never 0), assembles the skill-invocation meta
+//! result, and writes a schema-valid `grading.json` with binary or sampled vote
+//! summaries plus, when rubrics were graded, a separate score summary.
 
 use std::fs;
 
@@ -16,7 +18,8 @@ use crate::core::fs::write_json;
 use crate::core::{
     Assertion, AssertionResult, BinaryGradingSummary, GradedAssertionResult, Grader, GradingResult,
     GradingSummary, JudgeSampleResult, JudgeVotes, MetaResult, MetaSummary, RunRecord,
-    SKILL_INVOKED_META_ID, SampledAssertionResult, SampledGradingSummary, ToolInvocation,
+    SKILL_INVOKED_META_ID, SampledAssertionResult, SampledGradingSummary, ScoreSummary,
+    ToolInvocation,
 };
 use crate::pipeline::DiffScopeMetrics;
 use crate::pipeline::error::PipelineError;
@@ -27,6 +30,7 @@ use super::GradeContext;
 use super::command_check::CommandCheckResult;
 use super::diff_scope::grade_diff_scope;
 use super::judge_tasks::meta_response_stem;
+use super::rubric_verdict::grade_rubric_judge;
 use super::transcript_check::{ToolNaming, grade_transcript_check_with_context};
 
 /// What finalize graded, for the CLI summary.
@@ -35,6 +39,8 @@ pub struct FinalizeSummary {
     pub total_graded: usize,
     pub total_meta_graded: usize,
     pub total_unverifiable: usize,
+    /// `rubric_judge` assertions left with no verified verdict.
+    pub rubric_unverifiable: usize,
     pub meta_failures: usize,
     /// Per-item detail behind the counters above (which judge response was
     /// missing). Collected here rather than printed so the stage stays silent
@@ -238,6 +244,22 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 );
                                 summary.total_graded += 1;
                             }
+                            Assertion::RubricJudge(rubric) => {
+                                let sample_count =
+                                    rubric.samples.or(ctx.conditions.judge_samples).unwrap_or(1);
+                                let result = grade_rubric_judge(
+                                    rubric,
+                                    sample_count,
+                                    &judge_responses_dir,
+                                    &mut summary.warnings,
+                                )?;
+                                if result.score.points.is_some() {
+                                    summary.total_graded += 1;
+                                } else {
+                                    summary.rubric_unverifiable += 1;
+                                }
+                                assertion_results.push(GradedAssertionResult::Scored(result));
+                            }
                             Assertion::CommandCheck(check) => {
                                 let result_path = slot
                                     .dir
@@ -335,7 +357,15 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                     }
                 }
 
-                let total = assertion_results.len() as u32;
+                // Rubric scores are their own endpoint: the pass/fail summary
+                // covers only pass/fail results, so adding a rubric assertion
+                // never moves a run's pass rate.
+                let pass_fail: Vec<&GradedAssertionResult> = assertion_results
+                    .iter()
+                    .filter(|result| result.is_pass_fail())
+                    .collect();
+                let score_summary = ScoreSummary::from_results(&assertion_results);
+                let total = pass_fail.len() as u32;
                 let meta_len = meta_results.len() as u32;
                 let meta_passed = meta_results.iter().filter(|r| r.passed).count() as u32;
                 let has_meta = !meta_results.is_empty();
@@ -344,7 +374,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                     summary.meta_failures += 1;
                 }
 
-                let has_sampled = assertion_results
+                let has_sampled = pass_fail
                     .iter()
                     .any(|result| matches!(result, GradedAssertionResult::Sampled(_)));
                 let grading_summary = if has_sampled {
@@ -352,18 +382,18 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                     let vote_proportion = if total == 0 {
                         0.0
                     } else {
-                        assertion_results
+                        pass_fail
                             .iter()
-                            .map(GradedAssertionResult::vote_proportion)
+                            .map(|result| result.vote_proportion())
                             .sum::<f64>()
                             / divisor
                     };
                     let pass_power_k = if total == 0 {
                         0.0
                     } else {
-                        assertion_results
+                        pass_fail
                             .iter()
-                            .map(GradedAssertionResult::pass_power_k)
+                            .map(|result| result.pass_power_k())
                             .sum::<f64>()
                             / divisor
                     };
@@ -374,7 +404,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                         pass_power_k,
                     })
                 } else {
-                    let passed = assertion_results
+                    let passed = pass_fail
                         .iter()
                         .filter(|result| result.vote_proportion() == 1.0)
                         .count() as u32;
@@ -401,6 +431,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                         skill_invoked,
                     }),
                     assertion_source: Some(ctx.assertion_source.clone()),
+                    score_summary,
                 };
 
                 validate_against_schema::<serde_json::Value>(

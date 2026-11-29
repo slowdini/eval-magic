@@ -214,3 +214,162 @@ fn aggregate_surfaces_sampled_votes_and_pass_power_k_by_condition() {
     assert_eq!(benchmark["delta"]["vote_proportion"], 0.375);
     assert_eq!(benchmark["delta"]["pass_power_k"], 0.595703);
 }
+
+/// A rubric-only grading: one `rubric_judge` assertion on a 0–2 scale with a
+/// single verdict, scored `points` or unverifiable when `None`.
+fn rubric_grading(points: Option<u32>) -> serde_json::Value {
+    let normalized = points.map(|points| f64::from(points) / 2.0);
+    let sample = match points {
+        Some(points) => json!({
+            "sample_index": 1, "points": points, "evidence": "quote", "confidence": 0.9
+        }),
+        None => json!({
+            "sample_index": 1, "points": null, "unverifiable": "missing",
+            "evidence": "judge response missing", "confidence": 0.0
+        }),
+    };
+    json!({
+        "assertion_results": [{
+            "id": "defect",
+            "grader": "rubric_judge",
+            "min_points": 0,
+            "max_points": 2,
+            "score": {
+                "points": points.map(f64::from),
+                "normalized": normalized,
+                "verified": u32::from(points.is_some()),
+                "unverifiable": u32::from(points.is_none()),
+                "total": 1
+            },
+            "judge_samples": [sample]
+        }],
+        "summary": {"passed": 0, "failed": 0, "total": 0, "pass_rate": 0.0},
+        "score_summary": {
+            "total": 1,
+            "scored": u32::from(points.is_some()),
+            "unverifiable": u32::from(points.is_none()),
+            "unverifiable_samples": u32::from(points.is_none()),
+            "points": points.map_or(0.0, f64::from),
+            "max_points": if points.is_some() { 2 } else { 0 },
+            "normalized": normalized
+        }
+    })
+}
+
+/// `aggregate`: rubric-only runs report a per-run rubric score instead of an
+/// invented 0 pass rate, keep unverifiable verdicts out of it, and test the
+/// conditions with an exact rank test stratified by eval.
+#[test]
+fn aggregate_reports_rubric_scores_unverifiable_counts_and_a_stratified_rank_test() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+
+    let runs = [
+        ("e1", "with_skill", [Some(2), Some(2)]),
+        ("e1", "without_skill", [Some(0), Some(1)]),
+        ("e2", "with_skill", [Some(1), None]),
+        ("e2", "without_skill", [Some(0), Some(0)]),
+    ];
+    for (eval_id, condition, points) in runs {
+        for (offset, points) in points.into_iter().enumerate() {
+            let run_dir = iteration_dir
+                .join(format!("eval-{eval_id}"))
+                .join(condition)
+                .join(format!("run-{}", offset + 1));
+            write_grading_json_in(&run_dir, rubric_grading(points));
+            write_timing_in(&run_dir, json!({"total_tokens": 1000, "duration_ms": 100}));
+        }
+    }
+
+    let output = agg_cmd(&cwd, &skill_dir).assert().success();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+
+    let benchmark = read_benchmark(&iteration_dir);
+    let with = &benchmark["run_summary"]["with_skill"];
+    let without = &benchmark["run_summary"]["without_skill"];
+    assert_eq!(
+        with["rubric_score"],
+        json!({"mean": 0.833, "stddev": 0.236, "n": 3})
+    );
+    assert_eq!(without["rubric_score"]["mean"], 0.125);
+    assert_eq!(without["rubric_score"]["n"], 4);
+    assert_eq!(
+        with["rubric_unverifiable"],
+        json!({"assertions": 1, "samples": 1})
+    );
+    assert_eq!(
+        without["rubric_unverifiable"],
+        json!({"assertions": 0, "samples": 0})
+    );
+    // No pass/fail assertion ran, so there is no pass-rate sample at all.
+    assert_eq!(with["pass_rate"]["n"], 0);
+    assert_eq!(benchmark["delta"]["rubric_score"], 0.708);
+
+    let test = &benchmark["rubric_test"];
+    assert_eq!(test["endpoint"], "rubric_score");
+    assert_eq!(test["direction"], "with_skill vs without_skill");
+    assert_eq!(test["method"], "stratified_mann_whitney_exact");
+    assert_eq!(test["strata"], 2);
+    assert_eq!(
+        (test["n_a"].clone(), test["n_b"].clone()),
+        (json!(3), json!(4))
+    );
+    assert_eq!(test["u"], 6.0);
+    assert_eq!(test["probability_of_superiority"], 1.0);
+    // Both evals are perfectly separated: (1/6)(1/3) for the observed extreme.
+    // e2's tied zeros mean a label shuffle can never put its with_skill run
+    // strictly below both others, so the opposite extreme is unreachable and
+    // the two-sided p is that one tail.
+    let p = test["p_value"].as_f64().unwrap();
+    assert!((p - 1.0 / 18.0).abs() < 1e-9, "{p}");
+
+    let cell = &benchmark["assertions"]["e2"]["defect"]["with_skill"];
+    assert_eq!(
+        *cell,
+        json!({
+            "min_points": 0, "max_points": 2, "mean_points": 1.0, "normalized": 0.5,
+            "scored_runs": 1, "unverifiable_runs": 1, "run_count": 2,
+            "unverifiable_samples": 1, "distribution": {"1": 1}
+        })
+    );
+    assert_eq!(
+        benchmark["assertions"]["e1"]["defect"]["without_skill"]["distribution"],
+        json!({"0": 1, "1": 1})
+    );
+
+    let warnings = benchmark["validity_warnings"].to_string();
+    assert!(
+        warnings.contains("condition 'with_skill' had 1 unverifiable rubric verdict(s)"),
+        "{warnings}"
+    );
+    assert!(!warnings.contains("uneven run counts"), "{warnings}");
+    assert!(!warnings.contains("incomplete timing"), "{warnings}");
+    assert!(stderr.contains("unverifiable rubric verdict"), "{stderr}");
+}
+
+/// `aggregate`: a campaign without rubric assertions carries no rubric fields.
+#[test]
+fn aggregate_without_rubrics_omits_every_rubric_field() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    for condition in ["with_skill", "without_skill"] {
+        let run_dir = iteration_dir.join("eval-e1").join(condition);
+        write_grading_json_in(&run_dir, sampled_grading(1, 2));
+    }
+    agg_cmd(&cwd, &skill_dir).assert().success();
+    let benchmark = read_benchmark(&iteration_dir);
+    assert!(benchmark.get("rubric_test").is_none());
+    assert!(benchmark["delta"].get("rubric_score").is_none());
+    assert!(
+        benchmark["run_summary"]["with_skill"]
+            .get("rubric_score")
+            .is_none()
+    );
+    assert!(
+        benchmark["run_summary"]["with_skill"]
+            .get("rubric_unverifiable")
+            .is_none()
+    );
+}

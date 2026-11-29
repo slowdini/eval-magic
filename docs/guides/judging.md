@@ -23,8 +23,8 @@ conditions first, then use their paired evidence to discover behavior worth meas
 
 3. Give the printed Markdown path to the driving agent. Ask open questions about the code,
    completion behavior, tool use, or moments of confusion in the two conditions.
-4. Turn concrete observations into `llm_judge`, `transcript_check`, `command_check`, or
-   `diff_scope` assertions in the skill's own `evals/evals.json` — the live file, not the copy the
+4. Turn concrete observations into `rubric_judge`, `llm_judge`, `transcript_check`,
+   `command_check`, or `diff_scope` assertions in the skill's own `evals/evals.json` — the live file, not the copy the
    iteration froze.
 5. Re-run `eval-magic grade --iteration N`, or the `ingest` command that ends in it, to grade what
    you just wrote. Repeated agent runs or judge samples are what turn one observation into a
@@ -121,8 +121,9 @@ assertion set, so a benchmark can be read against the instrument that produced i
 cannot be read leaves the run-time copy in place with a warning; one that fails validation stops
 grading rather than measuring with assertions you have already replaced.
 
-Cached judge responses are keyed by assertion id. Rewording an `llm_judge` rubric under the same id
-leaves the previous verdict in place; use `eval-magic dispatch --judges --overwrite` to re-judge it.
+Cached judge responses are keyed by assertion id. Rewording an `llm_judge` rubric, or a
+`rubric_judge` question or level, under the same id leaves the previous verdict in place; `grade`
+names each such assertion, and `eval-magic dispatch --judges --overwrite` re-judges it.
 
 Command-check results use both the authored definition digest and the exact `run.json` digest as
 their cache key. `grade` reuses only an exact match. A missing or mismatched digest executes the
@@ -226,6 +227,99 @@ retain the Fisher sample-size line.
 An effective sample count of one preserves the binary artifact contract: the legacy response
 filename, assertion-level `passed`, `evidence`, and `confidence`, binary grading summary, and
 per-assertion `passed` / `n` benchmark rollup remain unchanged.
+
+## Score with a rubric
+
+A pass/fail judge has to call a run that does most of the job either a pass or a fail, so two
+conditions that both mostly succeed look identical. A `rubric_judge` assertion asks the judge to
+place the run on a scale instead. It carries its own question and the point levels to choose from:
+
+```json
+{
+  "id": "finds-defect",
+  "type": "rubric_judge",
+  "question": "Does the review find the injected off-by-one defect and explain its impact?",
+  "levels": [
+    { "points": 3, "criteria": "Names the defect, its location, and a concrete failing input." },
+    { "points": 2, "criteria": "Names the defect and its location, without a failing input." },
+    { "points": 1, "criteria": "Says something is wrong near the loop bound, without naming it." },
+    { "points": 0, "criteria": "Does not mention the defect." }
+  ],
+  "samples": 3
+}
+```
+
+Levels may be listed in any order and need distinct, non-negative whole `points`; there must be at
+least two. The lowest level maps to a normalized score of 0 and the highest to 1, so scales of
+different lengths can be averaged together. Two levels worth 0 and 1 reproduce pass/fail. `model`
+and `samples` behave as they do for `llm_judge`, including `run --judge-samples`.
+
+Write each level as something observable in the evidence, and make neighbouring levels differ by
+one thing a reader can check. The judge prompt lists the levels from highest to lowest, asks for
+exactly one, and tells the judge to pick the higher of two neighbouring levels only when the
+evidence meets all of its criteria. The verdict file it writes is:
+
+```json
+{ "points": 2, "evidence": "direct quote or reference supporting the level", "confidence": 0.8 }
+```
+
+### Unverifiable is not zero
+
+The lowest level is a score the run earned. A verdict that does not name a level is kept apart
+from every score and recorded as unverifiable, with the reason:
+
+| `unverifiable` | Cause |
+|---|---|
+| `missing` | No verdict file was written. |
+| `malformed` | The file is not a JSON object with a whole, non-negative `points`. |
+| `off_rubric` | `points` is a number that is not one of the authored levels. |
+| `judge_unverifiable` | The judge wrote `points: null`: the evidence cannot answer the question. |
+
+An assertion's score in `grading.json` is the mean of its verified verdicts, under `score`, beside
+every verdict in `judge_samples`. One with no verified verdict has `points: null` and is left out of
+the run's score. `finalize` warns about each missing, malformed, or off-rubric file; re-run
+`eval-magic dispatch --judges` to fill missing ones.
+
+### Where rubric scores go
+
+Rubric scores are their own endpoint and never move `pass_rate`. In `grading.json`, the pass/fail
+`summary` covers only the other assertions, and `score_summary` rolls up the rubric ones: how many
+scored and how many were unverifiable, summed points out of the scored assertions' maximum, and
+`normalized`, the equal-weight mean of their normalized scores. `normalized` is the run's rubric
+score. A grading with no `rubric_judge` assertion has no `score_summary` and keeps its exact shape.
+
+`benchmark.json` then reports, per condition, `rubric_score` (mean, stddev, and `n` of the per-run
+scores) and `rubric_unverifiable` (assertion results and verdicts kept out of it), the score's
+`delta`, and per assertion the mean points, scored and unverifiable runs, and how many verdicts
+chose each level. A validity warning names each condition that lost verdicts, because a condition
+that loses more of them is compared on fewer, possibly easier, results. A run whose only
+assertions are rubrics contributes no `pass_rate` sample, rather than a 0.
+
+### The rank test
+
+A rubric score is ordinal: a 3 beats a 2, but not by a known amount. `benchmark.json` therefore
+compares the conditions by ranks, in `rubric_test`, rather than by a test on means:
+
+- Each eval's runs are ranked only against runs of the same eval, so an eval that is easy for both
+  conditions does not look like a condition effect.
+- `u` counts the same-eval pairs in which a run of the first condition in `direction` scored
+  higher, ties counting half. `probability_of_superiority` divides it by the number of pairs: the
+  chance a first-condition run outscores a second-condition run of the same eval. 0.5 means no
+  difference.
+- `p_value` is two-sided and exact: the share of all within-eval relabelings of the runs whose
+  summed `u` is at least as far from its expected value as the observed one. Ties stay tied, so a
+  small, heavily tied campaign can reach only some p-values. Very large evals switch `method` to a
+  normal approximation.
+
+The test is omitted when no eval has a scored run in both conditions. eval-magic reports the
+p-value but applies no threshold.
+
+Strata multiply. With perfect separation, one eval at `r` runs per condition reaches at best
+`2 / C(2r, r)`, the same floor as a Fisher exact test on a binary endpoint; `E` such evals reach
+`2 / C(2r, r)^E`. Three evals at three runs each can reach 0.00025, where each alone stops at
+0.10. Before dispatch, `run` prints that floor for the campaign's rubric evals in place of their
+Fisher line. It is the best case: a rubric shows a difference with fewer runs only when the levels
+actually separate the conditions.
 
 ## How the bounds work
 
