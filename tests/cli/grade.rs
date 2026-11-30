@@ -189,6 +189,72 @@ fn grade_omits_meta_check_for_negative_evals() {
     assert_eq!(meta_eval_ids, vec!["pos-eval"]);
 }
 
+/// `grade` (emit) names `finalize` as the step after the judges, not
+/// `grade --finalize`: the latter skips `aggregate`, so following it leaves the
+/// iteration without a benchmark. It is also the step `ingest` names, so the two
+/// hints that `ingest` prints back to back agree.
+#[test]
+fn grade_next_step_names_finalize() {
+    use serde_json::json;
+    let (_tmp, root) = canonical_root();
+    let skill_dir = root.join("skill-dir");
+    let skill_sub = skill_dir.join("mr-review");
+    write_skill(
+        &skill_sub,
+        "---\nname: mr-review\ndescription: review MRs\n---\n\nbody\n",
+        &json!({"skill_name": "mr-review", "evals": [
+            {"id": "pos-eval", "prompt": "Fix the failing build.", "expected_output": "debugs",
+             "assertions": [{"id": "a1", "type": "llm_judge", "rubric": "Did it debug?"}]}
+        ]}),
+    );
+    let skill_md = skill_sub.join("SKILL.md").to_string_lossy().into_owned();
+    let cwd = root.join("work");
+    let iteration_dir = cwd
+        .join(".eval-magic")
+        .join("mr-review")
+        .join("iteration-1");
+    fs::create_dir_all(&iteration_dir).unwrap();
+    fs::write(
+        iteration_dir.join("conditions.json"),
+        serde_json::to_string(&json!({
+            "mode": "new-skill",
+            "conditions": [
+                {"name": "with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "skill_path": null},
+            ],
+            "timestamp": "2026-06-08T00:00:00.000Z",
+            "harness": "claude-code",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    for cond in ["with_skill", "without_skill"] {
+        let cond_dir = iteration_dir.join("eval-pos-eval").join(cond);
+        fs::create_dir_all(&cond_dir).unwrap();
+        let skill_path = if cond == "with_skill" {
+            json!(skill_md)
+        } else {
+            json!(null)
+        };
+        fs::write(
+            cond_dir.join("run.json"),
+            serde_json::to_string(&json!({
+                "eval_id": "pos-eval", "condition": cond, "skill_path": skill_path,
+                "prompt": "p", "files": [], "final_message": "done",
+                "tool_invocations": [], "total_tokens": 100, "duration_ms": 1000,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    grade_cmd(&cwd, &skill_dir, None)
+        .assert()
+        .success()
+        .stdout(contains("Then run: eval-magic finalize"))
+        .stdout(contains("--finalize").not());
+}
+
 /// `grade` (emit): an eval excluded from the run by `--only`/`--skip` has no
 /// directory in the iteration, so it was never dispatched and must not be
 /// reported as missing data. A condition cell that *does* exist without a
