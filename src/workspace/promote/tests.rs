@@ -111,8 +111,14 @@ fn provenance_places_the_workspace_in_the_eval_home() {
     let res = promote_baseline(&opts(&f, 1)).unwrap();
     let provenance = fs::read_to_string(res.baseline_dir.join("BASELINE.md")).unwrap();
 
-    assert!(provenance.contains("stays in the eval home"), "{provenance}");
-    assert!(!provenance.contains("gitignored under `.eval-magic/`"), "{provenance}");
+    assert!(
+        provenance.contains("stays in the eval home"),
+        "{provenance}"
+    );
+    assert!(
+        !provenance.contains("gitignored under `.eval-magic/`"),
+        "{provenance}"
+    );
     assert!(provenance.contains("same skill,"), "{provenance}");
 }
 
