@@ -451,12 +451,14 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
         String::new(),
         "Committed reference output from a canonical eval run. Regenerate with".to_string(),
         format!(
-            "`eval-magic promote-baseline --iteration {}` after aggregating. The ephemeral workspace (run records, timing,",
+            "`eval-magic promote-baseline --iteration {}` after aggregating, passing the same skill,",
             opts.iteration
         ),
-        "dispatch files, produced outputs) stays gitignored under `.eval-magic/`".to_string(),
-        "and is reclaimable by `eval-magic teardown` once promoted (this commit's marker)."
+        "workspace and harness flags as the run. The ephemeral workspace (run records, timing,"
             .to_string(),
+        "dispatch files, produced outputs) stays in the eval home, outside this directory, and is"
+            .to_string(),
+        "reclaimable by `eval-magic teardown` once promoted (this commit's marker).".to_string(),
         String::new(),
         "| Field | Value |".to_string(),
         "|-------|-------|".to_string(),
