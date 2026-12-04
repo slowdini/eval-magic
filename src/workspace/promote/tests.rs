@@ -100,6 +100,28 @@ fn copies_benchmark_and_per_run_gradings_into_baseline() {
     assert!(provenance.contains("per-assertion pass or sampled-vote counts"));
 }
 
+/// The workspace defaults to the eval home outside the skill's repository, so
+/// the provenance must not tell readers it sits gitignored under `.eval-magic/`.
+#[test]
+fn provenance_places_the_workspace_in_the_eval_home() {
+    let f = fixture(1);
+    write(&f.iteration_dir.join("conditions.json"), CONDITIONS);
+    write(&f.iteration_dir.join("benchmark.json"), "{}");
+
+    let res = promote_baseline(&opts(&f, 1)).unwrap();
+    let provenance = fs::read_to_string(res.baseline_dir.join("BASELINE.md")).unwrap();
+
+    assert!(
+        provenance.contains("stays in the eval home"),
+        "{provenance}"
+    );
+    assert!(
+        !provenance.contains("gitignored under `.eval-magic/`"),
+        "{provenance}"
+    );
+    assert!(provenance.contains("same skill,"), "{provenance}");
+}
+
 #[test]
 fn captures_per_run_gradings_for_multi_run_cells() {
     let f = fixture(4);

@@ -375,7 +375,7 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
         let target_args = command_target_args(&ctx);
         let judge_guidance = judge_dispatch_guidance(&ctx, iteration);
         println!(
-            "\nNext: {judge_guidance}\nThen run: eval-magic grade{target_args} --iteration {iteration} --finalize"
+            "\nNext: {judge_guidance}\nThen run: eval-magic finalize{target_args} --iteration {iteration}"
         );
     }
     Ok(())
