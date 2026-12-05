@@ -108,6 +108,23 @@ fn ci_reports_the_checks_the_rulesets_require() {
 }
 
 #[test]
+fn release_pr_body_carries_the_marker_the_tagging_workflow_reads() {
+    let release_pr = read_repo_file(".github/workflows/release-pr.yml");
+    assert!(release_pr.contains("slowdini/solo-developer-toolkit/actions/open-release-pr@v0"));
+    assert!(release_pr.contains("body-file: .github/release-pr-body.md"));
+
+    // While the marker is in the release pull request's body, nobody has
+    // written the notes, and `tag-release.yml` uses GitHub's generated notes.
+    // The marker appears once, so deleting its line is enough to opt out.
+    let body = read_repo_file(".github/release-pr-body.md");
+    assert_eq!(body.lines().next(), Some("<!-- release-notes:todo -->"));
+    assert_eq!(body.matches("release-notes:todo").count(), 1);
+
+    let tag_release = read_repo_file(".github/workflows/tag-release.yml");
+    assert!(tag_release.contains(r#"grep -q "release-notes:todo""#));
+}
+
+#[test]
 fn native_windows_runtime_and_release_surfaces_are_absent() {
     let platform = "windows";
     let native_markers = [
