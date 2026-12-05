@@ -76,7 +76,8 @@ fn ci_publishes_default_branch_coverage_for_readme_badge() {
         "components: llvm-tools-preview",
         "taiki-e/install-action@cargo-llvm-cov",
         "cargo llvm-cov --all-targets --all-features --workspace --locked",
-        "codecov/codecov-action@v5",
+        // Any major: Dependabot raises the pinned version.
+        "codecov/codecov-action@v",
         "files: lcov.info",
         "use_oidc: true",
         "fail_ci_if_error: true",
