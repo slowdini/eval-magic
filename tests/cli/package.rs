@@ -76,13 +76,53 @@ fn ci_publishes_default_branch_coverage_for_readme_badge() {
         "components: llvm-tools-preview",
         "taiki-e/install-action@cargo-llvm-cov",
         "cargo llvm-cov --all-targets --all-features --workspace --locked",
-        "codecov/codecov-action@v5",
+        // Any major: Dependabot raises the pinned version.
+        "codecov/codecov-action@v",
         "files: lcov.info",
         "use_oidc: true",
         "fail_ci_if_error: true",
     ] {
         assert!(workflow.contains(expected), "CI is missing {expected}");
     }
+}
+
+#[test]
+fn ci_reports_the_checks_the_rulesets_require() {
+    let workflow = read_repo_file(".github/workflows/ci.yml");
+
+    // The rulesets on `dev` and `main` require these checks by job name. A
+    // renamed job leaves its check pending, and no pull request can merge.
+    for expected in [
+        "    branches: [dev, main]",
+        "name: Test suite",
+        "name: Checks",
+        "name: Release guard",
+        // Without `always()`, a failed `Test suite` skips `Checks`, and GitHub
+        // counts a skipped required check as passed.
+        "if: always()",
+        "needs: [test]",
+        "if: github.base_ref == 'main'",
+        "slowdini/solo-developer-toolkit/actions/release-guard@v0",
+    ] {
+        assert!(workflow.contains(expected), "CI is missing {expected}");
+    }
+}
+
+#[test]
+fn release_pr_body_carries_the_marker_the_tagging_workflow_reads() {
+    let release_pr = read_repo_file(".github/workflows/release-pr.yml");
+    assert!(release_pr.contains("slowdini/solo-developer-toolkit/actions/open-release-pr@v0"));
+    assert!(release_pr.contains("body-file: .github/release-pr-body.md"));
+
+    // While the marker is in the release pull request's body, nobody has
+    // written the notes, and `tag-release.yml` uses GitHub's generated notes.
+    // The marker appears once, so deleting its line is enough to opt out.
+    let body = read_repo_file(".github/release-pr-body.md");
+    assert_eq!(body.lines().next(), Some("<!-- release-notes:todo -->"));
+    assert_eq!(body.matches("release-notes:todo").count(), 1);
+
+    let tag_release = read_repo_file(".github/workflows/tag-release.yml");
+    assert!(tag_release.contains(r#"grep -q "release-notes:todo""#));
 }
 
 #[test]
