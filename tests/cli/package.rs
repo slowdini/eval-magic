@@ -86,6 +86,28 @@ fn ci_publishes_default_branch_coverage_for_readme_badge() {
 }
 
 #[test]
+fn ci_reports_the_checks_the_rulesets_require() {
+    let workflow = read_repo_file(".github/workflows/ci.yml");
+
+    // The rulesets on `dev` and `main` require these checks by job name. A
+    // renamed job leaves its check pending, and no pull request can merge.
+    for expected in [
+        "    branches: [dev, main]",
+        "name: Test suite",
+        "name: Checks",
+        "name: Release guard",
+        // Without `always()`, a failed `Test suite` skips `Checks`, and GitHub
+        // counts a skipped required check as passed.
+        "if: always()",
+        "needs: [test]",
+        "if: github.base_ref == 'main'",
+        "slowdini/solo-developer-toolkit/actions/release-guard@v0",
+    ] {
+        assert!(workflow.contains(expected), "CI is missing {expected}");
+    }
+}
+
+#[test]
 fn native_windows_runtime_and_release_surfaces_are_absent() {
     let platform = "windows";
     let native_markers = [
