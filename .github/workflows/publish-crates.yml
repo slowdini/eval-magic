@@ -16,7 +16,7 @@ jobs:
       id-token: write # mint the OIDC token for trusted publishing
       contents: read # actions/checkout
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.ref_name }}
           persist-credentials: false
