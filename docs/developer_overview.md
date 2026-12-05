@@ -149,6 +149,8 @@ implementation evidence in an internal note.
   contract, optional enhancements, fallbacks, and contribution boundaries.
 - [Claude Code notes](claude-notes.md), [Cline notes](cline-notes.md), [Codex notes](codex-notes.md), and
   [OpenCode notes](opencode-notes.md) record harness-specific evidence and maintenance details.
+- [Releases](../RELEASE.md) describes how a version reaches users: the release pull request, the
+  draft release, the tag, and the workflows that publish the binaries and the crate.
 - [Shipped harness-authoring guide](guides/byoh.md) is the repository source for
   `eval-magic docs byoh`.
 - [Shipped isolation guide](guides/isolation.md) is the repository source for
