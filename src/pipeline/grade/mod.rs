@@ -43,3 +43,23 @@ pub struct GradeContext<'a> {
     pub evals: &'a EvalsConfig,
     pub assertion_source: &'a AssertionSource,
 }
+
+/// Judge verdicts requested for one authored judge assertion: its own
+/// `samples`, else the run-level default, else one. The run plan, judge-task
+/// emission, and finalization all resolve the count here, so they agree on how
+/// many verdicts an assertion has and what its response files are named.
+pub fn judge_sample_count(assertion_samples: Option<u32>, run_default: Option<u32>) -> u32 {
+    assertion_samples.or(run_default).unwrap_or(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::judge_sample_count;
+
+    #[test]
+    fn judge_sample_count_prefers_the_assertion_then_the_run_default_then_one() {
+        assert_eq!(judge_sample_count(Some(4), Some(2)), 4);
+        assert_eq!(judge_sample_count(None, Some(2)), 2);
+        assert_eq!(judge_sample_count(None, None), 1);
+    }
+}

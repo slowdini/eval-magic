@@ -22,6 +22,7 @@ use crate::core::{
     Assertion, CodebaseRecord, CodebaseSource, CodebaseUse, Eval, GuardPolicyConfig, Mode,
     RunContext, SourceKind, SourceRecord,
 };
+use crate::pipeline::grade::judge_sample_count;
 use crate::source::ResolvedSource;
 
 use super::RunError;
@@ -407,7 +408,7 @@ fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) {
             .iter()
             .filter_map(|assertion| match assertion {
                 Assertion::LlmJudge(judge) => {
-                    Some(judge.samples.or(opts.judge_samples).unwrap_or(1))
+                    Some(judge_sample_count(judge.samples, opts.judge_samples))
                 }
                 _ => None,
             })

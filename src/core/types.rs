@@ -623,8 +623,8 @@ pub struct ConditionsRecord {
     /// Operator-declared judge model (provenance, like `agent_model`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub judge_model: Option<String>,
-    /// Non-default judge verdict count selected for authored `llm_judge`
-    /// assertions. Absence means one for compatibility with older iterations.
+    /// Non-default judge verdict count selected for authored judge assertions.
+    /// Absence means one for compatibility with older iterations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge_samples: Option<u32>,
     /// Operator-declared responder model (provenance, like `agent_model`). A
