@@ -75,17 +75,6 @@ pub enum UnverifiableReason {
     JudgeUnverifiable,
 }
 
-impl UnverifiableReason {
-    pub fn wire_name(self) -> &'static str {
-        match self {
-            Self::Missing => "missing",
-            Self::Malformed => "malformed",
-            Self::OffRubric => "off_rubric",
-            Self::JudgeUnverifiable => "judge_unverifiable",
-        }
-    }
-}
-
 /// One verdict inside a rubric-scored assertion result. `points` is `None`
 /// exactly when `unverifiable` names why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

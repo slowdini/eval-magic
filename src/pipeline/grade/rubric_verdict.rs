@@ -43,16 +43,17 @@ pub(super) fn grade_rubric_judge(
                 confidence: 0.0,
             }
         };
-        if let Some(reason) = sample.unverifiable
-            && reason != UnverifiableReason::JudgeUnverifiable
-        {
+        // Only a response file the operator can inspect or re-dispatch is
+        // warned about. A judge that answered `points: null` did its job.
+        let fault = match sample.unverifiable {
+            Some(UnverifiableReason::Missing) => Some("missing"),
+            Some(UnverifiableReason::Malformed) => Some("malformed"),
+            Some(UnverifiableReason::OffRubric) => Some("off-rubric"),
+            Some(UnverifiableReason::JudgeUnverifiable) | None => None,
+        };
+        if let Some(fault) = fault {
             warnings.push(format!(
-                "{} rubric judge response: {} (verdict will be unverifiable)",
-                match reason {
-                    UnverifiableReason::Missing => "missing",
-                    UnverifiableReason::Malformed => "malformed",
-                    _ => "off-rubric",
-                },
+                "{fault} rubric judge response: {} (verdict will be unverifiable)",
                 path.display()
             ));
         }
@@ -269,5 +270,56 @@ mod tests {
         assert_eq!(result.score.points, None);
         assert_eq!(result.score.normalized, None);
         assert_eq!(result.score.unverifiable, 1);
+    }
+
+    #[test]
+    fn a_judge_reported_unverifiable_verdict_is_not_warned_about() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        fs::write(
+            tmp.path().join("tested.json"),
+            r#"{"points": null, "evidence": "no diff"}"#,
+        )
+        .unwrap();
+        let mut warnings = Vec::new();
+        let result = grade_rubric_judge(&rubric(), 1, tmp.path(), &mut warnings).unwrap();
+        assert_eq!(
+            result.judge_samples[0].unverifiable,
+            Some(UnverifiableReason::JudgeUnverifiable)
+        );
+        assert_eq!(warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn each_unusable_response_is_warned_about_by_its_own_reason() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        fs::write(tmp.path().join("tested__sample-1.json"), "not json").unwrap();
+        fs::write(tmp.path().join("tested__sample-2.json"), r#"{"points": 7}"#).unwrap();
+        let mut warnings = Vec::new();
+        grade_rubric_judge(&rubric(), 3, tmp.path(), &mut warnings).unwrap();
+        let expected = [
+            ("malformed rubric judge response: ", "tested__sample-1.json"),
+            (
+                "off-rubric rubric judge response: ",
+                "tested__sample-2.json",
+            ),
+            ("missing rubric judge response: ", "tested__sample-3.json"),
+        ];
+        assert_eq!(warnings.len(), expected.len(), "{warnings:?}");
+        for (warning, (reason, file)) in warnings.iter().zip(expected) {
+            assert!(warning.starts_with(reason), "{warning}");
+            assert!(warning.contains(file), "{warning}");
+        }
+    }
+
+    #[test]
+    fn confidence_outside_zero_to_one_is_clamped() {
+        for (confidence, expected) in [("1.7", 1.0), ("-0.2", 0.0)] {
+            let sample = parse_rubric_verdict(
+                &rubric(),
+                1,
+                &format!(r#"{{"points": 1, "confidence": {confidence}}}"#),
+            );
+            assert_eq!(sample.confidence, expected, "{confidence}");
+        }
     }
 }
