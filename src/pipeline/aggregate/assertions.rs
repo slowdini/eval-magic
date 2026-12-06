@@ -234,3 +234,65 @@ fn inconsistent_shape(eval_id: &str, assertion_id: &str, condition: &str) -> Pip
         "inconsistent grading shapes for {eval_id}/{assertion_id}/{condition}: cannot combine binary, sampled, and rubric-scored assertion results"
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{AssertionResult, RubricSampleResult};
+
+    /// A `defect` rubric result on a `0..=max_points` scale.
+    fn rubric_result(max_points: u32) -> GradedAssertionResult {
+        GradedAssertionResult::Scored(ScoredAssertionResult::from_samples(
+            "defect".to_string(),
+            0,
+            max_points,
+            vec![RubricSampleResult {
+                sample_index: 1,
+                points: Some(0),
+                unverifiable: None,
+                evidence: String::new(),
+                confidence: 1.0,
+            }],
+        ))
+    }
+
+    #[test]
+    fn rubric_results_spanning_different_levels_cannot_be_combined() {
+        let mut rollup = AssertionRollup::default();
+        rollup
+            .record("e1", "with_skill", &[rubric_result(2)])
+            .unwrap();
+        let error = rollup
+            .record("e1", "with_skill", &[rubric_result(3)])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "inconsistent rubric levels for e1/defect/with_skill: one grading spans 0-2 \
+                 points, another 0-3"
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_rubric_result_cannot_join_a_pass_fail_result_of_the_same_assertion() {
+        let pass_fail = GradedAssertionResult::Binary(AssertionResult {
+            id: "defect".to_string(),
+            passed: true,
+            evidence: String::new(),
+            confidence: None,
+            grader: None,
+        });
+        let mut rollup = AssertionRollup::default();
+        rollup.record("e1", "with_skill", &[pass_fail]).unwrap();
+        let error = rollup
+            .record("e1", "with_skill", &[rubric_result(2)])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("inconsistent grading shapes for e1/defect/with_skill"),
+            "{error}"
+        );
+    }
+}

@@ -373,3 +373,107 @@ fn aggregate_without_rubrics_omits_every_rubric_field() {
             .is_none()
     );
 }
+
+/// Write run `run` of eval `e1` with the given grading and complete timing.
+fn write_timed_run(
+    iteration_dir: &std::path::Path,
+    condition: &str,
+    run: u32,
+    grading: serde_json::Value,
+) {
+    let run_dir = iteration_dir
+        .join("eval-e1")
+        .join(condition)
+        .join(format!("run-{run}"));
+    write_grading_json_in(&run_dir, grading);
+    write_timing_in(&run_dir, json!({"total_tokens": 1000, "duration_ms": 100}));
+}
+
+/// `aggregate`: a rubric-only campaign has no pass-rate samples, so uneven run
+/// counts are judged from the graded runs.
+#[test]
+fn aggregate_warns_on_uneven_run_counts_in_a_rubric_only_campaign() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    write_timed_run(&iteration_dir, "with_skill", 1, rubric_grading(Some(2)));
+    write_timed_run(&iteration_dir, "with_skill", 2, rubric_grading(Some(1)));
+    write_timed_run(&iteration_dir, "without_skill", 1, rubric_grading(Some(0)));
+
+    agg_cmd(&cwd, &skill_dir).assert().success();
+
+    let warnings = read_benchmark(&iteration_dir)["validity_warnings"].to_string();
+    assert!(
+        warnings.contains("uneven run counts (with_skill: 2, without_skill: 1)"),
+        "{warnings}"
+    );
+}
+
+/// `aggregate`: a rubric-only run with no timing is still a graded run whose
+/// timing sample is missing.
+#[test]
+fn aggregate_warns_on_incomplete_timing_in_a_rubric_only_campaign() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    write_timed_run(&iteration_dir, "with_skill", 1, rubric_grading(Some(2)));
+    write_grading_json_in(
+        &iteration_dir.join("eval-e1/without_skill/run-1"),
+        rubric_grading(Some(0)),
+    );
+
+    agg_cmd(&cwd, &skill_dir).assert().success();
+
+    let warnings = read_benchmark(&iteration_dir)["validity_warnings"].to_string();
+    assert!(
+        warnings.contains(
+            "condition 'without_skill' has incomplete timing samples (total_tokens: 0/1; \
+             duration_ms: 0/1)"
+        ),
+        "{warnings}"
+    );
+    assert!(
+        !warnings.contains("condition 'with_skill' has incomplete"),
+        "{warnings}"
+    );
+}
+
+/// `aggregate`: a run graded on a rubric and on pass/fail assertions reports
+/// both endpoints.
+#[test]
+fn aggregate_keeps_the_pass_rate_of_runs_that_also_carry_a_rubric_score() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    let mixed_grading = |points: u32, passed: bool| {
+        let mut grading = rubric_grading(Some(points));
+        grading["assertion_results"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "compiles", "passed": passed, "evidence": "exit status"}));
+        grading["summary"] = json!({
+            "passed": u32::from(passed), "failed": u32::from(!passed), "total": 1,
+            "pass_rate": if passed { 1.0 } else { 0.0 }
+        });
+        grading
+    };
+    write_timed_run(&iteration_dir, "with_skill", 1, mixed_grading(2, true));
+    write_timed_run(&iteration_dir, "without_skill", 1, mixed_grading(0, false));
+
+    agg_cmd(&cwd, &skill_dir).assert().success();
+
+    let benchmark = read_benchmark(&iteration_dir);
+    let with = &benchmark["run_summary"]["with_skill"];
+    let without = &benchmark["run_summary"]["without_skill"];
+    assert_eq!(
+        with["pass_rate"],
+        json!({"mean": 1.0, "stddev": 0.0, "n": 1})
+    );
+    assert_eq!(
+        without["pass_rate"],
+        json!({"mean": 0.0, "stddev": 0.0, "n": 1})
+    );
+    assert_eq!(benchmark["delta"]["pass_rate"], 1.0);
+    assert_eq!(with["rubric_score"]["mean"], 1.0);
+    assert_eq!(benchmark["delta"]["rubric_score"], 1.0);
+}
