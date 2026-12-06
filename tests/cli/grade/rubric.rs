@@ -9,6 +9,15 @@ use std::path::PathBuf;
 fn rubric_iteration(
     assertions: serde_json::Value,
 ) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
+    rubric_iteration_with_judge_samples(assertions, None)
+}
+
+/// [`rubric_iteration`] for a run started with `--judge-samples`, which
+/// `conditions.json` records only when it is not the default.
+fn rubric_iteration_with_judge_samples(
+    assertions: serde_json::Value,
+    judge_samples: Option<u32>,
+) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
     let (tmp, root) = canonical_root();
     let skill_dir = root.join("skill-dir");
     write_skill(
@@ -24,15 +33,18 @@ fn rubric_iteration(
     let iteration_dir = cwd.join(".eval-magic/mr-review/iteration-1");
     let cell = iteration_dir.join("eval-scored/without_skill");
     fs::create_dir_all(&cell).unwrap();
+    let mut conditions = json!({
+        "mode": "new-skill",
+        "conditions": [{"name": "without_skill", "skill_path": null}],
+        "timestamp": "2026-08-23T00:00:00Z",
+        "harness": "codex"
+    });
+    if let Some(judge_samples) = judge_samples {
+        conditions["judge_samples"] = json!(judge_samples);
+    }
     fs::write(
         iteration_dir.join("conditions.json"),
-        serde_json::to_string(&json!({
-            "mode": "new-skill",
-            "conditions": [{"name": "without_skill", "skill_path": null}],
-            "timestamp": "2026-08-23T00:00:00Z",
-            "harness": "codex"
-        }))
-        .unwrap(),
+        conditions.to_string(),
     )
     .unwrap();
     fs::write(
@@ -184,6 +196,38 @@ fn finalize_scores_verified_verdicts_and_keeps_unverifiable_ones_out_of_the_scor
             "total": 2, "scored": 1, "unverifiable": 1, "unverifiable_samples": 3,
             "points": 1.0, "max_points": 2, "normalized": 0.5
         })
+    );
+}
+
+#[test]
+fn finalize_reads_every_verdict_of_the_run_level_sample_default() {
+    let (_tmp, skill_dir, cwd, cell) = rubric_iteration_with_judge_samples(
+        json!([
+            {"id": "defect", "type": "rubric_judge",
+             "question": "Does the review find the defect?", "levels": levels()}
+        ]),
+        Some(2),
+    );
+    grade_cmd(&cwd, &skill_dir, Some("codex"))
+        .assert()
+        .success();
+    for (sample, points) in [(1, 2), (2, 1)] {
+        fs::write(
+            cell.join(format!("judge-responses/defect__sample-{sample}.json")),
+            json!({"points": points, "evidence": "quote", "confidence": 0.9}).to_string(),
+        )
+        .unwrap();
+    }
+
+    grade_cmd(&cwd, &skill_dir, Some("codex"))
+        .arg("--finalize")
+        .assert()
+        .success();
+    let grading: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(cell.join("grading.json")).unwrap()).unwrap();
+    assert_eq!(
+        grading["assertion_results"][0]["score"],
+        json!({"points": 1.5, "normalized": 0.75, "verified": 2, "unverifiable": 0, "total": 2})
     );
 }
 

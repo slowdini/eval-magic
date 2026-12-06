@@ -405,7 +405,7 @@ mod tests {
         let observed = ranked[0].doubled_u;
         let exact = exact_p_value(&ranked, observed, 144);
         let normal = normal_p_value(&ranked, observed as f64 / 2.0, 144);
-        // Checked against brute-force enumeration: exact is 0.343276. Heavy
+        // Enumerating all C(24, 12) = 2,704,156 splits gives 0.343276. Heavy
         // ties make the approximation coarse, but it stays close.
         assert!((exact - 0.343_276).abs() < 1e-6, "exact {exact}");
         assert!(
@@ -419,5 +419,134 @@ mod tests {
         assert!((erfc(0.0) - 1.0).abs() < 1e-7);
         assert!((erfc(1.0) - 0.157_299_207).abs() < 1e-6);
         assert!((erfc(-1.0) - 1.842_700_793).abs() < 1e-6);
+    }
+
+    #[test]
+    fn normal_p_value_applies_the_continuity_correction() {
+        // A = {1, 2, 4}, B = {3, 5, 6}: U = 1 against a mean of 4.5 and a
+        // variance of 9 × 7 / 12 = 5.25, so z = (3.5 − 0.5) / √5.25 and
+        // p = erfc(z / √2) = 0.190430. Without the correction it is 0.126630.
+        let ranked = [rank(&stratum(&[1.0, 2.0, 4.0], &[3.0, 5.0, 6.0]))];
+        let p = normal_p_value(&ranked, 1.0, 9);
+        assert!((p - 0.190_430).abs() < 1e-6, "{p}");
+    }
+
+    #[test]
+    fn normal_p_value_shrinks_the_variance_for_ties() {
+        // A = {0, 1, 1, 2}, B = {1, 2, 2, 3}: U = 3 against a mean of 8. The
+        // three 1s and three 2s cut the variance from 12 to
+        // 16 / 12 × (9 − 48 / 56), so p = 0.172034 rather than 0.193931.
+        let ranked = [rank(&stratum(&[0.0, 1.0, 1.0, 2.0], &[1.0, 2.0, 2.0, 3.0]))];
+        let p = normal_p_value(&ranked, 3.0, 16);
+        assert!((p - 0.172_034).abs() < 1e-6, "{p}");
+    }
+
+    #[test]
+    fn normal_p_value_is_one_when_every_score_is_tied() {
+        // Every relabeling gives the same U, so the variance is zero.
+        let ranked = [rank(&stratum(&[0.5, 0.5], &[0.5, 0.5]))];
+        assert_eq!(normal_p_value(&ranked, 2.0, 4), 1.0);
+    }
+
+    /// The two-sided p-value by definition: enumerate every way to relabel
+    /// each eval's runs, and total the share whose summed doubled U lies at
+    /// least as far from its mean as the observed one.
+    fn enumerated_p_value(strata: &[Stratum]) -> f64 {
+        fn doubled_u(a: &[f64], b: &[f64]) -> i64 {
+            let mut u = 0;
+            for x in a {
+                for y in b {
+                    if x == y {
+                        u += 1;
+                    } else if x > y {
+                        u += 2;
+                    }
+                }
+            }
+            u
+        }
+        let mut outcomes: Vec<(i64, f64)> = vec![(0, 1.0)];
+        let (mut observed, mut mean) = (0, 0);
+        for stratum in strata {
+            let pooled: Vec<f64> = stratum.a.iter().chain(&stratum.b).copied().collect();
+            let n_a = stratum.a.len();
+            observed += doubled_u(&stratum.a, &stratum.b);
+            mean += (n_a * stratum.b.len()) as i64;
+            let relabelings: Vec<i64> = (0u32..1 << pooled.len())
+                .filter(|labels| labels.count_ones() as usize == n_a)
+                .map(|labels| {
+                    let (a, b): (Vec<_>, Vec<_>) =
+                        (0..pooled.len()).partition(|run| (labels >> run) & 1 == 1);
+                    let scores = |runs: &[usize]| -> Vec<f64> {
+                        runs.iter().map(|&run| pooled[run]).collect()
+                    };
+                    doubled_u(&scores(&a), &scores(&b))
+                })
+                .collect();
+            let share = 1.0 / relabelings.len() as f64;
+            outcomes = outcomes
+                .iter()
+                .flat_map(|&(u, probability)| {
+                    relabelings
+                        .iter()
+                        .map(move |relabeled| (u + relabeled, probability * share))
+                })
+                .collect();
+        }
+        let observed_distance = (observed - mean).abs();
+        outcomes
+            .iter()
+            .filter(|(u, _)| (u - mean).abs() >= observed_distance)
+            .map(|(_, probability)| probability)
+            .sum()
+    }
+
+    #[test]
+    fn exact_p_value_matches_enumeration_on_random_tied_campaigns() {
+        // A fixed-seed generator, so a failure names a reproducible campaign.
+        let mut state = 12345u64;
+        let mut below = |bound: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % bound
+        };
+        let mut informative = 0;
+        for _ in 0..300 {
+            // One to three evals of one to four runs per condition, scored on
+            // a scale of two to five levels: small enough to enumerate, coarse
+            // enough to tie often.
+            let strata: Vec<Stratum> = (0..1 + below(3))
+                .map(|_| {
+                    let (n_a, n_b) = (1 + below(4), 1 + below(4));
+                    let levels = 2 + below(4);
+                    let mut scores = |runs: u64| -> Vec<f64> {
+                        (0..runs)
+                            .map(|_| below(levels) as f64 / (levels - 1) as f64)
+                            .collect()
+                    };
+                    Stratum {
+                        a: scores(n_a),
+                        b: scores(n_b),
+                    }
+                })
+                .collect();
+            let expected = enumerated_p_value(&strata);
+            let test = stratified_mann_whitney(&strata).unwrap();
+            assert_eq!(test.method, RankTestMethod::StratifiedMannWhitneyExact);
+            assert!(
+                (test.p_value - expected).abs() < 1e-9,
+                "{strata:?}: got {}, enumeration gives {expected}",
+                test.p_value
+            );
+            if expected < 0.999 {
+                informative += 1;
+            }
+        }
+        // Guards the generator: a campaign whose p is 1 tests almost nothing.
+        assert!(
+            informative > 100,
+            "only {informative} informative campaigns"
+        );
     }
 }

@@ -6,13 +6,14 @@
 //! counts, raw per-run diff scope, and the skill-invocation determination per
 //! condition; computes mean/stddev and the `a - b` delta; for rubric-scored
 //! campaigns, adds the per-run rubric score, its unverifiable counts, and a
-//! stratified rank test (see [`rank_test`]); accumulates validity
+//! stratified rank test (see [`rubric`] and [`rank_test`]); accumulates validity
 //! warnings (mixed per-metric timing sources, sub-100% invocation rate, stray-write
 //! violations + live-source reads, guard denials, permission-denied tool calls,
 //! plugin shadows); and writes `benchmark.json`.
 
 mod assertions;
 mod rank_test;
+mod rubric;
 
 pub use rank_test::log10_minimum_attainable_p;
 
@@ -24,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use self::assertions::AssertionRollup;
-use self::rank_test::{RankTest, Stratum, stratified_mann_whitney};
+use self::rubric::{RubricRollup, RubricTest, RubricUnverifiable};
 use crate::adapters::skill_shadow::PluginShadowArtifact;
 use crate::core::fs::write_json;
 use crate::core::{
@@ -111,16 +112,6 @@ struct ConditionSummary {
     skill_invocations: Option<BTreeMap<String, SkillInvocationSummary>>,
 }
 
-/// Rubric verdicts that carried no score, by how much they cost.
-#[derive(Debug, Clone, Copy, Default, Serialize)]
-struct RubricUnverifiable {
-    /// Assertion results with no verified verdict at all.
-    assertions: u32,
-    /// Individual verdicts that were missing, malformed, off-rubric, or
-    /// reported unverifiable by the judge.
-    samples: u32,
-}
-
 #[derive(Debug, Clone, Serialize)]
 struct SkillInvocationSummary {
     n: usize,
@@ -186,15 +177,6 @@ pub struct Benchmark {
     rubric_test: Option<RubricTest>,
 }
 
-/// The rank test of `rubric_score`, labeled with the direction it compares.
-#[derive(Debug, Clone, Serialize)]
-struct RubricTest {
-    endpoint: &'static str,
-    direction: String,
-    #[serde(flatten)]
-    test: RankTest,
-}
-
 #[derive(Debug, Serialize)]
 struct DiffScopeRun {
     eval_id: String,
@@ -210,8 +192,6 @@ struct Bucket {
     /// Runs with a grading, whatever endpoints it carries.
     graded_runs: usize,
     pass_rates: Vec<f64>,
-    rubric_scores: Vec<f64>,
-    rubric_unverifiable: RubricUnverifiable,
     vote_proportions: Vec<f64>,
     pass_power_k: Vec<f64>,
     durations: Vec<f64>,
@@ -290,10 +270,7 @@ pub fn aggregate(
     let mut duration_sources: HashSet<String> = HashSet::new();
     let mut assertion_counts = AssertionRollup::default();
     let mut has_sampled_gradings = false;
-    let mut has_rubric_gradings = false;
-    // Per eval, each condition's per-run rubric scores: the strata of the rank
-    // test, in eval order.
-    let mut rubric_strata: Vec<(String, HashMap<String, Vec<f64>>)> = Vec::new();
+    let mut rubric = RubricRollup::default();
     let mut diff_scope_by_condition: HashMap<String, Vec<DiffScopeRun>> = condition_names
         .iter()
         .map(|condition| (condition.clone(), Vec::new()))
@@ -365,17 +342,7 @@ pub fn aggregate(
                 let bucket = by_condition.get_mut(cond).expect("condition bucket");
                 bucket.graded_runs += 1;
                 if let Some(score) = &grading.score_summary {
-                    has_rubric_gradings = true;
-                    bucket.rubric_unverifiable.assertions += score.unverifiable;
-                    bucket.rubric_unverifiable.samples += score.unverifiable_samples;
-                    if let Some(normalized) = score.normalized {
-                        bucket.rubric_scores.push(normalized);
-                        if rubric_strata.last().is_none_or(|(id, _)| id != &eval_id) {
-                            rubric_strata.push((eval_id.clone(), HashMap::new()));
-                        }
-                        let (_, by_cond) = rubric_strata.last_mut().expect("stratum just pushed");
-                        by_cond.entry(cond.clone()).or_default().push(normalized);
-                    }
+                    rubric.record(&eval_id, cond, score);
                 }
                 // A run whose only assertions are rubrics has no pass/fail
                 // endpoint; recording its empty pass rate as 0 would invent one.
@@ -455,8 +422,8 @@ pub fn aggregate(
             pass_rate: stats(&bucket.pass_rates, 3),
             vote_proportion: has_sampled_gradings.then(|| stats(&bucket.vote_proportions, 3)),
             pass_power_k: has_sampled_gradings.then(|| stats(&bucket.pass_power_k, 6)),
-            rubric_score: has_rubric_gradings.then(|| stats(&bucket.rubric_scores, 3)),
-            rubric_unverifiable: has_rubric_gradings.then_some(bucket.rubric_unverifiable),
+            rubric_score: rubric.has_gradings().then(|| stats(rubric.scores(cond), 3)),
+            rubric_unverifiable: rubric.has_gradings().then(|| rubric.unverifiable(cond)),
             duration_ms: stats(&bucket.durations, 0),
             total_tokens: stats(&bucket.tokens, 0),
             skill_invocation_n,
@@ -503,7 +470,7 @@ pub fn aggregate(
                 6,
             )
         }),
-        rubric_score: has_rubric_gradings.then(|| {
+        rubric_score: rubric.has_gradings().then(|| {
             round(
                 sa.rubric_score.expect("rubric stats").mean
                     - sb.rubric_score.expect("rubric stats").mean,
@@ -547,20 +514,11 @@ pub fn aggregate(
         }
     }
 
-    for cond in &condition_names {
-        let unverifiable = by_condition[cond].rubric_unverifiable;
-        if unverifiable.samples == 0 {
-            continue;
-        }
-        validity_warnings.push(format!(
-            "condition '{cond}' had {} unverifiable rubric verdict(s), leaving {} rubric \
-             assertion result(s) with no score — they are excluded from rubric_score rather than \
-             counted as 0, so a condition that loses more verdicts is compared on fewer, \
-             possibly easier, results. Inspect the judge responses and re-dispatch judges to \
-             fill them.",
-            unverifiable.samples, unverifiable.assertions
-        ));
-    }
+    validity_warnings.extend(
+        condition_names
+            .iter()
+            .filter_map(|cond| rubric.validity_warning(cond)),
+    );
 
     for cond in &condition_names {
         let Some(causes) = responder_stops.get(cond).filter(|c| !c.is_empty()) else {
@@ -624,18 +582,7 @@ pub fn aggregate(
         Value::Object(by_condition)
     });
     let assertions = assertion_counts.into_value(&eval_dirs, &condition_names);
-    let strata: Vec<Stratum> = rubric_strata
-        .into_iter()
-        .map(|(_, mut by_cond)| Stratum {
-            a: by_cond.remove(a).unwrap_or_default(),
-            b: by_cond.remove(b).unwrap_or_default(),
-        })
-        .collect();
-    let rubric_test = stratified_mann_whitney(&strata).map(|test| RubricTest {
-        endpoint: "rubric_score",
-        direction: format!("{a} vs {b}"),
-        test,
-    });
+    let rubric_test = rubric.rank_test(a, b);
 
     let benchmark = Benchmark {
         generated: now_iso8601(),

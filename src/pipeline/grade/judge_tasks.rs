@@ -27,6 +27,7 @@ use crate::validation::{SchemaName, validate_against_schema};
 
 use super::GradeContext;
 use super::evidence::{EvidenceBundleRef, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle};
+use super::judge_sample_count;
 use super::stale_verdicts;
 
 mod skill_evidence;
@@ -352,7 +353,7 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                         // task emission and is folded in during finalize.
                         Assertion::CommandCheck(_) | Assertion::DiffScope(_) => continue,
                     };
-                    let sample_count = samples.or(ctx.conditions.judge_samples).unwrap_or(1);
+                    let sample_count = judge_sample_count(samples, ctx.conditions.judge_samples);
                     for index in 1..=sample_count {
                         let sampled_index = (sample_count > 1).then_some(index);
                         let stem = judge_response_stem(id, sampled_index);

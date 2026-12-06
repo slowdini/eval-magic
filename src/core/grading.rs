@@ -75,17 +75,6 @@ pub enum UnverifiableReason {
     JudgeUnverifiable,
 }
 
-impl UnverifiableReason {
-    pub fn wire_name(self) -> &'static str {
-        match self {
-            Self::Missing => "missing",
-            Self::Malformed => "malformed",
-            Self::OffRubric => "off_rubric",
-            Self::JudgeUnverifiable => "judge_unverifiable",
-        }
-    }
-}
-
 /// One verdict inside a rubric-scored assertion result. `points` is `None`
 /// exactly when `unverifiable` names why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -403,4 +392,95 @@ pub struct MetaSummary {
     pub total: u32,
     /// `None` (serialized `null`) when invocation could not be determined.
     pub skill_invoked: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One rubric assertion result on a `min..=max` scale; `None` is a verdict
+    /// that never arrived.
+    fn rubric_result(
+        id: &str,
+        min: u32,
+        max: u32,
+        verdicts: &[Option<u32>],
+    ) -> GradedAssertionResult {
+        let samples = verdicts
+            .iter()
+            .zip(1..)
+            .map(|(&points, sample_index)| RubricSampleResult {
+                sample_index,
+                points,
+                unverifiable: points.is_none().then_some(UnverifiableReason::Missing),
+                evidence: String::new(),
+                confidence: 0.0,
+            })
+            .collect();
+        GradedAssertionResult::Scored(ScoredAssertionResult::from_samples(
+            id.to_string(),
+            min,
+            max,
+            samples,
+        ))
+    }
+
+    fn score(result: &GradedAssertionResult) -> RubricScore {
+        let GradedAssertionResult::Scored(scored) = result else {
+            panic!("expected a rubric-scored result");
+        };
+        scored.score
+    }
+
+    #[test]
+    fn assertion_score_is_the_mean_of_its_verified_verdicts() {
+        let result = rubric_result("defect", 0, 2, &[Some(2), Some(0), None, Some(1)]);
+        assert_eq!(
+            score(&result),
+            RubricScore {
+                points: Some(1.0),
+                normalized: Some(0.5),
+                verified: 3,
+                unverifiable: 1,
+                total: 4,
+            }
+        );
+    }
+
+    #[test]
+    fn normalized_score_counts_from_the_lowest_level() {
+        // On a 1-5 scale a 2 is a quarter of the way up, not two fifths.
+        let result = rubric_result("clarity", 1, 5, &[Some(2)]);
+        assert_eq!(score(&result).points, Some(2.0));
+        assert_eq!(score(&result).normalized, Some(0.25));
+    }
+
+    #[test]
+    fn run_score_is_the_equal_weight_mean_of_the_scored_assertions() {
+        let results = [
+            rubric_result("defect", 0, 2, &[Some(2)]),
+            rubric_result("clarity", 1, 5, &[Some(2), None]),
+            rubric_result("tone", 0, 2, &[None, None]),
+            GradedAssertionResult::Binary(AssertionResult {
+                id: "compiles".to_string(),
+                passed: true,
+                evidence: String::new(),
+                confidence: None,
+                grader: None,
+            }),
+        ];
+        assert_eq!(
+            ScoreSummary::from_results(&results),
+            Some(ScoreSummary {
+                total: 3,
+                scored: 2,
+                unverifiable: 1,
+                unverifiable_samples: 3,
+                points: 4.0,
+                max_points: 7,
+                // (1.0 + 0.25) / 2: the unscored assertion carries no weight.
+                normalized: Some(0.625),
+            })
+        );
+    }
 }

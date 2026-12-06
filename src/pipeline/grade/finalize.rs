@@ -29,6 +29,7 @@ use crate::validation::{SchemaName, validate_against_schema};
 use super::GradeContext;
 use super::command_check::CommandCheckResult;
 use super::diff_scope::grade_diff_scope;
+use super::judge_sample_count;
 use super::judge_tasks::meta_response_stem;
 use super::rubric_verdict::grade_rubric_judge;
 use super::transcript_check::{ToolNaming, grade_transcript_check_with_context};
@@ -153,7 +154,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                             }
                             Assertion::LlmJudge(j) => {
                                 let sample_count =
-                                    j.samples.or(ctx.conditions.judge_samples).unwrap_or(1);
+                                    judge_sample_count(j.samples, ctx.conditions.judge_samples);
                                 if sample_count > 1 {
                                     let mut judge_samples =
                                         Vec::with_capacity(sample_count as usize);
@@ -245,8 +246,10 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 summary.total_graded += 1;
                             }
                             Assertion::RubricJudge(rubric) => {
-                                let sample_count =
-                                    rubric.samples.or(ctx.conditions.judge_samples).unwrap_or(1);
+                                let sample_count = judge_sample_count(
+                                    rubric.samples,
+                                    ctx.conditions.judge_samples,
+                                );
                                 let result = grade_rubric_judge(
                                     rubric,
                                     sample_count,
