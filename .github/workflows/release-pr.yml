@@ -37,4 +37,5 @@ jobs:
             perl -pi -e '$done ||= s/^version = "[^"]+"/version = "$ENV{VERSION}"/' Cargo.toml
             cargo update --workspace --offline || cargo update --workspace
           body-file: .github/release-pr-body.md
+          commit-message: "chore: bump the version to {version}"
           token: ${{ secrets.RELEASE_PR_TOKEN }}
