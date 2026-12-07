@@ -128,7 +128,9 @@ The packaged profiles are:
   `fmt`, and `clippy`.
 - `language/javascript` is detected from `package.json`. It allows npm install, CI, test, build,
   dev, start, lint, and typecheck commands, plus corresponding pnpm, Yarn, and Bun install, add,
-  test, build, dev, start, lint, and typecheck commands.
+  test, build, dev, start, lint, and typecheck commands. It also allows `run <script>` for any
+  script name, `exec`, and the listing commands (`npm ls`, `pnpm ls`, `yarn list`, `bun pm ls`).
+  The profile does not read `package.json` to check that a script exists.
 - `framework/nextjs` is detected when `package.json` declares a `next` dependency. It allows npm,
   pnpm, Yarn, and Bun dev, build, and start scripts, plus direct `next` invocations through `npx`,
   `pnpm exec`, `yarn`, and `bunx`.
@@ -162,6 +164,9 @@ same policy as `guardPolicy`, so the live hook and the campaign plan cannot reso
 differently. `detect-stray-writes` reads the frozen task policy from `dispatch.json` and applies the
 same classifier after the run. A legacy dispatch without `guard_policy` uses an empty command
 policy rather than guessing which defaults applied.
+
+Command matching is by token prefix: an `allow_commands` entry allows every command that starts
+with those tokens, so `npm run` allows `npm run <anything>`.
 
 The command policy is not a complete shell sandbox. Keep task environments isolated, inspect guard
 denials and stray-write findings during ingest, and use narrow `allow_commands` entries when the

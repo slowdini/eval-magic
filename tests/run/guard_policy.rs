@@ -150,5 +150,8 @@ fn a_plain_package_json_detects_language_javascript_with_dev_and_start() {
         .collect();
     assert!(commands.contains(&"npm run dev"), "{commands:?}");
     assert!(commands.contains(&"npm run start"), "{commands:?}");
+    for command in ["npm run", "npm exec", "npm ls"] {
+        assert!(commands.contains(&command), "{command}: {commands:?}");
+    }
     assert!(!commands.contains(&"npx next dev"), "{commands:?}");
 }

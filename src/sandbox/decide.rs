@@ -503,7 +503,7 @@ mod tests {
                     const handlers: [string, (body: unknown) => Response][] = [];\n\
                     git push origin main\n\
                     EOF\n\
-                    bun run tmp/verify.ts"
+                    node tmp/verify.ts"
             }),
             Some(&marker()),
             now_ms(),
