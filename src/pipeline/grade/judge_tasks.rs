@@ -758,6 +758,57 @@ mod tests {
         }
     }
 
+    /// The prompt inlines the evidence bundle, so a prompt built from a bundle
+    /// must not state the condition or the resolved skill source either.
+    #[test]
+    fn judge_prompt_built_from_a_bundle_omits_the_condition_and_skill_source() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        let record: RunRecord = serde_json::from_value(json!({
+            "eval_id": "add-cache",
+            "condition": "with_skill",
+            "skill_path": "/work/skills/tdd/SKILL.md",
+            "prompt": "Add a bounded cache.",
+            "files": [],
+            "final_message": "Implemented the cache.",
+            "tool_invocations": [],
+            "skill_source": {
+                "kind": "path", "source": "../skills/tdd", "branch": "dev",
+                "revision": "789fed", "dirty": true, "siblings": []
+            }
+        }))
+        .unwrap();
+        let bundle = build_evidence_bundle(
+            &record,
+            &run_dir.join("run.json"),
+            &run_dir.join("outputs"),
+            &run_dir.join("judge-evidence.md"),
+        )
+        .unwrap();
+
+        let prompt = build_judge_prompt(
+            "quality",
+            "Is the cache bounded?",
+            &bundle.content,
+            Path::new("/work/verdict.json"),
+        )
+        .unwrap();
+
+        assert!(
+            prompt.contains("Add a bounded cache."),
+            "bundle not inlined"
+        );
+        for line in prompt.lines() {
+            assert!(!line.contains("Condition:"), "condition leaked: {line:?}");
+            assert!(
+                !line.contains("Skill source"),
+                "skill source leaked: {line:?}"
+            );
+        }
+        assert!(!prompt.contains("skills/tdd"), "skill source path leaked");
+    }
+
     #[test]
     fn deterministic_skill_check_reads_invocations_beyond_the_bounded_summary() {
         let slug = "slow-powers-eval-1-with_skill__verification-before-completion";

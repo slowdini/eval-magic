@@ -142,7 +142,7 @@ may have contaminated the environment. That task must not be resumed; build a fr
 The bundle combines the evidence that establishes what the agent was asked to do, what it did, and
 what it changed:
 
-- run identity, completion state, timing, token counts, and codebase and skill provenance
+- run identity (eval, completion state, timing, and token counts) and codebase provenance
 - an artifact manifest pointing to `run.json`, `diff-scope.json`, `diff.patch`, and raw harness
   outputs
 - the original task `prompt` and the agent's `final_message`
@@ -150,6 +150,9 @@ what it changed:
 - changed-file metrics, a changed-file list, and the captured patch
 - the conversation transcript, including markers showing where tools were invoked
 - a tool invocation summary with bounded arguments and results
+
+The bundle and the judge prompt that inlines it do not state the condition or the resolved skill
+source, although artifact paths in the manifest still contain the condition name.
 
 A one-shot run has an explicit “no conversation record” entry. Missing diff evidence is also
 explicit; it is never presented as an empty successful change.
