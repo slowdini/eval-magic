@@ -18,6 +18,10 @@ use cache::{definition_digest, has_cached_results, remove_stale_results, run_rec
 
 const DIAGNOSTIC_LIMIT: usize = 2 * 1024;
 
+/// Environment variable carrying the absolute path of the cell's outputs
+/// directory to every `command_check` command.
+const OUTPUTS_DIR_VARIABLE: &str = "EVAL_MAGIC_OUTPUTS_DIR";
+
 mod cache;
 
 /// The schema-gated intermediate result persisted before finalize converts it
@@ -79,6 +83,9 @@ struct DispatchTask {
     #[serde(default)]
     run_index: Option<u32>,
     eval_root: Option<String>,
+    /// Absolute path of the task's outputs directory, exported to every
+    /// command as `EVAL_MAGIC_OUTPUTS_DIR`.
+    outputs_dir: String,
     run_record_path: String,
 }
 
@@ -192,7 +199,7 @@ pub fn grade_command_checks(
             }
 
             inject_setup_files(check, instrument.setup_root_for(&task.eval_id), eval_root)?;
-            let mut result = execute_command_check(check, eval_root)?;
+            let mut result = execute_command_check(check, eval_root, Path::new(&task.outputs_dir))?;
             result.run_record_digest = Some(run_record_digest.clone());
             if !result.passed {
                 summary.failed += 1;
@@ -278,12 +285,13 @@ fn validate_setup_relative(relative: &str) -> Result<(), PipelineError> {
 pub(super) fn execute_command_check(
     assertion: &AssertionCommandCheck,
     eval_root: &Path,
+    outputs_dir: &Path,
 ) -> Result<CommandCheckResult, PipelineError> {
     validate_command_environment(assertion)?;
 
     let Some(matrix) = &assertion.matrix else {
         let env = assertion.env.clone().unwrap_or_default();
-        let cell = execute_command_check_cell(assertion, eval_root, env)?;
+        let cell = execute_command_check_cell(assertion, eval_root, outputs_dir, env)?;
         return Ok(CommandCheckResult {
             id: assertion.id.clone(),
             passed: cell.passed,
@@ -300,7 +308,7 @@ pub(super) fn execute_command_check(
 
     let cells = matrix_environments(assertion)
         .into_iter()
-        .map(|env| execute_command_check_cell(assertion, eval_root, env))
+        .map(|env| execute_command_check_cell(assertion, eval_root, outputs_dir, env))
         .collect::<Result<Vec<_>, _>>()?;
     let passed_count = cells.iter().filter(|cell| cell.passed).count();
     let passed = passed_count == cells.len();
@@ -397,6 +405,7 @@ fn matrix_environments(assertion: &AssertionCommandCheck) -> Vec<BTreeMap<String
 fn execute_command_check_cell(
     assertion: &AssertionCommandCheck,
     eval_root: &Path,
+    outputs_dir: &Path,
     env: BTreeMap<String, String>,
 ) -> Result<CommandCheckCellResult, PipelineError> {
     let mut command = Command::new("sh");
@@ -407,6 +416,10 @@ fn execute_command_check_cell(
     // Explicit eval-author overlays are applied afterward, so a check may
     // intentionally restore a routing variable when that is part of the test.
     clear_git_environment(&mut command);
+    // The runner-supplied location of the captured artifacts, such as a
+    // plan-only run's `plan.md`. Set before the author's overlay so a check
+    // may deliberately replace it.
+    command.env(OUTPUTS_DIR_VARIABLE, outputs_dir);
     command.envs(&env);
     let output = command.output();
 

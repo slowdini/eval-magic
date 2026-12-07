@@ -143,6 +143,7 @@ fn an_incomplete_task_with_a_cached_command_check_warns_not_to_resume() {
             "eval_id": "pos-eval",
             "condition": "with_skill",
             "eval_root": eval_root,
+            "outputs_dir": eval_root.join(".eval-magic-outputs/eval-pos-eval/with_skill"),
             "run_record_path": cond_dir.join("run.json"),
         }]}))
         .unwrap(),
