@@ -294,8 +294,8 @@ project plugin that blocks by throwing the reason).
 *What it unlocks:* out-of-bounds writes are *blocked before they happen* instead of detected
 afterwards. The guard is provided automatically: every staged run of a guard-declaring built-in
 arms it unless `--no-guard` opts out (`--guard` makes the request explicit, turning silent
-can't-arm cases into a warning or error). Every block is also recorded as privacy-safe metadata
-under the task env and collected into `guard-denials.json`; `aggregate` emits one validity warning
+can't-arm cases into a warning or error). Every block is also recorded as metadata (plus a bounded
+command for shell tools) under the task env and collected into `guard-denials.json`; `aggregate` emits one validity warning
 per affected task because even an intentional boundary block changed agent behavior.
 
 *Fallback:* `detect-stray-writes` audits after the fact. (It also flags **live-source reads** — an

@@ -160,6 +160,21 @@ differently. `detect-stray-writes` reads the frozen task policy from `dispatch.j
 same classifier after the run. A legacy dispatch without `guard_policy` uses an empty command
 policy rather than guessing which defaults applied.
 
+## Read the denial records
+
+Each denied call is recorded in `guard-denials.json`, one entry per denial under its task. An entry
+holds the `timestamp`, `harness`, `tool`, and `reason` of the denial, the `resolved_targets` the
+guard computed, and the `input_keys` of the tool call. File contents, patch bodies, and the values
+of other tool inputs are never recorded.
+
+A denial of a shell tool (`Bash` and its equivalents) also carries `command`, the denied command
+text. It makes denials classifiable without reopening transcripts. The text is capped at 300 bytes;
+a longer command is cut on a UTF-8 character boundary and ends with `…`, which counts toward the
+300 bytes. Denials of other tools have no `command` field, and neither does a record written before
+the field existed. `permission-denials.json` never carries command text.
+
+Commands can contain secrets. Treat `guard-denials.json` with the same care as the transcripts.
+
 The command policy is not a complete shell sandbox. Keep task environments isolated, inspect guard
 denials and stray-write findings during ingest, and use narrow `allow_commands` entries when the
 eval does not need every operation a tool exposes.
