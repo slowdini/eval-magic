@@ -24,8 +24,10 @@ use super::RunError;
 use crate::core::fs::{copy_entry_materialized, write_json};
 
 mod codebase;
+mod links;
 pub use codebase::exclude_codebase_skill_sources;
 use codebase::{ExcludedRoot, is_managed_backup_path};
+pub use links::sibling_links_into_subject;
 
 /// Prefix for the conspicuous staged-skill slug. The prefix scan in
 /// [`cleanup_staged_skills`] keys on it to remove staged dirs.
