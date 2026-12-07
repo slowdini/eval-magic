@@ -26,7 +26,10 @@ so the denial never points at a fix that cannot unblock the command:
   variable or command expansion names no path and is blocked.
 
 These families are recognized for containment only. Creating a directory or copying a file inside
-the task environment needs no allowance, so `guard` configuration is unchanged by them.
+the task environment needs no allowance, so `guard` configuration is unchanged by them. The same
+holds for in-place `sed` (`sed -i`, `sed --in-place`): its file operands must resolve inside the
+task environment, and that check alone decides. A target outside the environment is denied, and
+read-only `sed` (such as `sed -n`) is not a recognized mutation.
 
 After those checks, the command policy handles recognized development mutations. A recognized
 command that has no matching allowance is blocked. A tool claimed by `allow_commands` also has its

@@ -36,3 +36,31 @@ fn guard_allows_configured_development_tools_from_the_environment() {
             .stdout("");
     }
 }
+
+#[test]
+fn guard_allows_in_env_sed_in_place_without_an_allowance_but_denies_outside_targets() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path().join(".eval-magic");
+    fs::create_dir_all(&workspace).unwrap();
+    let marker = write_armed_marker(tmp.path(), &workspace);
+
+    let run = |command: &str| {
+        skill_eval()
+            .arg("guard")
+            .arg(&marker)
+            .write_stdin(
+                serde_json::json!({
+                    "tool_name": "Bash",
+                    "cwd": workspace,
+                    "tool_input": { "command": command },
+                })
+                .to_string(),
+            )
+            .assert()
+            .success()
+    };
+
+    run("sed -i 's/old/new/' src/lib.rs").stdout("");
+    run("sed -n '1,5p' src/lib.rs").stdout("");
+    run("sed -i 's/old/new/' /outside/lib.rs").stdout(contains(r#""permissionDecision":"deny""#));
+}
