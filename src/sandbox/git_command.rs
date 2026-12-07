@@ -5,6 +5,7 @@ use std::path::Path;
 use crate::core::GIT_ROUTING_ENV_VARS;
 use crate::core::fs::artifact_path;
 
+use super::mutation_targets::target_denial;
 use super::policy::{BashClassification, is_under_any, resolve_path};
 use super::shell_targets::{ShellToken, ShellWord, lex_shell};
 
@@ -122,24 +123,78 @@ fn config_mutates_remote(args: &[&ShellWord]) -> bool {
         .is_some_and(|key| sensitive(key) && positional.len() > 1)
 }
 
-fn git_operation_denial_reason(
+const WORKTREE_ADD_REASON: &str = "git worktree add (working tree outside the sandbox)";
+
+/// The working-tree path of `git worktree add`: the first positional argument
+/// after `add`. `-b`/`-B <branch>` and `--reason <string>` consume the next
+/// word; every other `worktree add` option is a flag or carries its value
+/// inline (`-bfoo`, `--reason=x`). `--` ends options. `None` when no path
+/// follows.
+fn worktree_add_path<'a>(after_add: &[&'a ShellWord]) -> Option<&'a ShellWord> {
+    let mut words = after_add.iter().copied();
+    while let Some(word) = words.next() {
+        match word.value.as_str() {
+            "--" => return words.next(),
+            "-b" | "-B" | "--reason" => {
+                words.next()?;
+            }
+            value if value.starts_with('-') => {}
+            _ => return Some(word),
+        }
+    }
+    None
+}
+
+const WORKTREE_MOVE_REASON: &str = "git worktree move (working tree outside the sandbox)";
+
+/// The destination of `git worktree move <worktree> <new-path>`: the last
+/// positional argument, provided a source precedes it. `--` ends options.
+/// `-f`/`--force` are flags. `None` when fewer than two positionals follow.
+fn worktree_move_destination<'a>(after_move: &[&'a ShellWord]) -> Option<&'a ShellWord> {
+    let mut options_ended = false;
+    let mut positionals = Vec::new();
+    for word in after_move.iter().copied() {
+        if !options_ended && word.value == "--" {
+            options_ended = true;
+        } else if options_ended || !word.value.starts_with('-') {
+            positionals.push(word);
+        }
+    }
+    (positionals.len() >= 2).then(|| positionals[positionals.len() - 1])
+}
+
+fn git_operation_denial(
     words: &[&ShellWord],
     subcommand_index: usize,
-) -> Option<&'static str> {
+    allowed_roots: &[String],
+    effective_cwd: &Path,
+) -> Option<BashClassification> {
     let subcommand = words[subcommand_index].value.as_str();
     let args: Vec<&ShellWord> = words.iter().skip(subcommand_index + 1).copied().collect();
-    match subcommand {
+    if subcommand == "worktree" {
+        let action_index = args.iter().position(|word| {
+            !word.value.starts_with('-') && matches!(word.value.as_str(), "add" | "move")
+        })?;
+        let rest = &args[action_index + 1..];
+        let (reason, path) = if args[action_index].value == "add" {
+            (WORKTREE_ADD_REASON, worktree_add_path(rest))
+        } else {
+            (WORKTREE_MOVE_REASON, worktree_move_destination(rest))
+        };
+        // A dynamic path (a glob included) names no single directory to
+        // create, so it is denied outright; `target_denial` handles the rest.
+        return match path.filter(|path| !path.dynamic) {
+            Some(path) => target_denial(reason, path, allowed_roots, effective_cwd),
+            None => git_denial(reason, Vec::new()),
+        };
+    }
+    let reason = match subcommand {
         "clone" | "fetch" | "pull" | "push" | "ls-remote" | "submodule" | "send-email" | "svn"
         | "p4" => Some("git remote operation"),
         "archive" => args
             .iter()
             .any(|word| word.value == "--remote" || word.value.starts_with("--remote="))
             .then_some("git remote operation"),
-        "worktree" => args
-            .iter()
-            .filter(|word| !word.value.starts_with('-'))
-            .any(|word| word.value == "add")
-            .then_some("git worktree add (working tree outside the sandbox)"),
         "remote" => {
             let action = args
                 .iter()
@@ -152,7 +207,8 @@ fn git_operation_denial_reason(
         }
         "config" => config_mutates_remote(&args).then_some("git remote operation"),
         _ => None,
-    }
+    };
+    reason.and_then(|reason| git_denial(reason, Vec::new()))
 }
 
 fn classify_git_segment(
@@ -239,12 +295,10 @@ fn classify_git_segment(
         return git_denial("git repository routing escape", resolved_targets);
     }
 
-    if let Some(reason) =
-        subcommand_index.and_then(|index| git_operation_denial_reason(words, index))
-    {
-        return git_denial(reason, resolved_targets);
-    }
-    None
+    let denial = subcommand_index
+        .and_then(|index| git_operation_denial(words, index, allowed_roots, &effective_cwd))?;
+    resolved_targets.extend(denial.resolved_targets);
+    git_denial(denial.reason, resolved_targets)
 }
 
 /// Validate every literal Git invocation before the guard's broad
@@ -272,4 +326,112 @@ pub(super) fn classify_git_commands(
         }
     }
     classify_git_segment(&segment, lexed.malformed, allowed_roots, invocation_cwd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REASON: &str = "git worktree add (working tree outside the sandbox)";
+
+    fn classify(command: &str) -> Option<BashClassification> {
+        classify_git_commands(command, &["/work/env".to_string()], Path::new("/work/env"))
+    }
+
+    #[test]
+    fn worktree_add_inside_the_env_is_allowed() {
+        for command in [
+            "git worktree add .worktrees/x -b x",
+            "git worktree add ./wt-x -b x",
+            "git worktree add wt-x",
+            "git worktree add /work/env/wt-x",
+            "git worktree add -b x wt-x",
+            "git worktree add -bx wt-x",
+            "git worktree add --reason 'a b' --lock wt-x",
+            "git worktree add --reason=why wt-x main",
+            "git worktree add -- wt-x",
+            "git worktree add -B x -- -dash",
+            "git -C sub worktree add wt-x",
+        ] {
+            assert!(classify(command).is_none(), "{command} should be allowed");
+        }
+    }
+
+    #[test]
+    fn worktree_add_outside_or_unresolvable_is_denied() {
+        for command in [
+            "git worktree add ../wt",
+            "git worktree add /elsewhere/wt",
+            "git worktree add \"$DIR/wt\"",
+            "git worktree add *",
+            "git worktree add -b x",
+            "git worktree add",
+            "git worktree add -b x ../wt",
+            "git worktree add --reason ../wt",
+            "git worktree add -- ../wt",
+            "git -C .. worktree add wt-x",
+        ] {
+            let denial = classify(command).unwrap_or_else(|| panic!("{command} should be denied"));
+            assert!(
+                denial.reason == REASON || denial.reason == "git repository routing escape",
+                "{command}: {}",
+                denial.reason
+            );
+        }
+    }
+
+    const MOVE_REASON: &str = "git worktree move (working tree outside the sandbox)";
+
+    #[test]
+    fn worktree_move_inside_the_env_is_allowed() {
+        for command in [
+            "git worktree move wt-x wt-y",
+            "git worktree move -f wt-x ./sub/wt-y",
+            "git worktree move --force wt-x /work/env/wt-y",
+            "git worktree move -- wt-x wt-y",
+            "git worktree list",
+            "git worktree remove wt-x",
+            "git worktree prune",
+            "git worktree lock wt-x",
+            "git worktree unlock wt-x",
+        ] {
+            assert!(classify(command).is_none(), "{command} should be allowed");
+        }
+    }
+
+    #[test]
+    fn worktree_move_outside_or_unresolvable_is_denied() {
+        for command in [
+            "git worktree move wt-x ../out",
+            "git worktree move wt-x /elsewhere/out",
+            "git worktree move --force wt-x ../out",
+            "git worktree move -- wt-x ../out",
+            "git worktree move wt-x \"$DIR/out\"",
+            "git worktree move wt-x *",
+            "git worktree move wt-x",
+            "git worktree move",
+            "git -C .. worktree move wt-x wt-y",
+        ] {
+            let denial = classify(command).unwrap_or_else(|| panic!("{command} should be denied"));
+            assert!(
+                denial.reason == MOVE_REASON || denial.reason == "git repository routing escape",
+                "{command}: {}",
+                denial.reason
+            );
+        }
+    }
+
+    #[test]
+    fn worktree_move_outside_records_the_resolved_path() {
+        let denial = classify("git worktree move wt-x ../out").unwrap();
+        assert_eq!(denial.reason, MOVE_REASON);
+        assert_eq!(denial.resolved_targets, vec!["/work/out"]);
+    }
+
+    #[test]
+    fn worktree_add_outside_records_the_resolved_path() {
+        let denial = classify("git worktree add ../wt").unwrap();
+        assert_eq!(denial.reason, REASON);
+        assert_eq!(denial.resolved_targets, vec!["/work/wt"]);
+    }
 }

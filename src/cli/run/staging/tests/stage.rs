@@ -302,7 +302,6 @@ fn register_appends_custom_dir_so_cleanup_removes_it() {
         &skills_dir.join(STAGED_SIBLING_MANIFEST),
         &serde_json::to_string_pretty(&serde_json::json!({
             "created_at": "x",
-            "staged_under_test": "verification-before-completion",
             "created_entries": [{ "name": "sibling-a", "preexisting": false }],
         }))
         .unwrap(),
@@ -337,7 +336,6 @@ fn register_is_idempotent() {
         &skills_dir.join(STAGED_SIBLING_MANIFEST),
         &serde_json::to_string_pretty(&serde_json::json!({
             "created_at": "x",
-            "staged_under_test": "foo",
             "created_entries": [],
         }))
         .unwrap(),

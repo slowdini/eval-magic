@@ -20,6 +20,7 @@ use crate::core::{
 };
 
 use super::RunError;
+use super::eval_selection::{selects_eval, validate_eval_selection};
 
 mod prompt_components;
 
@@ -313,37 +314,13 @@ pub fn select_evals(
     only: Option<&[String]>,
     skip: Option<&[String]>,
 ) -> Result<Vec<Eval>, RunError> {
-    if only.is_some() && skip.is_some() {
-        return Err(RunError::msg("use only one of --only / --skip, not both"));
-    }
-    let Some(requested) = only.or(skip) else {
-        return Ok(evals.to_vec());
-    };
-    if requested.is_empty() {
-        return Err(RunError::msg("--only/--skip requires at least one eval id"));
-    }
-
     let available: Vec<&str> = evals.iter().map(|e| e.id.as_str()).collect();
-    let unknown: Vec<&str> = requested
+    validate_eval_selection(&available, only, skip)?;
+    Ok(evals
         .iter()
-        .filter(|id| !available.contains(&id.as_str()))
-        .map(String::as_str)
-        .collect();
-    if !unknown.is_empty() {
-        return Err(RunError::msg(format!(
-            "unknown eval id(s): {}. Available ids: {}",
-            unknown.join(", "),
-            available.join(", ")
-        )));
-    }
-
-    let requested_set: Vec<&str> = requested.iter().map(String::as_str).collect();
-    let keep = |e: &Eval| requested_set.contains(&e.id.as_str());
-    Ok(if only.is_some() {
-        evals.iter().filter(|e| keep(e)).cloned().collect()
-    } else {
-        evals.iter().filter(|e| !keep(e)).cloned().collect()
-    })
+        .filter(|e| selects_eval(&e.id, only, skip))
+        .cloned()
+        .collect())
 }
 
 /// Remove the skill-under-test's "Active Skills Directory" entry (its bullet +

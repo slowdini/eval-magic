@@ -287,8 +287,10 @@ What counts is what Git counts, under the same rules the baseline commit was bui
 - A rename counts as two touched files, one created and one deleted.
 - A binary file counts as one touched file, contributing no lines.
 
-A `diff_scope` assertion gates `max_files_touched`, `max_lines_changed` (added plus removed), or
-both, against exactly these numbers.
+A `diff_scope` assertion gates `max_files_touched` and `max_lines_changed` (added plus removed)
+against exactly these numbers. It can also bound where the changes land with `allowed_paths` and
+`forbidden_paths`, glob lists matched against the same changed-file list. The field reference is
+`eval-magic docs assertions`.
 
 ## One checkout per iteration
 

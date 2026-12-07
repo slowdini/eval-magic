@@ -280,7 +280,9 @@ model is involved.
   "id": "small-change",
   "type": "diff_scope",
   "max_files_touched": 3,
-  "max_lines_changed": 80
+  "max_lines_changed": 80,
+  "allowed_paths": ["skills/triaging/**"],
+  "forbidden_paths": ["skills/triaging/evals/held-out/**"]
 }
 ```
 
@@ -288,11 +290,25 @@ model is involved.
 |-------|------|----------|---------|
 | `id` | string | yes | Names the assertion in results. |
 | `type` | `"diff_scope"` | yes | Selects this assertion type. |
-| `max_files_touched` | integer, at least 0 | one of the two | The most files the run may change, delete, or create. |
-| `max_lines_changed` | integer, at least 0 | one of the two | The most lines the run may add plus remove. |
+| `max_files_touched` | integer, at least 0 | one of the four | The most files the run may change, delete, or create. |
+| `max_lines_changed` | integer, at least 0 | one of the four | The most lines the run may add plus remove. |
+| `allowed_paths` | non-empty array of glob strings | one of the four | Every changed path must match at least one pattern. |
+| `forbidden_paths` | non-empty array of glob strings | one of the four | No changed path may match any pattern. |
 
-At least one threshold is required, and `validate` rejects the assertion without one. With both, the
-assertion passes only when both hold.
+At least one of the four fields is required, and `validate` rejects the assertion without one.
+With several, the assertion passes only when all hold.
+
+Path patterns are relative to the task environment root and use `/` separators. `*` and `?` stay
+within one path segment, and `**` crosses segments, so `skills/**` covers everything beneath
+`skills/` and `*.lock` matches only a top-level lockfile (use `**/*.lock` for any depth). A path
+fails when it matches a `forbidden_paths` pattern, or when `allowed_paths` is set and the path
+matches none of its patterns. Added, modified, deleted, and untracked files all count, and a rename
+counts under both its old and new path. `validate` rejects an empty list, an empty or absolute
+pattern, a pattern with a `..` segment, and a pattern that does not compile as a glob.
+
+When a path rule fails, the evidence names each offending path and the rule it broke, for example
+`src/main.rs (outside allowed_paths)` or `Cargo.lock (matches forbidden_paths)`. It lists the
+first ten and says how many more there were.
 
 Git does the counting against the `refs/eval-magic/baseline` ref set when the environment was
 built. The codebase's own `.gitignore` applies, so ignored build output does not count. Files

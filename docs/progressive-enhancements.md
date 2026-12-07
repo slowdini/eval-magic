@@ -105,7 +105,8 @@ one pass, and an untracked creation is not missed. Raw `files_touched`, `lines_a
 `lines_removed`, and zero-context `hunks` go to `diff-scope.json`, alongside the changed-file list;
 the diff itself goes to `diff.patch` beside it, capped and marked when a diff exceeds the cap.
 `benchmark.json` preserves the metrics per run even without a `diff_scope` assertion. An assertion
-may gate `max_files_touched`, `max_lines_changed` (added plus removed), or both.
+may gate `max_files_touched`, `max_lines_changed` (added plus removed), and the paths changed
+(`allowed_paths`, `forbidden_paths`), alone or together.
 
 **What counts is what Git counts.** The measurement runs under the same rules the baseline commit
 was built under: the codebase's own `.gitignore` holds, so a run that compiles does not report its
@@ -327,7 +328,8 @@ in string values. Patch payload extraction accepts structured `files` plus raw
 The quote-aware Bash scanner resolves literal redirect and `tee` targets from the invocation cwd;
 dynamic, malformed, or outside targets remain denied. It allows local Git inspection, staging,
 commits, and branching within the task boundary, but denies outside/dynamic repository routing,
-`git worktree add`, remote-capable subcommands, mutating `git remote`, and remote/url config writes.
+`git worktree add` or `git worktree move` whose working-tree path is outside the task boundary, dynamic, or missing,
+remote-capable subcommands, mutating `git remote`, and remote/url config writes.
 Read-only `git remote`, `git remote -v`, `git remote get-url`, and config reads remain available.
 `--no-guard` opts out of these blocks, though the task repository still begins without remotes. The
 guard arbiter and
