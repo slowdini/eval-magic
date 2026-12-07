@@ -138,6 +138,20 @@ impl TaskOutcome {
                 "stopped at the responder's max_turns bound after {} turn(s)",
                 before_followup.saturating_sub(1)
             ),
+            // A conditional turn is delivered only if the agent asks for it. When
+            // it does not, nothing went wrong: the follow-up was not needed.
+            Self::Stopped {
+                before_followup,
+                reason:
+                    Some(
+                        ConversationStopReason::AgentDidNotAsk
+                        | ConversationStopReason::AgentResponseMismatch,
+                    ),
+                ..
+            } => format!(
+                "conditional follow-up {before_followup} not needed: the agent's reply did not \
+                 meet its condition"
+            ),
             Self::Stopped {
                 before_followup, ..
             } => format!("stopped before scripted follow-up {before_followup}"),
@@ -773,6 +787,7 @@ mod tests {
     use super::{TaskOutcome, TurnSource, execute_round, final_text_for_round};
     use crate::adapters::TranscriptSummary;
     use crate::adapters::cli_command::shell_quote_arg;
+    use crate::core::ConversationStopReason;
 
     #[test]
     fn execute_round_creates_the_round_output_directory_before_shell_redirection() {
@@ -790,6 +805,39 @@ mod tests {
             std::fs::read_to_string(events).unwrap(),
             "{\"type\":\"done\"}\n"
         );
+    }
+
+    /// A conditional turn whose condition never arose is not a failure: the
+    /// script said to deliver it only on a question, and none came. The summary
+    /// says the follow-up was not needed rather than reading as a stop.
+    #[test]
+    fn a_conditional_turn_whose_condition_never_arose_says_it_was_not_needed() {
+        for reason in [
+            ConversationStopReason::AgentDidNotAsk,
+            ConversationStopReason::AgentResponseMismatch,
+        ] {
+            let summary = TaskOutcome::Stopped {
+                before_followup: 2,
+                reason: Some(reason),
+                cause: None,
+            }
+            .summary();
+            assert!(summary.contains("follow-up 2 not needed"), "{summary}");
+            assert!(!summary.contains("stopped"), "{summary}");
+        }
+    }
+
+    /// A stop with no recorded reason keeps the existing wording, which names a
+    /// skipped follow-up as a real stop.
+    #[test]
+    fn a_stop_without_a_conditional_reason_keeps_the_stopped_wording() {
+        let summary = TaskOutcome::Stopped {
+            before_followup: 2,
+            reason: None,
+            cause: None,
+        }
+        .summary();
+        assert_eq!(summary, "stopped before scripted follow-up 2");
     }
 
     /// A plan-only run completes with no follow-ups and no approval, so a bare
