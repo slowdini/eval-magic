@@ -171,6 +171,15 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                         ),
                     }
                 })?;
+                if crate::core::git::is_root_git_metadata(&setup_path) {
+                    return Err(ValidationError::InvalidConfig {
+                        path: source.to_string(),
+                        message: format!(
+                            "eval '{}', command_check '{}': setup_files path '{}' uses reserved runner-owned Git metadata (.git) at task root",
+                            ev.id, check.id, setup
+                        ),
+                    });
+                }
                 for overlay in visible {
                     let Ok(overlay_path) = normalize_relative(overlay) else {
                         continue;
@@ -1215,6 +1224,38 @@ mod tests {
     fn accepts_disjoint_visible_and_setup_paths() {
         let config = with_command_check(&["src/main.rs"], &["holdout/test.txt"]);
         validate_evals_config(&config, "evals.json").unwrap();
+    }
+
+    #[test]
+    fn rejects_setup_path_under_root_git_metadata() {
+        for setup in [
+            ".git/config",
+            ".git",
+            "./.git/hooks/pre-commit",
+            ".GIT/config",
+        ] {
+            let config = with_command_check(&["src/main.rs"], &[setup]);
+            let err = validate_evals_config(&config, "evals.json")
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("'e1'"), "{setup}: {err}");
+            assert!(err.contains("'held-out'"), "{setup}: {err}");
+            assert!(err.contains(setup), "{setup}: {err}");
+            assert!(err.contains(".git"), "{setup}: {err}");
+        }
+    }
+
+    #[test]
+    fn accepts_setup_paths_that_only_resemble_git_metadata() {
+        for setup in [
+            ".github/workflows/x.yml",
+            "src/.gitkeep",
+            "holdout/.git/config",
+        ] {
+            let config = with_command_check(&["src/main.rs"], &[setup]);
+            validate_evals_config(&config, "evals.json")
+                .unwrap_or_else(|error| panic!("{setup} should be accepted: {error}"));
+        }
     }
 }
 

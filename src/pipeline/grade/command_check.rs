@@ -380,7 +380,8 @@ impl Injection {
 }
 
 fn validate_setup_relative(relative: &str) -> Result<(), PipelineError> {
-    let unsafe_component = Path::new(relative).components().any(|component| {
+    let path = Path::new(relative);
+    let unsafe_component = path.components().any(|component| {
         matches!(
             component,
             Component::ParentDir | Component::RootDir | Component::Prefix(_)
@@ -389,6 +390,11 @@ fn validate_setup_relative(relative: &str) -> Result<(), PipelineError> {
     if unsafe_component {
         return Err(PipelineError::Message(format!(
             "command_check setup path must be relative and stay within the task environment: {relative}"
+        )));
+    }
+    if crate::core::git::is_root_git_metadata(path) {
+        return Err(PipelineError::Message(format!(
+            "command_check setup path uses reserved runner-owned Git metadata (.git) at task root: {relative}"
         )));
     }
     Ok(())
