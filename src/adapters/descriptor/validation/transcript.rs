@@ -20,6 +20,37 @@ pub(super) fn check_skill_evidence(d: &HarnessDescriptor) -> Result<(), String> 
     let Some(transcript) = &d.transcript else {
         return Ok(());
     };
+    if transcript.skill_access.is_some() && transcript.skill_read.is_some() {
+        return Err(
+            "transcript.skill_access and transcript.skill_read are mutually exclusive; \
+             declare one deterministic evidence shape"
+                .into(),
+        );
+    }
+    if let Some(read) = &transcript.skill_read {
+        if !transcript.surfaces_skill_invocation {
+            return Err(
+                "transcript.skill_read requires surfaces_skill_invocation = true; otherwise the \
+                 descriptor declares deterministic evidence and disables it at the same time"
+                    .into(),
+            );
+        }
+        if transcript.skill_tool.is_some() || transcript.skill_arg.is_some() {
+            return Err(
+                "transcript.skill_read cannot be combined with skill_tool or skill_arg; declare \
+                 either exact-path reads or a native skill-tool signature"
+                    .into(),
+            );
+        }
+        for tool in &read.tools {
+            if !d.tools.read.contains(tool) {
+                return Err(format!(
+                    "transcript.skill_read.tools contains {tool:?}, which is not declared in \
+                     tools.read; exact-path read evidence must use a read tool"
+                ));
+            }
+        }
+    }
     let Some(access) = &transcript.skill_access else {
         return Ok(());
     };

@@ -19,6 +19,13 @@ pub struct SkillAccessSection {
     pub read_commands: Vec<String>,
 }
 
+/// A deterministic staged-skill access encoded as a successful native file-read
+/// targeting the task's exact staged `SKILL.md` path.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SkillReadSection {
+    pub tools: Vec<String>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TranscriptSection {
     pub events_filename: String,
@@ -50,6 +57,10 @@ pub struct TranscriptSection {
     /// the task's exact staged `SKILL.md` path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_access: Option<SkillAccessSection>,
+    /// Successful file-read signature whose target path must equal the task's
+    /// exact staged `SKILL.md` path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill_read: Option<SkillReadSection>,
 }
 
 impl TranscriptSection {

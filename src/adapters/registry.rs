@@ -456,7 +456,16 @@ mod tests {
     fn all_config_dir_names_unions_every_adapter() {
         assert_eq!(
             all_config_dir_names(),
-            [".agents", ".claude", ".cline", ".codex", ".opencode"]
+            [
+                ".agent",
+                ".agents",
+                ".claude",
+                ".cline",
+                ".codex",
+                ".opencode",
+                "_agent",
+                "_agents",
+            ]
         );
     }
 
@@ -471,15 +480,27 @@ mod tests {
                 "NotebookEdit",
                 "Write",
                 "edit",
+                "edit_file",
                 "editor",
                 "file_change",
-                "write"
+                "multi_replace_file_content",
+                "notebook_edit",
+                "replace_file_content",
+                "write",
+                "write_file",
+                "write_to_file",
             ]
         );
         assert_eq!(vocab.patch_tools, ["apply_patch"]);
         assert_eq!(
             vocab.shell_tools,
-            ["Bash", "bash", "command_execution", "run_commands"]
+            [
+                "Bash",
+                "bash",
+                "command_execution",
+                "run_command",
+                "run_commands",
+            ]
         );
         assert_eq!(
             vocab.read_tools,
@@ -487,11 +508,19 @@ mod tests {
                 "Glob",
                 "Grep",
                 "Read",
+                "code_search",
+                "find_by_name",
                 "glob",
                 "grep",
+                "grep_search",
+                "list_dir",
                 "read",
+                "read_file",
                 "read_files",
-                "search_codebase"
+                "search_codebase",
+                "view_code_item",
+                "view_file",
+                "view_file_outline",
             ]
         );
     }
@@ -524,9 +553,9 @@ armed_message = "x"
         sources.push(sources[0].clone());
         let err = build_registry(sources).unwrap_err().to_string();
         assert!(err.contains("duplicate harness label"), "{err}");
-        assert!(err.contains("claude-code"), "names the label: {err}");
+        assert!(err.contains("antigravity"), "names the label: {err}");
         assert!(
-            err.contains("harnesses/claude-code.toml"),
+            err.contains("harnesses/antigravity.toml"),
             "names the colliding source files: {err}"
         );
     }
@@ -776,7 +805,7 @@ armed_message = "x"
     fn resolve_unknown_name_lists_known_harnesses() {
         let err = Harness::resolve("nonexistent").unwrap_err().to_string();
         assert!(err.contains("unknown harness 'nonexistent'"), "{err}");
-        for name in ["claude-code", "cline", "codex", "opencode"] {
+        for name in ["antigravity", "claude-code", "cline", "codex", "opencode"] {
             assert!(err.contains(name), "error must name {name}: {err}");
         }
     }
@@ -797,12 +826,15 @@ armed_message = "x"
     #[test]
     fn known_iterates_in_descriptor_order() {
         let names: Vec<_> = Harness::known().map(Harness::name).collect();
-        assert_eq!(names, ["claude-code", "cline", "codex", "opencode"]);
+        assert_eq!(
+            names,
+            ["antigravity", "claude-code", "cline", "codex", "opencode"]
+        );
     }
 
     #[test]
     fn labels_match_kebab_case_identifiers() {
-        for name in ["claude-code", "cline", "codex", "opencode"] {
+        for name in ["antigravity", "claude-code", "cline", "codex", "opencode"] {
             let harness = Harness::resolve(name).unwrap();
             assert_eq!(adapter_for(harness).label(), name);
         }

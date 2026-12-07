@@ -162,7 +162,8 @@ The default is `false`. When set to `true`, eval-magic moves every project skill
 the selected harness out of each task environment before staging. It applies equally to both arms,
 every repetition, revision mode, and `--no-stage`. Root instruction files and other harness config
 remain in place. OpenCode, for example, excludes `.opencode/skills`, `.claude/skills`, and
-`.agents/skills` because its descriptor declares all three discovery roots. For a BYOH descriptor
+`.agents/skills`, while Antigravity excludes `.agents/skills`, `.agent/skills`, `_agents/skills`,
+and `_agent/skills`, because their descriptors declare all of those discovery roots. For a BYOH descriptor
 with no project skill roots, the setting is recorded and makes no filesystem change.
 
 Generated staging slugs are collision-safe: if the codebase owns that exact directory, the

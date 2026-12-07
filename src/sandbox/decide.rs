@@ -17,8 +17,8 @@ use crate::core::fs::artifact_path;
 
 use super::command_policy::COMMAND_POLICY_REASON;
 use super::policy::{
-    apply_patch_paths, classify_bash_denials, is_misplaced_write, is_patch_tool, is_shell_tool,
-    is_under_any, is_write_tool, path_arg, resolve_path,
+    apply_patch_paths, classify_bash_denials, command_arg, is_misplaced_write, is_patch_tool,
+    is_shell_tool, is_under_any, is_write_tool, path_arg, resolve_path,
 };
 
 /// Prefix every guard denial reason carries. Harnesses surface the reason back
@@ -216,10 +216,7 @@ pub(crate) fn decide_with_cwd(
     }
 
     if is_shell_tool(tool_name) {
-        let command = tool_input
-            .get("command")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let command = command_arg(tool_input).unwrap_or("");
         let denials = classify_bash_denials(command, &roots, invocation_cwd, guard_policy);
         if !denials.is_empty() {
             // A containment denial stays a self-contained clause when the
@@ -774,5 +771,18 @@ mod tests {
             Some(&codex_marker),
         );
         assert!(d.allow);
+    }
+
+    #[test]
+    fn decide_with_cwd_checks_antigravity_command_line_field() {
+        let denied = decide_now(
+            "Bash",
+            json!({ "CommandLine": "npm install --prefix /outside foo" }),
+            Some(&marker()),
+        );
+        assert!(!denied.allow, "out-of-bounds CommandLine should deny");
+
+        let allowed = decide_now("Bash", json!({ "CommandLine": "ls" }), Some(&marker()));
+        assert!(allowed.allow, "in-bounds CommandLine should allow");
     }
 }

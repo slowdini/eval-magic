@@ -511,3 +511,44 @@ fn task_boundaries_carry_the_frozen_plan_file_root() {
         ]
     );
 }
+
+#[test]
+fn detects_command_line_stray_writes_and_absolute_path_live_reads() {
+    let stray = detect_stray_writes(
+        &[
+            inv("Write", json!({"TargetFile": "/outside/written.txt"}), 0),
+            inv(
+                "Bash",
+                json!({"CommandLine": "echo hi > /outside/leak.txt"}),
+                1,
+            ),
+        ],
+        ALLOWED_ROOT,
+        repo(),
+    );
+    assert_eq!(stray.violations.len(), 1, "{:?}", stray.violations);
+    assert_eq!(
+        stray.violations[0].path.as_deref(),
+        Some("/outside/written.txt")
+    );
+    assert_eq!(stray.warnings.len(), 1, "{:?}", stray.warnings);
+    assert_eq!(
+        stray.warnings[0].command.as_deref(),
+        Some("echo hi > /outside/leak.txt")
+    );
+
+    let live_reads = detect_live_source_reads(
+        &[inv(
+            "Read",
+            json!({"AbsolutePath": format!("{LIVE_SKILL}/SKILL.md")}),
+            2,
+        )],
+        live(),
+        repo(),
+    );
+    assert_eq!(live_reads.len(), 1, "{live_reads:?}");
+    assert_eq!(
+        live_reads[0].path.as_deref(),
+        Some("/work/repo/skills/mr-review/SKILL.md")
+    );
+}

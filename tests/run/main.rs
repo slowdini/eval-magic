@@ -10,6 +10,7 @@
 mod helpers;
 
 mod agent_env;
+mod antigravity;
 mod byoh;
 mod claude_cli;
 mod cline;

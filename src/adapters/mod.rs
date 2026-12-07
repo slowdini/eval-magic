@@ -22,6 +22,7 @@
 //! a harness integrates with the guard; put it in `sandbox` when it enforces
 //! the boundary independently of any one harness.
 
+pub mod antigravity;
 pub mod capabilities;
 pub mod claude_code;
 pub(crate) mod cli_command;

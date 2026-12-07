@@ -55,6 +55,10 @@ fn assertion_command_check_roundtrips_optional_fields_and_defaults_exit_zero() {
 fn conditions_json_fixtures_round_trip_byte_identically() {
     for (name, fixture) in [
         (
+            "antigravity",
+            include_str!("../../../tests/fixtures/conditions/antigravity.json"),
+        ),
+        (
             "claude-code",
             include_str!("../../../tests/fixtures/conditions/claude-code.json"),
         ),

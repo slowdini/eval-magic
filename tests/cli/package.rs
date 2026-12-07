@@ -204,6 +204,7 @@ fn cargo_package_excludes_repo_local_authoring_files() {
         "assets/readme.png",
         "schema/evals.schema.json",
         "schema/harness-descriptor.schema.json",
+        "harnesses/antigravity.toml",
         "harnesses/claude-code.toml",
         "harnesses/cline.toml",
         "harnesses/codex.toml",

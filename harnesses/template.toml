@@ -96,6 +96,7 @@ label = "{label}"
 ## independently of this transcript surface. The primary reader is either parser OR the summary
 ## outputs under extract; auxiliary denial/surface readers can compose with it.
 ## parser is a NAMED SUMMARY CAPABILITY — real parsing code reused from configuration alone:
+##   parser = "antigravity-stream-json" Antigravity `agy -p --output-format stream-json` NDJSON
 ##   parser = "claude-stream-json"   Claude Code `-p --output-format stream-json` events
 ##   parser = "cline-json"           Cline `--json` agent_event/run_result NDJSON
 ##   parser = "codex-items"          Codex `item.started`/`item.completed` JSONL
@@ -145,7 +146,9 @@ label = "{label}"
 # exit_code_arg = "exit_code"
 # read_commands = ["cat", "sed"]
 #
-## Native-tool alternative to [transcript.skill_access]:
+## A harness whose native read tools open the exact staged SKILL.md path directly may
+## instead declare [transcript.skill_read]: tools lists read tool names from [tools.read].
+## Native-tool alternative to [transcript.skill_access] / [transcript.skill_read]:
 ##   skill_tool = "Skill"
 ##   skill_arg = "skill"
 #
@@ -245,8 +248,9 @@ label = "{label}"
 
 ## -------------------------------------------------------------------------------------------
 ## [shadow] — preflight scan for globally-installed plugins/skills that could shadow the eval's
-## staged skills. Named capabilities: preflight = "claude-plugins" (Claude plugin/global-skills
-## scan), preflight = "cline-skills" (Cline global $CLINE_DIR/skills + ~/.agents/skills scan),
+## staged skills. Named capabilities: preflight = "antigravity-skills" (Antigravity project
+## .agents/.agent/_agents/_agent skills & plugins + global ~/.gemini/config/{skills,plugins} +
+## ~/.agents/skills scan), preflight = "claude-plugins" (Claude plugin/global-skills scan), preflight = "cline-skills" (Cline global $CLINE_DIR/skills + ~/.agents/skills scan),
 ## preflight = "codex-skills" (Codex repo/user/admin/plugin scan), and
 ## preflight = "opencode-skills" (OpenCode project/global .opencode/.claude/.agents scan).
 ## Reuse one only when the harness has compatible discovery semantics. Most harnesses leave

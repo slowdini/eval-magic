@@ -42,6 +42,9 @@ pub enum SkillEvidenceSignature {
         exit_code_arg: String,
         read_commands: Vec<String>,
     },
+    /// A successful file-read tool call targeting the exact staged `SKILL.md`
+    /// path.
+    StagedFileRead { tools: Vec<String> },
 }
 
 /// The role a tool name plays in a harness's vocabulary. A descriptor's roles
@@ -637,6 +640,7 @@ mod tests {
 
     #[test]
     fn has_dispatch_recipes_matches_the_readme_support_table() {
+        assert!(adapter_for(Harness::resolve("antigravity").unwrap()).has_dispatch_recipes());
         assert!(adapter_for(Harness::resolve("claude-code").unwrap()).has_dispatch_recipes());
         assert!(adapter_for(Harness::resolve("codex").unwrap()).has_dispatch_recipes());
         assert!(adapter_for(Harness::resolve("opencode").unwrap()).has_dispatch_recipes());
@@ -645,6 +649,10 @@ mod tests {
     #[test]
     fn skills_dir_is_harness_native() {
         let root = Path::new("/repo");
+        assert_eq!(
+            adapter_for(Harness::resolve("antigravity").unwrap()).skills_dir(root),
+            Some(root.join(".agents").join("skills"))
+        );
         assert_eq!(
             adapter_for(Harness::resolve("claude-code").unwrap()).skills_dir(root),
             Some(root.join(".claude").join("skills"))
@@ -663,6 +671,15 @@ mod tests {
     fn project_skill_dirs_include_cross_harness_roots_declared_by_the_descriptor() {
         let root = Path::new("/repo");
         assert_eq!(
+            adapter_for(Harness::resolve("antigravity").unwrap()).project_skill_dirs(root),
+            vec![
+                root.join(".agents/skills"),
+                root.join(".agent/skills"),
+                root.join("_agents/skills"),
+                root.join("_agent/skills"),
+            ]
+        );
+        assert_eq!(
             adapter_for(Harness::resolve("claude-code").unwrap()).project_skill_dirs(root),
             vec![root.join(".claude/skills")]
         );
@@ -678,6 +695,15 @@ mod tests {
 
     #[test]
     fn framework_ignore_paths_cover_the_staged_skills_the_guard_file_and_what_the_framework_owns() {
+        assert_eq!(
+            adapter_for(Harness::resolve("antigravity").unwrap()).framework_ignore_paths(),
+            vec![
+                "/.eval-magic-outputs/".to_string(),
+                "/tmp/".to_string(),
+                "/.agents/skills/".to_string(),
+                "/.agents/hooks.json".to_string(),
+            ]
+        );
         assert_eq!(
             adapter_for(Harness::resolve("claude-code").unwrap()).framework_ignore_paths(),
             vec![
@@ -724,6 +750,7 @@ mod tests {
 
     #[test]
     fn only_codex_and_opencode_rewrite_frontmatter() {
+        assert!(adapter_for(Harness::resolve("antigravity").unwrap()).rewrites_frontmatter_name());
         assert!(!adapter_for(Harness::resolve("claude-code").unwrap()).rewrites_frontmatter_name());
         assert!(adapter_for(Harness::resolve("codex").unwrap()).rewrites_frontmatter_name());
         assert!(adapter_for(Harness::resolve("opencode").unwrap()).rewrites_frontmatter_name());
@@ -733,6 +760,16 @@ mod tests {
     fn skill_invocation_signatures_are_harness_native() {
         // (tool name, slug-carrying arg) the `__skill_invoked` meta-check
         // matches; None routes the check to the LLM-judge fallback.
+        assert_eq!(
+            adapter_for(Harness::resolve("antigravity").unwrap()).transcript_skill_invocation(),
+            None
+        );
+        assert_eq!(
+            adapter_for(Harness::resolve("antigravity").unwrap()).transcript_skill_evidence(),
+            Some(SkillEvidenceSignature::StagedFileRead {
+                tools: vec!["read_file".to_string(), "view_file".to_string()],
+            })
+        );
         assert_eq!(
             adapter_for(Harness::resolve("claude-code").unwrap()).transcript_skill_invocation(),
             Some(("Skill".to_string(), "skill".to_string()))
@@ -765,6 +802,9 @@ mod tests {
         // gap), and any future harness in that position leaves the default
         // `false` and reports nothing rather than guessing — `aggregate` then
         // raises no permission-denial warning.
+        assert!(
+            adapter_for(Harness::resolve("antigravity").unwrap()).surfaces_permission_denials()
+        );
         assert!(
             adapter_for(Harness::resolve("claude-code").unwrap()).surfaces_permission_denials()
         );
@@ -809,7 +849,7 @@ mod tests {
             adapter_for(Harness::resolve("claude-code").unwrap()).surfaces_session_surface(),
             "claude-code's init event carries the surface"
         );
-        for harness in ["cline", "codex", "opencode"] {
+        for harness in ["antigravity", "cline", "codex", "opencode"] {
             assert!(
                 !adapter_for(Harness::resolve(harness).unwrap()).surfaces_session_surface(),
                 "{harness} transcripts carry no skill/plugin roster"
@@ -835,6 +875,11 @@ mod tests {
 
     #[test]
     fn run_capabilities_capture_run_option_support_by_harness() {
+        let antigravity = adapter_for(Harness::resolve("antigravity").unwrap()).run_capabilities();
+        assert!(antigravity.supports_guard);
+        assert!(antigravity.supports_bootstrap_with_no_stage);
+        assert!(!antigravity.supports_stage_name_with_no_stage);
+
         let claude = adapter_for(Harness::resolve("claude-code").unwrap()).run_capabilities();
         assert!(claude.supports_guard);
         assert!(claude.supports_bootstrap_with_no_stage);

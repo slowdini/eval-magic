@@ -3,9 +3,9 @@
 > **Audience:** operators adapting eval-magic to an agent CLI that has no built-in descriptor.
 > You do not need to write Rust for a baseline harness.
 
-Use this guide when `claude-code`, `cline`, `codex`, and `opencode` are not the CLI you need, or when a
-project must override part of a built-in harness. Normal eval authoring and run options belong in
-`eval-magic init --help` and `eval-magic run --help`.
+Use this guide when `antigravity`, `claude-code`, `cline`, `codex`, and `opencode` are not the CLI
+you need, or when a project must override part of a built-in harness. Normal eval authoring and run
+options belong in `eval-magic init --help` and `eval-magic run --help`.
 
 ## Scaffold and run a harness
 
@@ -117,6 +117,9 @@ It explains dispatch templates, environment defaults, transcript ingest, convers
 model selection, tool vocabularies, and shadow preflight beside the fields themselves. Use these
 commands while filling it in:
 
+- `eval-magic harness show antigravity` shows a descriptor backed by `antigravity-stream-json`,
+  `[transcript.skill_read]` (exact staged `SKILL.md` read-tool evidence), `antigravity-skills`,
+  and a custom `guard.hooks_key`.
 - `eval-magic harness show claude-code` shows a descriptor backed by a named transcript parser.
 - `eval-magic harness show codex` shows declarative extraction for a flat JSONL stream.
 - `eval-magic harness show <name>` shows the result after descriptor layers merge.

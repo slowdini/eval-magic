@@ -29,8 +29,8 @@ use crate::pipeline::io::now_iso8601;
 use crate::pipeline::slots::{run_key, run_slots};
 use crate::sandbox::policy::classify_bash_with_policy;
 use crate::sandbox::{
-    is_shell_tool, is_under_any, is_under_through_links, is_write_tool, lexically_absolute,
-    literal_words, path_arg,
+    command_arg, is_shell_tool, is_under_any, is_under_through_links, is_write_tool,
+    lexically_absolute, literal_words, path_arg,
 };
 use crate::validation::{SchemaName, validate_against_schema};
 
@@ -63,13 +63,9 @@ pub struct RunFindings {
     pub warnings: Vec<StrayFinding>,
 }
 
-/// The `command` arg of a shell invocation, or `""` when absent.
+/// The `command` or `CommandLine` arg of a shell invocation, or `""` when absent.
 fn command_of(inv: &ToolInvocation) -> &str {
-    inv.args
-        .as_ref()
-        .and_then(|a| a.get("command"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
+    inv.args.as_ref().and_then(command_arg).unwrap_or("")
 }
 
 /// Classify a run's tool invocations against its allowed task environment. See the

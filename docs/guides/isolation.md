@@ -119,6 +119,23 @@ OpenCode can load skills installed for other harnesses, including `~/.claude/ski
 The preflight cannot enumerate config-declared `skills.paths`, remote `skills.urls`, or the singular
 `.opencode/skill/` directory. Check those sources when the project uses them.
 
+## Isolate Antigravity
+
+Antigravity (`agy`) discovers workspace skills and plugins by walking up to the containing `.git`
+root across `.agents`, `.agent`, `_agents`, and `_agent`, alongside personal customizations under
+`~/.gemini/config/skills`, `~/.gemini/config/plugins`, and `~/.agents/skills`.
+
+| Remedy | Hides | Leaves visible | Caveat |
+| --- | --- | --- | --- |
+| Set `"userSettings": { "enablePersonalCustomizations": false }` in `~/.gemini/antigravity-cli/config.json` | Global `~/.gemini/config/{skills,plugins}` and `~/.agents/skills` | Workspace `.agents`/`.agent`/`_agents`/`_agent` roots | Applies globally until re-enabled. |
+| A clean `HOME` | Global `~/.gemini/config` and `~/.agents/skills` | Project workspace roots and authentication configured inside the workspace | Auth tokens in `~/.gemini` must be re-provided via environment credentials. |
+| Disable conflicting plugins in `~/.gemini/antigravity-cli/config.json` (`plugins.<name>.enabled = false`) | That global plugin's skills | Other global customizations and workspace roots | Does not hide un-packaged global skills. |
+| Move or rename the conflicting directory | That direct skill or plugin source | Every other source | Required for ancestor workspace skills above the task env. |
+
+Codebase tasks default to keeping project skill directories; set `codebase.exclude_skill_sources: true`
+when `.agents/skills`, `.agent/skills`, `_agents/skills`, or `_agent/skills` inside a repository
+should not contaminate comparisons. Workspace customizations override personal ones on collision.
+
 ## Declare isolation honestly
 
 After excluding every reported source from every initial and resumed eval-agent command, record the
@@ -187,9 +204,9 @@ An empty array is positive evidence that no entries of that type loaded. Check t
 ID rather than the total list length because staged and bundled skills remain present. Scripted runs
 produce an init record under each `turn-N/`; inspect a resumed turn as well.
 
-Codex and OpenCode captures do not provide the equivalent roster used by eval-magic. Verify those
-harnesses by checking the eval-agent command `dispatch-manifest.md` says the runner will spawn,
-then use `isolates_live_sources` to record the operator assertion.
+Codex, OpenCode, Cline, and Antigravity captures do not provide the equivalent roster used by
+eval-magic. Verify those harnesses by checking the eval-agent command `dispatch-manifest.md` says
+the runner will spawn, then use `isolates_live_sources` to record the operator assertion.
 
 ### `claude plugin list` does not prove isolation
 

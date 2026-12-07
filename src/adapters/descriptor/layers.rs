@@ -212,7 +212,7 @@ mod tests {
         let sources = embedded_sources();
         assert_eq!(sources.len(), EMBEDDED_DESCRIPTORS.len());
         assert!(sources.iter().all(|s| s.layer == Layer::Embedded));
-        assert_eq!(sources[0].path, "harnesses/claude-code.toml");
+        assert_eq!(sources[0].path, "harnesses/antigravity.toml");
         assert!(!sources[0].toml_src.is_empty());
     }
 

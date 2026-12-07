@@ -45,9 +45,9 @@ before drawing a conclusion from omitted material.
 
 A `transcript_check` with `check: "tool_invocation_matches"` runs its `pattern` against the
 `"<name> <compact-json-args>"` rendering of each recorded tool call. Harnesses spell the same tool
-differently — Claude Code records `Bash`, Codex `command_execution`, OpenCode `bash`, Cline
-`run_commands` — so a pattern naming one harness's tool would score zero on the others even where
-the behavior plainly happened.
+differently — Antigravity records `run_command`, Claude Code records `Bash`, Codex
+`command_execution`, OpenCode `bash`, Cline `run_commands` — so a pattern naming one harness's tool
+would score zero on the others even where the behavior plainly happened.
 
 Matching is therefore role-granular. Every harness groups its tool names into four roles —
 `write`, `patch`, `shell`, `read` — and grading uses them in two stages:
@@ -66,6 +66,7 @@ One assertion therefore covers every harness:
 
 | Harness | Recorded invocation | How it matches |
 |---|---|---|
+| Antigravity | `run_command {"CommandLine":"cargo test"}` | `shell` alias `Bash` |
 | Claude Code | `Bash {"command":"cargo test"}` | native name |
 | Codex | `command_execution {"command":"bash -lc 'cargo test'"}` | `shell` alias `Bash` |
 | OpenCode | `bash {"command":"cargo test"}` | `shell` alias `Bash` |
@@ -177,8 +178,9 @@ precedence over that default. The effective count must be at least one. The fram
 
 For a multi-skill treatment, deterministic transcript grading checks every member separately. A
 native skill-tool signature compares its identifier with that member's staged slug. An exact-path
-access signature instead requires a successful declared read command whose literal argument is
-that member's task-specific staged `SKILL.md` path. Failed commands, skill-name text, final-message
+access signature (`[transcript.skill_access]` for shell reads or `[transcript.skill_read]` for
+direct read tools such as Antigravity's `read_file` and `view_file`) instead requires a successful
+declared read whose target is that member's task-specific staged `SKILL.md` path. Failed calls or commands, skill-name text, final-message
 phrasing, the live source path, and another treatment member's staged path do not count. A local
 result has `confidence: 1.0` and emits no meta judge task.
 

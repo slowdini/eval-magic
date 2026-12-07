@@ -354,6 +354,7 @@ fn check_json_hooks_guard(d: &HarnessDescriptor, guard: &GuardSection) -> Result
 fn check_plugin_guard(guard: &GuardSection, engine: &str) -> Result<(), String> {
     for (field, present) in [
         ("hooks_file", guard.hooks_file.is_some()),
+        ("hooks_key", guard.hooks_key.is_some()),
         ("matcher", guard.matcher.is_some()),
         ("command_template", guard.command_template.is_some()),
         ("hook_entry", guard.hook_entry.is_some()),
