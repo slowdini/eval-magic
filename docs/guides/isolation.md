@@ -39,11 +39,11 @@ Sibling collisions have two outcomes:
   from the skill under test.
 
 A sibling can also reach the subject through a relative Markdown link into the subject's
-directory (for example to `../my-skill/references/guide.md`). Staging does not rewrite links, and the subject sits
-under a slug directory in the treatment arm and is absent from the control arm. The link therefore
-either dangles or gives the control arm a path to the subject's content. When `--skill-dir` stages
-siblings, `run` scans each sibling's `*.md` files (inline and reference-style links; fenced code
-blocks are skipped) and prints one warning per file and target:
+directory (for example to `../my-skill/references/guide.md`). Staging does not rewrite links, and
+the subject sits under a slug directory in the treatment arm and is absent from the control arm.
+The link therefore either dangles or gives the control arm a path to the subject's content. When
+`--skill-dir` stages siblings, `run` scans each sibling's `*.md` files (inline and
+reference-style links; fenced code blocks are skipped) and prints one warning per file and target:
 
 ```text
 ⚠ sibling skill 'helper' links into the skill under test: references/a.md -> ../../my-skill/SKILL.md. The control arm can follow the link, or it dangles when the skill is not staged.
