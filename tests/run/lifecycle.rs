@@ -310,7 +310,11 @@ fn omitted_models_and_label_are_absent_from_conditions() {
     assert!(conditions.get("agent_model").is_none());
     assert!(conditions.get("judge_model").is_none());
     assert!(conditions.get("label").is_none());
-    assert!(conditions.get("agent_env").is_none());
+    // Only the claude-code built-in environment is recorded; no --agent-env was given.
+    assert_eq!(
+        conditions["agent_env"],
+        serde_json::json!({ "ENABLE_CLAUDEAI_MCP_SERVERS": "false" })
+    );
     assert!(conditions.get("judge_samples").is_none());
 
     let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));

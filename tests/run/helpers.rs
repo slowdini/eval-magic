@@ -116,6 +116,19 @@ pub fn fixture(args: &[&str]) -> String {
     command
 }
 
+/// Swap the dispatch `exec_template` in the frozen `dispatch.json` a run wrote.
+/// Every other field of the envelope, `agent_env` included, stays as recorded.
+pub fn set_dispatch_exec_template(cwd: &Path, template: &str) {
+    let path = iteration_dir(cwd).join("dispatch.json");
+    let mut dispatch = read_json(&path);
+    dispatch["harness_descriptor"]["dispatch"]["exec_template"] = json!(template);
+    fs::write(
+        &path,
+        format!("{}\n", serde_json::to_string_pretty(&dispatch).unwrap()),
+    )
+    .unwrap();
+}
+
 /// Mirrors `eval_magic::core::fs::real_path`, which the CLI applies to its own
 /// roots. A test that compares a path the CLI emitted against one it built from
 /// `TempDir` has to resolve its side the same way. On macOS, for example, temp

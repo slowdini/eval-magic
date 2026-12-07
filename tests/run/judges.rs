@@ -309,6 +309,89 @@ fn set_descriptor_template(cwd: &Path, field: &str, template: &str) {
     .unwrap();
 }
 
+/// A judge runs with the same dispatch environment an agent gets, so the
+/// claude-code default must reach judge processes too. The judge task is
+/// written directly: ingest would otherwise need a full eval dispatch first.
+#[test]
+fn claude_code_judge_dispatch_disables_claudeai_connectors() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), JUDGED_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--mode",
+            "new-skill",
+            "--harness",
+            "claude-code",
+            "--no-guard",
+        ])
+        .assert()
+        .success();
+
+    let response = iteration_dir(&cwd)
+        .join("judge-responses")
+        .join("clear.json");
+    let judge_tasks = serde_json::json!({
+        "tasks": [{
+            "eval_id": "reviewed",
+            "condition": "with_skill",
+            "assertion_id": "clear",
+            "response_path": response.to_str().unwrap(),
+            "dispatch_prompt_path": tmp.path().join("prompt.md").to_str().unwrap(),
+        }]
+    });
+    fs::write(
+        iteration_dir(&cwd).join("judge-tasks.json"),
+        judge_tasks.to_string(),
+    )
+    .unwrap();
+
+    // Stands in for `claude -p`: records the variable it was spawned with, then
+    // writes a verdict so the batch completes.
+    let record = tmp.path().join("judge-claudeai-env.txt");
+    let verdict = r#"{\"passed\":true,\"evidence\":\"stub verdict\",\"confidence\":0.8}"#;
+    // The trailing `: {mode_args}` keeps the slot claude-code's [plan_mode]
+    // requires; the `:` builtin ignores the words it expands to.
+    let template = format!(
+        "{} && {} && : {{mode_args}}",
+        fixture(&[
+            "--echo-env",
+            "ENABLE_CLAUDEAI_MCP_SERVERS",
+            "--write",
+            record.to_str().unwrap(),
+        ]),
+        fixture(&[
+            "--text",
+            verdict,
+            "--newline",
+            "--write",
+            response.to_str().unwrap(),
+        ]),
+    );
+    set_descriptor_template(&cwd, "exec_template", &template);
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["dispatch", "--judges", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--iteration",
+            "1",
+            "--harness",
+            "claude-code",
+        ])
+        .assert()
+        .success();
+
+    assert_eq!(fs::read_to_string(&record).unwrap(), "false");
+}
+
 /// A judge runs from the iteration directory, outside every guarded task env,
 /// so it must not inherit the eval dispatch's hook-trust bypass. The stub
 /// records the guard fragment it was handed.
