@@ -165,6 +165,10 @@ differently. `detect-stray-writes` reads the frozen task policy from `dispatch.j
 same classifier after the run. A legacy dispatch without `guard_policy` uses an empty command
 policy rather than guessing which defaults applied.
 
+Every task environment gets an empty `tmp/` directory when `run` sets it up, guarded or not. It is
+the scratch directory that the dispatch prompt and the denial message for out-of-environment
+redirects point to, and Git ignores it.
+
 Command matching is by token prefix: an `allow_commands` entry allows every command that starts
 with those tokens, so `npm run` allows `npm run <anything>`.
 
