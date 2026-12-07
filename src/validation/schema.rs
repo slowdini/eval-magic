@@ -588,7 +588,8 @@ mod tests {
                 "dispatch_prompt_path": "/w/judge-prompts/__skill_invoked.txt",
                 "evidence_bundle": {
                     "path": "/w/judge-evidence.md", "bytes": 1024,
-                    "byte_limit": 98304, "truncated": false
+                    "byte_limit": 98304, "fields_truncated": false,
+                    "bundle_cap_reached": false
                 },
                 "dispatch_prompt_bytes": 4096,
                 "dispatch_prompt_byte_limit": 131072
@@ -612,7 +613,8 @@ mod tests {
                 "response_path": "/w/r.json", "dispatch_prompt_path": "/w/p.txt",
                 "evidence_bundle": {
                     "path": "/w/judge-evidence.md", "bytes": 1024,
-                    "byte_limit": 98304, "truncated": false
+                    "byte_limit": 98304, "fields_truncated": false,
+                    "bundle_cap_reached": false
                 },
                 "dispatch_prompt_bytes": 4096,
                 "dispatch_prompt_byte_limit": 131072,

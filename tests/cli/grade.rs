@@ -720,7 +720,8 @@ fn grade_writes_prompt_files_and_drops_inline_prompt() {
         let contents = fs::read_to_string(prompt_path).unwrap();
         let evidence = &t["evidence_bundle"];
         assert_eq!(evidence["byte_limit"], json!(98_304));
-        assert_eq!(evidence["truncated"], json!(false));
+        assert_eq!(evidence["fields_truncated"], json!(false));
+        assert_eq!(evidence["bundle_cap_reached"], json!(false));
         let evidence_path = evidence["path"].as_str().unwrap();
         assert!(evidence_path.ends_with("judge-evidence.md"));
         let evidence_contents = fs::read_to_string(evidence_path).unwrap();
