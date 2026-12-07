@@ -228,8 +228,9 @@ digest of the run's `run.json` bytes, and a digest of the content of its resolve
 (each file's relative path and bytes, with a directory walked in sorted order). A reused check does
 not run again, and its `setup_files` are not copied again. Editing the assertion, editing a setup
 file, or recording a different run makes the next `grade` execute it. A setup file whose source is
-missing fails grading even when a stored result exists. `eval-magic grade --overwrite` ignores every stored result and executes each check again. A
-result stored by an older version of eval-magic, without all three digests, is executed once.
+missing fails grading even when a stored result exists. `eval-magic grade --overwrite` ignores
+every stored result and executes each check again. A result stored by an older version of
+eval-magic, without all three digests, is executed once.
 
 Command checks need task-scoped environments. Grading stops with a "fresh iteration" error when two
 dispatch tasks share one environment, so build a new iteration rather than grading such a
