@@ -398,7 +398,7 @@ fn help_documents_guard_denial_artifacts_and_privacy() {
         .assert()
         .success()
         .stdout(contains("guard-denials.jsonl"))
-        .stdout(contains("never the full command or patch"));
+        .stdout(contains("300 bytes"));
 
     for command in ["ingest", "detect-stray-writes", "aggregate"] {
         skill_eval()

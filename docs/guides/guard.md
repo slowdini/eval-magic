@@ -175,6 +175,20 @@ the field existed. `permission-denials.json` never carries command text.
 
 Commands can contain secrets. Treat `guard-denials.json` with the same care as the transcripts.
 
+## Test a policy without recording denials
+
+`eval-magic guard <marker>` is the hook the harness calls, and it appends every denial to the denial
+log the marker names. Running it by hand against a live environment therefore adds entries to that
+environment's report. Pass `--check` to test a policy safely:
+
+```bash
+echo '{"tool_name":"Bash","tool_input":{"command":"echo x > /etc/out"}}' \
+  | eval-magic guard --check .claude/skills/.slow-powers-eval-guard.json
+```
+
+`--check` reads the same payload from stdin and prints the same verdict with the same exit code, but
+records no denial. An empty output means the call is allowed.
+
 The command policy is not a complete shell sandbox. Keep task environments isolated, inspect guard
 denials and stray-write findings during ingest, and use narrow `allow_commands` entries when the
 eval does not need every operation a tool exposes.
