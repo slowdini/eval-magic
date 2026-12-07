@@ -198,11 +198,11 @@ fn a_complete_one_shot_record_can_show_absence() {
 }
 
 #[test]
-fn a_record_without_a_conversation_can_show_absence() {
-    assert_eq!(
-        absence_unverifiable(&absent("tool_invocation_matches", "x"), Some(&run(None))),
-        None
-    );
+fn a_record_without_a_conversation_cannot_show_absence() {
+    for kind in ["tool_invocation_matches", "assistant_message_matches"] {
+        let reason = absence_unverifiable(&absent(kind, "x"), Some(&run(None)));
+        assert!(reason.unwrap().contains("no conversation record"), "{kind}");
+    }
 }
 
 #[test]

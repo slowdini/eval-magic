@@ -73,6 +73,7 @@ An `absent` check never passes on missing evidence. It is reported as unverifiab
 evidence starts with `unverifiable:`, when:
 
 - the run has no `run.json`;
+- the run record has no conversation record, so the completeness of its transcript is unknown;
 - the conversation timed out;
 - a round the runner delivered has no recorded assistant message or tool call, which means its
   transcript was missing or could not be parsed.

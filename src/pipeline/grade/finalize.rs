@@ -149,8 +149,6 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 let unverifiable =
                                     if tc.expect == Some(TranscriptExpectation::Absent) {
                                         absence_gap.is_some()
-                                            || (tc.check == "assistant_message_matches"
-                                                && conversation.is_none())
                                     } else {
                                         match tc.check.as_str() {
                                             "assistant_message_matches" => conversation.is_none(),

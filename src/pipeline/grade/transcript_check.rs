@@ -123,7 +123,12 @@ pub fn absence_unverifiable(
                 .to_string(),
         );
     };
-    let conversation = run.conversation.as_ref()?;
+    let Some(conversation) = run.conversation.as_ref() else {
+        return Some(
+            "the run has no conversation record, so the transcript's completeness is unknown."
+                .to_string(),
+        );
+    };
     if conversation.status == ConversationStatus::TimedOut {
         return Some(
             "the run timed out before it finished, so the evidence may have appeared after the \

@@ -283,7 +283,7 @@
         "expect": {
           "type": "string",
           "enum": ["present", "absent"],
-          "description": "'present' (default) passes when the pattern is found. 'absent' passes when it is not found anywhere in the transcript; a run whose transcript is missing, unparsed or cut short is unverifiable instead of passing. Cannot be combined with must_precede."
+          "description": "'present' (default) passes when the pattern is found. 'absent' passes when it is not found anywhere in the transcript; a run whose transcript is missing, unparsed, cut short, or has no conversation record is unverifiable instead of passing. Cannot be combined with must_precede."
         },
         "pattern": {
           "type": "string",
