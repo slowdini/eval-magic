@@ -30,7 +30,8 @@ pub use finalize::{FinalizeSummary, finalize};
 pub use instrument::{GradingInstrument, resolve_grading_instrument};
 pub use judge_tasks::{EmitSummary, check_skill_invoked_from_transcript, emit_judge_tasks};
 pub use transcript_check::{
-    ToolNaming, grade_transcript_check, grade_transcript_check_with_context,
+    ToolNaming, absence_unverifiable, grade_transcript_check, grade_transcript_check_with_context,
+    unverifiable_absence,
 };
 
 /// The resolved inputs both grade modes read: the iteration directory, the

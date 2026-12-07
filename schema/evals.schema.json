@@ -278,7 +278,12 @@
         "type": { "const": "transcript_check" },
         "check": {
           "type": "string",
-          "description": "Runner check kind: tool_invocation_matches, or assistant_message_matches for a scripted conversation."
+          "description": "Runner check kind: tool_invocation_matches (a tool call matches the pattern), or assistant_message_matches (an assistant message matches the pattern). Both accept expect: absent."
+        },
+        "expect": {
+          "type": "string",
+          "enum": ["present", "absent"],
+          "description": "'present' (default) passes when the pattern is found. 'absent' passes when it is not found anywhere in the transcript; a run whose transcript is missing, unparsed or cut short is unverifiable instead of passing. Cannot be combined with must_precede."
         },
         "pattern": {
           "type": "string",

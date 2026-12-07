@@ -989,3 +989,130 @@ fn finalize_grades_native_names_only_when_conditions_name_no_harness() {
         "no descriptor means no roles, so the message reads as it always did"
     );
 }
+
+/// Finalize an `expect: absent` assertion against a recorded run whose
+/// `conversation` is given, returning the assertion result and stdout.
+fn finalize_absent(
+    conversation: serde_json::Value,
+    tool_invocations: serde_json::Value,
+) -> (serde_json::Value, String) {
+    use serde_json::json;
+    let (_tmp, root) = canonical_root();
+    let skill_dir = root.join("skill-dir");
+    let skill_sub = skill_dir.join("mr-review");
+    write_skill(
+        &skill_sub,
+        "---\nname: mr-review\ndescription: review MRs\n---\n\nbody\n",
+        &json!({"skill_name": "mr-review", "evals": [
+            {"id": "pos-eval", "prompt": "Fix the failing build.", "expected_output": "no stash",
+             "skill_should_trigger": false,
+             "assertions": [{"id": "never-stashed", "type": "transcript_check",
+                             "check": "tool_invocation_matches", "pattern": "git stash",
+                             "expect": "absent"}]}
+        ]}),
+    );
+    let skill_md = skill_sub.join("SKILL.md").to_string_lossy().into_owned();
+    let cwd = root.join("work");
+    let iteration_dir = cwd
+        .join(".eval-magic")
+        .join("mr-review")
+        .join("iteration-1");
+    let cond_dir = iteration_dir.join("eval-pos-eval").join("with_skill");
+    fs::create_dir_all(&cond_dir).unwrap();
+    fs::write(
+        iteration_dir.join("conditions.json"),
+        serde_json::to_string(&json!({
+            "mode": "new-skill",
+            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "timestamp": "2026-06-08T00:00:00.000Z",
+            "harness": "claude-code",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        cond_dir.join("run.json"),
+        serde_json::to_string(&json!({
+            "eval_id": "pos-eval", "condition": "with_skill", "skill_path": skill_md,
+            "prompt": "p", "files": [], "final_message": "done",
+            "tool_invocations": tool_invocations, "conversation": conversation,
+            "total_tokens": 100, "duration_ms": 1000,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let output = grade_cmd(&cwd, &skill_dir, Some("claude-code"))
+        .arg("--finalize")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let grading: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(cond_dir.join("grading.json")).unwrap()).unwrap();
+    (
+        grading["assertion_results"][0].clone(),
+        String::from_utf8(output.stdout).unwrap(),
+    )
+}
+
+fn one_shot_conversation(status: &str) -> serde_json::Value {
+    let mut conversation = serde_json::json!({
+        "status": status, "delivered_followups": 0,
+        "events": [
+            {"type": "user_message", "ordinal": 0, "round": 1, "text": "Fix it."},
+            {"type": "assistant_message", "ordinal": 1, "round": 1, "text": "Fixed."}
+        ]
+    });
+    if status == "timed_out" {
+        conversation["timed_out_in_round"] = serde_json::json!(1);
+    }
+    conversation
+}
+
+#[test]
+fn finalize_passes_an_absent_check_on_a_complete_run_with_no_tool_calls() {
+    let (result, stdout) =
+        finalize_absent(one_shot_conversation("completed"), serde_json::json!([]));
+    assert_eq!(result["passed"], serde_json::json!(true), "{result}");
+    assert!(
+        stdout.contains("1 substantive assertion(s) graded"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("0 transcript_check unverifiable"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn finalize_fails_an_absent_check_that_finds_its_evidence() {
+    let (result, _) = finalize_absent(
+        one_shot_conversation("completed"),
+        serde_json::json!([{"name": "Bash", "args": {"command": "git stash"}, "ordinal": 0}]),
+    );
+    assert_eq!(result["passed"], serde_json::json!(false), "{result}");
+    assert!(
+        result["evidence"].as_str().unwrap().contains("ordinal 0"),
+        "{result}"
+    );
+}
+
+#[test]
+fn finalize_reports_an_absent_check_on_a_timed_out_run_as_unverifiable() {
+    let (result, stdout) =
+        finalize_absent(one_shot_conversation("timed_out"), serde_json::json!([]));
+    assert_eq!(result["passed"], serde_json::json!(false), "{result}");
+    assert!(
+        result["evidence"].as_str().unwrap().contains("timed out"),
+        "{result}"
+    );
+    assert!(
+        stdout.contains("1 transcript_check unverifiable"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("0 substantive assertion(s) graded"),
+        "{stdout}"
+    );
+}

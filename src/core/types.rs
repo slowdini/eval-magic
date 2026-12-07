@@ -41,6 +41,19 @@ pub struct AssertionTranscriptCheck {
     pub pattern: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub must_precede: Option<MustPrecede>,
+    /// Whether the evidence must be found (`present`, the default) or must not
+    /// be (`absent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<TranscriptExpectation>,
+}
+
+/// Whether a `transcript_check` passes when its evidence is found or when it
+/// is not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranscriptExpectation {
+    Present,
+    Absent,
 }
 
 /// An assertion graded by an LLM judge against a rubric.

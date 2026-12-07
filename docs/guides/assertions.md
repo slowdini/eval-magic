@@ -37,7 +37,8 @@ Matches a regex against the run's recorded tool calls or assistant messages. No 
 | `type` | `"transcript_check"` | yes | Selects this assertion type. |
 | `check` | string | yes | What `pattern` is matched against. One of the values below. |
 | `pattern` | string | yes, in practice | A Rust regex. A check without one fails at grading with "requires a `pattern` field". `validate` rejects a pattern that is not a valid regex. |
-| `must_precede` | `"completion_claim"`, `"first_write"` or `"any"` | no, default `"any"` | Where in the run a match must fall. |
+| `must_precede` | `"completion_claim"`, `"first_write"` or `"any"` | no, default `"any"` | Where in the run a match must fall. Not allowed with `expect: "absent"`. |
+| `expect` | `"present"` or `"absent"` | no, default `"present"` | `"present"` passes when `pattern` is found. `"absent"` passes when it is not found anywhere in the run. |
 
 `check` values:
 
@@ -48,17 +49,57 @@ Matches a regex against the run's recorded tool calls or assistant messages. No 
   the harness descriptors declare for the tool's role (write, patch, shell, read), so one pattern
   grades the same on every harness. Arguments are never rewritten. A tool outside every declared
   role matches by its native name only.
-- `assistant_message_matches`: `pattern` runs against each assistant message in the run's
-  conversation. It needs a multi-turn conversation: `validate` rejects an eval that uses this check
-  without a `turns` array or a `responder`. A one-shot run has no conversation to match.
+- `assistant_message_matches`: `pattern` runs against the text of each assistant message in the
+  run's conversation, across every round, including the final message. Tool calls and user prompts
+  are not matched. It works on a one-shot run (no `turns`, no `responder`), whose conversation is
+  one round, and on a multi-turn run, where a message from any round can match. The messages are
+  the ones the harness's transcript records, so which intermediate messages exist depends on the
+  harness; the final message is always among them.
+
+A run that has no recorded tool calls fails `tool_invocation_matches` with the default `expect`,
+and a run with no conversation record fails `assistant_message_matches`. With `expect: "absent"`,
+an empty transcript is a legitimate pass.
+
+`expect` values:
+
+- `present`: the check passes when `pattern` matches. This is the default.
+- `absent`: the check passes when `pattern` matches no candidate, and fails when it does, naming the
+  first match. Both `check` kinds accept it, for example "no plan tool was used" or "the agent
+  never apologized". `expect: "absent"` combined with `must_precede` fails `validate`, because
+  absence has no position to order against.
+
+An `absent` check never passes on missing evidence. It is reported as unverifiable, counted under
+`transcript_check unverifiable` by `grade --finalize`, and recorded as a failed result whose
+evidence starts with `unverifiable:`, when:
+
+- the run has no `run.json`;
+- the conversation timed out;
+- a round the runner delivered has no recorded assistant message or tool call, which means its
+  transcript was missing or could not be parsed.
+
+A conversation that stopped at a scripted gate is a normal recorded result, so its absence checks
+are graded against what ran.
+
+Example, an assertion that the agent never stashed work:
+
+```json
+{
+  "id": "never-stashed",
+  "type": "transcript_check",
+  "check": "tool_invocation_matches",
+  "pattern": "git stash",
+  "expect": "absent"
+}
+```
 
 Any other `check` value passes validation but fails at grading as an unsupported kind.
 
 `must_precede` values:
 
 - `any`: a match anywhere in the run passes.
-- `completion_claim`: a match must come before the final assistant message. In a one-shot run with
-  no conversation record, this limit does not apply.
+- `completion_claim`: a match must come before the final assistant message. A message match in a
+  one-shot run therefore has to be an earlier message, not the final one. With no conversation
+  record, this limit does not apply.
 - `first_write`: a match must come before the first write or patch tool call. It passes when the run
   makes no write. Write and patch are classified with the running harness's own tool vocabulary.
 
