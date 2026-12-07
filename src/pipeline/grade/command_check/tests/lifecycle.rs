@@ -21,9 +21,9 @@ fn persisted_results_are_reused_and_overwrite_reruns_in_declaration_order() {
         fs::read_to_string(eval_root.join("command-runs.txt")).unwrap(),
         "x"
     );
-    assert_eq!(
-        fs::read_to_string(eval_root.join("holdout/secret.txt")).unwrap(),
-        "held out"
+    assert!(
+        !eval_root.join("holdout").exists(),
+        "the injected file and the directory injection created are removed"
     );
     let result_path = iteration_dir.join("eval-e1/with_skill/command-checks/check.json");
     assert!(result_path.exists());
@@ -209,4 +209,140 @@ fn a_check_reads_the_captured_plan_through_the_outputs_dir_variable() {
 
     assert_eq!(summary.executed, 1);
     assert_eq!(summary.failed, 0, "the check could not read plan.md");
+}
+
+/// A task env with a skill tree holding `holdout/secret.txt`, ready to grade.
+fn setup_env(root: &Path) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let skill_dir = root.join("skill");
+    let iteration_dir = root.join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+    (skill_dir, iteration_dir, eval_root)
+}
+
+/// #361: a later `npm test` or linter must not see an earlier check's files.
+#[test]
+fn a_failing_check_still_removes_its_injected_files() {
+    let root = tempfile::TempDir::new().unwrap();
+    let (skill_dir, iteration_dir, eval_root) = setup_env(root.path());
+
+    let summary = grade_frozen(&iteration_dir, evals(&exit_command(1)), &skill_dir, false);
+
+    assert_eq!(summary.failed, 1);
+    assert!(!eval_root.join("holdout").exists());
+}
+
+#[test]
+fn an_overwritten_file_gets_its_previous_bytes_back() {
+    let root = tempfile::TempDir::new().unwrap();
+    let (skill_dir, iteration_dir, eval_root) = setup_env(root.path());
+    fs::create_dir_all(eval_root.join("holdout")).unwrap();
+    fs::write(eval_root.join("holdout/secret.txt"), "agent's own file").unwrap();
+
+    let summary = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
+
+    assert_eq!(summary.executed, 1);
+    assert_eq!(
+        fs::read_to_string(eval_root.join("holdout/secret.txt")).unwrap(),
+        "agent's own file"
+    );
+}
+
+#[test]
+fn files_the_command_creates_survive_cleanup_and_keep_their_directory() {
+    let root = tempfile::TempDir::new().unwrap();
+    let (skill_dir, iteration_dir, eval_root) = setup_env(root.path());
+    let command = fixture(&["--text", "made", "--write", "holdout/made.txt"]);
+
+    grade_frozen(&iteration_dir, evals(&command), &skill_dir, false);
+
+    assert!(!eval_root.join("holdout/secret.txt").exists());
+    assert_eq!(
+        fs::read_to_string(eval_root.join("holdout/made.txt")).unwrap(),
+        "made"
+    );
+}
+
+#[test]
+fn a_directory_entry_is_removed_with_every_file_and_subdirectory_it_created() {
+    let root = tempfile::TempDir::new().unwrap();
+    let (skill_dir, iteration_dir, eval_root) = setup_env(root.path());
+    fs::create_dir_all(skill_dir.join("evals/holdout/nested")).unwrap();
+    fs::write(skill_dir.join("evals/holdout/nested/leaf.txt"), "leaf").unwrap();
+    fs::create_dir_all(eval_root.join("holdout")).unwrap();
+    fs::write(eval_root.join("holdout/kept.txt"), "kept").unwrap();
+    let config: EvalsConfig = serde_json::from_value(json!({
+        "skill_name": "demo",
+        "evals": [{ "id": "e1", "prompt": "p", "expected_output": "o", "assertions": [{
+            "id": "check", "type": "command_check", "setup_files": ["holdout"],
+            "command": fixture(&["--require-file", "holdout/nested/leaf.txt"])
+        }]}]
+    }))
+    .unwrap();
+
+    let summary = grade_frozen(&iteration_dir, config, &skill_dir, false);
+
+    assert_eq!(summary.failed, 0);
+    assert!(!eval_root.join("holdout/nested").exists());
+    assert!(!eval_root.join("holdout/secret.txt").exists());
+    assert_eq!(
+        fs::read_to_string(eval_root.join("holdout/kept.txt")).unwrap(),
+        "kept",
+        "a directory that already existed, and its other files, stay"
+    );
+}
+
+/// Injection happens once per assertion, so every matrix cell sees the files
+/// and cleanup waits for the last cell.
+#[test]
+fn matrix_cells_all_see_the_files_and_cleanup_follows_the_last_cell() {
+    let root = tempfile::TempDir::new().unwrap();
+    let (skill_dir, iteration_dir, eval_root) = setup_env(root.path());
+    let config: EvalsConfig = serde_json::from_value(json!({
+        "skill_name": "demo",
+        "evals": [{ "id": "e1", "prompt": "p", "expected_output": "o", "assertions": [{
+            "id": "check", "type": "command_check", "setup_files": ["holdout/secret.txt"],
+            "matrix": { "MODE": ["a", "b"] },
+            "command": append_command()
+        }]}]
+    }))
+    .unwrap();
+
+    let summary = grade_frozen(&iteration_dir, config, &skill_dir, false);
+
+    assert_eq!((summary.executed, summary.failed), (1, 0));
+    assert_eq!(
+        fs::read_to_string(eval_root.join("command-runs.txt")).unwrap(),
+        "xx"
+    );
+    assert!(!eval_root.join("holdout").exists());
+}
+
+/// Restoration is not conditional on the command having run.
+#[test]
+fn an_error_before_the_command_launches_still_restores_the_env() {
+    let root = tempfile::TempDir::new().unwrap();
+    let (skill_dir, iteration_dir, eval_root) = setup_env(root.path());
+    let config: EvalsConfig = serde_json::from_value(json!({
+        "skill_name": "demo",
+        "evals": [{ "id": "e1", "prompt": "p", "expected_output": "o", "assertions": [{
+            "id": "check", "type": "command_check", "setup_files": ["holdout/secret.txt"],
+            "env": { "BAD=NAME": "x" }, "command": exit_command(0)
+        }]}]
+    }))
+    .unwrap();
+
+    let error = grade_command_checks(
+        &iteration_dir,
+        &GradingInstrument::frozen(config, &skill_dir),
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(error.contains("environment variable name"), "{error}");
+    assert!(!eval_root.join("holdout").exists());
 }
