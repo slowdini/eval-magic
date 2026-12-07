@@ -14,7 +14,7 @@ use crate::pipeline::error::PipelineError;
 use crate::pipeline::grade::instrument::GradingInstrument;
 use crate::validation::{SchemaName, validate_against_schema};
 
-use cache::{definition_digest, has_cached_results, run_record_digest};
+use cache::{definition_digest, has_cached_results, remove_stale_results, run_record_digest};
 
 const DIAGNOSTIC_LIMIT: usize = 2 * 1024;
 
@@ -168,6 +168,9 @@ pub fn grade_command_checks(
             ));
         }
         let eval_root = Path::new(eval_root);
+
+        let live_ids: Vec<&str> = checks.iter().map(|check| check.id.as_str()).collect();
+        remove_stale_results(&results_dir, &live_ids)?;
 
         for check in checks {
             validate_assertion_id(&check.id)?;

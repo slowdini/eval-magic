@@ -172,3 +172,32 @@ fn multiple_checks_execute_in_declaration_order_against_one_env() {
         assert!(result.passed, "{id}: {}", result.evidence);
     }
 }
+
+#[test]
+fn result_files_for_removed_assertion_ids_are_deleted_when_the_cell_is_graded() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+    let command_checks = iteration_dir.join("eval-e1/with_skill/command-checks");
+    fs::create_dir_all(&command_checks).unwrap();
+    fs::write(command_checks.join("renamed-away.json"), "{}").unwrap();
+    fs::write(command_checks.join("notes.txt"), "keep").unwrap();
+
+    grade_frozen(&iteration_dir, evals(&exit_command(0)), &skill_dir, false);
+
+    assert!(
+        !command_checks.join("renamed-away.json").exists(),
+        "a result for an id no command_check names any more must be removed"
+    );
+    assert!(command_checks.join("check.json").exists());
+    assert_eq!(
+        fs::read_to_string(command_checks.join("notes.txt")).unwrap(),
+        "keep",
+        "only *.json result files are removed"
+    );
+}

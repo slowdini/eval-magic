@@ -38,3 +38,29 @@ pub(super) fn has_cached_results(results_dir: &Path) -> Result<bool, PipelineErr
     }
     Ok(false)
 }
+
+/// Delete `*.json` result files directly in `results_dir` whose id no
+/// `command_check` of the eval names any more, left behind when an assertion is
+/// renamed or removed. Anything else in the directory is left alone.
+pub(super) fn remove_stale_results(
+    results_dir: &Path,
+    live_ids: &[&str],
+) -> Result<(), PipelineError> {
+    if !results_dir.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(results_dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".json")) else {
+            continue;
+        };
+        if !live_ids.contains(&id) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
