@@ -105,7 +105,8 @@ one pass, and an untracked creation is not missed. Raw `files_touched`, `lines_a
 `lines_removed`, and zero-context `hunks` go to `diff-scope.json`, alongside the changed-file list;
 the diff itself goes to `diff.patch` beside it, capped and marked when a diff exceeds the cap.
 `benchmark.json` preserves the metrics per run even without a `diff_scope` assertion. An assertion
-may gate `max_files_touched`, `max_lines_changed` (added plus removed), or both.
+may gate `max_files_touched`, `max_lines_changed` (added plus removed), and the paths changed
+(`allowed_paths`, `forbidden_paths`), alone or together.
 
 **What counts is what Git counts.** The measurement runs under the same rules the baseline commit
 was built under: the codebase's own `.gitignore` holds, so a run that compiles does not report its
