@@ -281,6 +281,9 @@ An assertion's score in `grading.json` is the mean of its verified verdicts, und
 every verdict in `judge_samples`. One with no verified verdict has `points: null` and is left out of
 the run's score. `finalize` warns about each missing, malformed, or off-rubric file; re-run
 `eval-magic dispatch --judges` to fill missing ones.
+`--only` and `--skip` narrow that dispatch to the named evals, using the same ids `run` accepts.
+The verdict totals and completion status then cover only the selected evals, so the batch exits
+successfully once their verdicts exist.
 
 ### Where rubric scores go
 
