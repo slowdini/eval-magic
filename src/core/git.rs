@@ -25,6 +25,17 @@ use crate::core::{GitOutput, clear_git_environment};
 /// to what the agent under test sees.
 pub const BASELINE_REF: &str = "refs/eval-magic/baseline";
 
+/// True when `path` names the root `.git` metadata the runner owns: its first
+/// component, after any leading `./`, is `.git` in any case, since macOS
+/// volumes fold case. Nested `.git` paths are ordinary files.
+pub fn is_root_git_metadata(path: &Path) -> bool {
+    path.components()
+        .find(|component| !matches!(component, std::path::Component::CurDir))
+        .is_some_and(|component| {
+            matches!(component, std::path::Component::Normal(name) if name.eq_ignore_ascii_case(".git"))
+        })
+}
+
 /// A scratch git configuration that resolves to nothing.
 ///
 /// Holds the `TempDir` alive: dropping it removes the empty global config file

@@ -346,3 +346,31 @@ fn an_error_before_the_command_launches_still_restores_the_env() {
     assert!(error.contains("environment variable name"), "{error}");
     assert!(!eval_root.join("holdout").exists());
 }
+
+/// A evals file that skipped `validate` must still not inject into `.git`.
+#[test]
+fn git_metadata_setup_file_is_rejected_at_grade_time_before_anything_is_written() {
+    let root = tempfile::TempDir::new().unwrap();
+    let (skill_dir, iteration_dir, eval_root) = setup_env(root.path());
+    fs::create_dir_all(skill_dir.join("evals/.git")).unwrap();
+    fs::write(skill_dir.join("evals/.git/config"), "[core]").unwrap();
+    let config: EvalsConfig = serde_json::from_value(json!({
+        "skill_name": "demo",
+        "evals": [{ "id": "e1", "prompt": "p", "expected_output": "o", "assertions": [{
+            "id": "check", "type": "command_check", "setup_files": [".git/config"],
+            "command": exit_command(0)
+        }]}]
+    }))
+    .unwrap();
+
+    let error = grade_command_checks(
+        &iteration_dir,
+        &GradingInstrument::frozen(config, &skill_dir),
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(error.contains(".git/config"), "{error}");
+    assert!(!eval_root.join(".git").exists());
+}

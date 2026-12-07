@@ -246,9 +246,9 @@ is a path relative to the skill's `evals/` directory.
   a symlink in the source is copied as its content.
 - **Path rules.** An entry must be relative and must not contain a `..` component; `validate` and
   the grader both reject it. A path that overlaps any of the eval's agent-visible `files`, in either
-  direction, is also rejected, because held-out files must not collide with visible ones. Root Git
-  metadata is runner-owned, so do not target a leading `.git` component; `validate` does not
-  currently reject it.
+  direction, is also rejected, because held-out files must not collide with visible ones. An entry
+  whose first component is `.git` in any letter case is rejected by both too, because root Git
+  metadata is runner-owned. A nested `.git` path, such as `vendor/.git/config`, is allowed.
 - **Timing.** The files are injected during `grade` (and during `ingest`, which ends by running
   `grade`), after the agent has finished and after the run's diff scope was captured. They are not
   present while the agent works, and a `diff_scope` assertion never counts them. A task with no

@@ -499,3 +499,20 @@ fn author_env_may_override_the_outputs_dir_variable() {
 
     assert!(result.passed, "{}", result.evidence);
 }
+
+#[test]
+fn validate_setup_relative_rejects_root_git_metadata_and_keeps_other_paths() {
+    for relative in [".git", ".git/config", "./.git/config", ".GIT/config"] {
+        let error = validate_setup_relative(relative).unwrap_err().to_string();
+        assert!(error.contains(".git"), "{relative}: {error}");
+        assert!(error.contains(relative), "{relative}: {error}");
+    }
+    for relative in [
+        ".github/workflows/x.yml",
+        "src/.gitkeep",
+        "holdout/.git/config",
+    ] {
+        validate_setup_relative(relative)
+            .unwrap_or_else(|error| panic!("{relative} should be accepted: {error}"));
+    }
+}
