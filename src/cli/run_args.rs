@@ -173,7 +173,8 @@ pub(crate) struct RunArgs {
     /// `promote-baseline`.
     #[arg(long)]
     pub agent_model: Option<String>,
-    /// Environment override for eval-agent dispatches (`KEY=VALUE`, repeatable).
+    /// Environment override for eval-agent, responder, and judge dispatches
+    /// (`KEY=VALUE`, repeatable).
     ///
     /// Descriptor defaults from `[dispatch.env]` apply first; repeated CLI
     /// entries override them by key, with the last occurrence winning. Values

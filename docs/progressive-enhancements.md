@@ -22,8 +22,8 @@ truth** for how to dispatch: `run` writes `RUNBOOK.md` and `dispatch-manifest.md
 command for the selected harness — hand-maintained docs never carry command recipes. Eval-agent
 environment defaults are harness-independent: `[dispatch.env]` layers merge by key and repeatable
 `run --agent-env KEY=VALUE` entries override them. The resolved map is recorded in
-`conditions.json` / `dispatch.json` and applied by the runner when it spawns each task; judges and
-runner-owned `command_check` subprocesses remain separate.
+`conditions.json` / `dispatch.json` and applied by the runner when it spawns each eval-agent,
+responder, or judge command; runner-owned `command_check` subprocesses do not receive it.
 
 ## The baseline contract
 

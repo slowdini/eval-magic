@@ -199,8 +199,9 @@ pub trait HarnessAdapter {
         Vec::new()
     }
 
-    /// Environment defaults applied only to eval-agent dispatches. Generic run
-    /// orchestration merges `run --agent-env` values over this map.
+    /// Environment defaults applied to eval-agent, responder, and judge
+    /// dispatches. Generic run orchestration merges `run --agent-env` values
+    /// over this map.
     fn dispatch_environment(&self) -> BTreeMap<String, String> {
         BTreeMap::new()
     }
