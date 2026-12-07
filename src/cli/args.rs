@@ -120,12 +120,16 @@ pub struct CommonArgs {
     pub workspace_dir: Option<String>,
     /// Restrict to these eval ids (comma-separated).
     ///
-    /// Mutually exclusive with `--skip`; every named id must exist or the run
-    /// aborts with the available ids listed. For cost-conscious reduced-set runs
-    /// without editing `evals.json`.
+    /// `run` and `dispatch` both honor it: `dispatch` runs only the selected
+    /// evals' agent tasks, or with `--judges` only their judge tasks, and
+    /// reports completion for that selection alone. Mutually exclusive with
+    /// `--skip`; every named id must exist, or the command aborts with the
+    /// available ids listed. For cost-conscious reduced-set runs without editing
+    /// `evals.json`.
     #[arg(long)]
     pub only: Option<String>,
     /// Skip these eval ids (comma-separated). Mutually exclusive with `--only`.
+    /// `run` and `dispatch` both honor it, with the same selection rules.
     #[arg(long)]
     pub skip: Option<String>,
     /// Replace existing records and rerun completed command checks.

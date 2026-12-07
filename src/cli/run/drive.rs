@@ -20,6 +20,7 @@ use crate::adapters::descriptor::finalize_descriptor;
 use crate::adapters::descriptor_adapter::DescriptorAdapter;
 use crate::cli::run::conversation::{DispatchSettings, TaskOutcome, cause_label, run_task};
 use crate::cli::run::dispatch::DispatchTask;
+use crate::cli::run::eval_selection::{selects_eval, validate_eval_selection};
 use crate::core::{ConversationStopReason, posix_shell, validate_agent_environment_entry};
 
 /// The run-time half of `dispatch.json`: everything the driver needs to execute
@@ -185,16 +186,19 @@ impl DispatchSummary {
     }
 }
 
-/// Execute every task in `dispatch_path`, or just the selected indices.
+/// Execute every task in `dispatch_path`, or just the selected indices and evals.
 pub fn command_dispatch(
     dispatch_path: &Path,
     task_indices: &[usize],
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
     overwrite: bool,
     timeout: Option<Duration>,
     jobs: usize,
 ) -> anyhow::Result<DispatchSummary> {
     let envelope = DispatchEnvelope::load(dispatch_path)?;
-    let selected = select_tasks(&envelope, task_indices)?;
+    check_plan_selection(&envelope, only, skip)?;
+    let selected = select_tasks(&envelope, task_indices, only, skip)?;
     // Fail before spawning anything if this host has no shell, and warm the
     // process-wide cache so workers only ever read it.
     posix_shell().map_err(|message| anyhow!("{message}"))?;
@@ -300,19 +304,46 @@ impl Describe for TaskReport {
     }
 }
 
-/// The task indices to run: every task by default, or exactly those requested.
-/// An out-of-range index is an error before anything is dispatched, so a typo
-/// cannot half-run a batch.
-fn select_tasks(envelope: &DispatchEnvelope, requested: &[usize]) -> anyhow::Result<Vec<usize>> {
-    if requested.is_empty() {
-        return Ok((0..envelope.tasks.len()).collect());
+/// Validate `--only` / `--skip` against the evals the plan names. The plan is
+/// the reference rather than the judge tasks, so an eval with no judge tasks
+/// (every assertion code-checked) is still a valid id.
+pub(crate) fn check_plan_selection(
+    envelope: &DispatchEnvelope,
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
+) -> anyhow::Result<()> {
+    let mut available: Vec<&str> = Vec::new();
+    for task in &envelope.tasks {
+        if !available.contains(&task.eval_id.as_str()) {
+            available.push(task.eval_id.as_str());
+        }
     }
+    validate_eval_selection(&available, only, skip).map_err(|error| anyhow!("{error}"))
+}
+
+/// The task indices to run: every task by default, or exactly those requested,
+/// then narrowed to the selected evals. An out-of-range index is an error before
+/// anything is dispatched, so a typo cannot half-run a batch.
+fn select_tasks(
+    envelope: &DispatchEnvelope,
+    requested: &[usize],
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
+) -> anyhow::Result<Vec<usize>> {
     let total = envelope.tasks.len();
-    for index in requested {
-        anyhow::ensure!(
-            *index < total,
-            "--task-index {index} is out of range for {total} task(s)"
-        );
-    }
-    Ok(requested.to_vec())
+    let indices: Vec<usize> = if requested.is_empty() {
+        (0..total).collect()
+    } else {
+        for index in requested {
+            anyhow::ensure!(
+                *index < total,
+                "--task-index {index} is out of range for {total} task(s)"
+            );
+        }
+        requested.to_vec()
+    };
+    Ok(indices
+        .into_iter()
+        .filter(|&index| selects_eval(&envelope.tasks[index].eval_id, only, skip))
+        .collect())
 }

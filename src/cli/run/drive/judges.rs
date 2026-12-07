@@ -17,7 +17,8 @@ use serde::Deserialize;
 use crate::adapters::descriptor_adapter::DescriptorAdapter;
 use crate::adapters::harness::HarnessAdapter;
 use crate::cli::run::conversation::render_dispatch_command;
-use crate::cli::run::drive::DispatchEnvelope;
+use crate::cli::run::drive::{DispatchEnvelope, check_plan_selection};
+use crate::cli::run::eval_selection::selects_eval;
 use crate::core::{ShellOutcome, posix_shell, run_in_posix_shell};
 
 use super::{Describe, run_pool};
@@ -108,9 +109,12 @@ impl JudgeSummary {
     }
 }
 
-/// Dispatch every judge task that has no verdict yet.
+/// Dispatch every judge task that has no verdict yet, for the evals `--only` /
+/// `--skip` select. The totals and the completion check cover that selection.
 pub fn command_dispatch_judges(
     iteration_dir: &Path,
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
     overwrite: bool,
     timeout: Option<Duration>,
     jobs: usize,
@@ -129,18 +133,24 @@ pub fn command_dispatch_judges(
     // descriptor comes from the same frozen envelope the eval tasks used.
     let dispatch_path = iteration_dir.join("dispatch.json");
     let envelope = DispatchEnvelope::load(&dispatch_path)?;
+    check_plan_selection(&envelope, only, skip)?;
     // Both fail once, here, rather than identically inside every worker.
     posix_shell().map_err(|message| anyhow::anyhow!("{message}"))?;
     envelope.adapter(&dispatch_path)?;
 
-    let pending: Vec<&JudgeTask> = file
+    let selected: Vec<&JudgeTask> = file
         .tasks
         .iter()
+        .filter(|task| selects_eval(&task.eval_id, only, skip))
+        .collect();
+    let pending: Vec<&JudgeTask> = selected
+        .iter()
+        .copied()
         .filter(|task| overwrite || !task.verdict_present())
         .collect();
     let mut summary = JudgeSummary {
-        total: file.tasks.len(),
-        skipped: file.tasks.len() - pending.len(),
+        total: selected.len(),
+        skipped: selected.len() - pending.len(),
         ..JudgeSummary::default()
     };
 
@@ -165,8 +175,7 @@ pub fn command_dispatch_judges(
         .collect();
     // Counted from disk rather than from what was dispatched: a judge that ran
     // without writing its verdict has not produced one.
-    summary.present = file
-        .tasks
+    summary.present = selected
         .iter()
         .filter(|task| task.verdict_present())
         .count();
