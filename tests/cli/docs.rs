@@ -322,6 +322,57 @@ fn docs_judging_keeps_bundle_bounds_truncation_and_retention_contract() {
         .stdout(contains("pass^k"));
 }
 
+/// The assertions guide is hand-written, so the schema is what keeps it honest:
+/// every assertion type needs its own section, and that section has to name every
+/// property the schema defines for the type.
+#[test]
+fn assertions_guide_documents_every_schema_assertion_type_and_field() {
+    let schema: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(repo_root().join("schema/evals.schema.json")).unwrap(),
+    )
+    .unwrap();
+    let definitions = &schema["definitions"];
+    let guide = fs::read_to_string(repo_root().join("docs/guides/assertions.md")).unwrap();
+
+    let variants = definitions["assertion"]["oneOf"].as_array().unwrap();
+    assert!(!variants.is_empty());
+    for variant in variants {
+        let reference = variant["$ref"].as_str().unwrap();
+        let definition = &definitions[reference.trim_start_matches("#/definitions/")];
+        let type_name = definition["properties"]["type"]["const"].as_str().unwrap();
+
+        let heading = format!("## `{type_name}`");
+        let start = guide
+            .find(&heading)
+            .unwrap_or_else(|| panic!("assertions guide has no `{heading}` section"));
+        let section = &guide[start + heading.len()..];
+        let section = section.find("\n## ").map_or(section, |end| &section[..end]);
+
+        for property in definition["properties"].as_object().unwrap().keys() {
+            assert!(
+                section.contains(&format!("`{property}`")),
+                "the `{type_name}` section does not document `{property}`"
+            );
+        }
+    }
+}
+
+#[test]
+fn assertions_guide_is_reachable_from_the_commands_that_grade_assertions() {
+    for args in [["ingest", "--help"], ["grade", "--help"]] {
+        skill_eval()
+            .args(args)
+            .assert()
+            .success()
+            .stdout(contains("eval-magic docs assertions"));
+    }
+    skill_eval()
+        .args(["docs", "assertions"])
+        .assert()
+        .success()
+        .stdout(contains("EVAL_MAGIC_OUTPUTS_DIR"));
+}
+
 #[test]
 fn shipped_guides_do_not_depend_on_repository_relative_links() {
     for (topic, _, body, path) in guide_sources() {

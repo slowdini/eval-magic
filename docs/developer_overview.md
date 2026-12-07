@@ -154,6 +154,9 @@ implementation evidence in an internal note.
   draft release, the tag, and the workflows that publish the binaries and the crate.
 - [Shipped harness-authoring guide](guides/byoh.md) is the repository source for
   `eval-magic docs byoh`.
+- [Shipped assertions guide](guides/assertions.md) is the repository source for
+  `eval-magic docs assertions`. It is hand-written, one section per assertion type, and a test in
+  `tests/cli/docs.rs` checks it against `schema/evals.schema.json`.
 - [Shipped isolation guide](guides/isolation.md) is the repository source for
   `eval-magic docs isolation`.
 - [Shipped codebase guide](guides/codebase.md) is the repository source for

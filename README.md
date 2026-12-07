@@ -139,16 +139,15 @@ eval-magic harness show codex
 
 - `eval-magic --help` and subcommand help cover the complete CLI workflow and every flag.
 - `eval-magic docs` lists the offline, version-matched guides embedded in the binary.
-- `eval-magic docs byoh` explains descriptor authoring, testing, layering, and contribution. Its
-  repository source is [docs/guides/byoh.md](docs/guides/byoh.md).
+- `eval-magic docs byoh` explains descriptor authoring, testing, layering, and contribution.
+- `eval-magic docs assertions` documents every `evals.json` assertion type and field.
 - `eval-magic docs isolation` explains how live or installed skill sources can contaminate a
-  comparison and how to verify isolation. Its source is
-  [docs/guides/isolation.md](docs/guides/isolation.md).
+  comparison and how to verify isolation.
 - `eval-magic docs guard` explains eval-authored command allowances, packaged defaults, and the
-  containment checks those allowances cannot bypass. Its source is
-  [docs/guides/guard.md](docs/guides/guard.md).
+  containment checks those allowances cannot bypass.
 - [docs/developer_overview.md](docs/developer_overview.md) maps the codebase, sources of truth,
-  verification workflow, and internal documentation.
+  verification workflow, internal documentation, and the repository source of each guide in
+  `docs/guides/`.
 
 Issues and planned work are tracked in the
 [GitHub issue tracker](https://github.com/slowdini/eval-magic/issues).
