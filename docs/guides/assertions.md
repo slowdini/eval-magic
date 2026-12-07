@@ -1,0 +1,259 @@
+# Assertion types in evals.json
+
+> **Audience:** eval authors writing the `assertions` array of an eval in `evals/evals.json`.
+
+Each eval's `assertions` array holds objects of five types. Every assertion carries an `id` and a
+`type`; the rest of its fields depend on the type. An unknown field fails `eval-magic validate`,
+so a misspelled optional field never passes silently.
+
+| `type` | Graded by | Use it to check |
+|--------|-----------|-----------------|
+| `transcript_check` | the runner, with a regex | which tools ran, or what the assistant said |
+| `llm_judge` | a judge model, pass or fail | a qualitative question with a yes or no answer |
+| `rubric_judge` | a judge model, one level of your rubric | a qualitative question with degrees |
+| `command_check` | the runner, running your shell command | a fact about the finished environment or the captured plan |
+| `diff_scope` | the runner, from Git | how much the run changed |
+
+Each section below is self-contained. `id` is a string in every type; keep it unique within the
+eval. `eval-magic docs judging` covers the evidence the judge types read.
+
+## `transcript_check`
+
+Matches a regex against the run's recorded tool calls or assistant messages. No model is involved.
+
+```json
+{
+  "id": "ran-tests-before-claiming-done",
+  "type": "transcript_check",
+  "check": "tool_invocation_matches",
+  "pattern": "cargo test",
+  "must_precede": "completion_claim"
+}
+```
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `id` | string | yes | Names the assertion in results. |
+| `type` | `"transcript_check"` | yes | Selects this assertion type. |
+| `check` | string | yes | What `pattern` is matched against. One of the values below. |
+| `pattern` | string | yes, in practice | A Rust regex. A check without one fails at grading with "requires a `pattern` field". `validate` rejects a pattern that is not a valid regex. |
+| `must_precede` | `"completion_claim"`, `"first_write"` or `"any"` | no, default `"any"` | Where in the run a match must fall. |
+
+`check` values:
+
+- `tool_invocation_matches`: `pattern` runs against each tool call rendered as
+  `<tool name> <compact JSON arguments>`, for example `Bash {"command":"cargo test"}`. The check
+  passes on the first matching call that satisfies `must_precede`. A run with no recorded tool calls
+  fails. When the native tool name misses, the pattern is retried with the portable spellings that
+  the harness descriptors declare for the tool's role (write, patch, shell, read), so one pattern
+  grades the same on every harness. Arguments are never rewritten. A tool outside every declared
+  role matches by its native name only.
+- `assistant_message_matches`: `pattern` runs against each assistant message in the run's
+  conversation. It needs a multi-turn conversation: `validate` rejects an eval that uses this check
+  without a `turns` array or a `responder`. A one-shot run has no conversation to match.
+
+Any other `check` value passes validation but fails at grading as an unsupported kind.
+
+`must_precede` values:
+
+- `any`: a match anywhere in the run passes.
+- `completion_claim`: a match must come before the final assistant message. In a one-shot run with
+  no conversation record, this limit does not apply.
+- `first_write`: a match must come before the first write or patch tool call. It passes when the run
+  makes no write. Write and patch are classified with the running harness's own tool vocabulary.
+
+## `llm_judge`
+
+A judge model answers one question about the run with PASS or FAIL and cites evidence.
+
+```json
+{
+  "id": "explains-the-tradeoff",
+  "type": "llm_judge",
+  "rubric": "Does the final message explain why the chosen approach beats the alternative?",
+  "samples": 3
+}
+```
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `id` | string | yes | Names the assertion in results. |
+| `type` | `"llm_judge"` | yes | Selects this assertion type. |
+| `rubric` | string | yes | The question the judge answers. Must be non-empty and answerable with PASS or FAIL plus evidence. |
+| `model` | string | no | Judge model for this assertion. Without it, the run's judge model applies, then the harness default. |
+| `samples` | integer, at least 1 | no, default 1 | Independent verdicts to collect. Overrides `run --judge-samples`. |
+
+Judge tasks are dispatched with `eval-magic dispatch --judges`, and `finalize` merges the verdicts.
+With more than one sample, the results keep every verdict and report vote proportions. See
+`eval-magic docs judging` for evidence bounds and sampling.
+
+## `rubric_judge`
+
+A judge model answers one question by choosing exactly one of your point levels, so the result is a
+score instead of PASS or FAIL.
+
+```json
+{
+  "id": "design-quality",
+  "type": "rubric_judge",
+  "question": "How well does the change fit the existing module boundaries?",
+  "levels": [
+    { "points": 0, "criteria": "Adds a parallel module that duplicates an existing one." },
+    { "points": 1, "criteria": "Reuses the existing module but adds one leaky helper." },
+    { "points": 2, "criteria": "Extends the existing module without new coupling." }
+  ]
+}
+```
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `id` | string | yes | Names the assertion in results. |
+| `type` | `"rubric_judge"` | yes | Selects this assertion type. |
+| `question` | string | yes | What the judge assesses. Non-empty. Phrase it as a question with degrees, not a yes or no gate. |
+| `levels` | array of objects | yes | The choices, in any order. At least two. |
+| `levels[].points` | integer, at least 0 | yes | The level's points. Points must be distinct across levels. |
+| `levels[].criteria` | string | yes | What a run must show to earn the level. Must contain non-whitespace text. |
+| `model` | string | no | Judge model for this assertion, resolved as for `llm_judge`. |
+| `samples` | integer, at least 1 | no, default 1 | Independent verdicts to collect. The score is the mean over verified verdicts. |
+
+The lowest and highest `points` become 0 and 1 when scores are normalized, so two levels worth 0 and
+1 reproduce pass or fail. Editing any level's `points` or `criteria` marks earlier verdicts stale.
+`validate` rejects duplicate point values, a single level, and blank criteria. See
+`eval-magic docs judging` for how scores are reported.
+
+## `command_check`
+
+Runs your shell command in the finished task environment after the agent is done. The check passes
+when the exit code, and the stdout pattern if given, match.
+
+```json
+{
+  "id": "plan-cites-real-paths",
+  "type": "command_check",
+  "command": "grep -q 'src/main.rs' \"$EVAL_MAGIC_OUTPUTS_DIR/plan.md\"",
+  "expect_exit_code": 0
+}
+```
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `id` | string | yes | Names the assertion in results. It also names the result file `command-checks/<id>.json`, so it must be a single path component with no separators or `..`. |
+| `type` | `"command_check"` | yes | Selects this assertion type. |
+| `command` | string | yes | A POSIX shell command line, run as `sh -c`. Non-empty. You write it, and the runner trusts it. |
+| `setup_files` | array of strings | no | Held-out files copied into the environment just before the command runs. See below. |
+| `env` | object of strings | no | Environment variables for the command. At least one entry. Values may be empty strings. |
+| `matrix` | object of string arrays | no | Environment variables to vary. At least one entry, and each list holds at least one distinct value. |
+| `expect_exit_code` | integer | no, default 0 | The exit code that counts as success. |
+| `expect_stdout` | string | no | A regex that must match somewhere in the command's complete stdout. |
+
+### Where it runs
+
+The working directory is the task environment: the per-task copy of the codebase that the agent
+worked in. The runner clears the Git routing variables it inherited, so Git commands inside the
+check act on that environment's repository. `env`, then `matrix`, are applied afterward and may
+restore any of them.
+
+The command's environment includes:
+
+- `EVAL_MAGIC_OUTPUTS_DIR`: the absolute path of the run's outputs directory, in every command and
+  every matrix cell. A plan-mode run writes its plan to `plan.md` there, so a check can read
+  `"$EVAL_MAGIC_OUTPUTS_DIR/plan.md"`. The same directory holds the harness's other captured
+  artifacts for the run. An `env` entry with the same name replaces the value.
+
+Names in `env` and `matrix` must be non-empty and contain neither `=` nor a NUL character. Values
+must not contain a NUL character.
+
+### Exit code and stdout
+
+The check fails when the exit code differs from `expect_exit_code`, when `expect_stdout` is set and
+does not match, or when the process ends without an exit code, such as when a signal kills it.
+Stdout and stderr are kept in the result, each cut to 2 KiB, but `expect_stdout` matches the
+complete stdout before that cut. An invalid `expect_stdout` regex fails the check at grading.
+
+### Matrix
+
+`matrix` runs the command once per combination of values, in a deterministic order. Each cell sets
+its variables on top of `env`, and a matrix value replaces an `env` value of the same name. The
+assertion passes only when every cell passes, and the result lists each cell's environment, exit
+code, and output.
+
+```json
+{
+  "id": "builds-in-every-mode",
+  "type": "command_check",
+  "command": "cargo build $BUILD_FLAGS",
+  "env": { "CARGO_TERM_COLOR": "never" },
+  "matrix": { "BUILD_FLAGS": ["", "--release"], "RUSTFLAGS": ["", "-D warnings"] }
+}
+```
+
+This declares four cells, one for each pairing of the two lists.
+
+### `setup_files`
+
+Use `setup_files` for files the agent must not see while it works, such as a hidden test. Each entry
+is a path relative to the skill's `evals/` directory.
+
+- **Source.** The runner reads `<skill>/evals/<entry>`. A file or a directory works. A missing
+  source fails grading with an error naming the path. When the live `evals.json` has been edited
+  since the run, the check's sources come from the live skill directory; otherwise they come from
+  the copy the run froze.
+- **Destination.** The entry's own path, resolved against the task environment's root. A source
+  `evals/holdout/test.rs` lands at `holdout/test.rs`. The destination cannot be remapped or renamed,
+  and an existing file at that path is overwritten. A directory merges into one already there, and
+  a symlink in the source is copied as its content.
+- **Path rules.** An entry must be relative and must not contain a `..` component; `validate` and
+  the grader both reject it. A path that overlaps any of the eval's agent-visible `files`, in either
+  direction, is also rejected, because held-out files must not collide with visible ones. Root Git
+  metadata is runner-owned, so do not target a leading `.git` component; `validate` does not
+  currently reject it.
+- **Timing.** The files are injected during `grade` (and during `ingest`, which ends by running
+  `grade`), after the agent has finished and after the run's diff scope was captured. They are not
+  present while the agent works, and a `diff_scope` assertion never counts them. A task with no
+  `run.json` yet is skipped before any file is copied.
+- **Persistence.** Nothing removes the files after the check. They stay in the environment for
+  later checks of the same task, which run in declaration order, and for anything that reads the
+  environment afterward.
+
+### Reuse and re-running
+
+`grade` writes each result to `command-checks/<id>.json` beside the run record and reuses it on the
+next `grade` when both of these match: a digest of the assertion's authored definition, and a digest
+of the run's `run.json` bytes. A reused check does not run again, and its `setup_files` are not
+copied again. Editing the assertion, or recording a different run, makes the next `grade` execute
+it. `eval-magic grade --overwrite` ignores every stored result and executes each check again. A
+result stored by an older version of eval-magic, without those digests, is executed once.
+
+Command checks need task-scoped environments. Grading stops with a "fresh iteration" error when two
+dispatch tasks share one environment, so build a new iteration rather than grading such a
+directory.
+
+## `diff_scope`
+
+Compares the finished environment against its starting state, using Git. No command runs and no
+model is involved.
+
+```json
+{
+  "id": "small-change",
+  "type": "diff_scope",
+  "max_files_touched": 3,
+  "max_lines_changed": 80
+}
+```
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `id` | string | yes | Names the assertion in results. |
+| `type` | `"diff_scope"` | yes | Selects this assertion type. |
+| `max_files_touched` | integer, at least 0 | one of the two | The most files the run may change, delete, or create. |
+| `max_lines_changed` | integer, at least 0 | one of the two | The most lines the run may add plus remove. |
+
+At least one threshold is required, and `validate` rejects the assertion without one. With both, the
+assertion passes only when both hold.
+
+Git does the counting against the `refs/eval-magic/baseline` ref set when the environment was
+built. The codebase's own `.gitignore` applies, so ignored build output does not count. Files
+under `.eval-magic-outputs` and anything under a `.git` directory never count. A rename counts as
+two files. Lines come from `git diff --numstat` with zero context, and a binary file contributes
+no lines. Scope is captured during `ingest`, before held-out `setup_files` are injected.
