@@ -35,7 +35,9 @@ use crate::sandbox::decide::{GuardMarker, decide_with_cwd};
 use crate::sandbox::install::{
     GUARD_MANIFEST, GUARD_MARKER, iso_millis, write_manifest, write_marker,
 };
-use crate::sandbox::{GuardDenialRecord, now_ms, parse_tool_call};
+use crate::sandbox::{
+    GuardDenialRecord, bounded_command, command_arg, is_shell_tool, now_ms, parse_tool_call,
+};
 
 use super::descriptor::{GuardEngine, GuardSection, subst};
 
@@ -317,6 +319,10 @@ pub(crate) fn guard_verdict(
             .map(|input| input.keys().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
         input_keys.sort();
+        let command = is_shell_tool(&call.tool_name)
+            .then(|| command_arg(&call.tool_input))
+            .flatten()
+            .map(bounded_command);
         let record = GuardDenialRecord {
             timestamp: iso_millis(timestamp_ms),
             harness: harness.to_string(),
@@ -324,6 +330,7 @@ pub(crate) fn guard_verdict(
             reason: reason.clone(),
             resolved_targets: evaluation.resolved_targets,
             input_keys,
+            command,
         };
         // Observability must never weaken enforcement: a missing/unwritable log
         // still returns the original block verdict.

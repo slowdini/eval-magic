@@ -28,7 +28,30 @@ pub(crate) struct ParsedToolCall {
     pub cwd: Option<PathBuf>,
 }
 
-/// One compact, privacy-safe line in a task's raw guard denial JSONL log.
+/// Upper bound, in bytes, on the command text a guard denial record keeps.
+pub(crate) const MAX_RECORDED_COMMAND_BYTES: usize = 300;
+
+/// Marker that ends a recorded command cut to fit
+/// [`MAX_RECORDED_COMMAND_BYTES`]. It counts toward the bound.
+const TRUNCATION_MARKER: &str = "…";
+
+/// `command` capped at [`MAX_RECORDED_COMMAND_BYTES`] bytes: unchanged when it
+/// fits, otherwise cut on a UTF-8 character boundary and ended with
+/// [`TRUNCATION_MARKER`].
+pub(crate) fn bounded_command(command: &str) -> String {
+    if command.len() <= MAX_RECORDED_COMMAND_BYTES {
+        return command.to_string();
+    }
+    let mut end = MAX_RECORDED_COMMAND_BYTES - TRUNCATION_MARKER.len();
+    while !command.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{TRUNCATION_MARKER}", &command[..end])
+}
+
+/// One compact line in a task's raw guard denial JSONL log: metadata plus, for
+/// shell-tool denials, the bounded command text. File contents and other tool
+/// input values are never recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GuardDenialRecord {
@@ -38,6 +61,9 @@ pub(crate) struct GuardDenialRecord {
     pub reason: String,
     pub resolved_targets: Vec<String>,
     pub input_keys: Vec<String>,
+    /// The denied command, for shell-tool denials only; see [`bounded_command`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 /// Extract the tool name, input, and invocation cwd from a PreToolUse hook

@@ -29,9 +29,9 @@ mod shell_targets;
 
 pub(crate) use decide::marker_is_armed;
 pub use decide::{GUARD_REASON_PREFIX, GuardDecision, GuardMarker, decide};
-pub(crate) use guard::GuardDenialRecord;
 pub(crate) use guard::parse_tool_call;
 pub use guard::read_marker;
+pub(crate) use guard::{GuardDenialRecord, bounded_command};
 pub(crate) use install::{GUARD_DENIALS_DIR, GUARD_DENIALS_LOG, guard_is_armed};
 pub use install::{GUARD_MANIFEST, GUARD_MARKER, teardown_guard};
 pub(crate) use policy::lexically_absolute;

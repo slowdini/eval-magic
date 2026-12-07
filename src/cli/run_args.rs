@@ -93,9 +93,11 @@ pub(crate) struct RunArgs {
     /// operations are blocked; `--no-guard` opts out of those blocks, though task
     /// repositories still begin with no remotes. Literal relative redirect and `tee`
     /// targets resolve from the tool invocation cwd; dynamic, malformed, or outside
-    /// targets are blocked. Every denial appends privacy-safe metadata
-    /// (never the full command or patch) to the task's
-    /// `.eval-magic-outputs/guard-denials.jsonl`; `ingest` joins those logs into
+    /// targets are blocked. Every denial appends metadata
+    /// to the task's `.eval-magic-outputs/guard-denials.jsonl`: the tool, the
+    /// reason, the resolved targets, the input keys, and, for shell-tool
+    /// denials only, the command text capped at 300 bytes (never a patch body
+    /// or file content); `ingest` joins those logs into
     /// `guard-denials.json`, and `aggregate` emits one validity warning per
     /// affected task. Re-arming truncates stale raw records; disarming the guard
     /// preserves the current log. The marker auto-expires after 6h and is torn

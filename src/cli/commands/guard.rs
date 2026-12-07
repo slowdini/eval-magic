@@ -18,14 +18,16 @@ use crate::sandbox;
 
 /// The hidden Claude Code PreToolUse hook entry point — a frozen alias for
 /// `guard-hook --harness claude-code`.
-pub(crate) fn run_guard(marker: Option<String>) -> anyhow::Result<()> {
-    run_guard_hook("claude-code", marker)
+///
+/// `check` is the dry-run mode behind `guard --check`; see [`run_guard_hook`].
+pub(crate) fn run_guard(marker: Option<String>, check: bool) -> anyhow::Result<()> {
+    run_guard_hook("claude-code", marker, check)
 }
 
 /// The hidden Codex PreToolUse hook entry point — a frozen alias for
 /// `guard-hook --harness codex`.
 pub(crate) fn run_guard_codex(marker: Option<String>) -> anyhow::Result<()> {
-    run_guard_hook("codex", marker)
+    run_guard_hook("codex", marker, false)
 }
 
 /// The generic PreToolUse hook entry point. Reads the hook payload from stdin
@@ -35,7 +37,15 @@ pub(crate) fn run_guard_codex(marker: Option<String>) -> anyhow::Result<()> {
 /// out-of-bounds calls. It **fails open** — an unknown harness, a guard-less
 /// descriptor, or any error path allows the call and exits 0, so the guard can
 /// never brick a session.
-pub(crate) fn run_guard_hook(harness_name: &str, marker: Option<String>) -> anyhow::Result<()> {
+///
+/// With `check`, the marker's denial log path is cleared before the adapter
+/// computes the verdict, so the verdict and exit code are those of a live call
+/// while nothing is recorded.
+pub(crate) fn run_guard_hook(
+    harness_name: &str,
+    marker: Option<String>,
+    check: bool,
+) -> anyhow::Result<()> {
     // Drain stdin before any early return so the harness writing the payload
     // never sees a broken pipe, whatever the verdict.
     let payload = io::read_to_string(io::stdin()).unwrap_or_default();
@@ -49,7 +59,11 @@ pub(crate) fn run_guard_hook(harness_name: &str, marker: Option<String>) -> anyh
     else {
         return Ok(());
     };
-    if let Some(verdict) = adapter.guard_verdict(&payload, sandbox::read_marker(&marker_path)) {
+    let mut marker = sandbox::read_marker(&marker_path);
+    if check && let Some(marker) = marker.as_mut() {
+        marker.denial_log_path = None;
+    }
+    if let Some(verdict) = adapter.guard_verdict(&payload, marker) {
         print!("{verdict}");
     }
     Ok(())

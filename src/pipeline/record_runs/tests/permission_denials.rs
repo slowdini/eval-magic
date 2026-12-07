@@ -167,6 +167,34 @@ fn guard_blocked_calls_are_attributed_and_not_counted_as_harness_refusals() {
 }
 
 #[test]
+fn a_hook_error_wrapped_guard_block_adds_no_harness_refusal_warning() {
+    // Claude Code wraps the guard's message as `PreToolUse:<Tool> hook error:
+    // ...`. The same event is already in guard-denials.json, which `aggregate`
+    // warns on once per task; ingest must not add a second warning for it.
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "tz-bug",
+            condition: "with_skill",
+        }],
+    );
+    write_claude_events_with_denial(
+        &paths[0].outputs_dir,
+        "PreToolUse:Bash hook error: eval guard: blocked Bash (writes outside)",
+    );
+
+    let result = record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), false).unwrap();
+    assert_eq!(result.permission_denials, 0);
+    assert_eq!(result.permission_denial_warning(), None);
+
+    let report = read_permission_denials(&iter);
+    assert_eq!(report["tasks"][0]["guard_attributed_count"], 1);
+    assert_eq!(report["tasks"][0]["denials"][0]["guard_attributed"], true);
+}
+
+#[test]
 fn codex_guard_blocks_are_attributed_and_not_counted_as_harness_refusals() {
     let root = TempDir::new().unwrap();
     let iter = dirs(&root);

@@ -758,8 +758,18 @@ pub(crate) enum Commands {
     },
     /// Internal PreToolUse hook entry point. Invoked by the installed write-guard
     /// hook as `eval-magic guard <marker>`, not by users; hidden from help.
+    ///
+    /// Reads the hook payload (JSON) from stdin and prints a deny verdict, or
+    /// nothing to allow. To test a policy by hand, pass `--check`: it prints
+    /// the same verdict and exits with the same code, but records no denial.
+    /// Without it, every denial is appended to the task's live
+    /// `guard-denials.jsonl`, so a hand-run test pollutes the denial report.
     #[command(hide = true)]
     Guard {
+        /// Decide and print the verdict without recording a denial, so a
+        /// manual policy test leaves the marker's denial log untouched.
+        #[arg(long)]
+        check: bool,
         /// Path to the guard marker file. Defaults to
         /// `<cwd>/.claude/skills/.slow-powers-eval-guard.json`.
         marker: Option<String>,

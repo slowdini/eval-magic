@@ -65,6 +65,10 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string" }
+        },
+        "command": {
+          "type": "string",
+          "description": "The denied command text, recorded for shell-tool denials only (Bash and equivalents). At most 300 bytes; a longer command is cut on a UTF-8 character boundary and ends with a … marker that counts toward the 300 bytes. Absent for every other tool."
         }
       }
     }

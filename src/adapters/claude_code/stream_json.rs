@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::core::ToolInvocation;
+use crate::sandbox::GUARD_REASON_PREFIX;
 
 use crate::adapters::transcript::{
     LoadedPlugin, PermissionDenial, SessionSurface, TranscriptEvent, TranscriptSummary, read_jsonl,
@@ -202,6 +203,20 @@ fn loaded_plugin(value: &Value) -> Option<LoadedPlugin> {
     })
 }
 
+/// Claude Code wraps a PreToolUse hook's output as
+/// `PreToolUse:<Tool> hook error: <output>`. When that output is the eval
+/// guard's own message, return the message so the pipeline can attribute it by
+/// [`GUARD_REASON_PREFIX`]; any other reason is returned verbatim.
+fn unwrap_guard_hook_error(reason: &str) -> String {
+    reason
+        .strip_prefix("PreToolUse:")
+        .and_then(|rest| rest.split_once(" hook error: "))
+        .map(|(_, output)| output)
+        .filter(|output| output.starts_with(GUARD_REASON_PREFIX))
+        .unwrap_or(reason)
+        .to_string()
+}
+
 /// Parse the tool calls the CLI refused to run. The terminal `result` event
 /// reports them structurally in `permission_denials` — no refusal-text matching
 /// needed — and each entry's refusal reason is recovered from the `tool_result`
@@ -239,7 +254,7 @@ pub fn parse_claude_permission_denials(path: &Path) -> io::Result<Vec<Permission
                     .tool_use_id
                     .as_deref()
                     .and_then(|id| reasons.get(id))
-                    .cloned(),
+                    .map(|reason| unwrap_guard_hook_error(reason)),
                 input_keys,
             }
         })
@@ -520,6 +535,46 @@ mod tests {
         assert_eq!(
             denials[0].reason.as_deref(),
             Some("eval guard: Write to /etc/passwd is outside the eval sandbox")
+        );
+    }
+
+    #[test]
+    fn a_hook_error_wrapped_guard_block_is_reported_with_the_wrapper_stripped() {
+        // Claude Code reports a PreToolUse hook's refusal as
+        // `PreToolUse:<Tool> hook error: <hook output>`. The wrapper must not
+        // hide the guard's own message from attribution, whatever the tool.
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"type": "user", "message": {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_b", "content": "PreToolUse:Bash hook error: eval guard: blocked Bash (writes outside)", "is_error": true},
+                    {"type": "tool_result", "tool_use_id": "toolu_w", "content": "PreToolUse:Write hook error: eval guard: Write to /etc/passwd is outside the eval sandbox", "is_error": true},
+                    {"type": "tool_result", "tool_use_id": "toolu_o", "content": "PreToolUse:Bash hook error: operator hook said no", "is_error": true}
+                ]}}),
+                json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done", "duration_ms": 12, "usage": usage(),
+                "permission_denials": [
+                    {"tool_name": "Bash", "tool_use_id": "toolu_b", "tool_input": {"command": "x"}},
+                    {"tool_name": "Write", "tool_use_id": "toolu_w", "tool_input": {"file_path": "/etc/passwd"}},
+                    {"tool_name": "Bash", "tool_use_id": "toolu_o", "tool_input": {"command": "y"}}
+                ]}),
+            ],
+        );
+
+        let reasons: Vec<Option<String>> = super::parse_claude_permission_denials(&path)
+            .unwrap()
+            .into_iter()
+            .map(|denial| denial.reason)
+            .collect();
+        assert_eq!(
+            reasons,
+            vec![
+                Some("eval guard: blocked Bash (writes outside)".to_string()),
+                Some("eval guard: Write to /etc/passwd is outside the eval sandbox".to_string()),
+                // Not the guard's message: kept verbatim so it stays a harness refusal.
+                Some("PreToolUse:Bash hook error: operator hook said no".to_string()),
+            ]
         );
     }
 

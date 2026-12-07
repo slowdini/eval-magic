@@ -500,8 +500,18 @@ mod tests {
         )
         .unwrap();
 
-        let mut extra = report;
-        extra["tasks"][0]["denials"][0]["command"] = serde_json::json!("secret");
+        let mut with_command = report;
+        with_command["tasks"][0]["denials"][0]["command"] =
+            serde_json::json!("printf x > /etc/out");
+        validate_against_schema::<serde_json::Value>(
+            SchemaName::GuardDenials,
+            &with_command,
+            "guard-denials.json",
+        )
+        .unwrap();
+
+        let mut extra = with_command;
+        extra["tasks"][0]["denials"][0]["tool_input"] = serde_json::json!({"command": "secret"});
         assert!(
             validate_against_schema::<serde_json::Value>(
                 SchemaName::GuardDenials,
