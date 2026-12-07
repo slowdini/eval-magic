@@ -140,7 +140,7 @@ when the exit code, and the stdout pattern if given, match.
 | `id` | string | yes | Names the assertion in results. It also names the result file `command-checks/<id>.json`, so it must be a single path component with no separators or `..`. |
 | `type` | `"command_check"` | yes | Selects this assertion type. |
 | `command` | string | yes | A POSIX shell command line, run as `sh -c`. Non-empty. You write it, and the runner trusts it. |
-| `setup_files` | array of strings | no | Held-out files copied into the environment just before the command runs. See below. |
+| `setup_files` | array of strings | no | Held-out files copied into the environment before the command runs and removed after it. See below. |
 | `env` | object of strings | no | Environment variables for the command. At least one entry. Values may be empty strings. |
 | `matrix` | object of string arrays | no | Environment variables to vary. At least one entry, and each list holds at least one distinct value. |
 | `expect_exit_code` | integer | no, default 0 | The exit code that counts as success. |
@@ -210,19 +210,27 @@ is a path relative to the skill's `evals/` directory.
 - **Timing.** The files are injected during `grade` (and during `ingest`, which ends by running
   `grade`), after the agent has finished and after the run's diff scope was captured. They are not
   present while the agent works, and a `diff_scope` assertion never counts them. A task with no
-  `run.json` yet is skipped before any file is copied.
-- **Persistence.** Nothing removes the files after the check. They stay in the environment for
-  later checks of the same task, which run in declaration order, and for anything that reads the
-  environment afterward.
+  `run.json` yet is skipped before any file is copied. Injection happens once per assertion,
+  before its command, and the files stay in place across every `matrix` cell, so each cell sees
+  them.
+- **Cleanup.** When the check ends, whether it passed, failed, or errored, the runner restores the
+  environment. It removes every file and directory that injection created, and it writes back the
+  previous bytes of any file that injection overwrote. A directory that injection created is
+  removed only when it is empty, so files the command itself creates are never deleted. As a
+  result, a later check, and any project command such as a test runner or linter, never sees an
+  earlier check's files. A check that needs its files must list them in its own `setup_files`.
 
 ### Reuse and re-running
 
 `grade` writes each result to `command-checks/<id>.json` beside the run record and reuses it on the
-next `grade` when both of these match: a digest of the assertion's authored definition, and a digest
-of the run's `run.json` bytes. A reused check does not run again, and its `setup_files` are not
-copied again. Editing the assertion, or recording a different run, makes the next `grade` execute
-it. `eval-magic grade --overwrite` ignores every stored result and executes each check again. A
-result stored by an older version of eval-magic, without those digests, is executed once.
+next `grade` when all three of these match: a digest of the assertion's authored definition, a
+digest of the run's `run.json` bytes, and a digest of the content of its resolved `setup_files`
+(each file's relative path and bytes, with a directory walked in sorted order). A reused check does
+not run again, and its `setup_files` are not copied again. Editing the assertion, editing a setup
+file, or recording a different run makes the next `grade` execute it. A setup file whose source is
+missing fails grading even when a stored result exists. `eval-magic grade --overwrite` ignores
+every stored result and executes each check again. A result stored by an older version of
+eval-magic, without all three digests, is executed once.
 
 Command checks need task-scoped environments. Grading stops with a "fresh iteration" error when two
 dispatch tasks share one environment, so build a new iteration rather than grading such a

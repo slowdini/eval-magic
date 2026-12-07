@@ -192,11 +192,13 @@ fn diff_scope_is_captured_before_command_check_setup_and_reused() {
         .iter()
         .find(|task| task["condition"] == "with_skill")
         .unwrap();
+    // Scope was measured before injection (one file touched, above), and the
+    // injected file is gone again once the check finished.
     assert!(
-        Path::new(with_task["eval_root"].as_str().unwrap())
+        !Path::new(with_task["eval_root"].as_str().unwrap())
             .join("holdout/secret.txt")
             .exists(),
-        "command-check setup was injected after diff measurement"
+        "command-check setup is removed after the check"
     );
 
     skill_eval()

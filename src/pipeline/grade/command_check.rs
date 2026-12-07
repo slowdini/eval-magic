@@ -2,19 +2,20 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::path::{Component, Path};
+use std::io;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::core::fs::{copy_entry_materialized, write_json};
+use crate::core::fs::write_json;
 use crate::core::{Assertion, AssertionCommandCheck, clear_git_environment};
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::grade::instrument::GradingInstrument;
 use crate::validation::{SchemaName, validate_against_schema};
 
-use cache::{definition_digest, has_cached_results, run_record_digest};
+use cache::{definition_digest, has_cached_results, run_record_digest, setup_digest};
 
 const DIAGNOSTIC_LIMIT: usize = 2 * 1024;
 
@@ -45,6 +46,11 @@ pub struct CommandCheckResult {
     /// Absent in legacy results, which are never reusable as a cache entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_record_digest: Option<String>,
+    /// Digest of the content of the resolved `setup_files`, so editing a
+    /// held-out file invalidates the result. Absent in results written before
+    /// it existed, which are never reusable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_digest: Option<String>,
 }
 
 /// The result of one environment-matrix cell.
@@ -179,6 +185,8 @@ pub fn grade_command_checks(
         for check in checks {
             validate_assertion_id(&check.id)?;
             let digest = definition_digest(check);
+            let setup_root = instrument.setup_root_for(&task.eval_id);
+            let setup_digest = setup_digest(check, setup_root)?;
             let result_path = results_dir.join(format!("{}.json", check.id));
             if result_path.exists() && !overwrite {
                 let value = serde_json::from_str(&fs::read_to_string(&result_path)?)?;
@@ -189,15 +197,25 @@ pub fn grade_command_checks(
                 )?;
                 if reused.definition_digest.as_deref() == Some(digest.as_str())
                     && reused.run_record_digest.as_deref() == Some(run_record_digest.as_str())
+                    && reused.setup_digest.as_deref() == Some(setup_digest.as_str())
                 {
                     summary.reused += 1;
                     continue;
                 }
             }
 
-            inject_setup_files(check, instrument.setup_root_for(&task.eval_id), eval_root)?;
-            let mut result = execute_command_check(check, eval_root, Path::new(&task.outputs_dir))?;
+            let mut injection = Injection::default();
+            let executed = injection
+                .inject(check, setup_root, eval_root)
+                .and_then(|()| {
+                    execute_command_check(check, eval_root, Path::new(&task.outputs_dir))
+                });
+            // Restore on every outcome, then report the check's own error first.
+            let restored = injection.restore();
+            let mut result = executed?;
+            restored?;
             result.run_record_digest = Some(run_record_digest.clone());
+            result.setup_digest = Some(setup_digest.clone());
             if !result.passed {
                 summary.failed += 1;
             }
@@ -240,27 +258,120 @@ fn validate_assertion_id(id: &str) -> Result<(), PipelineError> {
     Ok(())
 }
 
-fn inject_setup_files(
-    check: &AssertionCommandCheck,
-    skill_dir: &Path,
-    eval_root: &Path,
-) -> Result<(), PipelineError> {
-    for relative in check.setup_files.as_deref().unwrap_or(&[]) {
-        validate_setup_relative(relative)?;
-        let source = skill_dir.join("evals").join(relative);
-        if !source.exists() {
-            return Err(PipelineError::Message(format!(
-                "command-check setup file not found during grading: {}",
-                source.display()
-            )));
-        }
-        let destination = eval_root.join(relative);
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        copy_entry_materialized(&source, &destination)?;
+/// Resolve one `setup_files` entry to its source under `<skill_dir>/evals`.
+/// Injection and the cache digest share this, so they see the same files.
+fn resolve_setup_source(relative: &str, skill_dir: &Path) -> Result<PathBuf, PipelineError> {
+    validate_setup_relative(relative)?;
+    let source = skill_dir.join("evals").join(relative);
+    if !source.exists() {
+        return Err(PipelineError::Message(format!(
+            "command-check setup file not found during grading: {}",
+            source.display()
+        )));
     }
-    Ok(())
+    Ok(source)
+}
+
+/// What injection changed in the task env, so [`Injection::restore`] can put
+/// the env back exactly as the agent left it.
+#[derive(Default)]
+struct Injection {
+    /// Directories injection created, in creation order (parents first).
+    created_dirs: Vec<PathBuf>,
+    /// Files injection created.
+    created_files: Vec<PathBuf>,
+    /// Files injection overwrote, with their previous bytes and permissions.
+    overwritten: Vec<(PathBuf, Vec<u8>, fs::Permissions)>,
+}
+
+impl Injection {
+    /// Copy every `setup_files` entry into `eval_root`, recording each change
+    /// as it happens. On error the record still covers what was done.
+    fn inject(
+        &mut self,
+        check: &AssertionCommandCheck,
+        skill_dir: &Path,
+        eval_root: &Path,
+    ) -> Result<(), PipelineError> {
+        for relative in check.setup_files.as_deref().unwrap_or(&[]) {
+            let source = resolve_setup_source(relative, skill_dir)?;
+            self.copy_entry(&source, &eval_root.join(relative))?;
+        }
+        Ok(())
+    }
+
+    fn copy_entry(&mut self, source: &Path, destination: &Path) -> Result<(), PipelineError> {
+        // `metadata` follows links, so a symlinked directory recurses and a
+        // symlinked file is copied as its content.
+        if fs::metadata(source)?.is_dir() {
+            self.create_dir(destination)?;
+            for entry in fs::read_dir(source)? {
+                let entry = entry?;
+                self.copy_entry(&entry.path(), &destination.join(entry.file_name()))?;
+            }
+            return Ok(());
+        }
+        if let Some(parent) = destination.parent() {
+            self.create_dir(parent)?;
+        }
+        match fs::read(destination) {
+            Ok(previous) => {
+                let permissions = fs::metadata(destination)?.permissions();
+                self.overwritten
+                    .push((destination.to_path_buf(), previous, permissions));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.created_files.push(destination.to_path_buf());
+            }
+            Err(error) => return Err(error.into()),
+        }
+        fs::copy(source, destination)?;
+        Ok(())
+    }
+
+    /// `create_dir_all`, remembering each missing ancestor it creates.
+    fn create_dir(&mut self, directory: &Path) -> Result<(), PipelineError> {
+        let mut missing: Vec<&Path> = directory
+            .ancestors()
+            .take_while(|ancestor| !ancestor.exists())
+            .collect();
+        missing.reverse();
+        for ancestor in missing {
+            fs::create_dir(ancestor)?;
+            self.created_dirs.push(ancestor.to_path_buf());
+        }
+        Ok(())
+    }
+
+    /// Remove what injection created and put overwritten files back. A
+    /// directory is removed only if it is now empty, so anything the command
+    /// itself left there survives.
+    fn restore(self) -> Result<(), PipelineError> {
+        let mut first_error = None;
+        let mut note = |result: io::Result<()>| match result {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                first_error.get_or_insert(error);
+            }
+            _ => {}
+        };
+        for path in &self.created_files {
+            note(fs::remove_file(path));
+        }
+        for (path, bytes, permissions) in self.overwritten {
+            note(fs::write(&path, bytes));
+            note(fs::set_permissions(&path, permissions));
+        }
+        for directory in self.created_dirs.iter().rev() {
+            // A directory the command filled stays; only emptiness is checked.
+            if fs::read_dir(directory).is_ok_and(|mut entries| entries.next().is_none()) {
+                note(fs::remove_dir(directory));
+            }
+        }
+        match first_error {
+            Some(error) => Err(error.into()),
+            None => Ok(()),
+        }
+    }
 }
 
 fn validate_setup_relative(relative: &str) -> Result<(), PipelineError> {
@@ -300,6 +411,7 @@ pub(super) fn execute_command_check(
             cells: None,
             definition_digest: Some(definition_digest(assertion)),
             run_record_digest: None,
+            setup_digest: None,
         });
     };
 
@@ -339,6 +451,7 @@ pub(super) fn execute_command_check(
         cells: Some(cells),
         definition_digest: Some(definition_digest(assertion)),
         run_record_digest: None,
+        setup_digest: None,
     })
 }
 

@@ -130,7 +130,9 @@ shell. Root `.git` paths are reserved for both
 visible overlays and held-out setup files, while nested repositories remain valid. The runner clears
 inherited Git routing variables before optional `env` values override the environment; optional
 `matrix` values execute every Cartesian-product cell and persist per-cell results. The files are
-never staged or mentioned to the agent, and therefore never inflate scope metrics.
+never staged or mentioned to the agent, and therefore never inflate scope metrics. They are injected
+once per assertion and removed (overwritten files restored) when it finishes, and their content is
+part of the result's cache identity.
 
 Beyond the runner-ready dispatch and transcript baseline, this path needs no additional parser
 signals, tool vocabulary, or model flag, so it behaves the same for built-ins and descriptor-only

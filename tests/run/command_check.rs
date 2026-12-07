@@ -357,10 +357,10 @@ fn ingests_without_transcripts_while_guard_is_armed_and_aggregates() {
             .find(|task| task["condition"] == condition)
             .unwrap();
         assert!(
-            Path::new(task["eval_root"].as_str().unwrap())
+            !Path::new(task["eval_root"].as_str().unwrap())
                 .join("holdout/expected.txt")
                 .exists(),
-            "setup is injected only once ingest grades the task"
+            "setup is injected while ingest grades the task and removed after"
         );
     }
 
