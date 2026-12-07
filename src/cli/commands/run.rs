@@ -69,8 +69,16 @@ pub(crate) fn run_dispatch(args: DispatchArgs) -> anyhow::Result<()> {
     // `--timeout 0` means "no deadline", which is the only way to say it with a
     // plain seconds flag.
     let timeout = (args.timeout > 0).then(|| std::time::Duration::from_secs(args.timeout));
+    let only = parse_id_list(args.common.only.as_deref());
+    let skip = parse_id_list(args.common.skip.as_deref());
     if args.judges {
-        return dispatch_judges(&iteration_dir, &args, timeout);
+        return dispatch_judges(
+            &iteration_dir,
+            &args,
+            only.as_deref(),
+            skip.as_deref(),
+            timeout,
+        );
     }
     let dispatch_path = iteration_dir.join("dispatch.json");
     if !dispatch_path.is_file() {
@@ -83,6 +91,8 @@ pub(crate) fn run_dispatch(args: DispatchArgs) -> anyhow::Result<()> {
     let summary = run::drive::command_dispatch(
         &dispatch_path,
         &args.task_index,
+        only.as_deref(),
+        skip.as_deref(),
         args.common.overwrite,
         timeout,
         args.jobs as usize,
@@ -110,10 +120,14 @@ pub(crate) fn run_dispatch(args: DispatchArgs) -> anyhow::Result<()> {
 fn dispatch_judges(
     iteration_dir: &std::path::Path,
     args: &DispatchArgs,
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
     timeout: Option<std::time::Duration>,
 ) -> anyhow::Result<()> {
     let summary = run::drive::judges::command_dispatch_judges(
         iteration_dir,
+        only,
+        skip,
         args.common.overwrite,
         timeout,
         args.jobs as usize,

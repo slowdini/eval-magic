@@ -3,7 +3,7 @@
 use crate::helpers::*;
 use predicates::str::contains;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Two `llm_judge` assertions, so both arms emit judge tasks and one condition
 /// carries more than one — which is what makes a shared capture path collide.
@@ -208,9 +208,165 @@ esac
         .stderr(contains("reviewed:without_skill:clear:sample-2-of-2"));
 }
 
-/// Prepare an iteration, dispatch its eval tasks through a stub, and ingest, so
-/// `judge-tasks.json` exists to dispatch judges from.
-fn prepare_and_dispatch(tmp: &Path, skill_dir: &Path, cwd: &Path) {
+/// Two evals, each with one judged assertion, so a judge batch spans both.
+const TWO_EVAL_JUDGED_EVALS: &str = r#"{
+  "skill_name": "mr-review",
+  "evals": [
+    {
+      "id": "alpha",
+      "prompt": "Review this MR.",
+      "expected_output": "a clear review",
+      "assertions": [{"id": "clear", "type": "llm_judge", "rubric": "Was the review clear?"}]
+    },
+    {
+      "id": "beta",
+      "prompt": "Review that MR.",
+      "expected_output": "a concise review",
+      "assertions": [{"id": "concise", "type": "llm_judge", "rubric": "Was the review concise?"}]
+    }
+  ]
+}"#;
+
+/// `dispatch --judges --only alpha` judges only alpha. The batch is complete
+/// once alpha's verdicts exist, even though beta's do not.
+#[test]
+fn dispatch_judges_only_runs_the_selected_eval() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), TWO_EVAL_JUDGED_EVALS);
+    prepare_and_dispatch(tmp.path(), &skill_dir, &cwd);
+    stub_judge_template(&cwd, &judge_stub(tmp.path()));
+
+    dispatch_judges(&cwd, &skill_dir, &["--only", "alpha"])
+        .success()
+        .stdout(contains("2/2 verdicts present"));
+
+    assert_judged_only(&cwd, "alpha", "beta");
+}
+
+/// `--skip` is the mirror image: every eval but the named one is judged.
+#[test]
+fn dispatch_judges_skip_leaves_the_named_eval_unjudged() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), TWO_EVAL_JUDGED_EVALS);
+    prepare_and_dispatch(tmp.path(), &skill_dir, &cwd);
+    stub_judge_template(&cwd, &judge_stub(tmp.path()));
+
+    dispatch_judges(&cwd, &skill_dir, &["--skip", "beta"])
+        .success()
+        .stdout(contains("2/2 verdicts present"));
+
+    assert_judged_only(&cwd, "alpha", "beta");
+}
+
+/// An id `--only` does not know is an error before any judge runs, and the
+/// message lists the ids the plan does have.
+#[test]
+fn dispatch_judges_rejects_an_unknown_eval_id() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), TWO_EVAL_JUDGED_EVALS);
+    prepare_and_dispatch(tmp.path(), &skill_dir, &cwd);
+    stub_judge_template(&cwd, &judge_stub(tmp.path()));
+
+    dispatch_judges(&cwd, &skill_dir, &["--only", "nope"])
+        .failure()
+        .stderr(contains("unknown eval id(s): nope"))
+        .stderr(contains("Available ids: alpha, beta"));
+
+    for eval_id in ["alpha", "beta"] {
+        for response in judge_responses(&cwd, eval_id) {
+            assert!(!response.exists(), "nothing ran: {response:?}");
+        }
+    }
+}
+
+/// Agent dispatch honors `--only` too: only the named eval's tasks run.
+#[test]
+fn dispatch_only_runs_the_selected_eval_agent_tasks() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), TWO_EVAL_JUDGED_EVALS);
+    run_iteration(&skill_dir, &cwd);
+    set_descriptor_template(&cwd, "exec_template", &eval_stub(tmp.path()));
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["dispatch", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--iteration",
+            "1",
+            "--harness",
+            "codex",
+            "--only",
+            "alpha",
+        ])
+        .assert()
+        .success();
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let mut ran = 0;
+    for task in dispatch["tasks"].as_array().unwrap() {
+        let events = resolve_task_path(&cwd, &task["outputs_dir"])
+            .join("turn-1")
+            .join("codex-events.jsonl");
+        if task["eval_id"].as_str() == Some("alpha") {
+            assert!(events.is_file(), "alpha task did not run: {events:?}");
+            ran += 1;
+        } else {
+            assert!(!events.exists(), "unselected task ran: {events:?}");
+        }
+    }
+    assert!(ran > 0, "alpha has agent tasks in the plan: {dispatch}");
+}
+
+/// Run `dispatch --judges` against the fixture iteration with extra flags.
+fn dispatch_judges(cwd: &Path, skill_dir: &Path, extra: &[&str]) -> assert_cmd::assert::Assert {
+    skill_eval()
+        .current_dir(cwd)
+        .args(["dispatch", "--judges", "--skill-dir"])
+        .arg(skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--iteration",
+            "1",
+            "--harness",
+            "codex",
+        ])
+        .args(extra)
+        .assert()
+}
+
+/// The verdict paths `judge-tasks.json` assigns to one eval.
+fn judge_responses(cwd: &Path, eval_id: &str) -> Vec<PathBuf> {
+    let judge_tasks = read_json(&iteration_dir(cwd).join("judge-tasks.json"));
+    judge_tasks["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|task| task["eval_id"].as_str() == Some(eval_id))
+        .map(|task| PathBuf::from(task["response_path"].as_str().unwrap()))
+        .collect()
+}
+
+/// Every verdict of `judged` exists and none of `unjudged` does.
+fn assert_judged_only(cwd: &Path, judged: &str, unjudged: &str) {
+    let judged_paths = judge_responses(cwd, judged);
+    assert!(!judged_paths.is_empty(), "{judged} has judge tasks");
+    for response in judged_paths {
+        assert!(response.is_file(), "{judged} was judged: {response:?}");
+    }
+    for response in judge_responses(cwd, unjudged) {
+        assert!(
+            !response.exists(),
+            "{unjudged} was not selected: {response:?}"
+        );
+    }
+}
+
+/// Run `run` for the fixture skill, preparing the iteration without dispatching.
+fn run_iteration(skill_dir: &Path, cwd: &Path) {
     skill_eval()
         .current_dir(cwd)
         .args(["run", "--skill-dir"])
@@ -226,8 +382,11 @@ fn prepare_and_dispatch(tmp: &Path, skill_dir: &Path, cwd: &Path) {
         ])
         .assert()
         .success();
+}
 
-    let script = tmp.join("eval-stub.sh");
+/// An eval stub that writes a complete codex transcript into its outputs dir.
+fn eval_stub(dir: &Path) -> String {
+    let script = dir.join("eval-stub.sh");
     fs::write(
         &script,
         r#"#!/bin/sh
@@ -238,11 +397,14 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":2,"output_tokens
 "#,
     )
     .unwrap();
-    set_descriptor_template(
-        cwd,
-        "exec_template",
-        &format!("sh \"{}\" <outputs_dir>", script.to_string_lossy()),
-    );
+    format!("sh \"{}\" <outputs_dir>", script.to_string_lossy())
+}
+
+/// Prepare an iteration, dispatch its eval tasks through a stub, and ingest, so
+/// `judge-tasks.json` exists to dispatch judges from.
+fn prepare_and_dispatch(tmp: &Path, skill_dir: &Path, cwd: &Path) {
+    run_iteration(skill_dir, cwd);
+    set_descriptor_template(cwd, "exec_template", &eval_stub(tmp));
 
     skill_eval()
         .current_dir(cwd)

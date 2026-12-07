@@ -13,6 +13,7 @@
 pub mod conversation;
 pub mod dispatch;
 pub mod drive;
+pub mod eval_selection;
 #[cfg(test)]
 mod golden_tests;
 pub mod grouping;
