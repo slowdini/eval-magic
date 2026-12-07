@@ -321,7 +321,7 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
             eprintln!("⚠ {w}");
         }
         println!(
-            "\nFinalized: {} substantive assertion(s) graded, {} skill-invocation meta-check(s) graded, {} transcript_check unverifiable (empty tool_invocations).",
+            "\nFinalized: {} substantive assertion(s) graded, {} skill-invocation meta-check(s) graded, {} transcript_check unverifiable (no tool calls recorded, or an absence check on an incomplete transcript).",
             s.total_graded, s.total_meta_graded, s.total_unverifiable
         );
         if s.rubric_unverifiable > 0 {

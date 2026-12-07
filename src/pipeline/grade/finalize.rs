@@ -19,7 +19,7 @@ use crate::core::{
     Assertion, AssertionResult, BinaryGradingSummary, GradedAssertionResult, Grader, GradingResult,
     GradingSummary, JudgeSampleResult, JudgeVotes, MetaResult, MetaSummary, RunRecord,
     SKILL_INVOKED_META_ID, SampledAssertionResult, SampledGradingSummary, ScoreSummary,
-    ToolInvocation,
+    ToolInvocation, TranscriptExpectation,
 };
 use crate::pipeline::DiffScopeRecord;
 use crate::pipeline::error::PipelineError;
@@ -32,7 +32,9 @@ use super::diff_scope::grade_diff_scope;
 use super::judge_sample_count;
 use super::judge_tasks::meta_response_stem;
 use super::rubric_verdict::grade_rubric_judge;
-use super::transcript_check::{ToolNaming, grade_transcript_check_with_context};
+use super::transcript_check::{
+    ToolNaming, absence_unverifiable, grade_transcript_check_with_context, unverifiable_absence,
+};
 
 /// What finalize graded, for the CLI summary.
 #[derive(Debug, Default, Clone)]
@@ -133,19 +135,26 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 let conversation = run_record
                                     .as_ref()
                                     .and_then(|run| run.conversation.as_ref());
-                                assertion_results.push(
-                                    grade_transcript_check_with_context(
+                                let absence_gap = absence_unverifiable(tc, run_record.as_ref());
+                                let result = match &absence_gap {
+                                    Some(reason) => unverifiable_absence(&tc.id, reason),
+                                    None => grade_transcript_check_with_context(
                                         tc,
                                         invocations,
                                         conversation,
                                         &naming,
-                                    )
-                                    .into(),
-                                );
-                                let unverifiable = match tc.check.as_str() {
-                                    "assistant_message_matches" => conversation.is_none(),
-                                    _ => invocations.is_empty(),
+                                    ),
                                 };
+                                assertion_results.push(result.into());
+                                let unverifiable =
+                                    if tc.expect == Some(TranscriptExpectation::Absent) {
+                                        absence_gap.is_some()
+                                    } else {
+                                        match tc.check.as_str() {
+                                            "assistant_message_matches" => conversation.is_none(),
+                                            _ => invocations.is_empty(),
+                                        }
+                                    };
                                 if unverifiable {
                                     summary.total_unverifiable += 1;
                                 } else {

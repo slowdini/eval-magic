@@ -8,7 +8,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::core::path_globs::compile_path_globs;
-use crate::core::{Assertion, DeliverWhen, EvalsConfig};
+use crate::core::{Assertion, DeliverWhen, EvalsConfig, TranscriptExpectation};
 use crate::sandbox::command_policy::validate_policy_syntax;
 use crate::sandbox::guard_profiles::has_profile;
 use crate::validation::error::ValidationError;
@@ -103,16 +103,15 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                 }
             }
             if let Assertion::TranscriptCheck(check) = assertion {
-                if check.check == "assistant_message_matches"
-                    && ev.turns.is_none()
-                    && ev.responder.is_none()
+                if check.expect == Some(TranscriptExpectation::Absent)
+                    && check.must_precede.is_some()
                 {
                     return Err(ValidationError::InvalidConfig {
                         path: source.to_string(),
                         message: format!(
-                            "eval '{}', transcript_check '{}': assistant_message_matches \
-                             requires a multi-turn conversation — a non-empty turns array or a \
-                             responder",
+                            "eval '{}', transcript_check '{}': `expect: absent` cannot be \
+                             combined with `must_precede` — absence has no position to order \
+                             against",
                             ev.id, check.id
                         ),
                     });
@@ -695,7 +694,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_assistant_message_check_without_scripted_turns() {
+    fn accepts_assistant_message_check_on_a_one_shot_eval() {
         let mut config = base();
         config["evals"][0]["assertions"] = json!([{
             "id": "asked",
@@ -703,11 +702,56 @@ mod tests {
             "check": "assistant_message_matches",
             "pattern": "timezone"
         }]);
-        let err = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("assistant_message_matches"), "{err}");
-        assert!(err.contains("turns"), "{err}");
+        validate_evals_config(&config, "evals.json").unwrap();
+    }
+
+    #[test]
+    fn accepts_an_absent_expectation_on_both_check_kinds() {
+        for check in ["tool_invocation_matches", "assistant_message_matches"] {
+            let mut config = base();
+            config["evals"][0]["assertions"] = json!([{
+                "id": "never",
+                "type": "transcript_check",
+                "check": check,
+                "pattern": "git stash",
+                "expect": "absent"
+            }]);
+            validate_evals_config(&config, "evals.json").unwrap();
+        }
+    }
+
+    #[test]
+    fn rejects_an_absent_expectation_combined_with_must_precede() {
+        for must_precede in ["completion_claim", "first_write", "any"] {
+            let mut config = base();
+            config["evals"][0]["assertions"] = json!([{
+                "id": "never",
+                "type": "transcript_check",
+                "check": "tool_invocation_matches",
+                "pattern": "git stash",
+                "expect": "absent",
+                "must_precede": must_precede
+            }]);
+            let err = validate_evals_config(&config, "evals.json")
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("never"), "{err}");
+            assert!(err.contains("must_precede"), "{err}");
+            assert!(err.contains("absent"), "{err}");
+        }
+    }
+
+    #[test]
+    fn rejects_an_unknown_expectation() {
+        let mut config = base();
+        config["evals"][0]["assertions"] = json!([{
+            "id": "never",
+            "type": "transcript_check",
+            "check": "tool_invocation_matches",
+            "pattern": "x",
+            "expect": "sometimes"
+        }]);
+        assert!(validate_evals_config(&config, "evals.json").is_err());
     }
 
     #[test]
@@ -870,8 +914,6 @@ mod tests {
         assert!(error.contains("max_turns"), "{error}");
     }
 
-    /// The check needs a multi-turn conversation to read, and a responder
-    /// produces one just as a scripted array does.
     #[test]
     fn assistant_message_matches_accepts_a_responder_eval() {
         let mut config = base();

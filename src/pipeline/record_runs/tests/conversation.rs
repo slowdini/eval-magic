@@ -95,6 +95,65 @@ fn assembles_multi_turn_run_using_codex_tokens_and_runner_duration() {
     assert_eq!(timing["duration_source"], "runner");
 }
 
+/// A one-shot task has no `turns` and no responder, yet ingest still rebuilds a
+/// conversation for it. `assistant_message_matches` grades against that record,
+/// and an `expect: absent` check treats it as a complete transcript.
+#[test]
+fn a_one_shot_run_conversation_grades_assistant_message_matches() {
+    use crate::core::{AssertionTranscriptCheck, TranscriptExpectation};
+    use crate::pipeline::grade::{
+        ToolNaming, absence_unverifiable, grade_transcript_check_with_context,
+    };
+
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "one-shot",
+            condition: "with_skill",
+        }],
+    );
+    let round_dir = paths[0].outputs_dir.join("turn-1");
+    fs::create_dir_all(&round_dir).unwrap();
+    write_claude_events(&round_dir, "All tests pass.");
+
+    let result = record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), false).unwrap();
+    assert_eq!(result.recorded, 1);
+    let run = read_run(&iter, "one-shot", "with_skill");
+    let conversation = run
+        .conversation
+        .as_ref()
+        .expect("one-shot run has a conversation");
+
+    let message_check = |pattern: &str, expect| AssertionTranscriptCheck {
+        id: "msg".into(),
+        check: "assistant_message_matches".into(),
+        pattern: Some(pattern.into()),
+        must_precede: None,
+        expect,
+    };
+    let naming = ToolNaming::without_aliases(&crate::adapters::EMPTY_TOOL_VOCABULARY);
+    let grade = |assertion: &AssertionTranscriptCheck| {
+        grade_transcript_check_with_context(
+            assertion,
+            &run.tool_invocations,
+            Some(conversation),
+            &naming,
+        )
+    };
+
+    let found = grade(&message_check("(?i)tests pass", None));
+    assert!(found.passed, "{}", found.evidence);
+    assert!(!grade(&message_check("(?i)sorry", None)).passed);
+
+    let absent = message_check("(?i)sorry", Some(TranscriptExpectation::Absent));
+    assert!(grade(&absent).passed);
+    assert_eq!(absence_unverifiable(&absent, Some(&run)), None);
+    let present_but_forbidden = message_check("tests pass", Some(TranscriptExpectation::Absent));
+    assert!(!grade(&present_but_forbidden).passed);
+}
+
 #[test]
 fn one_shot_task_without_its_completion_artifact_is_skipped_as_incomplete() {
     let root = TempDir::new().unwrap();
