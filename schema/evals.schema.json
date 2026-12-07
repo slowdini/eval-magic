@@ -365,7 +365,7 @@
         "setup_files": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
-          "description": "Optional held-out paths relative to the skill's evals/ directory. The runner injects them into the task environment only during ingest. The normalized first component may not be .git (case-insensitive) because root Git metadata is runner-owned; nested .git paths are allowed."
+          "description": "Optional held-out paths relative to the skill's evals/ directory. The runner injects them at the same relative path in the task environment during grading (ingest runs grade), once per assertion before its command and every matrix cell, and removes them afterward, restoring any file they overwrote. Editing one re-runs the check. The normalized first component may not be .git (case-insensitive) because root Git metadata is runner-owned; nested .git paths are allowed."
         },
         "command": {
           "type": "string",
