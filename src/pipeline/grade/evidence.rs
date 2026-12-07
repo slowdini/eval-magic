@@ -36,7 +36,11 @@ pub struct EvidenceBundleRef {
     pub path: String,
     pub bytes: usize,
     pub byte_limit: usize,
-    pub truncated: bool,
+    /// At least one individual field (a section, tool argument or result) was
+    /// shortened to its own limit.
+    pub fields_truncated: bool,
+    /// The bundle as a whole reached its size cap and content was dropped.
+    pub bundle_cap_reached: bool,
 }
 
 /// One persisted bundle and the metadata serialized into `judge-tasks.json`.
@@ -98,7 +102,7 @@ pub fn build_evidence_bundle(
         optional_number(timing.as_ref().and_then(|record| pick(record).flatten()))
     };
 
-    let accounting_reserve = evidence_accounting(EVIDENCE_BUNDLE_BYTE_LIMIT, false);
+    let accounting_reserve = evidence_accounting(EVIDENCE_BUNDLE_BYTE_LIMIT, false, false);
     let mut sections = vec![
         "# Judge evidence bundle".to_string(),
         String::new(),
@@ -218,21 +222,26 @@ pub fn build_evidence_bundle(
         patch_budget,
         &artifact_path(&patch_path),
     );
-    let truncated = prompt.truncated
+    // The patch is the only section sized by the whole bundle's remaining
+    // budget, so it alone can hit the bundle cap; every other section is
+    // shortened against its own limit.
+    let bundle_cap_reached = patch.truncated;
+    let fields_truncated = prompt.truncated
         || final_message.truncated
         || plan.as_ref().is_some_and(|plan| plan.truncated)
         || diff.summary.truncated
         || diff.source_truncated
-        || patch.truncated
         || conversation.truncated
         || tools.truncated;
     let reserved_content = format!("{prefix}{}{}", patch.content, suffix);
     let base_bytes = reserved_content.len() - accounting_reserve.len();
     // The byte count changes its own decimal width. Iterate until the rendered
     // header and the complete file length agree (at this cap, at most twice).
-    let mut actual_bytes = base_bytes + evidence_accounting(0, truncated).len();
+    let mut actual_bytes =
+        base_bytes + evidence_accounting(0, fields_truncated, bundle_cap_reached).len();
     loop {
-        let next = base_bytes + evidence_accounting(actual_bytes, truncated).len();
+        let next = base_bytes
+            + evidence_accounting(actual_bytes, fields_truncated, bundle_cap_reached).len();
         if next == actual_bytes {
             break;
         }
@@ -240,7 +249,7 @@ pub fn build_evidence_bundle(
     }
     let content = reserved_content.replacen(
         &accounting_reserve,
-        &evidence_accounting(actual_bytes, truncated),
+        &evidence_accounting(actual_bytes, fields_truncated, bundle_cap_reached),
         1,
     );
     if content.len() != actual_bytes || content.len() > EVIDENCE_BUNDLE_BYTE_LIMIT {
@@ -254,15 +263,16 @@ pub fn build_evidence_bundle(
             path: artifact_path(bundle_path),
             bytes: content.len(),
             byte_limit: EVIDENCE_BUNDLE_BYTE_LIMIT,
-            truncated,
+            fields_truncated,
+            bundle_cap_reached,
         },
         content,
     })
 }
 
-fn evidence_accounting(bytes: usize, truncated: bool) -> String {
+fn evidence_accounting(bytes: usize, fields_truncated: bool, bundle_cap_reached: bool) -> String {
     format!(
-        "- Evidence bytes: {bytes}\n- Evidence byte limit: {EVIDENCE_BUNDLE_BYTE_LIMIT}\n- Evidence truncated: {truncated}"
+        "- Evidence bytes: {bytes}\n- Evidence byte limit: {EVIDENCE_BUNDLE_BYTE_LIMIT}\n- Fields truncated: {fields_truncated}\n- Bundle cap reached: {bundle_cap_reached}"
     )
 }
 
@@ -637,7 +647,8 @@ mod tests {
         .unwrap();
 
         for expected in [
-            "Evidence truncated: false",
+            "Fields truncated: false",
+            "Bundle cap reached: false",
             "Eval: `add-cache`",
             "Status: `completed`",
             "https://example.test/service.git",
@@ -1041,13 +1052,16 @@ mod tests {
 
         assert!(bundle.content.len() <= EVIDENCE_BUNDLE_BYTE_LIMIT);
         assert_eq!(bundle.reference.bytes, bundle.content.len());
-        assert!(bundle.reference.truncated);
+        assert!(bundle.reference.fields_truncated);
+        assert!(bundle.reference.bundle_cap_reached);
         assert!(
             bundle
                 .content
                 .contains(&format!("- Evidence bytes: {}", bundle.content.len()))
         );
-        assert!(bundle.content.contains("- Evidence truncated: true"));
+        assert!(bundle.content.contains("- Fields truncated: true"));
+        assert!(bundle.content.contains("- Bundle cap reached: true"));
+        assert!(!bundle.content.contains("Evidence truncated"));
         assert!(bundle.content.matches("[eval-magic]").count() >= 6);
         assert!(bundle.content.contains("omitted"));
         for retained in [
@@ -1079,6 +1093,33 @@ mod tests {
             !bundle.content.contains('\u{fffd}'),
             "UTF-8 truncation never inserts replacement characters"
         );
+    }
+
+    #[test]
+    fn a_shortened_field_alone_does_not_report_the_bundle_cap() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        let mut record = realistic_record();
+        record.tool_invocations = vec![ToolInvocation {
+            name: "Bash".to_string(),
+            args: Some(json!({"command": "x".repeat(2_000)})),
+            ordinal: 0,
+            result: Some(json!("ok")),
+        }];
+
+        let bundle = build_evidence_bundle(
+            &record,
+            &run_dir.join("run.json"),
+            &run_dir.join("outputs"),
+            &run_dir.join("judge-evidence.md"),
+        )
+        .unwrap();
+
+        assert!(bundle.content.contains("- Fields truncated: true"));
+        assert!(bundle.content.contains("- Bundle cap reached: false"));
+        assert!(bundle.reference.fields_truncated);
+        assert!(!bundle.reference.bundle_cap_reached);
     }
 
     #[test]

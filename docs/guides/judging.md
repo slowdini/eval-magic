@@ -142,9 +142,12 @@ may have contaminated the environment. That task must not be resumed; build a fr
 The bundle combines the evidence that establishes what the agent was asked to do, what it did, and
 what it changed:
 
-- run identity (eval, completion state, timing, and token counts) and codebase provenance
-- an artifact manifest pointing to `run.json`, `diff-scope.json`, `diff.patch`, and raw harness
-  outputs
+- run identity (eval, completion state, timing, and token counts) and codebase provenance. Timing
+  and token counts come from the cell's `timing.json` and read `unavailable` only when that file is
+  absent; a `timing.json` that cannot be parsed fails bundle construction instead
+- an artifact manifest pointing to `run.json`, `diff-scope.json`, and `diff.patch`, plus the raw
+  harness outputs directory when it exists; the outputs entry is omitted when that directory is
+  absent
 - the original task `prompt` and the agent's `final_message`
 - the approved plan, when the eval started in plan mode
 - changed-file metrics, a changed-file list, and the captured patch
@@ -342,9 +345,19 @@ the implementation itself. Oversized sections retain both their beginning and en
 boundaries and carry an `[eval-magic] ... omitted` marker naming the full source. Markdown fences
 are chosen so evidence containing its own fences cannot escape the section that holds it.
 
-`judge-tasks.json` records the actual byte count, limit, and `truncated` state of each evidence
-bundle, plus the actual and maximum judge-prompt sizes. A `diff.patch` can also carry its own
-capture-time truncation marker; that upstream limit is separate from bundle truncation.
+The bundle header reports two separate flags, and `judge-tasks.json` records the same pair as
+`fields_truncated` and `bundle_cap_reached` beside the actual byte count and limit of each evidence
+bundle, plus the actual and maximum judge-prompt sizes:
+
+- `Fields truncated` is true when at least one individual field was shortened to its own limit: the
+  prompt, final message, plan, changed-file list, a conversation event, or a tool argument or
+  result. It also covers a `diff.patch` that carries its own capture-time truncation marker.
+- `Bundle cap reached` is true when the bundle as a whole hit its 98,304-byte cap and the patch
+  excerpt was cut to fit the space left. A bundle can shorten many fields and still be far under
+  the cap, so `Fields truncated: true` with `Bundle cap reached: false` means no content was
+  dropped because of total size.
+
+Either flag directs the judge to the truncation marker's named source, as above.
 
 Eval-authored rubrics and skill content are never silently shortened. If either makes the complete
 prompt exceed 131,072 bytes, judge-task emission fails with the assertion id, actual size, limit,
