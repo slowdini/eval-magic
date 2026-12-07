@@ -280,18 +280,25 @@ pub(super) fn classify_command_policy(
             ShellToken::Word(word) => segment.push(word),
             ShellToken::Pipe | ShellToken::Separator => {
                 if segment_denied(&segment, policy, lexed.malformed) {
-                    return Some(BashClassification {
-                        reason: COMMAND_POLICY_REASON,
-                        resolved_targets: Vec::new(),
-                    });
+                    return Some(policy_denial(&segment));
                 }
                 segment.clear();
             }
             ShellToken::OutputRedirect | ShellToken::FdDuplicate | ShellToken::InputRedirect => {}
         }
     }
-    segment_denied(&segment, policy, lexed.malformed).then(|| BashClassification {
+    segment_denied(&segment, policy, lexed.malformed).then(|| policy_denial(&segment))
+}
+
+fn policy_denial(segment: &[ShellWord]) -> BashClassification {
+    let text = segment
+        .iter()
+        .map(|word| word.value.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    BashClassification {
         reason: COMMAND_POLICY_REASON,
         resolved_targets: Vec::new(),
-    })
+        detail: Some(text),
+    }
 }

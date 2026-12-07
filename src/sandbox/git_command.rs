@@ -19,6 +19,7 @@ fn git_denial(reason: &'static str, resolved_targets: Vec<String>) -> Option<Bas
     Some(BashClassification {
         reason,
         resolved_targets,
+        detail: None,
     })
 }
 

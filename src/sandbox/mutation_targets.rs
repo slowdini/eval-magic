@@ -88,6 +88,7 @@ fn denial(reason: &'static str, resolved_targets: Vec<String>) -> BashClassifica
     BashClassification {
         reason,
         resolved_targets,
+        detail: None,
     }
 }
 

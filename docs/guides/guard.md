@@ -165,6 +165,16 @@ differently. `detect-stray-writes` reads the frozen task policy from `dispatch.j
 same classifier after the run. A legacy dispatch without `guard_policy` uses an empty command
 policy rather than guessing which defaults applied.
 
+A command-policy denial names the refused segment of a compound command, so the agent can tell
+which part to change:
+
+```text
+eval guard: blocked Bash (command not allowed by eval guard policy: `npm install left-pad`)
+```
+
+The segment is shown with its words joined by single spaces, and is cut at 120 bytes with a
+trailing `…`. Containment denials name their reason but not the segment.
+
 Every task environment gets an empty `tmp/` directory when `run` sets it up, guarded or not. It is
 the scratch directory that the dispatch prompt and the denial message for out-of-environment
 redirects point to, and Git ignores it.

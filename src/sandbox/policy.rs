@@ -237,6 +237,9 @@ pub(super) fn is_misplaced_write(reason: &str) -> bool {
 pub(crate) struct BashClassification {
     pub reason: &'static str,
     pub resolved_targets: Vec<String>,
+    /// The text of the command segment that was refused, when the denial is
+    /// about one segment of a compound command rather than the whole of it.
+    pub detail: Option<String>,
 }
 
 /// Cwd-aware/evidence-producing implementation behind [`classify_bash`].
