@@ -142,7 +142,7 @@ may have contaminated the environment. That task must not be resumed; build a fr
 The bundle combines the evidence that establishes what the agent was asked to do, what it did, and
 what it changed:
 
-- run identity, completion state, timing, token counts, and codebase and skill provenance
+- run identity (eval, completion state, timing, and token counts) and codebase provenance
 - an artifact manifest pointing to `run.json`, `diff-scope.json`, `diff.patch`, and raw harness
   outputs
 - the original task `prompt` and the agent's `final_message`
@@ -150,6 +150,9 @@ what it changed:
 - changed-file metrics, a changed-file list, and the captured patch
 - the conversation transcript, including markers showing where tools were invoked
 - a tool invocation summary with bounded arguments and results
+
+The bundle and the judge prompt that inlines it do not state the condition or the resolved skill
+source, although artifact paths in the manifest still contain the condition name.
 
 A one-shot run has an explicit “no conversation record” entry. Missing diff evidence is also
 explicit; it is never presented as an empty successful change.
@@ -281,6 +284,9 @@ An assertion's score in `grading.json` is the mean of its verified verdicts, und
 every verdict in `judge_samples`. One with no verified verdict has `points: null` and is left out of
 the run's score. `finalize` warns about each missing, malformed, or off-rubric file; re-run
 `eval-magic dispatch --judges` to fill missing ones.
+`--only` and `--skip` narrow that dispatch to the named evals, using the same ids `run` accepts.
+The verdict totals and completion status then cover only the selected evals, so the batch exits
+successfully once their verdicts exist.
 
 ### Where rubric scores go
 

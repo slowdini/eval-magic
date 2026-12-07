@@ -15,16 +15,12 @@ pub struct ExcludedRoot {
 /// sourced task environment. The native root is recreated only to hold the
 /// staging manifest (and, when enabled, the eval skill); root instruction files
 /// and all other harness config remain in place.
-pub fn exclude_codebase_skill_sources(
-    repo_root: &Path,
-    staged_under_test: &str,
-    harness: Harness,
-) -> Result<(), RunError> {
+pub fn exclude_codebase_skill_sources(repo_root: &Path, harness: Harness) -> Result<(), RunError> {
     let adapter = adapter_for(harness);
     let Some(skills_dir) = adapter.skills_dir(repo_root) else {
         return Ok(());
     };
-    let mut manifest = load_or_create_manifest(&skills_dir, staged_under_test)?;
+    let mut manifest = load_or_create_manifest(&skills_dir)?;
 
     for root in adapter.project_skill_dirs(repo_root) {
         if !root.exists() {

@@ -16,6 +16,7 @@ pub mod context;
 pub mod fs;
 pub mod git;
 pub mod grading;
+pub mod path_globs;
 pub mod runtime;
 pub mod timing;
 pub mod tree_profiles;

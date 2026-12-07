@@ -34,6 +34,8 @@ anyhow = "1.0.102"
 # wall clock or local timezone.
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 clap = { version = "4.6.1", features = ["derive"] }
+# Task-environment path patterns for diff_scope allowed_paths/forbidden_paths.
+globset = { version = "0.4.22", default-features = false }
 # default features pull in reqwest/rustls/tokio for remote $ref resolution; our
 # schemas are embedded (include_str!) and use only internal #/definitions refs,
 # so no resolver is needed at all.

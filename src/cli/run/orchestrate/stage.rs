@@ -135,6 +135,10 @@ pub(super) fn stage_conditions(
         let source_tree = materialize_codebase(&r.iteration_dir, codebase, &mut materialized)?;
         crate::source::provision_env(&codebase.source, &source_tree, &target.root)
             .map_err(|error| RunError::msg(error.to_string()))?;
+        // The guard's denial message and the dispatch prompt both send the agent
+        // here for temporary files, so it has to exist whether or not the run is
+        // guarded. The directory is already git-excluded.
+        fs::create_dir_all(target.root.join(crate::sandbox::TASK_SCRATCH_DIR))?;
 
         let inventoried = super::shadow_preflight::scan_codebase_skill_sources(
             &target.root,
@@ -142,7 +146,7 @@ pub(super) fn stage_conditions(
             &evaluated_names,
         );
         if codebase.declared.exclude_skill_sources() {
-            exclude_codebase_skill_sources(&target.root, &ctx.skill_name, ctx.harness)?;
+            exclude_codebase_skill_sources(&target.root, ctx.harness)?;
         } else if !inventoried.is_empty() {
             codebase_shadow_sources.insert(target.root.clone(), inventoried);
         }

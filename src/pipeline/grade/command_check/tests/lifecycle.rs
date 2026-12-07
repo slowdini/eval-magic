@@ -172,3 +172,41 @@ fn multiple_checks_execute_in_declaration_order_against_one_env() {
         assert!(result.passed, "{id}: {}", result.evidence);
     }
 }
+
+/// A plan-only run leaves `plan.md` in the cell's outputs directory. A check
+/// reads it through `EVAL_MAGIC_OUTPUTS_DIR`, with no knowledge of the layout.
+#[test]
+fn a_check_reads_the_captured_plan_through_the_outputs_dir_variable() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    let outputs_dir = eval_root.join(".eval-magic-outputs/eval-e1/with_skill");
+    fs::create_dir_all(skill_dir.join("evals")).unwrap();
+    fs::create_dir_all(&outputs_dir).unwrap();
+    fs::write(outputs_dir.join("plan.md"), "the plan").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+    let evals: EvalsConfig = serde_json::from_value(json!({
+        "skill_name": "demo",
+        "evals": [{
+            "id": "e1",
+            "prompt": "p",
+            "expected_output": "o",
+            "assertions": [{
+                "id": "plan-text",
+                "type": "command_check",
+                "command": fixture(&[
+                    "--require-file-text",
+                    "$EVAL_MAGIC_OUTPUTS_DIR/plan.md",
+                    "the plan"
+                ])
+            }]
+        }]
+    }))
+    .unwrap();
+
+    let summary = grade_frozen(&iteration_dir, evals, &skill_dir, false);
+
+    assert_eq!(summary.executed, 1);
+    assert_eq!(summary.failed, 0, "the check could not read plan.md");
+}

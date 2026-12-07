@@ -91,7 +91,6 @@ fn recognized_development_mutations_require_an_allowance() {
         "cargo build",
         "npx next dev",
         "python -m pytest",
-        "sed -i 's/old/new/' src/lib.rs",
     ] {
         assert_eq!(
             classify_bash_with_policy(command, &roots, Path::new("/work/env"), &policy)
@@ -100,6 +99,31 @@ fn recognized_development_mutations_require_an_allowance() {
             "{command}",
         );
     }
+}
+
+/// `sed -i` is judged by containment alone: unlike `npm install`, an in-env
+/// edit needs no allowance, and an out-of-env target is still denied.
+#[test]
+fn in_place_sed_is_judged_by_containment_not_by_allowance() {
+    let roots = vec!["/work/env".to_string()];
+    let policy = crate::core::GuardPolicyConfig::default();
+    let verdict = |command: &str| {
+        classify_bash_with_policy(command, &roots, Path::new("/work/env"), &policy)
+            .map(|denial| denial.reason)
+    };
+
+    for command in [
+        "sed -i 's/old/new/' src/lib.rs",
+        "sed -i.bak 's/old/new/' src/lib.rs",
+        "sed -n '1,5p' src/lib.rs",
+        "grep -l old src | xargs sed -i 's/old/new/' src/lib.rs",
+    ] {
+        assert_eq!(verdict(command), None, "{command}");
+    }
+    assert_eq!(
+        verdict("sed -i 's/old/new/' /outside/lib.rs"),
+        Some("in-place file edit (sed -i)"),
+    );
 }
 
 #[test]

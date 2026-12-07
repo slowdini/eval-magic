@@ -554,6 +554,7 @@ pub(super) fn classify_output_targets(
         Some(BashClassification {
             reason: OUTPUT_REDIRECTION_REASON,
             resolved_targets,
+            detail: None,
         })
     } else {
         None

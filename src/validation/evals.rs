@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use regex::Regex;
 use serde_json::Value;
 
+use crate::core::path_globs::compile_path_globs;
 use crate::core::{Assertion, DeliverWhen, EvalsConfig};
 use crate::sandbox::command_policy::validate_policy_syntax;
 use crate::sandbox::guard_profiles::has_profile;
@@ -128,6 +129,25 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                         ),
                     });
                 }
+            }
+            if let Assertion::DiffScope(check) = assertion {
+                for (field, patterns) in [
+                    ("allowed_paths", &check.allowed_paths),
+                    ("forbidden_paths", &check.forbidden_paths),
+                ] {
+                    if let Some(patterns) = patterns
+                        && let Err(error) = compile_path_globs(patterns)
+                    {
+                        return Err(ValidationError::InvalidConfig {
+                            path: source.to_string(),
+                            message: format!(
+                                "eval '{}', diff_scope '{}': {field}: {error}",
+                                ev.id, check.id
+                            ),
+                        });
+                    }
+                }
+                continue;
             }
             let Assertion::CommandCheck(check) = assertion else {
                 continue;
@@ -1053,6 +1073,46 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("diff_scope"), "{error}");
+    }
+
+    #[test]
+    fn accepts_diff_scope_with_path_rules_alone_or_with_counts() {
+        for assertion in [
+            json!({ "id": "a", "type": "diff_scope", "allowed_paths": ["skills/**"] }),
+            json!({ "id": "f", "type": "diff_scope", "forbidden_paths": ["*.lock", "src/secrets/**"] }),
+            json!({
+                "id": "all",
+                "type": "diff_scope",
+                "max_files_touched": 5,
+                "allowed_paths": ["skills/**"],
+                "forbidden_paths": ["skills/**/private/**"]
+            }),
+        ] {
+            let mut config = base();
+            config["evals"][0]["assertions"] = json!([assertion]);
+            validate_evals_config(&config, "evals.json").unwrap();
+        }
+    }
+
+    #[test]
+    fn rejects_unusable_diff_scope_path_patterns() {
+        for (field, patterns, needle) in [
+            ("allowed_paths", json!([]), "allowed_paths"),
+            ("forbidden_paths", json!([]), "forbidden_paths"),
+            ("allowed_paths", json!(["/etc/**"]), "absolute"),
+            ("forbidden_paths", json!(["a/../b"]), ".."),
+            ("allowed_paths", json!(["src/[a"]), "valid glob"),
+            ("allowed_paths", json!([""]), "allowed_paths"),
+            ("allowed_paths", json!("src/**"), "allowed_paths"),
+        ] {
+            let mut config = base();
+            config["evals"][0]["assertions"] =
+                json!([{ "id": "scope", "type": "diff_scope", field: patterns }]);
+            let error = validate_evals_config(&config, "evals.json")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(needle), "{field} {patterns}: {error}");
+        }
     }
 
     fn with_command_check(files: &[&str], setup_files: &[&str]) -> Value {

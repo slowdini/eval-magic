@@ -162,6 +162,44 @@ mod tests {
         }
     }
 
+    /// Any script, `exec`, and `ls` invocation is an ordinary in-env command:
+    /// matching is by token prefix, so the bare `run` entry covers every script.
+    #[test]
+    fn language_javascript_allows_any_script_exec_and_listing() {
+        let policy = GuardPolicyConfig {
+            profiles: vec!["language/javascript".to_string()],
+            ..GuardPolicyConfig::default()
+        };
+        let expanded = expand_policy(&policy).unwrap();
+        let roots = vec!["/work/env".to_string()];
+
+        for command in [
+            "npm run format",
+            "npm run test -- --watch=false",
+            "npm exec vitest run src/a.test.ts",
+            "npm ls --depth=0",
+            "pnpm run format",
+            "pnpm exec tsc --noEmit",
+            "pnpm ls",
+            "yarn run format",
+            "yarn exec tsc",
+            "yarn list",
+            "bun run format",
+            "bun pm ls",
+        ] {
+            assert_eq!(
+                crate::sandbox::policy::classify_bash_with_policy(
+                    command,
+                    &roots,
+                    std::path::Path::new("/work/env"),
+                    &expanded,
+                ),
+                None,
+                "{command}",
+            );
+        }
+    }
+
     #[test]
     fn detection_joins_language_and_framework_profiles_recursively() {
         let root = tempdir().unwrap();
