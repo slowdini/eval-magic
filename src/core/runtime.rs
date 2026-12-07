@@ -13,9 +13,14 @@ use std::sync::OnceLock;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-/// Inherited Git routing variables that can redirect repository discovery or
-/// object/index access away from a command's current working directory.
-pub(crate) const GIT_ROUTING_ENV_VARS: &[&str] = &[
+/// Git's repository-local environment variables: the set
+/// `git rev-parse --local-env-vars` prints. Git exports them to hooks run from a
+/// linked worktree, and they redirect repository discovery, the index, objects,
+/// configuration and replacement state away from a command's current directory.
+/// `GIT_CEILING_DIRECTORIES` is not repository-local but bounds upward
+/// discovery, so it is scrubbed too. A unit test keeps the rest of the list in
+/// step with the installed git.
+pub const GIT_ROUTING_ENV_VARS: &[&str] = &[
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
@@ -23,11 +28,20 @@ pub(crate) const GIT_ROUTING_ENV_VARS: &[&str] = &[
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
     "GIT_CEILING_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
 ];
 
 /// Remove inherited repository-routing state before running a command whose
 /// current directory is intended to define its Git boundary.
-pub(crate) fn clear_git_environment(command: &mut Command) {
+pub fn clear_git_environment(command: &mut Command) {
     for name in GIT_ROUTING_ENV_VARS {
         command.env_remove(name);
     }
@@ -192,10 +206,12 @@ pub(crate) fn run_in_posix_shell(
     timeout: Option<Duration>,
 ) -> Result<ShellOutcome, String> {
     let shell = posix_shell().map_err(str::to_string)?;
-    let mut child = Command::new(shell)
-        .arg("-c")
-        .arg(command)
-        .current_dir(cwd)
+    let mut process = Command::new(shell);
+    process.arg("-c").arg(command).current_dir(cwd);
+    // The recipe runs agents and checks inside a task repository, so the
+    // caller's own repository routing must not reach it; `env` is applied after.
+    clear_git_environment(&mut process);
+    let mut child = process
         .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -471,6 +487,24 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(dir.path().join("marker.txt")).unwrap(),
             "here"
+        );
+    }
+
+    #[test]
+    fn git_routing_vars_cover_everything_git_calls_repository_local() {
+        let output = Command::new("git")
+            .args(["rev-parse", "--local-env-vars"])
+            .output()
+            .expect("git runs");
+        assert!(output.status.success());
+        let missing: Vec<String> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|name| !name.is_empty() && !GIT_ROUTING_ENV_VARS.contains(name))
+            .map(str::to_string)
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "git-local variables not scrubbed by clear_git_environment: {missing:?}"
         );
     }
 

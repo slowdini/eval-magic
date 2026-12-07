@@ -60,6 +60,13 @@ the host's utility implementations. Build the command with the `fixture` helper
 `src/pipeline/grade/command_check/tests.rs` for unit tests). Because the fixture is the binary,
 `cargo test --lib` alone does not build it — run `cargo test`, or `cargo build` first.
 
+**Never let a test inherit git's repository-local variables.** Git exports `GIT_DIR`,
+`GIT_INDEX_FILE` and friends to hooks run from a linked worktree (the pre-push hook runs
+`cargo test`), and a test `git` that inherits them operates on the real repository. Spawn fixture
+git through `git_command()` and the binary through `skill_eval()` (both in the integration
+`helpers.rs`); library code goes through `clear_git_environment`. `GIT_ROUTING_ENV_VARS` is checked
+against `git rev-parse --local-env-vars`.
+
 **Tests are gated on capabilities, not on broad platform labels.** Probe for what the test actually
 needs and call `report_skip` (`src/core/runtime.rs`), which prints the reason and returns `true`.
 Setting `EVAL_MAGIC_REQUIRE_POSIX_TOOLS=1` turns every skip into a failure; CI sets it so coverage

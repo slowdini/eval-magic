@@ -3,7 +3,6 @@
 use crate::helpers::{canonical_root, skill_eval};
 use assert_cmd::Command;
 use std::fs;
-use std::process::Command as StdCommand;
 
 mod assertions;
 mod guard_provenance;
@@ -107,7 +106,7 @@ fn read_benchmark(iteration_dir: &std::path::Path) -> serde_json::Value {
 }
 
 fn git(cwd: &std::path::Path, args: &[&str]) {
-    let output = StdCommand::new("git")
+    let output = crate::helpers::git_command()
         .current_dir(cwd)
         .args(args)
         .output()
