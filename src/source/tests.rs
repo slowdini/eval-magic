@@ -347,18 +347,44 @@ fn a_skill_whose_only_uncommitted_change_is_its_evals_directory_is_not_dirty() {
     std::fs::create_dir_all(subject.join("evals")).unwrap();
     std::fs::write(subject.join("evals/cases.json"), "[]\n").unwrap();
 
-    let resolved = resolve(
+    let resolved = resolve_excluding(
         &SourceSpec::Path {
             path: subject.to_string_lossy().into_owned(),
         },
         tmp.path(),
         "skill",
+        &["evals"],
     )
     .expect("a skill with an untracked evals directory resolves");
 
     assert!(
         !resolved.dirty,
         "an untracked evals/ directory is never staged, so it is not uncommitted skill work"
+    );
+}
+
+/// A codebase is checked out clean from its committed state, so an uncommitted
+/// change under the codebase's own `evals/` is left behind and must still read
+/// as dirty. The `evals/` exclusion is a skill-only rule.
+#[test]
+fn a_codebase_with_an_uncommitted_change_under_evals_is_still_dirty() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let local = source_repo(tmp.path(), "local", "main");
+    std::fs::create_dir_all(local.join("evals")).unwrap();
+    std::fs::write(local.join("evals/cases.json"), "[]\n").unwrap();
+
+    let resolved = resolve(
+        &SourceSpec::Path {
+            path: local.to_string_lossy().into_owned(),
+        },
+        tmp.path(),
+        "codebase",
+    )
+    .expect("a repository with an uncommitted evals change resolves");
+
+    assert!(
+        resolved.dirty,
+        "a codebase's uncommitted evals/ change is not carried into its environment"
     );
 }
 
@@ -374,12 +400,13 @@ fn a_skill_with_an_uncommitted_edit_outside_its_evals_directory_is_dirty() {
     std::fs::write(subject.join("evals/cases.json"), "[]\n").unwrap();
     std::fs::write(subject.join("SKILL.md"), "edited but never committed\n").unwrap();
 
-    let resolved = resolve(
+    let resolved = resolve_excluding(
         &SourceSpec::Path {
             path: subject.to_string_lossy().into_owned(),
         },
         tmp.path(),
         "skill",
+        &["evals"],
     )
     .expect("a skill with an uncommitted edit resolves");
 

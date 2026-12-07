@@ -83,9 +83,23 @@ pub fn resolve(
     base_dir: &Path,
     subject: &'static str,
 ) -> Result<ResolvedSource, SourceError> {
+    resolve_excluding(spec, base_dir, subject, &[])
+}
+
+/// As [`resolve`], but `dirty` ignores uncommitted changes under each of
+/// `excluded`, given relative to a path source's directory. The caller names
+/// them because only it knows what its consumers never carry: a skill's `evals/`
+/// is never staged into a task environment, a codebase's is left behind as
+/// uncommitted work and must still count.
+pub fn resolve_excluding(
+    spec: &SourceSpec,
+    base_dir: &Path,
+    subject: &'static str,
+    excluded: &[&str],
+) -> Result<ResolvedSource, SourceError> {
     match spec {
         SourceSpec::Git { url, reference } => resolve_git(url, reference, subject),
-        SourceSpec::Path { path } => resolve_path(path, base_dir, subject),
+        SourceSpec::Path { path } => resolve_path(path, base_dir, subject, excluded),
     }
 }
 
@@ -93,6 +107,7 @@ fn resolve_path(
     declared: &str,
     base_dir: &Path,
     subject: &'static str,
+    excluded: &[&str],
 ) -> Result<ResolvedSource, SourceError> {
     let joined = {
         let path = Path::new(declared);
@@ -131,9 +146,15 @@ fn resolve_path(
     // one directory among many in a repository; reporting the repository's status
     // would call it dirty the moment any *other* skill was edited.
     //
-    // `:(exclude)evals` drops the skill's evals directory: it is never staged into
-    // a task environment, so changes there are not part of what a run measures.
-    let dirty = text(&["status", "--porcelain", "--", ".", ":(exclude)evals"]).is_some();
+    // Each `:(exclude)` pathspec drops a caller-named directory the consumer never
+    // carries (see `resolve_excluding`).
+    let mut probe = vec!["status", "--porcelain", "--", "."];
+    let exclusions: Vec<String> = excluded
+        .iter()
+        .map(|path| format!(":(exclude){path}"))
+        .collect();
+    probe.extend(exclusions.iter().map(String::as_str));
+    let dirty = text(&probe).is_some();
 
     Ok(ResolvedSource {
         subject,
