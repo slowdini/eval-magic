@@ -145,6 +145,24 @@ fn worktree_add_path<'a>(after_add: &[&'a ShellWord]) -> Option<&'a ShellWord> {
     None
 }
 
+const WORKTREE_MOVE_REASON: &str = "git worktree move (working tree outside the sandbox)";
+
+/// The destination of `git worktree move <worktree> <new-path>`: the last
+/// positional argument, provided a source precedes it. `--` ends options.
+/// `-f`/`--force` are flags. `None` when fewer than two positionals follow.
+fn worktree_move_destination<'a>(after_move: &[&'a ShellWord]) -> Option<&'a ShellWord> {
+    let mut options_ended = false;
+    let mut positionals = Vec::new();
+    for word in after_move.iter().copied() {
+        if !options_ended && word.value == "--" {
+            options_ended = true;
+        } else if options_ended || !word.value.starts_with('-') {
+            positionals.push(word);
+        }
+    }
+    (positionals.len() >= 2).then(|| positionals[positionals.len() - 1])
+}
+
 fn git_operation_denial(
     words: &[&ShellWord],
     subcommand_index: usize,
@@ -154,14 +172,20 @@ fn git_operation_denial(
     let subcommand = words[subcommand_index].value.as_str();
     let args: Vec<&ShellWord> = words.iter().skip(subcommand_index + 1).copied().collect();
     if subcommand == "worktree" {
-        let add_index = args
-            .iter()
-            .position(|word| !word.value.starts_with('-') && word.value == "add")?;
+        let action_index = args.iter().position(|word| {
+            !word.value.starts_with('-') && matches!(word.value.as_str(), "add" | "move")
+        })?;
+        let rest = &args[action_index + 1..];
+        let (reason, path) = if args[action_index].value == "add" {
+            (WORKTREE_ADD_REASON, worktree_add_path(rest))
+        } else {
+            (WORKTREE_MOVE_REASON, worktree_move_destination(rest))
+        };
         // A dynamic path (a glob included) names no single directory to
         // create, so it is denied outright; `target_denial` handles the rest.
-        return match worktree_add_path(&args[add_index + 1..]).filter(|path| !path.dynamic) {
-            Some(path) => target_denial(WORKTREE_ADD_REASON, path, allowed_roots, effective_cwd),
-            None => git_denial(WORKTREE_ADD_REASON, Vec::new()),
+        return match path.filter(|path| !path.dynamic) {
+            Some(path) => target_denial(reason, path, allowed_roots, effective_cwd),
+            None => git_denial(reason, Vec::new()),
         };
     }
     let reason = match subcommand {
@@ -354,6 +378,54 @@ mod tests {
                 denial.reason
             );
         }
+    }
+
+    const MOVE_REASON: &str = "git worktree move (working tree outside the sandbox)";
+
+    #[test]
+    fn worktree_move_inside_the_env_is_allowed() {
+        for command in [
+            "git worktree move wt-x wt-y",
+            "git worktree move -f wt-x ./sub/wt-y",
+            "git worktree move --force wt-x /work/env/wt-y",
+            "git worktree move -- wt-x wt-y",
+            "git worktree list",
+            "git worktree remove wt-x",
+            "git worktree prune",
+            "git worktree lock wt-x",
+            "git worktree unlock wt-x",
+        ] {
+            assert!(classify(command).is_none(), "{command} should be allowed");
+        }
+    }
+
+    #[test]
+    fn worktree_move_outside_or_unresolvable_is_denied() {
+        for command in [
+            "git worktree move wt-x ../out",
+            "git worktree move wt-x /elsewhere/out",
+            "git worktree move --force wt-x ../out",
+            "git worktree move -- wt-x ../out",
+            "git worktree move wt-x \"$DIR/out\"",
+            "git worktree move wt-x *",
+            "git worktree move wt-x",
+            "git worktree move",
+            "git -C .. worktree move wt-x wt-y",
+        ] {
+            let denial = classify(command).unwrap_or_else(|| panic!("{command} should be denied"));
+            assert!(
+                denial.reason == MOVE_REASON || denial.reason == "git repository routing escape",
+                "{command}: {}",
+                denial.reason
+            );
+        }
+    }
+
+    #[test]
+    fn worktree_move_outside_records_the_resolved_path() {
+        let denial = classify("git worktree move wt-x ../out").unwrap();
+        assert_eq!(denial.reason, MOVE_REASON);
+        assert_eq!(denial.resolved_targets, vec!["/work/out"]);
     }
 
     #[test]
