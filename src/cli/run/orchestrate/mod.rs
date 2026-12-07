@@ -190,6 +190,8 @@ struct Staged {
     /// Sibling skills' `(name, description)` — env-independent. `build` resolves
     /// the on-disk path for each private task environment.
     sibling_meta: Vec<(String, String)>,
+    /// Staging warnings for the handler to print (never printed by the library layer).
+    warnings: Vec<String>,
     bootstrap_content: Option<String>,
     guard_policies: std::collections::HashMap<PathBuf, GuardPolicyConfig>,
     /// Matching project skill sources inventoried from each sourced codebase
@@ -284,6 +286,9 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
 
     print_run_plan(ctx, opts, &resolved);
     let staged = stage::stage_conditions(ctx, opts, &resolved)?;
+    for warning in &staged.warnings {
+        eprintln!("⚠ {warning}");
+    }
     let num_tasks = build::write_dispatch(ctx, opts, &resolved, &staged)?;
     build::post_build(ctx, opts, &resolved, &staged)?;
     print_next_steps(ctx, opts, &resolved, num_tasks);

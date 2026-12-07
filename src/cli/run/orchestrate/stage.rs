@@ -16,8 +16,8 @@ use super::super::dispatch::get_skill_description;
 use super::super::overlays::copy_overlay_files;
 use super::super::staging::{
     StageSiblingOpts, StageSkillOpts, cleanup_staged_skills, exclude_codebase_skill_sources,
-    register_staged_skill_for_cleanup, skills_dir_for_harness, stage_sibling_skills,
-    stage_sibling_skills_excluding, stage_skill_for_harness,
+    register_staged_skill_for_cleanup, sibling_links_into_subject, skills_dir_for_harness,
+    stage_sibling_skills, stage_sibling_skills_excluding, stage_skill_for_harness,
 };
 use super::envs::{EnvLayoutInput, env_targets};
 use super::{Resolved, RunOptions, Staged, skills_copy_root};
@@ -60,6 +60,21 @@ pub(super) fn stage_conditions(
             })
             .collect()
     };
+
+    // Scanned once from the materialized copy every environment stages siblings
+    // from (`r.skill.siblings` is empty under --no-stage or without --skill-dir).
+    let sibling_sources: Vec<(String, PathBuf)> = r
+        .skill
+        .siblings
+        .iter()
+        .map(|name| (name.clone(), skills.join(name)))
+        .collect();
+    let warnings: Vec<String> = r
+        .skill
+        .treatments
+        .iter()
+        .flat_map(|skill| sibling_links_into_subject(&skills.join(&skill.name), &sibling_sources))
+        .collect();
 
     if opts.stage_name.is_some() && r.skill.multi {
         return Err(RunError::msg(
@@ -259,6 +274,7 @@ pub(super) fn stage_conditions(
         cond_a_skills,
         cond_b_skills,
         sibling_meta,
+        warnings,
         bootstrap_content,
         guard_policies,
         codebase_shadow_sources,

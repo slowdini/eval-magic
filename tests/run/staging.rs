@@ -341,3 +341,55 @@ fn writes_each_prompt_to_file_and_drops_inline() {
         assert!(contents.contains("User request:"));
     }
 }
+
+fn run_with_siblings_stderr(skills: &Path, cwd: &Path) -> String {
+    let out = skill_eval()
+        .current_dir(cwd)
+        .args(["run", "--skill-dir"])
+        .arg(skills)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .assert()
+        .success()
+        .get_output()
+        .stderr
+        .clone();
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn run_warns_once_when_a_staged_sibling_links_into_the_skill_under_test() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skills, _skill_sub, cwd) = setup_direct_skill(tmp.path());
+    let refs = skills.join("helper-skill").join("references");
+    fs::create_dir_all(&refs).unwrap();
+    fs::write(
+        refs.join("a.md"),
+        "See [guide](../../mr-review/SKILL.md#top).\n",
+    )
+    .unwrap();
+
+    let stderr = run_with_siblings_stderr(&skills, &cwd);
+
+    let expected = "⚠ sibling skill 'helper-skill' links into the skill under test: \
+        references/a.md -> ../../mr-review/SKILL.md#top. The control arm can follow the link, \
+        or it dangles when the skill is not staged.";
+    assert_eq!(stderr.matches(expected).count(), 1, "stderr: {stderr}");
+}
+
+#[test]
+fn run_prints_no_link_warning_when_siblings_do_not_link_into_the_skill_under_test() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skills, _skill_sub, cwd) = setup_direct_skill(tmp.path());
+    fs::write(
+        skills.join("helper-skill").join("notes.md"),
+        "[web](https://example.com) and [self](SKILL.md)\n",
+    )
+    .unwrap();
+
+    let stderr = run_with_siblings_stderr(&skills, &cwd);
+
+    assert!(
+        !stderr.contains("links into the skill under test"),
+        "stderr: {stderr}"
+    );
+}
