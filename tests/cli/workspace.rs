@@ -15,7 +15,7 @@ fn write_skill_md(root: &std::path::Path, body: &str) -> (std::path::PathBuf, st
 
 /// Run git with deterministic identity / no signing, asserting success.
 fn git(args: &[&str], cwd: &std::path::Path) {
-    let status = std::process::Command::new("git")
+    let status = crate::helpers::git_command()
         .args([
             "-c",
             "user.email=eval@test",
@@ -465,6 +465,56 @@ fn snapshot_ref_reads_committed_content() {
             .unwrap();
     assert_eq!(meta["source"], "ref");
     assert_eq!(meta["ref"], "HEAD");
+}
+
+/// An inherited `GIT_DIR` / `GIT_WORK_TREE` / `GIT_INDEX_FILE` (git exports
+/// them to hooks run from a linked worktree) must not redirect the binary's own
+/// git calls at some other repository.
+#[test]
+fn snapshot_ref_ignores_inherited_git_routing_variables() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, _skill_sub) = write_skill_md(&root, "v1 baseline\n");
+    git(&["init", "-q"], &root);
+    git(&["add", "-A"], &root);
+    git(&["commit", "-q", "-m", "v1"], &root);
+
+    let decoy = root.join("decoy");
+    fs::create_dir_all(&decoy).unwrap();
+    git(&["init", "-q"], &decoy);
+    fs::write(decoy.join("keep.txt"), "keep\n").unwrap();
+    git(&["add", "-A"], &decoy);
+    git(&["commit", "-q", "-m", "decoy"], &decoy);
+    let observe = || {
+        let git_out = |args: &[&str]| {
+            let mut command = crate::helpers::git_command();
+            command.args(args).current_dir(&decoy);
+            eval_magic::core::clear_git_environment(&mut command);
+            String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned()
+        };
+        (
+            git_out(&["status", "--porcelain=v1", "--ignored"]),
+            git_out(&["rev-parse", "HEAD"]),
+            git_out(&["config", "core.bare"]),
+            fs::read(decoy.join(".git/index")).unwrap(),
+        )
+    };
+    let before = observe();
+
+    let cwd = root.join("work");
+    fs::create_dir_all(&cwd).unwrap();
+    skill_eval()
+        .current_dir(&cwd)
+        .env("GIT_DIR", decoy.join(".git"))
+        .env("GIT_WORK_TREE", &decoy)
+        .env("GIT_INDEX_FILE", decoy.join(".git/index"))
+        .args(["snapshot", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--label", "old", "--ref", "HEAD"])
+        .assert()
+        .success()
+        .stdout(contains("Snapshotted mr-review at HEAD →"));
+
+    assert_eq!(observe(), before, "the decoy repository was touched");
 }
 
 /// `teardown`: removes a promoted iteration, keeps an unpromoted one with

@@ -197,13 +197,13 @@ fn an_uncommitted_skill_warns_that_the_run_measures_it() {
         vec!["init", "--quiet", "--initial-branch", "main", "."],
         vec!["add", "--all"],
     ] {
-        std::process::Command::new("git")
+        git_command()
             .args(&args)
             .current_dir(&skill_dir)
             .status()
             .unwrap();
     }
-    std::process::Command::new("git")
+    git_command()
         .args([
             "-c",
             "user.name=t",

@@ -474,7 +474,7 @@ fn provenance_names_the_source_and_revision_of_every_treatment_member() {
         vec!["add", "--all"],
     ] {
         assert!(
-            std::process::Command::new("git")
+            git_command()
                 .args(args)
                 .current_dir(&skill_dir)
                 .status()
@@ -483,7 +483,7 @@ fn provenance_names_the_source_and_revision_of_every_treatment_member() {
         );
     }
     assert!(
-        std::process::Command::new("git")
+        git_command()
             .args([
                 "-c",
                 "user.name=test",

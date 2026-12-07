@@ -1,14 +1,9 @@
 use crate::helpers::*;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .output()
-        .unwrap();
+    let output = git_command().current_dir(cwd).args(args).output().unwrap();
     assert!(
         output.status.success(),
         "git {} failed in {}:\n{}",

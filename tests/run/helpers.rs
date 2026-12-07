@@ -32,7 +32,20 @@ pub fn skill_eval() -> Command {
     // there, and a relative value resolves against the cwd exactly as
     // `--workspace-dir` does. Tests that assert the real default clear this.
     cmd.env("EVAL_MAGIC_WORKSPACE_DIR", ".eval-magic");
+    // Never inherit git's repository-local variables (set when the suite runs
+    // from a git hook in a linked worktree); fixtures build their own repos.
+    for name in eval_magic::core::GIT_ROUTING_ENV_VARS {
+        cmd.env_remove(name);
+    }
     cmd
+}
+
+/// A `git` command for building or inspecting fixture repositories, immune to
+/// inherited repository-routing variables.
+pub fn git_command() -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    eval_magic::core::clear_git_environment(&mut command);
+    command
 }
 
 /// Build `<root>/skill-dir/mr-review/{SKILL.md,evals/evals.json}` and a `work`
@@ -132,7 +145,7 @@ pub const BASELINE_REF: &str = "refs/eval-magic/baseline";
 /// Ask git about a task environment, as an operator inspecting one would.
 /// Panics with git's own diagnostic, so a broken environment names itself.
 pub fn git_stdout(root: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = git_command()
         .args(args)
         .current_dir(root)
         .output()

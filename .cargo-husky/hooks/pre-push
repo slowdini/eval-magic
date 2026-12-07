@@ -3,5 +3,12 @@
 # Full test suite gate before pushing (matches eval-runner's pre-push `bun test`).
 set -e
 
+# Git exports repository-local variables (GIT_DIR, GIT_INDEX_FILE, ...) to hooks
+# run from a linked worktree. Left set they point every git command the test
+# suite spawns at the real repository instead of its own temp repositories.
+for name in $(git rev-parse --local-env-vars); do
+    unset "$name"
+done
+
 echo "[pre-push] cargo test"
 cargo test --all-targets
