@@ -16,6 +16,10 @@ so the denial never points at a fix that cannot unblock the command:
 - Direct write and patch tools must target the task environment.
 - Shell redirects and `tee` targets must resolve inside the task environment.
 - Remote Git mutations and repository-routing escapes are blocked.
+- `git worktree add` must create its working tree inside the task environment. The path is the first
+  positional argument after `add`, resolved from the effective directory (`git -C <dir>` included).
+  A path outside the environment, a dynamic path (variable, command substitution, glob), or a
+  missing path is denied.
 - Recognized package, build, and edit destinations must stay inside the task environment. Global
   and user installation modes are blocked unless the classifier can prove an in-task destination.
 - Recognized filesystem mutations must stay inside the task environment. The classifier reads
