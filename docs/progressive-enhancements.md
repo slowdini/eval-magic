@@ -105,7 +105,8 @@ one pass, and an untracked creation is not missed. Raw `files_touched`, `lines_a
 `lines_removed`, and zero-context `hunks` go to `diff-scope.json`, alongside the changed-file list;
 the diff itself goes to `diff.patch` beside it, capped and marked when a diff exceeds the cap.
 `benchmark.json` preserves the metrics per run even without a `diff_scope` assertion. An assertion
-may gate `max_files_touched`, `max_lines_changed` (added plus removed), or both.
+may gate `max_files_touched`, `max_lines_changed` (added plus removed), and the paths changed
+(`allowed_paths`, `forbidden_paths`), alone or together.
 
 **What counts is what Git counts.** The measurement runs under the same rules the baseline commit
 was built under: the codebase's own `.gitignore` holds, so a run that compiles does not report its
@@ -129,7 +130,9 @@ shell. Root `.git` paths are reserved for both
 visible overlays and held-out setup files, while nested repositories remain valid. The runner clears
 inherited Git routing variables before optional `env` values override the environment; optional
 `matrix` values execute every Cartesian-product cell and persist per-cell results. The files are
-never staged or mentioned to the agent, and therefore never inflate scope metrics.
+never staged or mentioned to the agent, and therefore never inflate scope metrics. They are injected
+once per assertion and removed (overwritten files restored) when it finishes, and their content is
+part of the result's cache identity.
 
 Beyond the runner-ready dispatch and transcript baseline, this path needs no additional parser
 signals, tool vocabulary, or model flag, so it behaves the same for built-ins and descriptor-only
@@ -327,7 +330,8 @@ in string values. Patch payload extraction accepts structured `files` plus raw
 The quote-aware Bash scanner resolves literal redirect and `tee` targets from the invocation cwd;
 dynamic, malformed, or outside targets remain denied. It allows local Git inspection, staging,
 commits, and branching within the task boundary, but denies outside/dynamic repository routing,
-`git worktree add`, remote-capable subcommands, mutating `git remote`, and remote/url config writes.
+`git worktree add` or `git worktree move` whose working-tree path is outside the task boundary, dynamic, or missing,
+remote-capable subcommands, mutating `git remote`, and remote/url config writes.
 Read-only `git remote`, `git remote -v`, `git remote get-url`, and config reads remain available.
 `--no-guard` opts out of these blocks, though the task repository still begins without remotes. The
 guard arbiter and

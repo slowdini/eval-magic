@@ -320,7 +320,10 @@ fn grade_and_ingest_help_document_runner_owned_command_checks() {
             .stdout(contains("command_check"))
             .stdout(contains("runner"))
             .stdout(contains("held-out").and(contains("environment matrix")))
-            .stdout(contains("run.json").and(contains("run-record digests")));
+            .stdout(
+                contains("run.json")
+                    .and(contains("setup-file content digests").and(contains("removed again"))),
+            );
     }
 }
 

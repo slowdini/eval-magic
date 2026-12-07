@@ -120,12 +120,16 @@ pub struct CommonArgs {
     pub workspace_dir: Option<String>,
     /// Restrict to these eval ids (comma-separated).
     ///
-    /// Mutually exclusive with `--skip`; every named id must exist or the run
-    /// aborts with the available ids listed. For cost-conscious reduced-set runs
-    /// without editing `evals.json`.
+    /// `run` and `dispatch` both honor it: `dispatch` runs only the selected
+    /// evals' agent tasks, or with `--judges` only their judge tasks, and
+    /// reports completion for that selection alone. Mutually exclusive with
+    /// `--skip`; every named id must exist, or the command aborts with the
+    /// available ids listed. For cost-conscious reduced-set runs without editing
+    /// `evals.json`.
     #[arg(long)]
     pub only: Option<String>,
     /// Skip these eval ids (comma-separated). Mutually exclusive with `--only`.
+    /// `run` and `dispatch` both honor it, with the same selection rules.
     #[arg(long)]
     pub skip: Option<String>,
     /// Replace existing records and rerun completed command checks.
@@ -501,7 +505,7 @@ pub(crate) enum Commands {
     /// `transcript_check` assertions (tool patterns match native names plus the
     /// portable spellings the descriptors declare for that tool's role), prepares
     /// `diff_scope` grading for finalize, injects held-out
-    /// `command_check.setup_files`, and executes each
+    /// `command_check.setup_files` (removed again after each check), and executes each
     /// runner-owned command check in its task environment, applying its
     /// environment overrides and running every environment matrix cell. Each
     /// command sees `EVAL_MAGIC_OUTPUTS_DIR`, the run's outputs directory, where
@@ -509,7 +513,7 @@ pub(crate) enum Commands {
     /// `eval-magic docs assertions`. A task
     /// is eligible only after its runner-owned `run.json` exists, so a partial
     /// ingest leaves incomplete task environments untouched. A cached result is
-    /// reused only when its authored definition and run-record digests match;
+    /// reused only when its authored definition, run-record and setup-file content digests match;
     /// legacy or stale results are executed again. Diff scope is captured before
     /// held-out files are injected. Then stops at the
     /// judge hand-off, writing one bounded `judge-evidence.md` per recorded run
@@ -598,13 +602,13 @@ pub(crate) enum Commands {
     /// and/or added-plus-removed line count. Git supplies both, so the codebase's
     /// own `.gitignore` decides what counts and ignored build output stays out.
     /// Grade captures scope before it injects
-    /// held-out `command_check.setup_files` and executes each runner-owned command
+    /// held-out `command_check.setup_files` (removed again after each check) and executes each runner-owned command
     /// in its task environment, applying fixed environment overrides and running
     /// every environment matrix cell. Each command sees `EVAL_MAGIC_OUTPUTS_DIR`,
     /// the run's outputs directory, where a plan-mode run leaves `plan.md`. Every
     /// assertion field is documented in `eval-magic docs assertions`. Tasks without `run.json` are skipped before
     /// setup injection or command execution. A command result is reused only when
-    /// its authored definition and run-record digests match; legacy or stale
+    /// its authored definition, run-record and setup-file content digests match; legacy or stale
     /// results execute again. Completed diff-scope results are reused. Before
     /// emitting tasks, writes one `judge-evidence.md` beside
     /// every recorded run. This 98,304-byte bounded bundle combines task context,

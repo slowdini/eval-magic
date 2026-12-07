@@ -45,6 +45,10 @@
       "type": "string",
       "description": "Digest of the exact runner-owned run.json bytes this result graded. A result is reusable only when this and definition_digest match the current run record and check. Absent in legacy results, which are rerun."
     },
+    "setup_digest": {
+      "type": "string",
+      "description": "Digest of the content of the command_check's resolved setup_files when the result was produced. A result is reusable only when this also matches the files now on disk, so editing a setup file re-runs the check. Absent in results written before it existed, which are rerun."
+    },
     "cells": {
       "type": "array",
       "minItems": 1,

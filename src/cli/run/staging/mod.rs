@@ -48,7 +48,6 @@ pub struct CreatedEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SiblingManifest {
     pub created_at: String,
-    pub staged_under_test: String,
     /// Whether the harness skills dir already existed when staging began. `false`
     /// → the runner created it, so cleanup may remove the whole tree and prune an
     /// emptied parent; `true`/absent → surgical per-entry restore.
@@ -182,7 +181,7 @@ pub fn stage_skill_for_harness(opts: &StageSkillOpts) -> Result<String, RunError
             skill_dir.display()
         )));
     }
-    let mut manifest = load_or_create_manifest(&skills_dir, opts.skill_name)?;
+    let mut manifest = load_or_create_manifest(&skills_dir)?;
     prepare_created_entry(&skills_dir, &slug, &mut manifest)?;
     fs::create_dir_all(&skill_dir)?;
 
@@ -234,7 +233,7 @@ pub fn register_staged_skill_for_cleanup(
 ) -> Result<(), RunError> {
     let skills_dir = skills_dir_for_harness(repo_root, harness);
     let manifest_path = skills_dir.join(STAGED_SIBLING_MANIFEST);
-    let mut manifest = load_or_create_manifest(&skills_dir, name)?;
+    let mut manifest = load_or_create_manifest(&skills_dir)?;
     if manifest.created_entries.iter().any(|e| e.name == name) {
         return Ok(());
     }
@@ -260,8 +259,7 @@ pub fn stage_sibling_skills_excluding(
     skills_under_test: &[String],
 ) -> Result<SiblingManifest, RunError> {
     let skills_dir = skills_dir_for_harness(opts.repo_root, opts.harness);
-    let staged_label = skills_under_test.join(",");
-    let mut manifest = load_or_create_manifest(&skills_dir, &staged_label)?;
+    let mut manifest = load_or_create_manifest(&skills_dir)?;
     fs::create_dir_all(&skills_dir)?;
     write_json(&skills_dir.join(STAGED_SIBLING_MANIFEST), &manifest)?;
 
@@ -303,17 +301,13 @@ pub fn stage_sibling_skills_excluding(
 /// Load this run's staging manifest, or initialize one before the runner creates
 /// the skills directory. Capturing preexistence here lets cleanup distinguish a
 /// user/codebase-owned root from one created solely for staging.
-fn load_or_create_manifest(
-    skills_dir: &Path,
-    staged_under_test: &str,
-) -> Result<SiblingManifest, RunError> {
+fn load_or_create_manifest(skills_dir: &Path) -> Result<SiblingManifest, RunError> {
     let manifest_path = skills_dir.join(STAGED_SIBLING_MANIFEST);
     if manifest_path.exists() {
         return Ok(serde_json::from_str(&fs::read_to_string(manifest_path)?)?);
     }
     Ok(SiblingManifest {
         created_at: now_iso8601(),
-        staged_under_test: staged_under_test.to_string(),
         skills_dir_preexisting: Some(skills_dir.exists()),
         created_entries: Vec::new(),
         excluded_roots: Vec::new(),

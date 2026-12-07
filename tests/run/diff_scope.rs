@@ -192,11 +192,13 @@ fn diff_scope_is_captured_before_command_check_setup_and_reused() {
         .iter()
         .find(|task| task["condition"] == "with_skill")
         .unwrap();
+    // Scope was measured before injection (one file touched, above), and the
+    // injected file is gone again once the check finished.
     assert!(
-        Path::new(with_task["eval_root"].as_str().unwrap())
+        !Path::new(with_task["eval_root"].as_str().unwrap())
             .join("holdout/secret.txt")
             .exists(),
-        "command-check setup was injected after diff measurement"
+        "command-check setup is removed after the check"
     );
 
     skill_eval()
@@ -287,6 +289,76 @@ fn finalize_grades_diff_scope_thresholds_from_the_persisted_measurement() {
 
     let without = read_json(&iteration_dir(&cwd).join("eval-focused/without_skill/grading.json"));
     assert_eq!(without["summary"]["pass_rate"], 1.0);
+    assert_eq!(without["assertion_results"][0]["passed"], true);
+}
+
+#[test]
+fn finalize_grades_diff_scope_path_rules_from_the_persisted_changed_files() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = r#"{ "skill_name": "mr-review", "evals": [
+        { "id": "stay-put", "prompt": "fix source.txt", "expected_output": "fixed",
+          "skill_should_trigger": false, "files": ["source.txt"],
+          "assertions": [{ "id": "in-scope", "type": "diff_scope",
+            "allowed_paths": ["moved/**"], "forbidden_paths": ["**/*.log"] }] } ] }"#;
+    let (skill_dir, cwd) = setup(tmp.path(), evals);
+    fs::write(skill_dir.join("mr-review/evals/source.txt"), "old\n").unwrap();
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    for task in dispatch["tasks"].as_array().unwrap() {
+        let eval_root = Path::new(task["eval_root"].as_str().unwrap());
+        write_default_task_result(&cwd, task, "done");
+        if task["condition"] == "with_skill" {
+            // A rename out of the allowed area, plus an untracked forbidden file.
+            fs::create_dir_all(eval_root.join("moved")).unwrap();
+            fs::rename(
+                eval_root.join("source.txt"),
+                eval_root.join("moved/source.txt"),
+            )
+            .unwrap();
+            fs::write(eval_root.join("moved/debug.log"), "x\n").unwrap();
+        }
+    }
+
+    for command in ["ingest", "finalize"] {
+        skill_eval()
+            .current_dir(&cwd)
+            .args([command, "--skill-dir"])
+            .arg(&skill_dir)
+            .args([
+                "--skill",
+                "mr-review",
+                "--iteration",
+                "1",
+                "--harness",
+                "claude-code",
+            ])
+            .assert()
+            .success();
+    }
+
+    let with = read_json(&iteration_dir(&cwd).join("eval-stay-put/with_skill/grading.json"));
+    let result = &with["assertion_results"][0];
+    assert_eq!(result["passed"], false);
+    let evidence = result["evidence"].as_str().unwrap();
+    assert!(
+        evidence.contains("source.txt (outside allowed_paths)"),
+        "{evidence}"
+    );
+    assert!(
+        evidence.contains("moved/debug.log (matches forbidden_paths)"),
+        "{evidence}"
+    );
+    assert!(!evidence.contains("moved/source.txt ("), "{evidence}");
+
+    let without = read_json(&iteration_dir(&cwd).join("eval-stay-put/without_skill/grading.json"));
     assert_eq!(without["assertion_results"][0]["passed"], true);
 }
 

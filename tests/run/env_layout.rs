@@ -65,6 +65,31 @@ fn env_dir_created_even_with_no_stage() {
     assert!(cli_env_dir(&cwd, "g1", "without_skill").is_dir());
 }
 
+/// The scratch directory the guard's denial message and the dispatch prompt
+/// recommend must exist in every env, guarded or not, staged or not.
+#[test]
+fn every_env_has_the_task_scratch_directory() {
+    for extra in [vec!["--no-stage"], vec![]] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+        skill_eval()
+            .current_dir(&cwd)
+            .args(["run", "--skill-dir"])
+            .arg(&skill_dir)
+            .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+            .args(&extra)
+            .assert()
+            .success();
+
+        for condition in ["with_skill", "without_skill"] {
+            assert!(
+                cli_env_dir(&cwd, "g1", condition).join("tmp").is_dir(),
+                "{condition} {extra:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn overlay_files_are_applied_to_each_private_codebase() {
     let tmp = tempfile::TempDir::new().unwrap();

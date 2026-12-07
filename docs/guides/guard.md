@@ -16,6 +16,11 @@ so the denial never points at a fix that cannot unblock the command:
 - Direct write and patch tools must target the task environment.
 - Shell redirects and `tee` targets must resolve inside the task environment.
 - Remote Git mutations and repository-routing escapes are blocked.
+- `git worktree add` and `git worktree move` must place their working tree inside the task
+  environment. The path is the first positional argument after `add`, or the destination (the last
+  positional argument) after `move`, resolved from the effective directory (`git -C <dir>`
+  included). A path outside the environment, a dynamic path (variable, command substitution, glob),
+  or a missing path is denied.
 - Recognized package, build, and edit destinations must stay inside the task environment. Global
   and user installation modes are blocked unless the classifier can prove an in-task destination.
 - Recognized filesystem mutations must stay inside the task environment. The classifier reads
@@ -26,7 +31,10 @@ so the denial never points at a fix that cannot unblock the command:
   variable or command expansion names no path and is blocked.
 
 These families are recognized for containment only. Creating a directory or copying a file inside
-the task environment needs no allowance, so `guard` configuration is unchanged by them.
+the task environment needs no allowance, so `guard` configuration is unchanged by them. The same
+holds for in-place `sed` (`sed -i`, `sed --in-place`): its file operands must resolve inside the
+task environment, and that check alone decides. A target outside the environment is denied, and
+read-only `sed` (such as `sed -n`) is not a recognized mutation.
 
 After those checks, the command policy handles recognized development mutations. A recognized
 command that has no matching allowance is blocked. A tool claimed by `allow_commands` also has its
@@ -125,7 +133,9 @@ The packaged profiles are:
   `fmt`, and `clippy`.
 - `language/javascript` is detected from `package.json`. It allows npm install, CI, test, build,
   dev, start, lint, and typecheck commands, plus corresponding pnpm, Yarn, and Bun install, add,
-  test, build, dev, start, lint, and typecheck commands.
+  test, build, dev, start, lint, and typecheck commands. It also allows `run <script>` for any
+  script name, `exec`, and the listing commands (`npm ls`, `pnpm ls`, `yarn list`, `bun pm ls`).
+  The profile does not read `package.json` to check that a script exists.
 - `framework/nextjs` is detected when `package.json` declares a `next` dependency. It allows npm,
   pnpm, Yarn, and Bun dev, build, and start scripts, plus direct `next` invocations through `npx`,
   `pnpm exec`, `yarn`, and `bunx`.
@@ -159,6 +169,23 @@ same policy as `guardPolicy`, so the live hook and the campaign plan cannot reso
 differently. `detect-stray-writes` reads the frozen task policy from `dispatch.json` and applies the
 same classifier after the run. A legacy dispatch without `guard_policy` uses an empty command
 policy rather than guessing which defaults applied.
+
+A command-policy denial names the refused segment of a compound command, so the agent can tell
+which part to change:
+
+```text
+eval guard: blocked Bash (command not allowed by eval guard policy: `npm install left-pad`)
+```
+
+The segment is shown with its words joined by single spaces, and is cut at 120 bytes with a
+trailing `…`. Containment denials name their reason but not the segment.
+
+Every task environment gets an empty `tmp/` directory when `run` sets it up, guarded or not. It is
+the scratch directory that the dispatch prompt and the denial message for out-of-environment
+redirects point to, and Git ignores it.
+
+Command matching is by token prefix: an `allow_commands` entry allows every command that starts
+with those tokens, so `npm run` allows `npm run <anything>`.
 
 The command policy is not a complete shell sandbox. Keep task environments isolated, inspect guard
 denials and stray-write findings during ingest, and use narrow `allow_commands` entries when the
