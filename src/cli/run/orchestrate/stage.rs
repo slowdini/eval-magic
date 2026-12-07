@@ -142,7 +142,7 @@ pub(super) fn stage_conditions(
             &evaluated_names,
         );
         if codebase.declared.exclude_skill_sources() {
-            exclude_codebase_skill_sources(&target.root, &ctx.skill_name, ctx.harness)?;
+            exclude_codebase_skill_sources(&target.root, ctx.harness)?;
         } else if !inventoried.is_empty() {
             codebase_shadow_sources.insert(target.root.clone(), inventoried);
         }
