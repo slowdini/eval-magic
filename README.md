@@ -49,8 +49,7 @@ Prebuilt binaries for macOS and Linux are attached to each
 Install on macOS, Linux, or inside WSL:
 
 ```bash
-curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/slowdini/eval-magic/releases/latest/download/eval-magic-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/slowdini/eval-magic/releases/latest/download/eval-magic-installer.sh | sh
 ```
 
 Or build and install from crates.io:
