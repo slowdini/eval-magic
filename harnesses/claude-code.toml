@@ -111,6 +111,14 @@ Harness dispatch (Claude Code):
 Then run `eval-magic ingest --harness claude-code`; ingest reads each task's `outputs/turn-<n>/claude-events.jsonl`.
 '''
 
+# Account-level claude.ai connectors load into every `claude -p` session unless
+# ENABLE_CLAUDEAI_MCP_SERVERS is "false", so an eval agent could reach the
+# operator's connected services. This value is set on every eval-agent, responder,
+# and judge command and overrides the operator's shell value; `run --agent-env
+# ENABLE_CLAUDEAI_MCP_SERVERS=true` turns the connectors back on.
+[dispatch.env]
+ENABLE_CLAUDEAI_MCP_SERVERS = "false"
+
 [conversation]
 resume_exec_template = '''
 cd <eval-root> && claude -p --resume {session_arg} --output-format stream-json --verbose{mode_args}{model_arg} \

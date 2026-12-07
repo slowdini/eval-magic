@@ -78,6 +78,23 @@ Choose one remedy:
 `--setting-sources project,local` is the usual first choice because it changes one dispatch without
 editing global configuration. Project-local staged skills still load under every remedy.
 
+### Keep claude.ai connectors out of eval runs
+
+Account-level claude.ai connectors are MCP servers attached to your Claude account rather than to
+the project. A `claude -p` session loads them unless told not to, so an eval agent could call
+services you have connected. The `claude-code` harness sets `ENABLE_CLAUDEAI_MCP_SERVERS=false` on
+every command it spawns for eval-agent, responder, and judge dispatches, so those connectors are
+not loaded into any of them.
+
+To load the connectors for a run, pass the variable back as an override:
+
+```bash
+eval-magic run --agent-env ENABLE_CLAUDEAI_MCP_SERVERS=true ...
+```
+
+Run-time `--agent-env` values are recorded in `conditions.json` and `dispatch.json`, so the run
+shows which setting it used.
+
 ## Isolate Codex
 
 ### Diagnose nested sandbox failures

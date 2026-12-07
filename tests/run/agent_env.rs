@@ -1,10 +1,122 @@
 //! Cross-harness eval-agent environment configuration and provenance.
 
 use std::fs;
+use std::path::Path;
 
 use predicates::prelude::PredicateBooleanExt;
 
-use crate::helpers::{DEFAULT_EVALS, iteration_dir, read_json, read_str, setup, skill_eval};
+use crate::helpers::{
+    DEFAULT_EVALS, fixture, iteration_dir, read_json, read_str, set_dispatch_exec_template, setup,
+    skill_eval,
+};
+
+/// Stands in for `claude -p` with a command that records the
+/// `ENABLE_CLAUDEAI_MCP_SERVERS` value it was spawned with.
+fn record_claudeai_env(cwd: &Path, record: &Path) {
+    // Besides recording the variable, the stub leaves a stream-json `result`
+    // event where the real command's stream goes, so the task's transcript
+    // parses. claude-code declares [plan_mode], so the template keeps its
+    // `{mode_args}` slot; the `:` builtin ignores the words it expands to.
+    let template = format!(
+        "{} && {} > <outputs_dir>/claude-events.jsonl && : {{mode_args}}",
+        fixture(&[
+            "--echo-env",
+            "ENABLE_CLAUDEAI_MCP_SERVERS",
+            "--write",
+            record.to_str().unwrap(),
+        ]),
+        fixture(&[
+            "--text",
+            r#"{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\"}"#,
+            "--newline",
+        ]),
+    );
+    set_dispatch_exec_template(cwd, &template);
+}
+
+#[test]
+fn claude_code_agent_dispatch_disables_claudeai_connectors() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--mode",
+            "new-skill",
+            "--harness",
+            "claude-code",
+            "--no-guard",
+        ])
+        .assert()
+        .success();
+    let record = tmp.path().join("agent-claudeai-env.txt");
+    record_claudeai_env(&cwd, &record);
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["dispatch", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--iteration",
+            "1",
+            "--harness",
+            "claude-code",
+        ])
+        .assert()
+        .success();
+
+    assert_eq!(fs::read_to_string(&record).unwrap(), "false");
+}
+
+#[test]
+fn agent_env_flag_overrides_the_claude_code_claudeai_default() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--mode",
+            "new-skill",
+            "--harness",
+            "claude-code",
+            "--no-guard",
+            "--agent-env",
+            "ENABLE_CLAUDEAI_MCP_SERVERS=true",
+        ])
+        .assert()
+        .success();
+    let record = tmp.path().join("agent-claudeai-env.txt");
+    record_claudeai_env(&cwd, &record);
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["dispatch", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--iteration",
+            "1",
+            "--harness",
+            "claude-code",
+        ])
+        .assert()
+        .success();
+
+    assert_eq!(fs::read_to_string(&record).unwrap(), "true");
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    assert_eq!(dispatch["agent_env"]["ENABLE_CLAUDEAI_MCP_SERVERS"], "true");
+}
 
 #[test]
 fn descriptor_defaults_and_cli_overrides_are_recorded_and_rendered() {
@@ -39,7 +151,10 @@ fn descriptor_defaults_and_cli_overrides_are_recorded_and_rendered() {
         .success();
 
     let iteration = iteration_dir(&cwd);
+    // The claude-code built-in contributes ENABLE_CLAUDEAI_MCP_SERVERS; the
+    // local descriptor layers its keys on top of it.
     let expected = serde_json::json!({
+        "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
         "EMPTY": "",
         "MODE": "cli",
         "TZ": "UTC"

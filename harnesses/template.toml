@@ -67,9 +67,10 @@ label = "{label}"
 ## guard_args (guard-only args spliced at {guard_args}) and model_note (sentence spliced at
 ## {model_note}) are niche — see the schema; guard_args only matters to guarded built-ins.
 
-## [dispatch.env] declares non-secret defaults for eval-agent subprocesses. Descriptor layers
-## merge keys; repeatable run --agent-env KEY=VALUE flags override them. Resolved values are
-## recorded in conditions.json and dispatch.json, and do not affect judges or command_check.
+## [dispatch.env] declares non-secret defaults for the commands eval-magic spawns for eval-agent,
+## responder, and judge dispatches. Descriptor layers merge keys; repeatable run --agent-env
+## KEY=VALUE flags override them. Resolved values are recorded in conditions.json and
+## dispatch.json. Runner-owned command_check assertions do not receive them.
 ## Unset keys inherit the operator environment; eval-magic supplies no timezone default.
 # [dispatch.env]
 # TZ = "UTC"
