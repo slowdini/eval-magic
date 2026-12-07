@@ -117,7 +117,7 @@ fn glob_directory(target: &ShellWord) -> Option<&str> {
     (!component.starts_with('.')).then_some(directory)
 }
 
-fn target_denial(
+pub(super) fn target_denial(
     reason: &'static str,
     target: &ShellWord,
     allowed_roots: &[String],

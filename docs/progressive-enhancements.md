@@ -327,7 +327,8 @@ in string values. Patch payload extraction accepts structured `files` plus raw
 The quote-aware Bash scanner resolves literal redirect and `tee` targets from the invocation cwd;
 dynamic, malformed, or outside targets remain denied. It allows local Git inspection, staging,
 commits, and branching within the task boundary, but denies outside/dynamic repository routing,
-`git worktree add`, remote-capable subcommands, mutating `git remote`, and remote/url config writes.
+`git worktree add` or `git worktree move` whose working-tree path is outside the task boundary, dynamic, or missing,
+remote-capable subcommands, mutating `git remote`, and remote/url config writes.
 Read-only `git remote`, `git remote -v`, `git remote get-url`, and config reads remain available.
 `--no-guard` opts out of these blocks, though the task repository still begins without remotes. The
 guard arbiter and
