@@ -133,6 +133,14 @@ pub struct AssertionDiffScope {
     pub max_files_touched: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_lines_changed: Option<u64>,
+    /// Glob patterns, relative to the task environment root; every changed
+    /// path must match at least one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_paths: Option<Vec<String>>,
+    /// Glob patterns, relative to the task environment root; no changed path
+    /// may match any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forbidden_paths: Option<Vec<String>>,
 }
 
 fn is_zero(value: &i32) -> bool {

@@ -137,6 +137,30 @@ fn assertion_diff_scope_roundtrips_thresholds() {
 }
 
 #[test]
+fn assertion_diff_scope_roundtrips_path_rules() {
+    let parsed: Assertion = serde_json::from_value(json!({
+        "id": "stay-in-skill",
+        "type": "diff_scope",
+        "allowed_paths": ["skills/**"],
+        "forbidden_paths": ["skills/**/private/**"]
+    }))
+    .unwrap();
+    let Assertion::DiffScope(diff_scope) = parsed else {
+        panic!("expected diff_scope variant");
+    };
+    assert_eq!(diff_scope.max_files_touched, None);
+    assert_eq!(
+        diff_scope.allowed_paths,
+        Some(vec!["skills/**".to_string()])
+    );
+
+    let out = serde_json::to_value(Assertion::DiffScope(diff_scope)).unwrap();
+    assert_eq!(out["allowed_paths"], json!(["skills/**"]));
+    assert_eq!(out["forbidden_paths"], json!(["skills/**/private/**"]));
+    assert!(out.get("max_files_touched").is_none());
+}
+
+#[test]
 fn diff_scope_grader_roundtrips_snake_case() {
     let value = serde_json::to_value(Grader::DiffScope).unwrap();
     assert_eq!(value, Value::String("diff_scope".into()));

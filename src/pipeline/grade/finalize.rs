@@ -21,7 +21,7 @@ use crate::core::{
     SKILL_INVOKED_META_ID, SampledAssertionResult, SampledGradingSummary, ScoreSummary,
     ToolInvocation,
 };
-use crate::pipeline::DiffScopeMetrics;
+use crate::pipeline::DiffScopeRecord;
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::slots::run_slots;
 use crate::validation::{SchemaName, validate_against_schema};
@@ -299,12 +299,12 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                         result_path.display()
                                     )));
                                 }
-                                let metrics: DiffScopeMetrics = validate_against_schema(
+                                let record: DiffScopeRecord = validate_against_schema(
                                     SchemaName::DiffScope,
                                     &serde_json::from_str(&fs::read_to_string(&result_path)?)?,
                                     &result_path.to_string_lossy(),
                                 )?;
-                                assertion_results.push(grade_diff_scope(check, metrics).into());
+                                assertion_results.push(grade_diff_scope(check, &record).into());
                                 summary.total_graded += 1;
                             }
                         }
