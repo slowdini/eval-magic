@@ -391,11 +391,13 @@ pub(crate) enum Commands {
     /// its effective sample count of judge tasks per condition and repetition. Review the printed run
     /// summary and obtain confirmation before spending model usage.
     ///
-    /// Git is required. Every task environment is initialized as an independent,
-    /// clean repository on branch `work` with a deterministic baseline commit and
-    /// no remotes. The runner owns its root `.git`; task outputs remain ignored,
-    /// and rebuilding an explicit iteration resets prior Git history, branches,
-    /// and remotes before dispatch.
+    /// Git is required. Every task environment is an independent, clean
+    /// repository with a deterministic baseline commit and no remotes. A source
+    /// with no Git history of its own is initialized on branch work; a Git
+    /// codebase keeps its own branch, or the repository's default branch when
+    /// its ref is a tag or commit. The runner owns its root `.git`; task outputs
+    /// remain ignored, and rebuilding an explicit iteration resets prior Git
+    /// history, branches, and remotes before dispatch.
     ///
     /// Before dispatch, a shadow preflight scans every task environment for other
     /// discoverable copies of evaluated skills. Schema-v3 `plugin-shadow.json`

@@ -303,7 +303,8 @@ fn run_help_documents_task_git_repository_isolation() {
         .assert()
         .success()
         .stdout(contains("Git is required"))
-        .stdout(contains("branch `work`"))
+        .stdout(contains("initialized on branch work"))
+        .stdout(contains("keeps its own branch"))
         .stdout(contains("no remotes"))
         .stdout(contains("Local Git operations"))
         .stdout(contains("remote Git operations"));

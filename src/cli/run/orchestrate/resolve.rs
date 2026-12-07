@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::cli::command_target_args;
 use crate::core::{Assertion, CodebaseSource, Eval, EvalsConfig, Mode, RunContext};
-use crate::source::{SourceSpec, resolve as resolve_source};
+use crate::source::{SourceSpec, resolve as resolve_source, resolve_excluding};
 use crate::validation::validate_evals_config;
 
 use super::super::RunError;
@@ -137,12 +137,15 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
                 skill_md_path.display()
             )));
         }
-        let source = resolve_source(
+        // A skill's evals/ is never staged into a task environment, so its
+        // uncommitted changes do not count as work the run measured.
+        let source = resolve_excluding(
             &SourceSpec::Path {
                 path: path.to_string_lossy().into_owned(),
             },
             &ctx.skill_dir,
             "skill",
+            &["evals"],
         )
         .map_err(|error| RunError::msg(error.to_string()))?;
         treatments.push(super::TreatmentSkill {

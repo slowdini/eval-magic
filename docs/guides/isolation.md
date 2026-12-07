@@ -254,7 +254,9 @@ jq '.skill_source' conditions.json
 ```
 
 `dirty: true` means the recorded revision alone does not identify what ran. Commit the treatment
-skills before a run whose result you intend to publish.
+skills before a run whose result you intend to publish. Uncommitted changes under a skill's
+`evals/` directory do not set `dirty`: that directory is never staged, so it is not part of what
+ran.
 
 The copy freezes the treatment, not the assertions. `grade` reads `assertions` and
 `skill_should_trigger` from the live `evals/evals.json` and everything else from the copy, because

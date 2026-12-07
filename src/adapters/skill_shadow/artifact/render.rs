@@ -49,13 +49,19 @@ fn source_label(source: &ShadowSource) -> String {
 /// sorted: these strings land in `benchmark.json` and must match the order the
 /// banner prints its sources in.
 fn join_distinct(values: impl Iterator<Item = String>, separator: &str) -> String {
-    let mut distinct: Vec<String> = Vec::new();
+    distinct(values).join(separator)
+}
+
+/// Distinct entries in first-seen order. Shared by the banner's per-finding
+/// lines and by [`join_distinct`].
+fn distinct<T: PartialEq>(values: impl IntoIterator<Item = T>) -> Vec<T> {
+    let mut kept: Vec<T> = Vec::new();
     for value in values {
-        if !distinct.contains(&value) {
-            distinct.push(value);
+        if !kept.contains(&value) {
+            kept.push(value);
         }
     }
-    distinct.join(separator)
+    kept
 }
 
 /// One `validity_warnings` entry per grouped logical skill.
@@ -204,18 +210,20 @@ pub fn format_shadow_banner_with_verification(
         (false, false) => unreachable!("an empty report returned above"),
     }
     for finding in &report.findings {
-        lines.push(format!(
+        // Two cached copies of one plugin yield identical source lines; list
+        // each distinct line once, keeping first-seen order.
+        let mut block = vec![format!(
             "  • [{}] {} — {}",
             role_label(finding.role),
             finding.skill_name,
             consequence(finding.severity)
-        ));
+        )];
         for source in finding
             .sources
             .iter()
             .filter(|source| source.origin == ShadowSourceOrigin::Live)
         {
-            lines.push(format!(
+            block.push(format!(
                 "    - {} [{}; runtime id '{}']",
                 source_label(source),
                 relation_label(source.root.relation),
@@ -235,12 +243,13 @@ pub fn format_shadow_banner_with_verification(
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
-                lines.push(format!("      expected in: {cells}"));
+                block.push(format!("      expected in: {cells}"));
             }
             if let Some(remediation) = &source.remediation {
-                lines.push(format!("      remediation: {remediation}"));
+                block.push(format!("      remediation: {remediation}"));
             }
         }
+        lines.extend(distinct(block));
     }
     lines.push("  See plugin-shadow.json for canonical paths and full provenance.".to_string());
     lines.push(if verifies {
