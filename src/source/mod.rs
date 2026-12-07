@@ -130,7 +130,10 @@ fn resolve_path(
     // `-- .` scopes the probe to the resolved directory's own subtree. A skill is
     // one directory among many in a repository; reporting the repository's status
     // would call it dirty the moment any *other* skill was edited.
-    let dirty = text(&["status", "--porcelain", "--", "."]).is_some();
+    //
+    // `:(exclude)evals` drops the skill's evals directory: it is never staged into
+    // a task environment, so changes there are not part of what a run measures.
+    let dirty = text(&["status", "--porcelain", "--", ".", ":(exclude)evals"]).is_some();
 
     Ok(ResolvedSource {
         subject,
