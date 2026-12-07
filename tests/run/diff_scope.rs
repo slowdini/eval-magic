@@ -547,7 +547,10 @@ fn revision_mode_measures_and_captures_the_diff_for_both_arms() {
         assert!(patch.contains("-old"), "{condition}: {patch}");
         assert!(patch.contains("+new"), "{condition}: {patch}");
         let evidence = read_str(&cell.join("judge-evidence.md"));
-        assert!(evidence.contains(&format!("Condition: `{condition}`")));
+        assert!(
+            !evidence.contains("Condition:"),
+            "{condition}: the judge bundle must not state the condition"
+        );
         assert!(evidence.contains("1 files, +1/-1 lines"));
         assert!(evidence.contains("-old"), "{condition}: {evidence}");
         assert!(evidence.contains("+new"), "{condition}: {evidence}");
