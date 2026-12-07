@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::core::fs::artifact_path;
-use crate::core::{ConversationEvent, RunRecord, ToolInvocation};
+use crate::core::{ConversationEvent, RunRecord, TimingRecord, ToolInvocation};
 use crate::pipeline::diff_scope::{ChangedFile, DiffScopeMetrics, PatchRecord};
 use crate::pipeline::error::PipelineError;
 
@@ -88,6 +88,16 @@ pub fn build_evidence_bundle(
         .map(|patch| run_dir.join(&patch.path))
         .unwrap_or_else(|| run_dir.join("diff.patch"));
 
+    let timing_path = run_dir.join("timing.json");
+    let timing: Option<TimingRecord> = if timing_path.exists() {
+        Some(serde_json::from_str(&fs::read_to_string(&timing_path)?)?)
+    } else {
+        None
+    };
+    let timing_metric = |pick: fn(&TimingRecord) -> Option<Option<i64>>| {
+        optional_number(timing.as_ref().and_then(|record| pick(record).flatten()))
+    };
+
     let accounting_reserve = evidence_accounting(EVIDENCE_BUNDLE_BYTE_LIMIT, false);
     let mut sections = vec![
         "# Judge evidence bundle".to_string(),
@@ -107,8 +117,8 @@ pub fn build_evidence_bundle(
         ),
         format!(
             "- Timing: {} ms; tokens: {}",
-            optional_number(run_record.duration_ms),
-            optional_number(run_record.total_tokens)
+            timing_metric(|record| record.duration_ms),
+            timing_metric(|record| record.total_tokens)
         ),
     ];
     if let Some(codebase) = &run_record.codebase {
@@ -139,10 +149,17 @@ pub fn build_evidence_bundle(
             artifact_path(&diff_scope_path)
         ),
         format!("- Complete captured patch: {}", artifact_path(&patch_path)),
-        format!("- Raw harness outputs: {}", artifact_path(outputs_dir)),
+    ]);
+    if outputs_dir.is_dir() {
+        sections.push(format!(
+            "- Raw harness outputs: {}",
+            artifact_path(outputs_dir)
+        ));
+    }
+    sections.push(
         "- These source paths are valid in the grading iteration and may not survive teardown."
             .to_string(),
-    ]);
+    );
 
     let prompt = bounded_fenced(
         "text",
@@ -671,6 +688,119 @@ mod tests {
             "skill source path leaked: {}",
             bundle.content
         );
+    }
+
+    fn timing_line(content: &str) -> &str {
+        content
+            .lines()
+            .find(|line| line.starts_with("- Timing:"))
+            .expect("bundle has a timing line")
+    }
+
+    #[test]
+    fn timing_line_reports_the_values_in_timing_json() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        fs::write(
+            run_dir.join("timing.json"),
+            r#"{"total_tokens": 1234, "duration_ms": 56789, "token_source": "transcript", "duration_source": "runner"}"#,
+        )
+        .unwrap();
+
+        let bundle = build_evidence_bundle(
+            &realistic_record(),
+            &run_dir.join("run.json"),
+            &run_dir.join("outputs"),
+            &run_dir.join("judge-evidence.md"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            timing_line(&bundle.content),
+            "- Timing: 56789 ms; tokens: 1234"
+        );
+    }
+
+    #[test]
+    fn timing_line_is_unavailable_only_when_timing_json_is_absent() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+
+        let bundle = build_evidence_bundle(
+            &realistic_record(),
+            &run_dir.join("run.json"),
+            &run_dir.join("outputs"),
+            &run_dir.join("judge-evidence.md"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            timing_line(&bundle.content),
+            "- Timing: unavailable ms; tokens: unavailable"
+        );
+    }
+
+    #[test]
+    fn an_unparseable_timing_json_is_an_error_not_unavailable() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        fs::write(run_dir.join("timing.json"), "{not json").unwrap();
+
+        let result = build_evidence_bundle(
+            &realistic_record(),
+            &run_dir.join("run.json"),
+            &run_dir.join("outputs"),
+            &run_dir.join("judge-evidence.md"),
+        );
+
+        assert!(result.is_err(), "a corrupt timing.json must surface");
+    }
+
+    fn outputs_entry(content: &str) -> Option<&str> {
+        content
+            .lines()
+            .find(|line| line.starts_with("- Raw harness outputs:"))
+    }
+
+    #[test]
+    fn manifest_names_the_real_outputs_directory() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let outputs_dir = run_dir.join("outputs");
+        fs::create_dir_all(&outputs_dir).unwrap();
+
+        let bundle = build_evidence_bundle(
+            &realistic_record(),
+            &run_dir.join("run.json"),
+            &outputs_dir,
+            &run_dir.join("judge-evidence.md"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            outputs_entry(&bundle.content),
+            Some(format!("- Raw harness outputs: {}", artifact_path(&outputs_dir)).as_str())
+        );
+    }
+
+    #[test]
+    fn manifest_omits_the_outputs_entry_when_the_directory_is_missing() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(&run_dir).unwrap();
+
+        let bundle = build_evidence_bundle(
+            &realistic_record(),
+            &run_dir.join("run.json"),
+            &run_dir.join("outputs"),
+            &run_dir.join("judge-evidence.md"),
+        )
+        .unwrap();
+
+        assert_eq!(outputs_entry(&bundle.content), None);
     }
 
     /// A plan-mode run's judge sees the approved plan as its own section, read
