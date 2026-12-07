@@ -97,7 +97,6 @@ pub fn build_evidence_bundle(
         "## Run identity".to_string(),
         String::new(),
         format!("- Eval: `{}`", run_record.eval_id),
-        format!("- Condition: `{}`", run_record.condition),
         format!(
             "- Status: `{}`",
             run_record
@@ -126,20 +125,6 @@ pub fn build_evidence_bundle(
             codebase.source.branch,
             codebase.source.host_local,
             codebase.exclude_skill_sources,
-        ));
-    }
-    if let Some(skill) = &run_record.skill_source {
-        sections.push(format!(
-            "- Skill source: {}; revision {}; branch `{}`; dirty: {}; siblings: {}",
-            skill.source.source,
-            skill.source.revision.as_deref().unwrap_or("unavailable"),
-            skill.source.branch,
-            skill.source.dirty,
-            if skill.siblings.is_empty() {
-                "(none)".to_string()
-            } else {
-                skill.siblings.join(", ")
-            }
         ));
     }
 
@@ -637,12 +622,9 @@ mod tests {
         for expected in [
             "Evidence truncated: false",
             "Eval: `add-cache`",
-            "Condition: `with_skill`",
             "Status: `completed`",
             "https://example.test/service.git",
             "abc123def456",
-            "../skills/tdd",
-            "dirty: true",
             "## Diff evidence",
             "2 files, +17/-3 lines, 4 hunks",
             "src/cache.rs",
@@ -659,6 +641,36 @@ mod tests {
         ] {
             assert!(bundle.content.contains(expected), "missing {expected:?}");
         }
+    }
+
+    /// The judge must not learn which arm produced the run, so the bundle never
+    /// states the condition or the resolved skill source. Artifact paths still
+    /// contain the condition name; this pins only the labelled lines.
+    #[test]
+    fn bundle_does_not_state_the_condition_or_the_skill_source() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs/turn-1")).unwrap();
+        let bundle = build_evidence_bundle(
+            &realistic_record(),
+            &run_dir.join("run.json"),
+            &run_dir.join("outputs"),
+            &run_dir.join("judge-evidence.md"),
+        )
+        .unwrap();
+
+        for line in bundle.content.lines() {
+            assert!(!line.contains("Condition:"), "condition leaked: {line:?}");
+            assert!(
+                !line.contains("Skill source"),
+                "skill source leaked: {line:?}"
+            );
+        }
+        assert!(
+            !bundle.content.contains("skills/tdd"),
+            "skill source path leaked: {}",
+            bundle.content
+        );
     }
 
     /// A plan-mode run's judge sees the approved plan as its own section, read
