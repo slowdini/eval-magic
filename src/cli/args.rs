@@ -92,14 +92,16 @@ pub struct CommonArgs {
     /// `revision` defaults `--baseline` to `baseline`.
     #[arg(long)]
     pub mode: Option<String>,
-    /// Target harness: `claude-code` (default), `cline`, `codex`, or `opencode`.
+    /// Target harness: `claude-code` (default), `antigravity`, `cline`,
+    /// `codex`, or `opencode`.
     ///
-    /// All four built-ins support staged skills, transcript ingest, and runner
-    /// dispatch; `claude-code`, `codex`, and `opencode` additionally support
-    /// scripted same-session follow-ups and the automatically armed write guard.
-    /// Each reads its own per-task events file; Claude Code stages skills under
-    /// `.claude/skills`, Cline under `.cline/skills`, Codex under
-    /// `.agents/skills`, and OpenCode under `.opencode/skills`.
+    /// All five built-ins support staged skills, transcript ingest, runner
+    /// dispatch, and the automatically armed write guard; `claude-code`,
+    /// `antigravity`, `codex`, and `opencode` additionally support scripted
+    /// same-session follow-ups. Each reads its own per-task events file;
+    /// Antigravity and Codex stage skills under `.agents/skills`, Claude Code
+    /// under `.claude/skills`, Cline under `.cline/skills`, and OpenCode
+    /// under `.opencode/skills`.
     /// The name is resolved against the harness descriptor registry after
     /// parsing; an unknown name errors listing every registered harness.
     #[arg(long)]

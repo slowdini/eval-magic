@@ -258,10 +258,11 @@ fn install_json_hooks(
         ],
     );
 
+    let hooks_key = guard.hooks_key.as_deref().unwrap_or("hooks");
     let hooks = config
         .as_object_mut()
         .expect("hook config root is a JSON object")
-        .entry("hooks")
+        .entry(hooks_key)
         .or_insert_with(|| json!({}));
     let pre = hooks
         .as_object_mut()
@@ -1041,5 +1042,33 @@ export const SlowPowersEvalGuard = async () => {
         let payload =
             r#"{ "tool_name": "write", "tool_input": { "filePath": "/work/.eval-magic/out.md" } }"#;
         assert_eq!(verdict("opencode", payload, Some(marker())), None);
+    }
+
+    #[test]
+    fn json_hooks_with_custom_hooks_key_nests_pretooluse_under_named_key() {
+        let c = setup();
+        let mut guard = descriptor("codex").guard.unwrap();
+        guard.hooks_file = Some(".agents/hooks.json".to_string());
+        guard.hooks_key = Some("slow-powers-eval-guard".to_string());
+        guard.matcher = Some("^write_file$|^run_command$".to_string());
+        let skills = c.stage_root.join(".agents").join("skills");
+
+        install_guard(
+            &guard,
+            &skills,
+            &c.stage_root,
+            Path::new("/g/eval-magic"),
+            None,
+            &Default::default(),
+            &[],
+        )
+        .unwrap();
+
+        let hooks = read_json(&c.stage_root.join(".agents").join("hooks.json"));
+        assert!(hooks.get("hooks").is_none(), "{hooks}");
+        assert_eq!(
+            hooks["slow-powers-eval-guard"]["PreToolUse"][0]["matcher"],
+            "^write_file$|^run_command$"
+        );
     }
 }

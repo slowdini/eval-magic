@@ -164,6 +164,7 @@
         },
         "namespace": {
           "enum": [
+            "antigravity",
             "opencode",
             "claude",
             "cline",

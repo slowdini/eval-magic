@@ -1,0 +1,32 @@
+<session-start-context>
+The following guidelines were loaded at session start by the slow-powers plugin
+(equivalent to the SessionStart hook firing in a real user's environment):
+
+Session guidelines: be concise.
+</session-start-context>
+<skills>
+If a skill seems relevant to your current task, read its `SKILL.md` instructions at the exact path below before proceeding.
+
+Available skills:
+- aux-helper (/work/staged/aux-helper/SKILL.md): Assists with auxiliary chores.
+- widget-skill (/work/staged/widget-skill/SKILL.md): Builds widgets the house way.
+</skills>
+
+You are executing a single test case for a skill evaluation framework.
+Treat this as a real user request — do NOT optimize behavior for the eval.
+
+The `widget-skill` skill is registered under the identifier `slow-powers-eval-2-with-skill-widget-skill` and is discoverable as an Antigravity skill. If you invoke it, use that identifier.
+If it does not load as an Antigravity skill, read the skill from `/work/staged/widget-skill/SKILL.md` instead.
+
+Codebase overlay files:
+  - /work/overlays/input.txt
+Task environment: /work/task
+Task-local scratch directory: /work/task/tmp
+
+Instructions:
+- Work normally on the task: you may edit existing files and create new files inside the task environment.
+- Keep temporary and scratch files in the task-local scratch directory, not in a host temp directory.
+- Do not write outside the task environment.
+
+User request:
+Build me a widget.

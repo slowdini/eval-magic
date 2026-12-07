@@ -30,7 +30,11 @@ mod validation;
 
 /// The built-in harness descriptors, embedded like the schemas: a
 /// `(source path, TOML text)` pair per harness, in registry order.
-pub const EMBEDDED_DESCRIPTORS: [(&str, &str); 4] = [
+pub const EMBEDDED_DESCRIPTORS: [(&str, &str); 5] = [
+    (
+        "harnesses/antigravity.toml",
+        include_str!("../../harnesses/antigravity.toml"),
+    ),
     (
         "harnesses/claude-code.toml",
         include_str!("../../harnesses/claude-code.toml"),
@@ -236,6 +240,10 @@ pub struct GuardSection {
     /// relative to the staged env root (e.g. `.claude/settings.local.json`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hooks_file: Option<String>,
+    /// (json-hooks) Top-level object key under which event arrays (such as
+    /// `PreToolUse`) are nested in `hooks_file`. Defaults to `"hooks"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hooks_key: Option<String>,
     /// (json-hooks) Tool-name matcher the hook registers for; also the source
     /// of the matcher⊆vocabulary invariant.
     #[serde(default, skip_serializing_if = "Option::is_none")]

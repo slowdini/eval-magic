@@ -26,7 +26,8 @@ pub use artifact::{
     format_shadow_banner, format_shadow_banner_with_verification, shadow_validity_warnings,
 };
 pub(crate) use resolution::{
-    resolve_as_coexisting, resolve_by_precedence, resolve_from_selected_paths,
+    resolve_as_coexisting, resolve_by_precedence, resolve_by_scope_rank,
+    resolve_from_selected_paths,
 };
 pub use verification::{
     CellVerification, ReportVerification, ShadowResolvedSeverity, SourceVerification,
@@ -90,6 +91,7 @@ pub enum ShadowRootScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ShadowNamespace {
+    Antigravity,
     Opencode,
     Claude,
     Cline,
@@ -147,7 +149,7 @@ impl ShadowRoot {
             .and_then(|name| name.to_str())
         {
             Some(".claude") => ShadowNamespace::Claude,
-            Some(".agents") => ShadowNamespace::Agents,
+            Some(".agents" | ".agent" | "_agents" | "_agent") => ShadowNamespace::Agents,
             Some(".opencode") => ShadowNamespace::Opencode,
             Some(".codex") => ShadowNamespace::Codex,
             _ => ShadowNamespace::Unknown,

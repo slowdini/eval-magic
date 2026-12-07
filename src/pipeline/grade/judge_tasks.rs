@@ -430,7 +430,8 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                                     SkillEvidenceSignature::Invocation { .. } => {
                                         treatment.staged_skill_slug.is_some()
                                     }
-                                    SkillEvidenceSignature::StagedPathAccess { .. } => {
+                                    SkillEvidenceSignature::StagedPathAccess { .. }
+                                    | SkillEvidenceSignature::StagedFileRead { .. } => {
                                         staged_path.is_some()
                                     }
                                 });
@@ -474,6 +475,17 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                                 }
                                 SkillEvidenceSignature::StagedPathAccess { .. } => format!(
                                     "No deterministic access to skill '{}': no successful transcript command read its exact staged SKILL.md path across {} transcript invocation(s).",
+                                    treatment.name,
+                                    run_record.tool_invocations.len()
+                                ),
+                                SkillEvidenceSignature::StagedFileRead { .. } if invoked => {
+                                    format!(
+                                        "Skill '{}' access verified from a successful transcript read of its exact staged SKILL.md path.",
+                                        treatment.name
+                                    )
+                                }
+                                SkillEvidenceSignature::StagedFileRead { .. } => format!(
+                                    "No deterministic access to skill '{}': no successful transcript read of its exact staged SKILL.md path across {} transcript invocation(s).",
                                     treatment.name,
                                     run_record.tool_invocations.len()
                                 ),

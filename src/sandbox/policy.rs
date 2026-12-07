@@ -39,13 +39,31 @@ pub fn is_shell_tool(tool_name: &str) -> bool {
         .any(|t| t == tool_name)
 }
 
-/// Pull the target path from a write tool's arguments (`file_path` →
-/// `notebook_path` → `path` → `filePath`, the last being OpenCode's camelCase
-/// spelling). Returns `None` when the input is not an object or carries no
-/// string path.
+/// Pull the target path from a write or read tool's arguments (`file_path` →
+/// `notebook_path` → `path` → `filePath`, plus Antigravity's PascalCase
+/// `Path` → `TargetFile` → `NotebookPath` → `AbsolutePath`). Returns `None`
+/// when the input is not an object or carries no string path.
 pub fn path_arg(args: &Value) -> Option<&str> {
     let obj = args.as_object()?;
-    ["file_path", "notebook_path", "path", "filePath"]
+    [
+        "file_path",
+        "notebook_path",
+        "path",
+        "filePath",
+        "Path",
+        "TargetFile",
+        "NotebookPath",
+        "AbsolutePath",
+    ]
+    .iter()
+    .find_map(|k| obj.get(*k).and_then(Value::as_str))
+}
+
+/// Pull the command string from a shell tool's arguments (`command` or
+/// Antigravity's `CommandLine`). Returns `None` when absent or non-string.
+pub fn command_arg(args: &Value) -> Option<&str> {
+    let obj = args.as_object()?;
+    ["command", "CommandLine"]
         .iter()
         .find_map(|k| obj.get(*k).and_then(Value::as_str))
 }
@@ -723,5 +741,16 @@ mod tests {
         );
         assert_eq!(classify_bash("ls -la /", &roots()), None);
         assert_eq!(classify_bash("", &roots()), None);
+    }
+
+    #[test]
+    fn path_arg_reads_antigravity_pascal_case_fields() {
+        for field in ["Path", "TargetFile", "NotebookPath", "AbsolutePath"] {
+            assert_eq!(
+                path_arg(&json!({ field: "/work/out.md" })),
+                Some("/work/out.md"),
+                "field {field} should resolve"
+            );
+        }
     }
 }

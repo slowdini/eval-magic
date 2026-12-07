@@ -20,6 +20,14 @@ fn runner_duration_is_persisted_for_every_builtin_harness_and_byoh() {
 
     let cases = [
         Case {
+            label: "antigravity",
+            filename: "antigravity-events.jsonl",
+            events: r#"{"event":"result","response":"Done.","duration_seconds":999.9,"usage":{"input_tokens":2,"output_tokens":3,"cache_read_tokens":0}}
+"#,
+            byoh: false,
+            plan_mode: true,
+        },
+        Case {
             label: "claude-code",
             filename: "claude-events.jsonl",
             events: r#"{"type":"result","subtype":"success","is_error":false,"result":"Done.","duration_ms":999999,"usage":{"input_tokens":2,"output_tokens":3}}

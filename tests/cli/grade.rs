@@ -836,6 +836,7 @@ fn grade_finalize_folds_responses_into_grading() {
 fn finalize_grades_a_shell_role_pattern_across_harness_tool_names() {
     use serde_json::json;
     for (harness, tool, command) in [
+        ("antigravity", "run_command", "cargo test"),
         ("codex", "command_execution", "bash -lc 'cargo test'"),
         // Neither of these descriptors declares `Bash` itself, so the alias can
         // only come from the registry-wide union.

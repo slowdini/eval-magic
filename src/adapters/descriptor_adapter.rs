@@ -319,7 +319,7 @@ impl HarnessAdapter for DescriptorAdapter {
     fn transcript_skill_invocation(&self) -> Option<(String, String)> {
         match &self.descriptor.transcript {
             Some(t) if !t.surfaces_skill_invocation => None,
-            Some(t) if t.skill_access.is_some() => None,
+            Some(t) if t.skill_access.is_some() || t.skill_read.is_some() => None,
             Some(t) => Some((
                 t.skill_tool.clone().unwrap_or_else(|| "Skill".to_string()),
                 t.skill_arg.clone().unwrap_or_else(|| "skill".to_string()),
@@ -343,6 +343,11 @@ impl HarnessAdapter for DescriptorAdapter {
                 command_arg: access.command_arg.clone(),
                 exit_code_arg: access.exit_code_arg.clone(),
                 read_commands: access.read_commands.clone(),
+            });
+        }
+        if let Some(read) = &transcript.skill_read {
+            return Some(SkillEvidenceSignature::StagedFileRead {
+                tools: read.tools.clone(),
             });
         }
         Some(SkillEvidenceSignature::Invocation {
@@ -673,6 +678,7 @@ mod tests {
     #[test]
     fn built_in_harnesses_render_native_resume_commands() {
         for harness in [
+            Harness::resolve("antigravity").unwrap(),
             Harness::resolve("claude-code").unwrap(),
             Harness::resolve("codex").unwrap(),
             Harness::resolve("opencode").unwrap(),
@@ -697,10 +703,13 @@ mod tests {
 
     #[test]
     fn codex_uses_last_cumulative_conversation_tokens_while_other_builtins_sum() {
-        assert_eq!(
-            adapter_for(Harness::resolve("codex").unwrap()).conversation_token_usage_aggregation(),
-            TokenUsageAggregation::Last
-        );
+        for name in ["antigravity", "codex"] {
+            assert_eq!(
+                adapter_for(Harness::resolve(name).unwrap()).conversation_token_usage_aggregation(),
+                TokenUsageAggregation::Last,
+                "{name}"
+            );
+        }
         for name in ["claude-code", "opencode"] {
             assert_eq!(
                 adapter_for(Harness::resolve(name).unwrap()).conversation_token_usage_aggregation(),
@@ -715,6 +724,7 @@ mod tests {
         let prelude = "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
                        GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_CEILING_DIRECTORIES";
         for harness in [
+            Harness::resolve("antigravity").unwrap(),
             Harness::resolve("claude-code").unwrap(),
             Harness::resolve("codex").unwrap(),
             Harness::resolve("opencode").unwrap(),

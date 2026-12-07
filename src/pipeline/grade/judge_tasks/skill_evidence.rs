@@ -67,6 +67,28 @@ pub(super) fn check_skill_evidence_from_transcript(
                         })
             })
         }
+        SkillEvidenceSignature::StagedFileRead { tools } => {
+            let Some(staged_path) = staged_skill_path else {
+                return false;
+            };
+            let expected = crate::core::fs::normalize_separators(staged_path);
+            invocations.iter().any(|inv| {
+                if !tools.iter().any(|tool| tool == &inv.name) {
+                    return false;
+                }
+                let succeeded = inv.result.as_ref().is_some_and(|result| {
+                    !result
+                        .as_object()
+                        .is_some_and(|obj| obj.contains_key("error"))
+                });
+                succeeded
+                    && inv
+                        .args
+                        .as_ref()
+                        .and_then(crate::sandbox::path_arg)
+                        .is_some_and(|path| crate::core::fs::normalize_separators(path) == expected)
+            })
+        }
     }
 }
 
@@ -174,5 +196,63 @@ mod tests {
             "{rubric}"
         );
         assert!(!rubric.contains("actually applied the skill"), "{rubric}");
+    }
+
+    #[test]
+    fn exact_file_read_requires_a_successful_literal_path_match() {
+        let staged = "/work/env/.agents/skills/target/SKILL.md";
+        let signature = SkillEvidenceSignature::StagedFileRead {
+            tools: vec!["read_file".to_string(), "view_file".to_string()],
+        };
+        let check = |name: &str, args: serde_json::Value, result: Option<serde_json::Value>| {
+            check_skill_evidence_from_transcript(
+                &[ToolInvocation {
+                    name: name.to_string(),
+                    args: Some(args),
+                    result,
+                    ordinal: 0,
+                }],
+                Some("target"),
+                Some(staged),
+                &signature,
+            )
+        };
+
+        assert!(check(
+            "read_file",
+            json!({"path": staged}),
+            Some(json!("---\nname: target\n---")),
+        ));
+        assert!(check(
+            "view_file",
+            json!({"file_path": staged}),
+            Some(json!("ok")),
+        ));
+        assert!(check(
+            "read_file",
+            json!({"Path": staged}),
+            Some(json!("ok")),
+        ));
+        assert!(check(
+            "view_file",
+            json!({"AbsolutePath": staged}),
+            Some(json!("ok")),
+        ));
+        assert!(!check(
+            "read_file",
+            json!({"path": "/work/live/target/SKILL.md"}),
+            Some(json!("ok")),
+        ));
+        assert!(!check(
+            "read_file",
+            json!({"path": staged}),
+            Some(json!({"error": {"message": "not found"}})),
+        ));
+        assert!(!check("read_file", json!({"path": staged}), None));
+        assert!(!check(
+            "list_dir",
+            json!({"path": staged}),
+            Some(json!("ok"))
+        ));
     }
 }

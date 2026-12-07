@@ -222,3 +222,45 @@ fn rejects_duration_with_both_variants_or_neither() {
         assert!(err.contains("exactly one"), "{err}");
     }
 }
+
+#[test]
+fn accepts_a_deterministic_staged_skill_read_signature() {
+    let descriptor = format!(
+        "{TOOLED}read = [\"read_file\", \"view_file\"]\n\
+         [transcript]\nevents_filename = \"demo-events.jsonl\"\n\
+         parser = \"codex-items\"\nsurfaces_skill_invocation = true\n\n\
+         [transcript.skill_read]\ntools = [\"read_file\", \"view_file\"]\n"
+    );
+
+    let loaded = load_descriptor(&descriptor, "test.toml")
+        .expect("a staged-file read signature should be descriptor-declared");
+    assert_eq!(
+        loaded.transcript.unwrap().skill_read.unwrap().tools,
+        ["read_file", "view_file"]
+    );
+}
+
+#[test]
+fn rejects_skill_read_with_invalid_wiring() {
+    let with_read = format!("{TOOLED}read = [\"read_file\"]\n");
+    for (extra, expected) in [
+        (
+            "surfaces_skill_invocation = false\n[transcript.skill_read]\ntools = [\"read_file\"]\n",
+            "surfaces_skill_invocation",
+        ),
+        (
+            "surfaces_skill_invocation = true\nskill_tool = \"Skill\"\n[transcript.skill_read]\ntools = [\"read_file\"]\n",
+            "skill_tool",
+        ),
+        (
+            "surfaces_skill_invocation = true\n[transcript.skill_read]\ntools = [\"missing_reader\"]\n",
+            "tools.read",
+        ),
+    ] {
+        let err = err_of(&format!(
+            "{with_read}[transcript]\nevents_filename = \"demo-events.jsonl\"\n\
+             parser = \"codex-items\"\n{extra}"
+        ));
+        assert!(err.contains(expected), "expected {expected} in: {err}");
+    }
+}

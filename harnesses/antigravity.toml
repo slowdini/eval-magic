@@ -1,0 +1,146 @@
+# Antigravity (agy CLI) harness descriptor.
+#
+# Command templates and banners use TOML *literal* strings ('...' / '''...''')
+# so shell line-continuation backslashes survive verbatim. The banner starts
+# with a blank line (a leading newline in the rendered message) and every
+# template's exact whitespace is pinned by the golden tests under tests/golden/.
+
+label = "antigravity"
+skills_dir = ".agents/skills"
+additional_project_skill_dirs = [".agent/skills", "_agents/skills", "_agent/skills"]
+config_dirs = [".agents", ".agent", "_agents", "_agent"]
+
+[run]
+supports_guard = true
+supports_bootstrap_with_no_stage = true
+supports_stage_name_with_no_stage = false
+
+# Tool ids verified against `agy 1.5.25` headless step events (`step_update`).
+# Write/read tools accept PascalCase path fields (`Path`, `TargetFile`,
+# `NotebookPath`, `AbsolutePath`) and `run_command` takes `CommandLine`, handled
+# in `sandbox::policy`, `sandbox::guard`, and `detect_stray_writes`.
+[tools]
+write = [
+  "edit_file",
+  "multi_replace_file_content",
+  "notebook_edit",
+  "replace_file_content",
+  "write_file",
+  "write_to_file",
+]
+patch = []
+shell = ["run_command"]
+read = [
+  "code_search",
+  "find_by_name",
+  "grep_search",
+  "list_dir",
+  "read_file",
+  "view_code_item",
+  "view_file",
+  "view_file_outline",
+]
+
+# Antigravity follows the Agent Skills naming rules (1-64 lowercase alphanumeric
+# characters separated by single hyphens). Discovery keys on frontmatter
+# `name:`, so staging sanitizes via the `opencode` slug generator, rewrites
+# frontmatter `name:`, and advertises the staged slug.
+[staging]
+slug_capability = "opencode"
+stage_name_pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+stage_name_max_len = 64
+stage_name_invalid_message = 'Antigravity skill name "{name}" is invalid; names must be 1-64 lowercase alphanumeric characters separated by single hyphens'
+rewrites_frontmatter_name = true
+advertises_staged_slug_name = true
+surface_phrase = "as an Antigravity skill"
+unresolved_phrase = "If it does not load as an Antigravity skill"
+
+[skills_block]
+header = """
+<skills>
+If a skill seems relevant to your current task, read its `SKILL.md` instructions at the exact path below before proceeding.
+
+Available skills:"""
+item = "\n- {name} ({path}): {description}"
+footer = "\n</skills>"
+
+# `agy -p --output-format stream-json` emits `init`, keyed `step_update`
+# deltas/tool lifecycles, and a terminal `result` event, parsed by
+# `antigravity-stream-json` (src/adapters/antigravity/transcript.rs). Opening the
+# staged `SKILL.md` directly via `read_file` or `view_file` supplies the
+# deterministic `__skill_invoked` signal via `[transcript.skill_read]`.
+[transcript]
+events_filename = "antigravity-events.jsonl"
+parser = "antigravity-stream-json"
+permission_denials_parser = "antigravity-stream-json"
+surfaces_skill_invocation = true
+
+[transcript.skill_read]
+tools = ["read_file", "view_file"]
+
+[model]
+flag = "--model"
+
+# Guard data rendered by the generic engine (src/adapters/guard.rs) into
+# `.agents/hooks.json` under the top-level `"slow-powers-eval-guard"` key so
+# existing workspace hooks under other keys remain untouched.
+[guard]
+hooks_file = ".agents/hooks.json"
+hooks_key = "slow-powers-eval-guard"
+matcher = "edit_file|multi_replace_file_content|notebook_edit|replace_file_content|run_command|write_file|write_to_file"
+command_template = '"{exe}" guard-hook --harness antigravity "{marker}"'
+hook_entry = '{"matcher":"{matcher}","hooks":[{"type":"command","command":"{command}","timeout":30}]}'
+verdict_template = '{"decision":"deny","reason":"{reason}"}'
+armed_message = '''
+
+🛡 Write guard armed: a PreToolUse hook is staged in .agents/hooks.json
+   and will block writes/installs outside the eval sandbox during Antigravity dispatches.
+   Each `agy -p` dispatch loads the hook from the env cwd it runs in.
+   It auto-expires in 6h and is removed on the next run; to remove it now:
+     eval-magic teardown-guard'''
+
+[shadow]
+preflight = "antigravity-skills"
+
+[dispatch]
+next_steps_template = '''
+
+Next: eval-magic dispatch{target_args} --iteration {iteration} --harness antigravity
+Then run `eval-magic ingest{target_args} --iteration {iteration} --harness antigravity`.'''
+# `agy` has no --cd flag, so dispatch changes into `<eval-root>`. `-p`
+# auto-trusts the workspace directory and `</dev/null` detaches stdin.
+# `{mode_args}` is filled from `[plan_mode].act_args` (`--mode accept-edits
+# --dangerously-skip-permissions`) or `[plan_mode].plan_args` during planning.
+exec_template = '''
+cd <eval-root> && agy -p --output-format stream-json{mode_args}{model_arg} \
+  "Read the file at <dispatch_prompt_path> and follow its instructions exactly. When you finish, make your final response your closing summary." \
+  </dev/null \
+  > <outputs_dir>/antigravity-events.jsonl \
+  2> <outputs_dir>/antigravity-stderr.log'''
+manifest_template = '''
+Harness dispatch (Antigravity):
+
+`eval-magic dispatch` runs one fresh `agy -p --output-format stream-json` per task from the env dir (`cd <eval-root>` — `agy` has no --cd flag). Detach stdin with `</dev/null` so piped task data cannot become extra prompt context; capture stdout as `outputs/turn-<n>/antigravity-events.jsonl` and stderr as `outputs/turn-<n>/antigravity-stderr.log`.
+
+```bash
+{exec_command}
+```
+
+Then run `eval-magic ingest --harness antigravity`; ingest reads each task's `outputs/turn-<n>/antigravity-events.jsonl`.
+'''
+
+[conversation]
+token_usage_aggregation = "last"
+resume_exec_template = '''
+cd <eval-root> && agy -p --conversation {session_arg} --output-format stream-json{mode_args}{model_arg} \
+  {prompt_arg} \
+  </dev/null \
+  > <outputs_dir>/antigravity-events.jsonl \
+  2> <outputs_dir>/antigravity-stderr.log'''
+
+# Native plan mode. `--mode plan` restricts editing tools; resuming with
+# `--conversation` + `--mode accept-edits` transitions cleanly to act mode
+# without writing a host plan file outside the env root.
+[plan_mode]
+plan_args = " --mode plan --dangerously-skip-permissions"
+act_args = " --mode accept-edits --dangerously-skip-permissions"

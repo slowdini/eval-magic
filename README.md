@@ -29,8 +29,8 @@
 eval-magic runs the same task in two controlled conditions—such as a new skill versus no skill, or
 an edited skill versus its previous version—and grades both results against shared assertions. It
 builds isolated task workspaces, stages skills, dispatches the agent sessions itself, ingests
-transcripts and final state, and produces comparison artifacts. It drives Claude Code, Cline,
-Codex, OpenCode, or a descriptor-backed harness of your own.
+transcripts and final state, and produces comparison artifacts. It drives Antigravity,
+Claude Code, Cline, Codex, OpenCode, or a descriptor-backed harness of your own.
 
 The installed CLI is the primary manual. Start with `eval-magic --help`, and use
 `eval-magic <command> --help` whenever you reach a new phase.
@@ -89,6 +89,7 @@ eval-magic run
 Or select another registered harness:
 
 ```bash
+eval-magic run --harness antigravity
 eval-magic run --harness cline
 eval-magic run --harness codex
 eval-magic run --harness opencode
@@ -103,8 +104,7 @@ After finalization, open the generated `benchmark.json` to compare pass rates, t
 measurements, and validity warnings. Use `eval-magic aggregate --help` when you need to combine
 multiple campaigns.
 
-To evaluate an edit already in your working tree, snapshot the committed version and compare it
-with the edited file:
+To evaluate a working-tree edit, snapshot the committed baseline and compare against it:
 
 ```bash
 eval-magic snapshot --label baseline --ref HEAD

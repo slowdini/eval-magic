@@ -111,8 +111,9 @@ pub(crate) struct RunArgs {
     /// `detect-stray-writes`, never blocked.
     /// Under Claude Code the `PreToolUse` hook is staged in each env's
     /// `.claude/settings.local.json`, and each `claude -p` dispatch loads it from
-    /// that cwd (`cd <eval-root>`), enforcing the eval boundary (the recipe never
-    /// passes `--bare`).
+    /// that cwd (`cd <eval-root>` — the recipe never passes `--bare`). Under
+    /// Antigravity the hook is staged under `.agents/hooks.json`
+    /// (`slow-powers-eval-guard`).
     /// When invoking this from inside Codex, staging writes `.agents/skills` and
     /// guarded runs also write `.codex/hooks.json`; Codex protects those paths in
     /// its default workspace-write sandbox, so approval/escalation may be needed.

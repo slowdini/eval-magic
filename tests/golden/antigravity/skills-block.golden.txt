@@ -1,0 +1,7 @@
+<skills>
+If a skill seems relevant to your current task, read its `SKILL.md` instructions at the exact path below before proceeding.
+
+Available skills:
+- aux-helper (/work/staged/aux-helper/SKILL.md): Assists with auxiliary chores.
+- widget-skill (/work/staged/widget-skill/SKILL.md): Builds widgets the house way.
+</skills>

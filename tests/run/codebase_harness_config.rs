@@ -10,6 +10,15 @@ use std::path::{Path, PathBuf};
 #[test]
 fn sourced_project_skills_and_instructions_are_preserved_by_default_for_every_harness() {
     for (harness, roots) in [
+        (
+            "antigravity",
+            vec![
+                ".agents/skills",
+                ".agent/skills",
+                "_agents/skills",
+                "_agent/skills",
+            ],
+        ),
         ("claude-code", vec![".claude/skills"]),
         ("cline", vec![".cline/skills"]),
         ("codex", vec![".agents/skills"]),

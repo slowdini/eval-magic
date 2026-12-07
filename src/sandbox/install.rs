@@ -351,5 +351,72 @@ mod tests {
             .install_guard(&c.stage_root, exe, None, &Default::default())
             .unwrap();
         assert!(guard_is_armed(&c.stage_root));
+        teardown_guard(&c.stage_root);
+        assert!(!guard_is_armed(&c.stage_root));
+
+        let antigravity = crate::adapters::adapter_for(Harness::resolve("antigravity").unwrap());
+        antigravity
+            .install_guard(&c.stage_root, exe, None, &Default::default())
+            .unwrap();
+        assert!(guard_is_armed(&c.stage_root));
+        teardown_guard(&c.stage_root);
+        assert!(!guard_is_armed(&c.stage_root));
+    }
+
+    /// Byte-pin of a fresh Antigravity hook file plus non-destructive teardown
+    /// alongside existing workspace keys in `.agents/hooks.json`.
+    #[test]
+    fn antigravity_install_writes_this_exact_hook_file() {
+        let c = setup();
+        let agents_dir = c.stage_root.join(".agents");
+        fs::create_dir_all(&agents_dir).unwrap();
+        fs::write(
+            agents_dir.join("hooks.json"),
+            r#"{"custom":{"PreToolUse":[]}}"#,
+        )
+        .unwrap();
+
+        let adapter = crate::adapters::adapter_for(Harness::resolve("antigravity").unwrap());
+        let marker = adapter
+            .install_guard(
+                &c.stage_root,
+                Path::new("/g/eval-magic"),
+                None,
+                &Default::default(),
+            )
+            .unwrap();
+
+        let hooks = fs::read_to_string(agents_dir.join("hooks.json")).unwrap();
+        let expected = format!(
+            r#"{{
+  "custom": {{
+    "PreToolUse": []
+  }},
+  "slow-powers-eval-guard": {{
+    "PreToolUse": [
+      {{
+        "matcher": "edit_file|multi_replace_file_content|notebook_edit|replace_file_content|run_command|write_file|write_to_file",
+        "hooks": [
+          {{
+            "type": "command",
+            "command": "\"/g/eval-magic\" guard-hook --harness antigravity \"{marker}\"",
+            "timeout": 30
+          }}
+        ]
+      }}
+    ]
+  }}
+}}
+"#,
+            marker = json_string_body(&marker)
+        );
+        assert_eq!(hooks, expected);
+
+        teardown_guard(&c.stage_root);
+        let restored = fs::read_to_string(agents_dir.join("hooks.json")).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&restored).unwrap(),
+            serde_json::json!({"custom": {"PreToolUse": []}})
+        );
     }
 }
