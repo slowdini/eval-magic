@@ -16,6 +16,12 @@
       "minItems": 1,
       "description": "One entry per diff. The first is always the environment diff.",
       "items": { "$ref": "#/definitions/diff" }
+    },
+    "omitted": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Worktrees (path) and branches (full ref name) that moved but were not diffed because the run had more than 16 other diffs. They are listed unmeasured, in diff order. Absent when nothing was left out."
     }
   },
   "definitions": {

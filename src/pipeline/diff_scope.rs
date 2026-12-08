@@ -7,6 +7,9 @@
 //! codebase's own `.gitignore` and the runner's exclusion of what the framework
 //! itself owns (its outputs dir and the task-local scratch directory dispatch
 //! prompts designate — see [`crate::sandbox::framework_owned_entries`]).
+//!
+//! Worktrees and branches the agent moved are not in that working tree; they are
+//! measured as diffs of their own (see `other_diffs`).
 
 use std::collections::HashMap;
 use std::fs;
@@ -49,10 +52,16 @@ pub struct DiffScopeRecord {
     pub metrics: DiffScopeMetrics,
     /// One entry per diff. The first is the environment's.
     pub diffs: Vec<DiffRecord>,
+    /// Worktrees (by path) and branches (by full ref name) that moved but were
+    /// left unmeasured because the run exceeded the cap on other diffs, in diff
+    /// order. Absent when nothing was left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted: Vec<String>,
 }
 
 impl DiffScopeRecord {
-    /// A record whose totals are the saturating sums of the diffs' counters.
+    /// A record whose totals are the saturating sums of the diffs' counters and
+    /// which omits nothing.
     pub fn from_diffs(diffs: Vec<DiffRecord>) -> Self {
         let metrics = diffs
             .iter()
@@ -68,7 +77,11 @@ impl DiffScopeRecord {
                     hunks: total.hunks.saturating_add(diff.metrics.hunks),
                 }
             });
-        Self { metrics, diffs }
+        Self {
+            metrics,
+            diffs,
+            omitted: Vec::new(),
+        }
     }
 }
 
@@ -80,8 +93,20 @@ pub enum DiffKind {
     Environment,
     /// A linked worktree other than the environment root.
     Worktree,
-    /// A branch checked out nowhere.
+    /// A local branch or `refs/stash` that moved past the baseline and is
+    /// checked out nowhere.
     Ref,
+}
+
+impl DiffKind {
+    /// The kind as it is spelled in `diff-scope.json` and in patch file names.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            DiffKind::Environment => "environment",
+            DiffKind::Worktree => "worktree",
+            DiffKind::Ref => "ref",
+        }
+    }
 }
 
 /// One tree measured against a base commit.
@@ -91,7 +116,8 @@ pub enum DiffKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffRecord {
     pub kind: DiffKind,
-    /// `.` for the environment.
+    /// `.` for the environment; for a worktree, its path relative to the environment
+    /// root (absolute when it lies outside); for a ref, its full ref name.
     pub name: String,
     /// Short branch name the diff's source was on; absent when detached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,7 +180,8 @@ impl DiffRecord {
 /// One file the task changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedFile {
-    /// Environment-relative path, spelled with forward slashes as Git spells it.
+    /// Path relative to the diff's own root, spelled with forward slashes as Git
+    /// spells it.
     pub path: String,
     pub status: ChangeStatus,
     pub lines_added: u64,
@@ -296,6 +323,15 @@ pub fn measure_iteration_diff_scopes(
         }
 
         let record = measure_task_diff(Path::new(eval_root), run_dir)?;
+        if !record.omitted.is_empty() {
+            summary.warnings.push(format!(
+                "{}/{}{run_label} left more than {} other worktrees and branches — {} not diffed and named under omitted in {RESULT_FILE}",
+                task.eval_id,
+                task.condition,
+                other_diffs::MAX_OTHER_DIFFS,
+                record.omitted.len()
+            ));
+        }
         crate::validation::validate_against_schema::<DiffScopeRecord>(
             crate::validation::SchemaName::DiffScope,
             &serde_json::to_value(&record)?,
@@ -331,12 +367,16 @@ struct DiffTarget<'a> {
     kind: DiffKind,
     name: &'a str,
     branch: Option<&'a str>,
-    /// Directory git runs in: the environment root.
+    /// Directory git runs in: the working tree being measured, or the
+    /// environment root for a diff of a commit.
     cwd: &'a Path,
     /// Commit the diff is measured from.
     base: &'a str,
     /// Commit the diff's source sits on.
     head: &'a str,
+    /// `:(exclude,literal)` pathspecs for the linked worktrees nested below
+    /// `cwd`, so each is measured as its own diff and not as a file of this one.
+    exclude: &'a [String],
 }
 
 /// What Git reports about one diff, before it is written anywhere.
@@ -352,12 +392,15 @@ struct Measured {
     output: DiffOutput,
 }
 
-/// Measure the final environment against the state the agent started from.
+/// Measure the final environment against the state the agent started from, and
+/// every worktree and branch the agent moved.
 ///
 /// The environment is measured from the commit [`BASELINE_REF`] names and from
 /// the commit `HEAD` sits on, which differ when the agent committed. Git
-/// supplies the metrics through [`measure_working_tree`]; the one diff this
-/// returns is the environment's.
+/// supplies the metrics through [`measure_working_tree`]. Linked worktrees
+/// nested below the environment root are left out of its `git add` and measured
+/// on their own by [`other_diffs::measure_other_diffs`], so a worktree never
+/// shows up as one touched file.
 fn measure_task_diff(eval_root: &Path, run_dir: &Path) -> Result<DiffScopeRecord, PipelineError> {
     let git = IsolatedGit::new().map_err(PipelineError::Message)?;
     let base = resolve_commit(&git, eval_root, BASELINE_REF)?;
@@ -365,6 +408,12 @@ fn measure_task_diff(eval_root: &Path, run_dir: &Path) -> Result<DiffScopeRecord
     // name, so the diff's source is taken to sit on the baseline.
     let head = resolve_commit(&git, eval_root, "HEAD").unwrap_or_else(|_| base.clone());
     let branch = current_branch(&git, eval_root);
+    // Git prints canonical paths, which differ from the caller's spelling of
+    // the root when it sits behind a symlink (macOS temp directories do), so
+    // every comparison between the two uses the canonical form.
+    let canonical_root = fs::canonicalize(eval_root)?;
+    let listing = other_diffs::list_worktrees(&git, eval_root)?;
+    let exclude = other_diffs::nested_excludes(&canonical_root, &listing.linked);
     let target = DiffTarget {
         kind: DiffKind::Environment,
         name: ".",
@@ -372,10 +421,28 @@ fn measure_task_diff(eval_root: &Path, run_dir: &Path) -> Result<DiffScopeRecord
         cwd: eval_root,
         base: &base,
         head: &head,
+        exclude: &exclude,
     };
     let measured = measure_working_tree(&git, &target)?;
-    let record = finish_diff(run_dir, &target, PATCH_FILE, measured)?;
-    Ok(DiffScopeRecord::from_diffs(vec![record]))
+    let environment_tree = measured.tree.clone();
+    let environment = finish_diff(run_dir, &target, PATCH_FILE, measured)?;
+
+    let others = other_diffs::measure_other_diffs(
+        &git,
+        &other_diffs::OtherDiffContext {
+            eval_root,
+            canonical_root: &canonical_root,
+            run_dir,
+            baseline: &base,
+            environment_tree: &environment_tree,
+            listing: &listing,
+        },
+    )?;
+    let mut diffs = vec![environment];
+    diffs.extend(others.diffs);
+    let mut record = DiffScopeRecord::from_diffs(diffs);
+    record.omitted = others.omitted;
+    Ok(record)
 }
 
 /// Measure the working tree at `target.cwd` against `target.base`.
@@ -405,11 +472,26 @@ fn measure_working_tree(
     // entries for the framework-owned paths all hold — the same rules the
     // baseline commit was built under. A path the runner force-added despite
     // those rules is already tracked by `read-tree`, and stays measured.
-    git_checked(git, target.cwd, &["add", "--all", "--", "."], &env)?;
+    let mut add = vec!["add", "--all", "--", "."];
+    add.extend(target.exclude.iter().map(String::as_str));
+    git_checked(git, target.cwd, &add, &env)?;
     let tree = git_checked(git, target.cwd, &["write-tree"], &env)?;
     let tree = String::from_utf8_lossy(&tree).trim().to_string();
 
     let output = diff_output(git, target.cwd, target.base, &tree, &env)?;
+    Ok(Measured { tree, output })
+}
+
+/// Measure the tree of the commit `target.head` names against `target.base`.
+///
+/// For work that exists only as commits — a branch or stash checked out
+/// nowhere — there is no working tree to index, so the commit's own tree is the
+/// measured one and no scratch index is needed.
+fn measure_commit(git: &IsolatedGit, target: &DiffTarget<'_>) -> Result<Measured, PipelineError> {
+    let peeled = format!("{}^{{tree}}", target.head);
+    let tree = git_checked(git, target.cwd, &["rev-parse", "--verify", &peeled], &[])?;
+    let tree = String::from_utf8_lossy(&tree).trim().to_string();
+    let output = diff_output(git, target.cwd, target.base, &tree, &[])?;
     Ok(Measured { tree, output })
 }
 
@@ -640,5 +722,9 @@ fn git_checked(
     )))
 }
 
+mod other_diffs;
+
+#[cfg(test)]
+mod other_diff_tests;
 #[cfg(test)]
 mod tests;

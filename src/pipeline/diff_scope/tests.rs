@@ -8,7 +8,7 @@ use super::*;
 use std::fs;
 
 /// Invoke git in `root`, failing the test with git's own diagnostic.
-fn git(isolated: &IsolatedGit, root: &Path, args: &[&str]) {
+pub(super) fn git(isolated: &IsolatedGit, root: &Path, args: &[&str]) {
     let output = isolated.run(root, args, &[]);
     assert_eq!(
         output.status,
@@ -21,7 +21,7 @@ fn git(isolated: &IsolatedGit, root: &Path, args: &[&str]) {
 
 /// `git` in `root`, returning its trimmed stdout and failing the test on a
 /// non-zero exit.
-fn git_out(isolated: &IsolatedGit, root: &Path, args: &[&str]) -> String {
+pub(super) fn git_out(isolated: &IsolatedGit, root: &Path, args: &[&str]) -> String {
     let output = isolated.run(root, args, &[]);
     assert_eq!(
         output.status,
@@ -39,7 +39,7 @@ fn git_out(isolated: &IsolatedGit, root: &Path, args: &[&str]) -> String {
 /// Mirrors the steps of `initialize_task_repository`
 /// (`src/cli/run/orchestrate/git.rs`) that a measurement actually depends
 /// on, so each test below states only its own mutation.
-fn baselined_repo(root: &Path) {
+pub(super) fn baselined_repo(root: &Path) {
     let isolated = IsolatedGit::new().expect("isolated Git configuration");
     let template = isolated.template_dir().to_string_lossy().into_owned();
     git(
@@ -177,7 +177,10 @@ fn measurement_ignores_every_git_directory_not_just_the_runner_owned_root() {
 
 /// An iteration holding one dispatched task against `eval_root`, complete
 /// enough for `measure_iteration_diff_scopes` to reach the measurement.
-fn iteration_with_one_task(iteration_dir: &Path, eval_root: &Path) -> std::path::PathBuf {
+pub(super) fn iteration_with_one_task(
+    iteration_dir: &Path,
+    eval_root: &Path,
+) -> std::path::PathBuf {
     let run_dir = iteration_dir.join("eval-e1/with_skill");
     fs::create_dir_all(&run_dir).unwrap();
     let run_record_path = run_dir.join("run.json");
