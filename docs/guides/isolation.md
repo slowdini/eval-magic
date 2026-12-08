@@ -93,7 +93,11 @@ eval-magic run --agent-env ENABLE_CLAUDEAI_MCP_SERVERS=true ...
 ```
 
 Run-time `--agent-env` values are recorded in `conditions.json` and `dispatch.json`, so the run
-shows which setting it used.
+shows which setting it used. `ingest` also records the MCP servers each dispatch showed under
+`mcp_servers` in `session-surface.json`, and warns when a dispatch had one an agent could call.
+
+The variable turns off account-level connectors only. A server that comes from another source, such
+as an installed plugin, still appears in `mcp_servers` when it loads.
 
 ## Isolate Codex
 
@@ -231,13 +235,24 @@ From one task's `outputs/` directory, inspect it directly:
 jq 'select(.subtype == "init") | {plugins, skills}' claude-events.jsonl
 ```
 
-An empty array is positive evidence that no entries of that type loaded. Check the specific runtime
-ID rather than the total list length because staged and bundled skills remain present. Scripted runs
-produce an init record under each `turn-N/`; inspect a resumed turn as well.
+For `plugins` and `skills`, an empty array is positive evidence that no entries of that type loaded.
+Check the specific runtime ID rather than the total list length because staged and bundled skills
+remain present. Scripted runs produce an init record under each `turn-N/`; inspect a resumed turn
+as well.
+
+`mcp_servers` is the exception. The init event is written before account connectors attach, so an
+empty `mcp_servers` there does not show that none loaded. Claude Code later writes
+`commands_changed` events, whose `mcp__<server>__<prompt>` commands reveal servers that provide
+prompts. `session-surface.json` combines both events, so read `mcp_servers` there instead of from
+the init record. Treat it as a lower bound: a server that provides only tools may not show. Each
+entry carries the `status` the init event reported; servers that are `failed`, `needs-auth` or
+`disabled` are recorded but do not trigger the `ingest` warning.
 
 Codex, OpenCode, Cline, and Antigravity captures do not provide the equivalent roster used by
-eval-magic. Verify those harnesses by checking the eval-agent command `dispatch-manifest.md` says
-the runner will spawn, then use `isolates_live_sources` to record the operator assertion.
+eval-magic. They report no MCP servers either, so `ingest` writes no `session-surface.json` for
+them and cannot say whether one loaded; check each harness's own MCP configuration. Verify those
+harnesses by checking the eval-agent command `dispatch-manifest.md` says the runner will spawn,
+then use `isolates_live_sources` to record the operator assertion.
 
 ### `claude plugin list` does not prove isolation
 

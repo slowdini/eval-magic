@@ -577,8 +577,11 @@ pub(crate) enum Commands {
     /// becomes `isolated` and raises no validity warning; refuting requires every
     /// cell to have reported, so a missing transcript leaves it unverified rather
     /// than isolated. No file is written for a harness that cannot report a
-    /// surface, so its absence never reads as "nothing loaded". See
-    /// `eval-magic docs isolation`.
+    /// surface, so its absence never reads as "nothing loaded". For Claude Code
+    /// it also lists, under `mcp_servers`, the MCP servers each dispatch showed
+    /// (from the `init` and `commands_changed` events), and warns when a dispatch
+    /// had one an agent could call. That list is a lower bound, so an empty one
+    /// never proves that none loaded. See `eval-magic docs isolation`.
     RecordRuns(CommonArgs),
     /// Detect writes outside each private task environment.
     ///

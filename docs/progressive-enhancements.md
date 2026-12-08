@@ -380,7 +380,8 @@ remain warnings when preserved. Schema-v2 and historical unversioned artifacts r
 
 *Why harness-specific:* only some CLIs announce what a session could discover. Claude Code's
 stream-json opens with a `system`/`init` event carrying `skills` and `plugins`; Codex announces a
-bare `thread_id` on `thread.started` and OpenCode's envelope carries no roster at all.
+bare `thread_id` on `thread.started` and OpenCode's envelope carries no roster at all. Only Claude
+Code announces MCP servers.
 
 *What it unlocks:* verified shadow findings. `record-runs` collects each dispatch's reported
 roster — per round, so resumed turns are covered — into `session-surface.json`, then resolves every
@@ -406,8 +407,19 @@ it is authoritative, even if a named parser also has legacy surface support.
 
 *Capability:* session-surface extraction is generic descriptor data. Parser-only descriptors retain
 named-parser fallback for compatibility; the built-in Claude descriptor uses the declarative
-mapping. This is additive descriptor schema surface, so it does not change the
-version or shape of `session-surface.json`.
+mapping. The descriptor schema is unchanged; `session-surface.json` gains an optional
+`mcp_servers` array per round surface.
+
+*MCP evidence:* Claude Code's capture also carries the MCP servers a dispatch showed, from the
+`init` event's `mcp_servers` and from `mcp__<server>__<prompt>` commands in later
+`commands_changed` events. The named parser `claude-stream-json` supplies it and
+`TranscriptSection::parse_session_surface` overlays it onto whichever surface the declarative mapping
+or the parser produced, so a descriptor with only declarative extraction gets none. The overlay never
+turns an unreported surface into a reported one. Unlike the skill and plugin rosters, the list is a
+lower bound: `init` is written before account connectors attach and `commands_changed` shows only
+servers that expose prompts, so an empty or absent `mcp_servers` never proves that none loaded.
+`record-runs` counts the dispatches that had a server an agent could call (not `failed`,
+`needs-auth` or `disabled`) and `ingest` warns about them.
 
 *Fallback:* no preflight — the run proceeds with no shadow report. This does not prove the live
 environment is clean; the operator must check any harness-native global discovery sources.
