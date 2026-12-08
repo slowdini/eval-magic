@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::core::CheckUnverifiable;
+use crate::validation::validate_against_schema;
 use std::os::unix::fs::PermissionsExt;
 
 fn run(assertion: &AssertionCommandCheck) -> CommandCheckResult {
