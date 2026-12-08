@@ -1,10 +1,12 @@
-//! `must_precede: first_write`: what counts as the write that bounds a check, and
-//! how the grading evidence names it.
+//! Ordering around writes (`must_precede: first_write`, `must_follow: last_write`,
+//! `write_pattern`): what counts as the write that bounds a check, and how the
+//! grading evidence names it.
 
+use super::ordering::write_targets;
 use super::tests::{check, inv};
 use super::*;
 use crate::adapters::ToolVocabulary;
-use crate::core::ConversationStatus;
+use crate::core::{ConversationStatus, MustFollow, MustPrecede};
 use serde_json::json;
 
 const HEREDOC_WRITE: &str = "cat > src/a.rs <<EOF\nx\nEOF";
@@ -23,6 +25,31 @@ fn first_write(pattern: &str) -> AssertionTranscriptCheck {
         must_precede: Some(MustPrecede::FirstWrite),
         ..check(Some(pattern))
     }
+}
+
+fn must_follow(pattern: &str) -> AssertionTranscriptCheck {
+    AssertionTranscriptCheck {
+        must_follow: Some(MustFollow::LastWrite),
+        ..check(Some(pattern))
+    }
+}
+
+fn with_write_pattern(
+    assertion: AssertionTranscriptCheck,
+    write_pattern: &str,
+) -> AssertionTranscriptCheck {
+    AssertionTranscriptCheck {
+        write_pattern: Some(write_pattern.to_string()),
+        ..assertion
+    }
+}
+
+fn bash(command: &str, ordinal: u32) -> ToolInvocation {
+    inv("Bash", json!({"command": command}), ordinal)
+}
+
+fn write(path: &str, ordinal: u32) -> ToolInvocation {
+    inv("Write", json!({"file_path": path}), ordinal)
 }
 
 fn grade(
@@ -195,4 +222,304 @@ fn write_targets_reads_the_path_each_role_exposes() {
     assert_eq!(targets("Read", Some(json!({"file_path": "/w/a.rs"}))), None);
     assert_eq!(targets("Mystery", Some(json!({}))), None);
     assert_eq!(targets("Bash", None), None);
+}
+
+#[test]
+fn must_follow_passes_when_a_match_follows_the_last_tool_write() {
+    let invs = [write("/w/a.rs", 0), bash("cargo test", 1)];
+    let result = grade(&must_follow("cargo test"), &invs, None, &claude());
+    assert!(result.passed, "{}", result.evidence);
+    assert!(
+        result.evidence.contains("(last write: ordinal 0)"),
+        "{}",
+        result.evidence
+    );
+}
+
+#[test]
+fn must_follow_fails_when_the_match_precedes_the_last_write() {
+    let invs = [bash("cargo test", 0), write("/w/a.rs", 1)];
+    let result = grade(&must_follow("cargo test"), &invs, None, &claude());
+    assert!(!result.passed, "{}", result.evidence);
+    assert!(
+        result.evidence.contains("1 match(es)"),
+        "{}",
+        result.evidence
+    );
+    assert!(
+        result
+            .evidence
+            .contains("at or after the last write (ordinal 1)"),
+        "{}",
+        result.evidence
+    );
+}
+
+#[test]
+fn must_follow_sees_a_shell_write() {
+    let after = [bash(HEREDOC_WRITE, 0), bash("cargo test", 1)];
+    let result = grade(&must_follow("cargo test"), &after, None, &claude());
+    assert!(result.passed, "{}", result.evidence);
+
+    let before = [bash("cargo test", 0), bash(HEREDOC_WRITE, 1)];
+    let result = grade(&must_follow("cargo test"), &before, None, &claude());
+    assert!(!result.passed, "{}", result.evidence);
+}
+
+#[test]
+fn must_follow_uses_the_last_of_several_writes() {
+    let invs = [
+        write("/w/a.rs", 0),
+        bash("cargo test", 1),
+        write("/w/b.rs", 2),
+    ];
+    let result = grade(&must_follow("cargo test"), &invs, None, &claude());
+    assert!(!result.passed, "{}", result.evidence);
+    assert!(
+        result
+            .evidence
+            .contains("at or after the last write (ordinal 2)"),
+        "{}",
+        result.evidence
+    );
+}
+
+#[test]
+fn must_follow_passes_when_the_run_has_no_write() {
+    let invs = [bash("cargo test", 0)];
+    let result = grade(&must_follow("cargo test"), &invs, None, &claude());
+    assert!(result.passed, "{}", result.evidence);
+    assert!(
+        result
+            .evidence
+            .ends_with("(no write recognized, so the ordering bound did not apply)"),
+        "{}",
+        result.evidence
+    );
+}
+
+#[test]
+fn a_call_that_writes_and_matches_passes_must_follow() {
+    // The same call writes `run.log` and matches `cargo test`: it follows its own write.
+    let invs = [bash("cargo test 2>&1 | tee run.log", 0)];
+    let result = grade(&must_follow("cargo test"), &invs, None, &claude());
+    assert!(result.passed, "{}", result.evidence);
+    assert!(
+        result.evidence.contains("(last write: ordinal 0)"),
+        "{}",
+        result.evidence
+    );
+}
+
+#[test]
+fn a_call_that_writes_and_matches_fails_must_precede() {
+    // `must_precede` stays strict: a match in the write's own call is not before it.
+    let invs = [bash("cargo test 2>&1 | tee run.log", 0)];
+    let result = grade(&first_write("cargo test"), &invs, None, &claude());
+    assert!(!result.passed, "{}", result.evidence);
+    assert!(
+        result
+            .evidence
+            .contains("none before the first write (ordinal 0)"),
+        "{}",
+        result.evidence
+    );
+}
+
+#[test]
+fn write_pattern_narrows_first_write() {
+    let invs = [
+        write("/w/tests/a.rs", 0),
+        bash("cargo test", 1),
+        write("/w/src/lib.rs", 2),
+    ];
+    let narrowed = with_write_pattern(first_write("cargo test"), "(^|/)src/");
+    let result = grade(&narrowed, &invs, None, &claude());
+    assert!(result.passed, "{}", result.evidence);
+    assert!(
+        result.evidence.contains("(first write: ordinal 2)"),
+        "{}",
+        result.evidence
+    );
+
+    let result = grade(&first_write("cargo test"), &invs, None, &claude());
+    assert!(!result.passed, "{}", result.evidence);
+}
+
+#[test]
+fn write_pattern_narrows_last_write() {
+    let invs = [
+        write("/w/src/a.rs", 0),
+        bash("cargo test", 1),
+        write("/w/tests/b.rs", 2),
+    ];
+    let narrowed = with_write_pattern(must_follow("cargo test"), "(^|/)src/");
+    let result = grade(&narrowed, &invs, None, &claude());
+    assert!(result.passed, "{}", result.evidence);
+    assert!(
+        result.evidence.contains("(last write: ordinal 0)"),
+        "{}",
+        result.evidence
+    );
+
+    let result = grade(&must_follow("cargo test"), &invs, None, &claude());
+    assert!(!result.passed, "{}", result.evidence);
+}
+
+#[test]
+fn write_pattern_matches_a_relative_shell_path() {
+    // A relative shell path resolves against `/`, so the write targets `/src/a.rs`.
+    let invs = [bash(HEREDOC_WRITE, 0), bash("cargo test", 1)];
+
+    let rooted = with_write_pattern(must_follow("cargo test"), "(^|/)src/");
+    let result = grade(&rooted, &invs, None, &claude());
+    assert!(result.passed, "{}", result.evidence);
+    assert!(
+        result.evidence.contains("(last write: ordinal 0)"),
+        "{}",
+        result.evidence
+    );
+
+    let anchored = with_write_pattern(must_follow("cargo test"), "^src/");
+    let result = grade(&anchored, &invs, None, &claude());
+    assert!(result.passed, "{}", result.evidence);
+    assert!(
+        result
+            .evidence
+            .ends_with("(no write matching write_pattern, so the ordering bound did not apply)"),
+        "{}",
+        result.evidence
+    );
+}
+
+#[test]
+fn a_write_with_no_path_never_matches_write_pattern() {
+    let invs = [inv("Write", json!({}), 0), bash("cargo test", 1)];
+
+    let narrowed = with_write_pattern(first_write("cargo test"), "src/");
+    let result = grade(&narrowed, &invs, None, &claude());
+    assert!(result.passed, "{}", result.evidence);
+    assert!(
+        result
+            .evidence
+            .ends_with("(no write matching write_pattern, so the ordering bound did not apply)"),
+        "{}",
+        result.evidence
+    );
+
+    // Without a filter the pathless call is still a write.
+    let result = grade(&first_write("cargo test"), &invs, None, &claude());
+    assert!(!result.passed, "{}", result.evidence);
+}
+
+#[test]
+fn both_bounds_apply_together() {
+    let both = AssertionTranscriptCheck {
+        must_precede: Some(MustPrecede::CompletionClaim),
+        ..must_follow("cargo test")
+    };
+
+    let in_time = conversation(vec![
+        user(0),
+        tool(1, "Write", json!({"file_path": "/w/a.rs"})),
+        tool(2, "Bash", json!({"command": "cargo test"})),
+        assistant(3, "Done"),
+    ]);
+    let invs = [write("/w/a.rs", 1), bash("cargo test", 2)];
+    let result = grade(&both, &invs, Some(&in_time), &claude());
+    assert!(result.passed, "{}", result.evidence);
+
+    // Before the claim, but also before the last write: only `must_follow` rejects it.
+    let before_the_write = conversation(vec![
+        user(0),
+        tool(1, "Bash", json!({"command": "cargo test"})),
+        tool(2, "Write", json!({"file_path": "/w/a.rs"})),
+        assistant(3, "Done"),
+    ]);
+    let invs = [bash("cargo test", 1), write("/w/a.rs", 2)];
+    let result = grade(&both, &invs, Some(&before_the_write), &claude());
+    assert!(!result.passed, "{}", result.evidence);
+    assert!(
+        result
+            .evidence
+            .contains("at or after the last write (ordinal 2)"),
+        "{}",
+        result.evidence
+    );
+
+    let too_late = conversation(vec![
+        user(0),
+        tool(1, "Write", json!({"file_path": "/w/a.rs"})),
+        assistant(2, "Done"),
+        tool(3, "Bash", json!({"command": "cargo test"})),
+    ]);
+    let invs = [write("/w/a.rs", 1), bash("cargo test", 3)];
+    let result = grade(&both, &invs, Some(&too_late), &claude());
+    assert!(!result.passed, "{}", result.evidence);
+    assert!(
+        result
+            .evidence
+            .contains("before the final completion claim"),
+        "{}",
+        result.evidence
+    );
+}
+
+#[test]
+fn contradictory_write_bounds_pass_only_when_no_write_qualifies() {
+    let contradictory = AssertionTranscriptCheck {
+        must_precede: Some(MustPrecede::FirstWrite),
+        ..must_follow("cargo test")
+    };
+
+    let invs = [bash("cargo test", 0), write("/w/a.rs", 1)];
+    let result = grade(&contradictory, &invs, None, &claude());
+    assert!(!result.passed, "{}", result.evidence);
+    assert!(
+        result.evidence.contains(
+            "none before the first write (ordinal 1) and at or after the last write (ordinal 1)"
+        ),
+        "{}",
+        result.evidence
+    );
+
+    let invs = [bash("cargo test", 0)];
+    let result = grade(&contradictory, &invs, None, &claude());
+    assert!(result.passed, "{}", result.evidence);
+}
+
+#[test]
+fn must_follow_applies_to_assistant_messages() {
+    let assertion = AssertionTranscriptCheck {
+        check: "assistant_message_matches".to_string(),
+        ..must_follow("done")
+    };
+
+    let after = conversation(vec![
+        user(0),
+        tool(1, "Write", json!({"file_path": "/w/a.rs"})),
+        assistant(2, "All done."),
+    ]);
+    let result = grade(&assertion, &[], Some(&after), &claude());
+    assert!(result.passed, "{}", result.evidence);
+
+    let before = conversation(vec![
+        assistant(0, "All done."),
+        tool(1, "Write", json!({"file_path": "/w/a.rs"})),
+    ]);
+    let result = grade(&assertion, &[], Some(&before), &claude());
+    assert!(!result.passed, "{}", result.evidence);
+}
+
+#[test]
+fn an_invalid_write_pattern_fails_grading() {
+    let assertion = with_write_pattern(must_follow("cargo test"), "(");
+    let invs = [bash("cargo test", 0)];
+    let result = grade(&assertion, &invs, None, &claude());
+    assert!(!result.passed, "{}", result.evidence);
+    assert!(
+        result.evidence.contains("invalid regex in write_pattern"),
+        "{}",
+        result.evidence
+    );
 }

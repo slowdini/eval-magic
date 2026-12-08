@@ -619,7 +619,10 @@ pub(crate) enum Commands {
     /// Checks can require a match before the final completion claim or before the
     /// first write — a write or patch tool call, or a shell command that writes a
     /// file in a recognized form (redirect, `tee`, `sed -i`, `touch`, `mkdir`, `rm`,
-    /// `cp`, `mv`, `install`). Tool patterns are harness-portable: a miss on
+    /// `cp`, `mv`, `install`). `must_follow: last_write` requires a match at or
+    /// after the last write, and `write_pattern` narrows the writes that
+    /// `first_write` and `last_write` anchor on to those whose target path matches.
+    /// Tool patterns are harness-portable: a miss on
     /// the native tool name is retried against the other spellings the harness
     /// descriptors declare for that tool's role (write/patch/shell/read), and the
     /// evidence names the alias that matched. See `eval-magic docs judging`. A `diff_scope` assertion gates the captured file count
