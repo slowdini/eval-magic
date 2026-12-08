@@ -90,3 +90,47 @@ fn grading_schema_accepts_the_mutation_check_grader() {
 
     validate_against_schema::<Value>(SchemaName::Grading, &grading, "grading.json").unwrap();
 }
+
+/// An `evals.json` whose one assertion is a `mutation_check` with the given `mutant`.
+fn evals_with_mutant(mutant: Value) -> Value {
+    json!({
+        "skill_name": "demo",
+        "codebase": { "path": "." },
+        "evals": [{
+            "id": "e1",
+            "prompt": "p",
+            "expected_output": "o",
+            "assertions": [{
+                "id": "catches",
+                "type": "mutation_check",
+                "command": "cargo test",
+                "mutant": mutant
+            }]
+        }]
+    })
+}
+
+#[test]
+fn evals_schema_accepts_either_form_of_a_change_and_rejects_both_or_neither() {
+    let accepted = |mutant: Value| {
+        validate_against_schema::<Value>(
+            SchemaName::Evals,
+            &evals_with_mutant(mutant),
+            "evals.json",
+        )
+        .is_ok()
+    };
+
+    assert!(accepted(
+        json!({ "replace": { "src/a.rs": "mutants/a.rs" } })
+    ));
+    assert!(accepted(json!({ "patch": "mutants/a.patch" })));
+    assert!(!accepted(json!({
+        "replace": { "src/a.rs": "mutants/a.rs" },
+        "patch": "mutants/a.patch"
+    })));
+    assert!(!accepted(json!({})));
+    assert!(!accepted(json!({ "patch": "" })));
+    assert!(!accepted(json!({ "patch": ["mutants/a.patch"] })));
+    assert!(!accepted(json!({ "diff": "mutants/a.patch" })));
+}

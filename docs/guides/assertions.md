@@ -13,7 +13,7 @@ so a misspelled optional field never passes silently.
 | `rubric_judge` | a judge model, one level of your rubric | a qualitative question with degrees |
 | `command_check` | the runner, running your shell command | a fact about the finished environment or the captured plan |
 | `diff_scope` | the runner, from Git | how much the run changed |
-| `mutation_check` | the runner, running your command with known-bad files swapped in | whether a command fails when it should: most often, whether the agent's tests catch a planted bug |
+| `mutation_check` | the runner, running your command with a known-bad change applied | whether a command fails when it should: most often, whether the agent's tests catch a planted bug |
 
 Each section below is self-contained. `id` is a string in every type; keep it unique within the
 eval. `eval-magic docs judging` covers the evidence the judge types read.
@@ -68,8 +68,8 @@ A runner-owned check can end without establishing a pass or a failure. Its resul
 - `timed_out`: a `command_check` command, or a run of a `mutation_check` command, outran its
   `timeout_seconds` and was killed.
 - `could_not_run`: a `command_check` command was not found, was not executable, or exited with its
-  `unverifiable_exit_code`; or a `mutation_check` command was not found or not executable, or one of
-  its replacements could not be applied.
+  `unverifiable_exit_code`; or a `mutation_check` command was not found or not executable, or its
+  `replace` or `patch` could not be applied.
 - `inconclusive`: a `mutation_check` could not give a verdict, because its reference run failed or a
   signal ended one of its runs, so the result proves nothing.
 - `evidence_incomplete`: a `transcript_check` with `expect: "absent"` could not be graded, because
@@ -576,20 +576,21 @@ prepared. The codebase's own `.gitignore` applies, so ignored build output does 
 under `.eval-magic-outputs` and anything under a `.git` directory never count. A rename counts as
 two files. Lines come from `git diff --numstat` with zero context, and a binary file contributes
 no lines. Scope is captured during `ingest`, before held-out `setup_files` are injected and before
-a `mutation_check` swaps any file.
+a `mutation_check` changes any file.
 
 ## `mutation_check`
 
-Swaps known-bad files into the finished environment, runs your command, and checks that it fails.
-Its main use is measuring whether the tests the agent wrote notice a mistake: the bad files plant a
-bug, and the command is the project's test command. After the agent is done, the runner
-overwrites files in the task environment with a bad version (the mutant), runs the command, and puts
-the files back. The assertion passes when the command fails: the mutant was killed.
+Puts a known-bad change into the finished environment, runs your command, and checks that it fails.
+Its main use is measuring whether the tests the agent wrote notice a mistake: the change plants a
+bug, and the command is the project's test command. After the agent is done, the runner puts a bad
+version of the code into the task environment (the mutant), either by overwriting files or by
+applying a patch, runs the command, and puts the files back. The assertion passes when the command
+fails: the mutant was killed.
 
-The command need not be a test suite. Any command that must fail once the files are swapped in
-fits: a linter the agent configured, run against a source file that breaks its rule, or a validator
-the agent wrote, run against a malformed input file. For a command that must fail with nothing
-swapped in, use a `command_check` and set `expect_exit_code` to the failing code.
+The command need not be a test suite. Any command that must fail once the change is in fits: a
+linter the agent configured, run against a source file that breaks its rule, or a validator the
+agent wrote, run against a malformed input file. For a command that must fail with nothing changed,
+use a `command_check` and set `expect_exit_code` to the failing code.
 
 ```json
 {
@@ -616,8 +617,8 @@ When the command exits 101 with the mutant applied, `grading.json` records:
 | `id` | string | yes | Names the assertion in results. It also names the result file `mutation-checks/<id>.json`, so it must be a single path component with no separators or `..`. |
 | `type` | `"mutation_check"` | yes | Selects this assertion type. |
 | `command` | string | yes | A POSIX shell command line, usually the project's test command. Non-empty. You write it, and the runner trusts it. |
-| `mutant` | object with one key, `replace` | yes | The files to swap in for the mutant run. See How `replace` works. |
-| `reference` | object with one key, `replace` | no | The files to swap in for a control run that comes first. Same shape as `mutant`. See The reference run. |
+| `mutant` | object with one key: `replace` or `patch` | yes | The change to put in for the mutant run. See How `replace` works and How `patch` works. |
+| `reference` | object with one key: `replace` or `patch` | no | The change to put in for a control run that comes first. Same shape as `mutant`, and the two may use different forms. See The reference run. |
 | `timeout_seconds` | integer, at least 1 | no, default 1800 | Longest each command run may take, in seconds. The reference run and the mutant run are bounded separately. |
 | `weight` | number, at least 0 | no, default 1 | How much this result counts toward `pass_rate`. `0` records it without counting it. See How results count. |
 
@@ -636,10 +637,10 @@ The mutant run decides the result, and each way it can end is one of these:
 | the command outruns `timeout_seconds` and is killed | fails | `timed_out` | `command timed out after 600s with the mutant applied` |
 | the command exits 126 or 127, the shell's codes for "not executable" and "not found" | fails | `could_not_run` | `command not found or not executable (exit 127) with the mutant applied` |
 | the command ends without an exit code, such as when a signal kills it | fails | `inconclusive` | `inconclusive: command terminated by signal 15 with the mutant applied, so its result proves nothing` |
-| a replacement does not apply, so the command does not run | fails | `could_not_run` | `mutant does not apply: src/pager.rs does not exist in the task environment` |
+| the change does not apply, so the command does not run | fails | `could_not_run` | `mutant does not apply: src/pager.rs does not exist in the task environment` |
 
 When a `reference` is declared, its run comes first and the mutant run happens only if the reference
-passed. The reference run's timeout, exit 126 or 127, signal, and replacement failure end the
+passed. The reference run's timeout, exit 126 or 127, signal, and change that does not apply end the
 assertion with the same markers as above, and the evidence reads `on the reference implementation`
 in place of `with the mutant applied` and `reference does not apply:` in place of `mutant does not
 apply:`. A reference run that exits non-zero for any other reason is `inconclusive`, with the
@@ -687,17 +688,59 @@ file.
 When the live `evals.json` has been edited since the run, the sources come from the live skill
 directory; otherwise they come from the copy the run froze.
 
+### How `patch` works
+
+`patch` names a file of changes instead of whole replacement files. A patch survives the agent
+changing unrelated lines of the same file, which a whole-file `replace` cannot.
+
+```json
+{
+  "id": "catches-off-by-one",
+  "type": "mutation_check",
+  "command": "cargo test --quiet",
+  "mutant": { "patch": "mutants/off-by-one.patch" }
+}
+```
+
+- **The file.** The value is a path relative to the skill's `evals/` directory, naming one file in
+  the unified diff format that `git diff` writes. A missing file, a path that is not a file, and a
+  path that is absolute, contains `..`, or starts at the root `.git` in any letter case are errors,
+  as for a `replace` source. `validate` rejects the paths up front, and `run` fails before it stages
+  anything when the file is missing.
+- **Where it applies.** The runner applies the patch with `git apply` at the root of the task
+  environment, with the paths as the patch spells them and git's default prefix stripping (`a/` and
+  `b/`). That root is the root of the environment's own repository in every environment the runner
+  builds. Git's configuration on the host is not read.
+- **Making one.** Run `git diff` in a copy of the codebase that holds the bug, with the default
+  three lines of context. Add `--binary` for binary files. Git refuses a patch with no context.
+- **What it may do.** A patch may modify, create, delete and rename files, and change their modes.
+- **Check first.** The runner runs `git apply --check` before it changes anything. A patch whose
+  context no longer matches the agent's code makes the result unverifiable (`could_not_run`) with
+  git's first error line as the evidence, for example
+  `mutant does not apply: error: patch failed: src/pager.rs:42`, and the command does not run.
+  Git also refuses a patch that names a path outside the environment or under `.git`, or that
+  reaches a file through a symbolic link, so a patch never writes outside the environment. Keep
+  patches small and anchored on lines the agent is unlikely to change, or use `replace` for a
+  whole-file swap.
+- **Reversal.** After the command, the runner undoes the patch with `git apply --reverse`. That
+  restores the files exactly only when the command left the patched files alone. A command that
+  rewrites a patched file makes the reversal fail, and grading stops with the contamination error
+  that names the assertion and the environment.
+
 ### Where it runs and what is restored
 
 The command runs through the same POSIX shell as a `command_check` command, in the same working
 directory (the task environment), with the Git routing variables cleared and `EVAL_MAGIC_OUTPUTS_DIR`
 set. There is no `env`. See Where it runs under `command_check`.
 
-The swapped files go back exactly, bytes and permissions, after each run, whether the command passed,
-failed, timed out, or the assertion ended in an error. A failure to restore stops grading with an
-error that names the environment as contaminated.
+Each change is taken back after each run, whether the command passed, failed, timed out, or the
+assertion ended in an error. Files a `replace` swapped go back exactly, bytes and permissions. A
+`patch` is reversed with `git apply --reverse`, which restores the tree exactly when the command left
+the patched files alone. A failure to restore stops grading with an error that names the environment
+as contaminated. When the command itself also failed to run, the error reports that failure first
+and the restore failure after it.
 
-Only the swapped files are restored. Whatever the command itself creates or edits stays, so have it
+Only the changed files are restored. Whatever the command itself creates or edits stays, so have it
 write only to ignored build output such as `target/`. A `mutation_check` runs after the
 `command_check` assertions of the same task, in the same `grade`, so a `command_check` never sees a
 mutant. Because the assertion changes files in the environment, `diff_scope` cannot be captured
@@ -718,13 +761,13 @@ type exists.
 
 `grade` writes each result to `mutation-checks/<id>.json` beside the run record and reuses it on the
 next `grade` when all three of these match: a digest of the assertion's authored definition, a
-digest of the run's `run.json` bytes, and a digest of the content of the replacement files, the
-`reference` files first and then the `mutant` files. A reused check does not run again. Editing the
-assertion, editing a replacement file, or recording a different run makes the next `grade` execute
-it. The digest ignores `weight`, so editing only the weight reuses the stored result. A replacement
-source that is missing fails grading even when a stored result exists, and result files for ids no
-longer in `evals.json` are deleted. `eval-magic grade --overwrite` ignores every stored result and
-executes each check again.
+digest of the run's `run.json` bytes, and a digest of the content of the replacement files and patch
+files, the `reference` first and then the `mutant`. A reused check does not run again. Editing the
+assertion, editing a replacement file or a patch, or recording a different run makes the next `grade`
+execute it. The digest ignores `weight`, so editing only the weight reuses the stored result. A
+replacement source or patch file that is missing fails grading even when a stored result exists, and
+result files for ids no longer in `evals.json` are deleted. `eval-magic grade --overwrite` ignores
+every stored result and executes each check again.
 
 An unverifiable result is stored and reused like any other, so a command that timed out is not run
 again by the next `grade`. To retry it, run `grade --overwrite`, or edit the check: changing

@@ -55,7 +55,9 @@ fn accepts_a_mutation_check_with_a_replace_mutant_a_reference_a_timeout_and_a_we
     assert_eq!(check.id, "catches");
     assert_eq!(check.timeout_seconds, Some(600));
     assert_eq!(check.weight, Some(0.1));
-    let MutationChange::Replace { replace } = &check.mutant;
+    let MutationChange::Replace { replace } = &check.mutant else {
+        panic!("expected a replace mutant");
+    };
     assert_eq!(replace["src/pager.rs"], "mutants/off-by-one/pager.rs");
     assert!(check.reference.is_some());
 }
@@ -191,6 +193,95 @@ fn rejects_a_replace_source_under_root_git_metadata() {
                  reserved Git metadata (.git) at the root of the evals directory"
             )),
             "{source}: {error}"
+        );
+    }
+}
+
+fn patch(path: &str) -> Value {
+    json!({ "patch": path })
+}
+
+#[test]
+fn accepts_a_patch_mutant_and_a_patch_reference() {
+    let mut check = mutation_check(patch("mutants/off-by-one.patch"));
+    check["reference"] = patch("reference/pager.patch");
+
+    let parsed = validate_evals_config(&with_mutation_check(check), "evals.json").unwrap();
+
+    let Assertion::MutationCheck(check) = &parsed.evals[0].assertions.as_ref().unwrap()[0] else {
+        panic!("expected a mutation_check");
+    };
+    assert_eq!(
+        check.mutant,
+        MutationChange::Patch {
+            patch: "mutants/off-by-one.patch".to_string()
+        }
+    );
+    assert_eq!(
+        check.reference,
+        Some(MutationChange::Patch {
+            patch: "reference/pager.patch".to_string()
+        })
+    );
+}
+
+#[test]
+fn rejects_a_change_with_both_replace_and_patch() {
+    for role in ["mutant", "reference"] {
+        let mut check = mutation_check(replace("src/lib.rs", "mutants/bad.rs"));
+        check[role] = json!({
+            "replace": { "src/lib.rs": "mutants/bad.rs" },
+            "patch": "mutants/bad.patch"
+        });
+
+        let error = error_for(&with_mutation_check(check));
+
+        assert!(error.contains("/evals/0/assertions/0"), "{role}: {error}");
+    }
+}
+
+#[test]
+fn rejects_an_empty_patch_path() {
+    let error = error_for(&with_mutation_check(mutation_check(patch(""))));
+
+    assert!(error.contains("/evals/0/assertions/0"), "{error}");
+}
+
+#[test]
+fn rejects_a_patch_path_that_escapes_the_evals_directory() {
+    for role in ["mutant", "reference"] {
+        for path in [
+            "/etc/passwd",
+            "../outside.patch",
+            "mutants/../../outside.patch",
+        ] {
+            let mut check = mutation_check(patch("mutants/bad.patch"));
+            check[role] = patch(path);
+
+            let error = error_for(&with_mutation_check(check));
+
+            assert!(
+                error.contains(&format!(
+                    "eval 'e1', mutation_check 'catches': {role} patch must be relative and stay \
+                     within the skill's evals directory: {path}"
+                )),
+                "{role} {path}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rejects_a_patch_under_root_git_metadata() {
+    for path in [".git/mutant.patch", ".GIT", "./.git/x.patch"] {
+        let error = error_for(&with_mutation_check(mutation_check(patch(path))));
+
+        assert!(
+            error.contains(&format!(
+                "eval 'e1', mutation_check 'catches': mutant patch '{path}' uses reserved Git \
+                 metadata (.git) at the root of the evals directory"
+            )),
+            "{path}: {error}"
         );
     }
 }

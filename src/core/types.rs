@@ -184,13 +184,16 @@ pub struct AssertionCommandCheck {
 pub const DEFAULT_CHECK_TIMEOUT_SECONDS: u64 = 1800;
 
 /// A deliberate bug or known-good version that a `mutation_check` swaps into the task environment
-/// before it runs its command.
+/// before it runs its command. A change takes one of two forms.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum MutationChange {
     /// Overwrite files in the environment with files from the skill's `evals/` directory:
     /// destination (relative to the environment root) to source (relative to `evals/`).
     Replace { replace: BTreeMap<String, String> },
+    /// Apply a unified diff, written the way `git diff` writes it, at the environment root. The
+    /// path is relative to the skill's `evals/` directory.
+    Patch { patch: String },
 }
 
 /// A runner-owned assertion that plants a bug and expects the project's tests to notice.

@@ -134,7 +134,8 @@ result, an edited check, an edited setup file, or a changed run record refreshes
 definition digest ignores `weight` and includes `timeout_seconds` and `unverifiable_exit_code`, so
 re-weighting a check reuses its result, while changing either of the other two runs it again.
 Mutation-check results work the same way: they live in `mutation-checks/` and are keyed by the
-authored definition, the exact `run.json` digest, and the content of the replacement files.
+authored definition, the exact `run.json` digest, and the content of the replacement files and
+patches.
 
 A command check or mutation check is eligible only after its task has a runner-owned `run.json`.
 Partial ingest leaves an incomplete task environment untouched: no held-out setup, file swap,

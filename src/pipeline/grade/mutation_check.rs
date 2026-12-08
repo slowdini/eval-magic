@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::runtime::ShellOutcome;
+use crate::core::runtime::{CapturedRun, ShellOutcome};
 use crate::core::{
     Assertion, AssertionMutationCheck, CheckUnverifiable, DEFAULT_CHECK_TIMEOUT_SECONDS,
-    MutationChange,
+    IsolatedGit, MutationChange,
 };
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::grade::instrument::GradingInstrument;
@@ -52,7 +52,7 @@ pub struct MutationCheckResult {
     pub definition_digest: String,
     /// Digest of the exact runner-owned `run.json` bytes this result graded.
     pub run_record_digest: String,
-    /// Digest of the content of the replacement files the check used.
+    /// Digest of the content of the replacement files and patches the check used.
     pub sources_digest: String,
 }
 
@@ -250,12 +250,35 @@ enum Application {
 /// A change applied to the environment, held so it can be taken back.
 enum Applied {
     Replace(Injection),
+    /// A patch applied with `git apply` and reversed with the same patch, through the same
+    /// isolated Git configuration.
+    Patch {
+        eval_root: PathBuf,
+        patch: PathBuf,
+        git: IsolatedGit,
+    },
 }
 
 impl Applied {
     fn undo(self) -> Result<(), PipelineError> {
         match self {
             Applied::Replace(injection) => injection.restore(),
+            Applied::Patch {
+                eval_root,
+                patch,
+                git,
+            } => {
+                let patch = patch.to_string_lossy().into_owned();
+                let output = git.run(
+                    &eval_root,
+                    &["apply", "--reverse", "--whitespace=nowarn", "--", &patch],
+                    &[],
+                );
+                match output.status {
+                    Some(0) => Ok(()),
+                    _ => Err(PipelineError::Message(first_line(&output.stderr))),
+                }
+            }
         }
     }
 }
@@ -264,12 +287,75 @@ impl Applied {
 /// environment cannot take is [`Application::NotApplied`].
 fn apply_change(
     change: &MutationChange,
+    id: &str,
     skill_dir: &Path,
     eval_root: &Path,
 ) -> Result<Application, PipelineError> {
     match change {
         MutationChange::Replace { replace } => apply_replace(replace, skill_dir, eval_root),
+        MutationChange::Patch { patch } => apply_patch(patch, id, skill_dir, eval_root),
     }
+}
+
+/// Apply a patch at the environment root. `git apply` writes nothing unless every hunk fits, so
+/// a refused `--check` leaves the environment as it was and is the environment's doing: the agent
+/// changed the code the patch is anchored on. Git also refuses, in that check, a path that leaves
+/// the environment, reaches `.git`, or lies beyond a symbolic link.
+fn apply_patch(
+    patch: &str,
+    id: &str,
+    skill_dir: &Path,
+    eval_root: &Path,
+) -> Result<Application, PipelineError> {
+    let patch_path = resolve_mutation_source(patch, skill_dir)?;
+    let git = IsolatedGit::new().map_err(PipelineError::Message)?;
+    let patch_arg = patch_path.to_string_lossy().into_owned();
+    let git_apply = |extra: &[&str]| {
+        let mut args = vec!["apply"];
+        args.extend_from_slice(extra);
+        args.extend(["--whitespace=nowarn", "--", patch_arg.as_str()]);
+        git.run(eval_root, &args, &[])
+    };
+    let git_unavailable = |stderr: &[u8]| {
+        PipelineError::Message(format!(
+            "could not run git apply for mutation_check '{id}': {}",
+            String::from_utf8_lossy(stderr).trim()
+        ))
+    };
+
+    let checked = git_apply(&["--check"]);
+    match checked.status {
+        Some(0) => {}
+        Some(_) => return Ok(Application::NotApplied(first_line(&checked.stderr))),
+        None => return Err(git_unavailable(&checked.stderr)),
+    }
+    let applied = git_apply(&[]);
+    match applied.status {
+        Some(0) => {}
+        Some(_) => {
+            return Err(PipelineError::Message(format!(
+                "git apply failed after a successful check of {}: {}",
+                patch_path.display(),
+                first_line(&applied.stderr)
+            )));
+        }
+        None => return Err(git_unavailable(&applied.stderr)),
+    }
+    Ok(Application::Applied(Applied::Patch {
+        eval_root: eval_root.to_path_buf(),
+        patch: patch_path,
+        git,
+    }))
+}
+
+/// The first line of git's stderr that says anything, cut to 300 characters.
+fn first_line(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| line.chars().take(300).collect())
+        .unwrap_or_else(|| "git apply refused the patch".to_string())
 }
 
 /// Overwrite each destination with its source. Every destination is checked before any is
@@ -326,8 +412,8 @@ fn unusable_destination(eval_root: &Path, destination: &str) -> Option<String> {
     (!inside).then(|| format!("{destination} resolves outside the task environment"))
 }
 
-/// Resolve one `replace` source to its file under `<skill_dir>/evals`. Digesting and applying
-/// share this, so they see the same file.
+/// Resolve one `replace` source or `patch` file to its file under `<skill_dir>/evals`. Digesting
+/// and applying share this, so they see the same file.
 fn resolve_mutation_source(relative: &str, skill_dir: &Path) -> Result<PathBuf, PipelineError> {
     validate_setup_relative("mutation_check source path", relative)?;
     let source = skill_dir.join("evals").join(relative);
@@ -346,8 +432,8 @@ fn resolve_mutation_source(relative: &str, skill_dir: &Path) -> Result<PathBuf, 
     Ok(source)
 }
 
-/// Digest the content of every file the check swaps in, reference first, so editing a
-/// replacement re-runs the check. A missing source is the same error applying it would raise.
+/// Digest the content of every replacement file and patch the check uses, reference first, so
+/// editing one re-runs the check. A missing source is the same error applying it would raise.
 fn sources_digest(
     check: &AssertionMutationCheck,
     skill_dir: &Path,
@@ -360,6 +446,10 @@ fn sources_digest(
                     let path = resolve_mutation_source(source, skill_dir)?;
                     absorb_entry(&mut buffer, source, &path)?;
                 }
+            }
+            MutationChange::Patch { patch } => {
+                let path = resolve_mutation_source(patch, skill_dir)?;
+                absorb_entry(&mut buffer, patch, &path)?;
             }
         }
     }
@@ -385,7 +475,7 @@ fn run_stage(
     outputs_dir: &Path,
     timeout_seconds: u64,
 ) -> Result<StageRun, PipelineError> {
-    let applied = match apply_change(change, skill_dir, eval_root)? {
+    let applied = match apply_change(change, &check.id, skill_dir, eval_root)? {
         Application::NotApplied(reason) => return Ok(StageRun::NotApplied(reason)),
         Application::Applied(applied) => applied,
     };
@@ -400,15 +490,7 @@ fn run_stage(
     );
     // Undo on every outcome, then report the command's own error first.
     let undone = applied.undo();
-    let run = ran?;
-    undone.map_err(|error| {
-        PipelineError::Message(format!(
-            "mutation_check '{}' could not restore the task environment {} after its {} run: {error}; the environment is contaminated and must not be graded further",
-            check.id,
-            eval_root.display(),
-            stage.name()
-        ))
-    })?;
+    let run = settle_stage(&check.id, stage, eval_root, ran, undone)?;
     let end = stage_end(&run.outcome);
     let record = MutationStageRecord {
         exit_code: match end {
@@ -419,6 +501,34 @@ fn run_stage(
         stderr: truncate_diagnostic(&String::from_utf8_lossy(&run.stderr)),
     };
     Ok(StageRun::Ran { record, end })
+}
+
+/// Combine what the command did with whether the change could be taken back. The command's own
+/// error comes first; a failed restore is reported after it, never dropped, because the
+/// environment is contaminated whichever way the command ended.
+fn settle_stage(
+    check_id: &str,
+    stage: Stage,
+    eval_root: &Path,
+    ran: Result<CapturedRun, PipelineError>,
+    undone: Result<(), PipelineError>,
+) -> Result<CapturedRun, PipelineError> {
+    let contamination = |error: PipelineError| {
+        format!(
+            "mutation_check '{check_id}' could not restore the task environment {} after its {} run: {error}; the environment is contaminated and must not be graded further",
+            eval_root.display(),
+            stage.name()
+        )
+    };
+    match (ran, undone) {
+        (Ok(run), Ok(())) => Ok(run),
+        (Err(command_error), Ok(())) => Err(command_error),
+        (Ok(_), Err(error)) => Err(PipelineError::Message(contamination(error))),
+        (Err(command_error), Err(error)) => Err(PipelineError::Message(format!(
+            "{command_error}; and {}",
+            contamination(error)
+        ))),
+    }
 }
 
 /// A verdict that is neither a kill nor a survival.

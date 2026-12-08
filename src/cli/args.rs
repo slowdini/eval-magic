@@ -614,8 +614,9 @@ pub(crate) enum Commands {
     /// reused only when its authored definition, run-record and setup-file content digests match;
     /// legacy or stale results are executed again. Diff scope is captured before
     /// held-out files are injected or any mutant is swapped in. A `mutation_check`
-    /// assertion then swaps its mutant into the environment, runs its command,
-    /// restores the files, and passes when the command fails; see
+    /// assertion then swaps its mutant (replacement files or a patch) into the
+    /// environment, runs its command, restores the files, and passes when the
+    /// command fails; see
     /// `eval-magic docs assertions`. Its results are reused on the same terms as
     /// command results; the line `Mutation checks:` reports them. Then stops at the
     /// judge hand-off, writing one bounded `judge-evidence.md` per recorded run
@@ -748,10 +749,11 @@ pub(crate) enum Commands {
     /// checks:` line gains `N unverifiable` when there are any. Tasks without `run.json` are skipped before
     /// setup injection or command execution. A command result is reused only when
     /// its authored definition, run-record and setup-file content digests match; legacy or stale
-    /// results execute again. A `mutation_check` then swaps its mutant into the
-    /// environment, runs its command, restores the files, and passes when the command
-    /// fails; see `eval-magic docs assertions`. Its results are reused on the same
-    /// terms as command results; the line `Mutation checks:` reports them.
+    /// results execute again. A `mutation_check` then swaps its mutant (replacement
+    /// files or a patch) into the environment, runs its command, restores the files,
+    /// and passes when the command fails; see `eval-magic docs assertions`. Its
+    /// results are reused on the same terms as command results; the line
+    /// `Mutation checks:` reports them.
     /// Completed diff-scope results are reused. Before
     /// emitting tasks, writes one `judge-evidence.md` beside
     /// every recorded run. This 98,304-byte bounded bundle combines task context,
@@ -811,7 +813,7 @@ pub(crate) enum Commands {
     /// place with a warning; an invalid one stops grading. Cached judge verdicts are
     /// keyed by assertion id, so `dispatch --judges --overwrite` re-judges an edited
     /// assertion. Command checks and mutation checks invalidate automatically when
-    /// their definition, replacement files or run record change; `grade --overwrite`
+    /// their definition, replacement files, patches or run record change; `grade --overwrite`
     /// also re-executes an exact cache match.
     /// See `eval-magic docs judging`.
     Grade(GradeArgs),

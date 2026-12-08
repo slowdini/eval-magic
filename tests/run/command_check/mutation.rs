@@ -185,3 +185,137 @@ fn a_missing_mutant_source_fails_before_staging() {
         "preflight failure must happen before staging"
     );
 }
+
+const GOOD_LIB: &str = "a\nb\nc\ngood\ne\nf\ng\n";
+
+/// Turns line four of `GOOD_LIB` from `good` into `bad`.
+const GOOD_TO_BAD: &str = concat!(
+    "--- a/src/lib.txt\n",
+    "+++ b/src/lib.txt\n",
+    "@@ -1,7 +1,7 @@\n",
+    " a\n",
+    " b\n",
+    " c\n",
+    "-good\n",
+    "+bad\n",
+    " e\n",
+    " f\n",
+    " g\n",
+);
+
+#[test]
+fn a_patch_mutant_flows_through_ingest() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = json!({
+        "skill_name": "mr-review",
+        "evals": [{
+            "id": "pager",
+            "prompt": "do the task",
+            "expected_output": "the tests notice the planted bug",
+            "skill_should_trigger": false,
+            "assertions": [{
+                "id": "caught",
+                "type": "mutation_check",
+                "command": fixture(&["--require-file-text", "src/lib.txt", GOOD_LIB]),
+                "mutant": { "patch": "patches/bad.patch" }
+            }]
+        }]
+    });
+    let (skill_dir, cwd) = setup(tmp.path(), &serde_json::to_string(&evals).unwrap());
+    write_project_descriptor(&cwd);
+    fs::create_dir_all(tmp.path().join("codebase/src")).unwrap();
+    fs::write(tmp.path().join("codebase/src/lib.txt"), GOOD_LIB).unwrap();
+    let patches = skill_dir.join("mr-review/evals/patches");
+    fs::create_dir_all(&patches).unwrap();
+    fs::write(patches.join("bad.patch"), GOOD_TO_BAD).unwrap();
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--mode",
+            "new-skill",
+            "--harness",
+            "cool-custom-harness",
+        ])
+        .assert()
+        .success();
+    let tasks = dispatch_tasks(&cwd);
+    for task in &tasks {
+        write_cool_task_result(&cwd, task);
+    }
+
+    cool(&cwd, &skill_dir, "ingest")
+        .assert()
+        .success()
+        .stdout(contains(
+            "Mutation checks: 2 executed, 0 reused, 0 failed, 0 unverifiable, 0 skipped (missing run.json)",
+        ));
+
+    for condition in ["with_skill", "without_skill"] {
+        let run_dir = layout::cell_dir(&iteration_dir(&cwd), "pager", condition);
+        let caught = read_json(&run_dir.join("mutation-checks/caught.json"));
+        assert_eq!(caught["passed"], true, "{condition}: {caught}");
+        assert_eq!(caught["mutant"]["exit_code"], 1, "{condition}: {caught}");
+    }
+    for task in &tasks {
+        let eval_root = resolve(&cwd, task["eval_root"].as_str().unwrap());
+        assert_eq!(
+            read_str(&eval_root.join("src/lib.txt")),
+            GOOD_LIB,
+            "the patch is reversed after the run"
+        );
+    }
+
+    cool(&cwd, &skill_dir, "ingest")
+        .assert()
+        .success()
+        .stdout(contains("0 executed, 2 reused"));
+}
+
+#[test]
+fn a_missing_patch_file_fails_before_staging() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = json!({
+        "skill_name": "mr-review",
+        "evals": [{
+            "id": "pager",
+            "prompt": "do the task",
+            "expected_output": "the tests notice the planted bug",
+            "skill_should_trigger": false,
+            "assertions": [{
+                "id": "caught",
+                "type": "mutation_check",
+                "command": "exit 1",
+                "mutant": { "patch": "patches/missing.patch" }
+            }]
+        }]
+    });
+    let (skill_dir, cwd) = setup(tmp.path(), &serde_json::to_string(&evals).unwrap());
+    write_project_descriptor(&cwd);
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--mode",
+            "new-skill",
+            "--harness",
+            "cool-custom-harness",
+            "--no-guard",
+        ])
+        .assert()
+        .failure()
+        .stderr(contains("mutation_check source not found"))
+        .stderr(contains("patches/missing.patch"));
+    assert!(
+        !iteration_dir(&cwd).exists(),
+        "preflight failure must happen before staging"
+    );
+}

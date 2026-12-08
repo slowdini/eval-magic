@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 mod judging;
 mod lifecycle;
 mod outcomes;
+mod patches;
 
 /// A `__fixture` invocation as a shell command line.
 fn fixture(args: &[&str]) -> String {

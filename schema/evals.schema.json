@@ -568,7 +568,7 @@
         },
         "mutant": {
           "allOf": [{ "$ref": "#/definitions/mutationChange" }],
-          "description": "The bug: swapped into the task environment for the mutant run and removed afterward. The assertion passes when the command then fails (the mutant is killed)."
+          "description": "The bug: put into the task environment for the mutant run and taken back out afterward. The assertion passes when the command then fails (the mutant is killed)."
         },
         "reference": {
           "allOf": [{ "$ref": "#/definitions/mutationChange" }],
@@ -589,18 +589,34 @@
       }
     },
     "mutationChange": {
-      "type": "object",
-      "required": ["replace"],
-      "additionalProperties": false,
-      "properties": {
-        "replace": {
+      "oneOf": [
+        {
           "type": "object",
-          "minProperties": 1,
-          "propertyNames": { "type": "string", "minLength": 1 },
-          "additionalProperties": { "type": "string", "minLength": 1 },
-          "description": "Files to overwrite in the task environment. Each key is a destination path relative to the environment root and must name an existing regular file there; each value is the source, a path relative to the skill's evals/ directory. Neither may be absolute or contain `..`, and neither may start at the root .git. A destination missing from the environment makes the result unverifiable (could_not_run)."
+          "required": ["replace"],
+          "additionalProperties": false,
+          "properties": {
+            "replace": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "type": "string", "minLength": 1 },
+              "additionalProperties": { "type": "string", "minLength": 1 },
+              "description": "Files to overwrite in the task environment. Each key is a destination path relative to the environment root and must name an existing regular file there; each value is the source, a path relative to the skill's evals/ directory. Neither may be absolute or contain `..`, and neither may start at the root .git. A destination missing from the environment makes the result unverifiable (could_not_run)."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["patch"],
+          "additionalProperties": false,
+          "properties": {
+            "patch": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A unified diff, as `git diff` writes it, applied at the root of the task environment with `git apply`. A path relative to the skill's evals/ directory; it must not be absolute, contain `..`, or start at the root .git. A patch that no longer matches the agent's code makes the result unverifiable (could_not_run). The patch is reversed with `git apply --reverse` afterward."
+            }
+          }
         }
-      }
+      ]
     }
   }
 }

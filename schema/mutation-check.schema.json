@@ -37,7 +37,7 @@
     },
     "sources_digest": {
       "type": "string",
-      "description": "Digest of the content of the replacement files the check used, reference first. Editing one re-runs the check."
+      "description": "Digest of the content of the replacement files and patches the check used, reference first. Editing one re-runs the check."
     }
   },
   "allOf": [
