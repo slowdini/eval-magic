@@ -37,7 +37,7 @@ pub enum SchemaName {
 
 impl SchemaName {
     /// Every schema, for building the validator cache.
-    const ALL: [SchemaName; 15] = [
+    const ALL: &[SchemaName] = &[
         SchemaName::RunRecord,
         SchemaName::Evals,
         SchemaName::Grading,
