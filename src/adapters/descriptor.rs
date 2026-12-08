@@ -245,7 +245,9 @@ pub struct GuardSection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hooks_key: Option<String>,
     /// (json-hooks) Tool-name matcher the hook registers for; also the source
-    /// of the matcher⊆vocabulary invariant.
+    /// of the matcher⊆declared-tools invariant: every `|`-separated token
+    /// (without its `^`/`$` anchors) is a `[tools]` write/patch/shell name, a
+    /// `worktree_tools` entry, or a `mcp_tool_prefixes` entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matcher: Option<String>,
     /// (json-hooks) Shell command the hook runs, with `{exe}` and `{marker}`
@@ -258,6 +260,19 @@ pub struct GuardSection {
     /// verbatim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_entry: Option<String>,
+    /// Names of this harness's tools that enter or create a linked working
+    /// tree (`EnterWorktree`). The arbiter denies a call whose path argument is
+    /// outside the allowed roots, the containment `git worktree add` gets, and
+    /// allows a call with no path argument. With the json-hooks engine each
+    /// entry must also be a `matcher` token, or the data would be inert.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktree_tools: Vec<String>,
+    /// Tool-name prefixes that mark an MCP tool on this harness (`mcp__`). The
+    /// arbiter denies every tool whose name starts with one unless the eval's
+    /// `guard.allow_tools` names it. With the json-hooks engine each entry
+    /// must also be a `matcher` token.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_tool_prefixes: Vec<String>,
     /// (opencode-plugin) Plugin file staged from the embedded JS template
     /// (`{exe}`/`{marker}` substituted), `/`-separated relative to the staged
     /// env root (e.g. `.opencode/plugins/slow-powers-eval-guard.js`).

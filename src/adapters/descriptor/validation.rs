@@ -274,7 +274,8 @@ fn check_guard_relative_path(field: &str, path: &str) -> Result<(), String> {
 
 /// The json-hooks engine merges a rendered hook entry into the harness's hook
 /// config, so its four fields must be present, the matcher must stay inside
-/// the tool vocabulary, and both templates must carry their placeholders.
+/// the declared tools (the vocabulary plus `worktree_tools` and
+/// `mcp_tool_prefixes`), and both templates must carry their placeholders.
 fn check_json_hooks_guard(d: &HarnessDescriptor, guard: &GuardSection) -> Result<(), String> {
     if guard.plugin_file.is_some() {
         return Err(
@@ -297,8 +298,9 @@ fn check_json_hooks_guard(d: &HarnessDescriptor, guard: &GuardSection) -> Result
         }
     };
 
-    // Every tool the guard hooks must be declared in the vocabulary, or
-    // the write-guard arbiter would silently wave it through.
+    // Every tool the guard hooks must be declared in the vocabulary or in the
+    // native-tool lists, or the write-guard arbiter would silently wave it
+    // through.
     let vocabulary: Vec<&str> = d
         .tools
         .write
@@ -307,14 +309,35 @@ fn check_json_hooks_guard(d: &HarnessDescriptor, guard: &GuardSection) -> Result
         .chain(&d.tools.shell)
         .map(String::as_str)
         .collect();
-    for token in matcher.split('|') {
-        let token = token.trim_matches(['^', '$']);
-        if !vocabulary.contains(&token) {
+    let hooked: Vec<&str> = matcher
+        .split('|')
+        .map(|token| token.trim_matches(['^', '$']))
+        .collect();
+    for token in &hooked {
+        let declared = vocabulary.contains(token)
+            || guard.worktree_tools.iter().any(|tool| tool == token)
+            || guard.mcp_tool_prefixes.iter().any(|prefix| prefix == token);
+        if !declared {
             return Err(format!(
                 "the guard matcher hooks tool \"{token}\" but [tools] does not \
-                 declare it in write/patch/shell — the write-guard arbiter would \
-                 not recognize it"
+                 declare it in write/patch/shell and guard.worktree_tools / \
+                 guard.mcp_tool_prefixes do not list it — the write-guard arbiter \
+                 would not recognize it"
             ));
+        }
+    }
+    // The converse: native-tool data the matcher never hooks is silently inert.
+    for (field, entries) in [
+        ("worktree_tools", &guard.worktree_tools),
+        ("mcp_tool_prefixes", &guard.mcp_tool_prefixes),
+    ] {
+        for entry in entries {
+            if !hooked.contains(&entry.as_str()) {
+                return Err(format!(
+                    "guard.{field} lists \"{entry}\" but the guard matcher does \
+                     not hook it — the hook would never fire for it"
+                ));
+            }
         }
     }
 

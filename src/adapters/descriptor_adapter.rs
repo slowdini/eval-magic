@@ -20,7 +20,9 @@ use super::descriptor::{
     HarnessDescriptor, PlanFileSection, TranscriptSection, render_staged_slug, stage_name_error,
     subst,
 };
-use super::harness::{CliDispatchContext, CliManifestContext, HarnessAdapter, ToolVocabulary};
+use super::harness::{
+    CliDispatchContext, CliManifestContext, GuardNativeTools, HarnessAdapter, ToolVocabulary,
+};
 use super::skill_shadow::{PluginShadowReport, ShadowSource};
 use super::skills_block::{DEFAULT_HEADER, DEFAULT_ITEM, render_skills_block};
 use super::{PermissionDenial, SessionSurface, TranscriptSummary};
@@ -220,6 +222,17 @@ impl HarnessAdapter for DescriptorAdapter {
             shell_tools: self.descriptor.tools.shell.clone(),
             read_tools: self.descriptor.tools.read.clone(),
         }
+    }
+
+    fn guard_native_tools(&self) -> GuardNativeTools {
+        self.descriptor
+            .guard
+            .as_ref()
+            .map(|guard| GuardNativeTools {
+                worktree_tools: guard.worktree_tools.clone(),
+                mcp_tool_prefixes: guard.mcp_tool_prefixes.clone(),
+            })
+            .unwrap_or_default()
     }
 
     fn staged_slug(
