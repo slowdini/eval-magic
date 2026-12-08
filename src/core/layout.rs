@@ -63,6 +63,24 @@ pub fn envs_dir(iteration_dir: &Path) -> PathBuf {
     workspace.join(ENVS_DIR_NAME).join(env_scope(iteration_dir))
 }
 
+/// The iteration number an [`env_scope`] directory name spells, or `None` when `scope` is
+/// not one.
+///
+/// The inverse of the number half of `env_scope`: `i`, one or more ASCII digits that fit a
+/// `u32`, `-`, then one or more ASCII hex digits, and nothing else. The hash's width is not
+/// fixed here, so a change to it does not make existing scope directories unrecognizable.
+pub fn parse_env_scope(scope: &str) -> Option<u32> {
+    let (number, hash) = scope.strip_prefix('i')?.split_once('-')?;
+    let all = |text: &str, accepts: fn(&u8) -> bool| {
+        !text.is_empty() && text.as_bytes().iter().all(accepts)
+    };
+    if all(number, u8::is_ascii_digit) && all(hash, u8::is_ascii_hexdigit) {
+        number.parse().ok()
+    } else {
+        None
+    }
+}
+
 /// The task environment for `(group, condition)`, or for run `run_index` of a multi-run task.
 pub fn env_dir(
     iteration_dir: &Path,
@@ -215,6 +233,32 @@ mod tests {
             env_scope(Path::new("/ws/mr-review/iteration-1")),
             "i1-9f68a235"
         );
+    }
+
+    #[test]
+    fn parse_env_scope_round_trips_env_scope() {
+        let scope = env_scope(Path::new("/ws/mr-review/iteration-3"));
+        assert_eq!(parse_env_scope(&scope), Some(3));
+        let scope = env_scope(Path::new("/ws/mr-review/iteration-12"));
+        assert_eq!(parse_env_scope(&scope), Some(12));
+    }
+
+    #[test]
+    fn parse_env_scope_rejects_names_that_are_not_scopes() {
+        for name in [
+            "iteration-3",
+            "i3",
+            "i3-",
+            "i-ab12",
+            "ix-ab12",
+            "i3-zz",
+            "I3-ab12",
+            "i3-ab12-extra",
+            "i99999999999-ab12",
+            "",
+        ] {
+            assert_eq!(parse_env_scope(name), None, "{name:?}");
+        }
     }
 
     #[test]

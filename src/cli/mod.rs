@@ -289,14 +289,23 @@ pub(crate) fn iteration_dir(ctx: &RunContext, iteration: Option<u32>) -> anyhow:
 }
 
 /// The env directories a run staged for the iteration at `iteration_dir`: one
-/// `env-<group>-<key>[-run-<k>]/` per task, under the iteration's scope in the
-/// workspace's envs directory (`core::layout::envs_dir`). A best-effort directory
-/// scan (returns empty when the dir can't be read), used by `teardown`/`finalize`
-/// to walk every env's write guard. Preferred over reading `dispatch.json` because
-/// it has no parse-failure mode, needs no path re-basing (recorded env dirs can be
-/// relative), and the only `env-*` children of the scope directory are the staged envs.
+/// `env-<group>-<key>[-run-<k>]/` per task, listed from the iteration's scope
+/// directory in the workspace's envs directory (`core::layout::envs_dir`). A
+/// best-effort directory scan (returns empty when the dir can't be read), used by
+/// `teardown`/`finalize` to walk every env's write guard. Preferred over reading
+/// `dispatch.json` because it has no parse-failure mode, needs no path re-basing
+/// (recorded env dirs can be relative), and the only `env-*` children of the scope
+/// directory are the staged envs.
 pub(crate) fn staged_env_roots(iteration_dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(crate::core::layout::envs_dir(iteration_dir)) else {
+    env_roots_in(&crate::core::layout::envs_dir(iteration_dir))
+}
+
+/// The staged env directories directly inside one scope directory (a
+/// `<workspace>/.envs/<scope>`): its `env` and `env-*` subdirectories. Never
+/// looks outside `scope_dir`, so envs of other iterations and skills are not
+/// listed.
+fn env_roots_in(scope_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(scope_dir) else {
         return Vec::new();
     };
     entries
@@ -309,6 +318,61 @@ pub(crate) fn staged_env_roots(iteration_dir: &Path) -> Vec<PathBuf> {
         })
         .map(|e| e.path())
         .collect()
+}
+
+/// The task envs of one iteration, reached from a working directory.
+pub(crate) struct EnvsInReach {
+    pub(crate) iteration: u32,
+    pub(crate) envs: Vec<PathBuf>,
+}
+
+/// The iteration whose task envs `start` stands in, found from the path alone.
+///
+/// Walks `start` and its ancestors, nearest first, and returns at the first of:
+///
+/// * a scope directory: its parent is the workspace's envs directory and its name
+///   is an env scope (`core::layout::parse_env_scope`). This is the case for a task
+///   env, a directory below one, or the scope directory itself.
+/// * an iteration directory: named `iteration-<N>` and holding a `dispatch.json`.
+///   This is the case for the iteration directory or a directory below it, such as
+///   a cell. The `dispatch.json` requirement keeps a stray directory that merely
+///   carries such a name from reading as a run with no envs.
+///
+/// An env's path does not name its skill or iteration directory (the scope hashes
+/// the skill name), so nothing here goes from an env back to its iteration
+/// directory; the envs are the scope directory's own children.
+pub(crate) fn envs_in_reach(start: &Path) -> Option<EnvsInReach> {
+    use crate::core::layout::{ENVS_DIR_NAME, parse_env_scope};
+
+    for dir in start.ancestors() {
+        let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let in_envs_dir =
+            dir.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(ENVS_DIR_NAME));
+        if in_envs_dir && let Some(iteration) = parse_env_scope(name) {
+            return Some(EnvsInReach {
+                iteration,
+                envs: env_roots_in(dir),
+            });
+        }
+        let iteration = name
+            .strip_prefix("iteration-")
+            .filter(|number| number.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|number| number.parse::<u32>().ok());
+        // `layout::envs_dir` derives the workspace from two parent hops.
+        let has_workspace = dir.parent().and_then(Path::parent).is_some();
+        if let Some(iteration) = iteration
+            && has_workspace
+            && dir.join("dispatch.json").is_file()
+        {
+            return Some(EnvsInReach {
+                iteration,
+                envs: staged_env_roots(dir),
+            });
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -350,6 +414,91 @@ mod tests {
             roots,
             vec![envs.join("env-g1-c1"), envs.join("env-g1-c2-run-2")]
         );
+    }
+
+    /// An iteration at `<tmp>/ws/mr-review/iteration-2` with two staged envs in its scope;
+    /// returns `(iteration_dir, [env_a, env_b])`. Every path comes from `core::layout`.
+    fn iteration_with_two_envs(tmp: &Path) -> (PathBuf, [PathBuf; 2]) {
+        let iter = tmp.join("ws").join("mr-review").join("iteration-2");
+        let scope = crate::core::layout::envs_dir(&iter);
+        let envs = [scope.join("env-g1-a"), scope.join("env-g1-b")];
+        fs::create_dir_all(&iter).unwrap();
+        for env in &envs {
+            fs::create_dir_all(env).unwrap();
+        }
+        (iter, envs)
+    }
+
+    fn reached(start: &Path) -> Option<(u32, Vec<PathBuf>)> {
+        envs_in_reach(start).map(|found| {
+            let mut envs = found.envs;
+            envs.sort();
+            (found.iteration, envs)
+        })
+    }
+
+    #[test]
+    fn envs_in_reach_finds_every_sibling_env_from_an_env_its_scope_or_below() {
+        let tmp = TempDir::new().unwrap();
+        let (iter, envs) = iteration_with_two_envs(tmp.path());
+        let scope = crate::core::layout::envs_dir(&iter);
+        let below = envs[0].join("sub").join("deeper");
+        fs::create_dir_all(&below).unwrap();
+
+        for start in [&envs[0], &below, &scope] {
+            assert_eq!(
+                reached(start),
+                Some((2, envs.to_vec())),
+                "from {}",
+                start.display()
+            );
+        }
+    }
+
+    #[test]
+    fn envs_in_reach_from_the_iteration_directory_uses_dispatch_json() {
+        let tmp = TempDir::new().unwrap();
+        let (iter, envs) = iteration_with_two_envs(tmp.path());
+        fs::write(iter.join("dispatch.json"), "{}").unwrap();
+        let cell = crate::core::layout::cell_dir(&iter, "e1", "with_skill");
+        fs::create_dir_all(&cell).unwrap();
+
+        for start in [&iter, &cell] {
+            assert_eq!(
+                reached(start),
+                Some((2, envs.to_vec())),
+                "from {}",
+                start.display()
+            );
+        }
+
+        fs::remove_file(iter.join("dispatch.json")).unwrap();
+        assert_eq!(
+            reached(&cell),
+            None,
+            "a directory that only happens to be named iteration-2 is not a run"
+        );
+        assert_eq!(reached(&iter), None);
+    }
+
+    #[test]
+    fn envs_in_reach_is_none_outside_a_run() {
+        let tmp = TempDir::new().unwrap();
+        let (iter, _envs) = iteration_with_two_envs(tmp.path());
+        fs::write(iter.join("dispatch.json"), "{}").unwrap();
+        let unrelated = tmp.path().join("elsewhere");
+        let not_numbered = tmp.path().join("other").join("iteration-x");
+        fs::create_dir_all(&unrelated).unwrap();
+        fs::create_dir_all(&not_numbered).unwrap();
+        fs::write(not_numbered.join("dispatch.json"), "{}").unwrap();
+        let workspace = tmp.path().join("ws");
+        let envs_dir = workspace.join(crate::core::layout::ENVS_DIR_NAME);
+
+        for start in [&unrelated, &envs_dir, &workspace, &not_numbered] {
+            assert_eq!(reached(start), None, "from {}", start.display());
+        }
+        // No grandparent to derive a workspace from: must answer, not panic.
+        assert_eq!(reached(Path::new("iteration-3")), None);
     }
 
     /// The selector must be copy-pasteable *and* behavior-preserving (#294):

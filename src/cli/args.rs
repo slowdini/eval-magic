@@ -519,13 +519,18 @@ pub(crate) enum Commands {
     ///
     /// Removes only the write guard (e.g. mid-run, before hand-editing files the
     /// guard would block) — at the invocation cwd, and in every
-    /// per-`(group, condition)` env of the iteration the shared target flags
-    /// select (`--skill-dir`/`--skill`, `--workspace-dir`, `--iteration`;
-    /// `--iteration` defaults to the latest). Running it from inside a task env
-    /// needs no flags: that env is the cwd. Where those flags resolve no run, it
-    /// sweeps the cwd alone and says which guards it could not check, rather
-    /// than reporting an all-clear for them. The full `teardown` removes the
-    /// guard AND the staged skill set, and reclaims the workspace.
+    /// per-`(group, condition)` env of one iteration.
+    ///
+    /// With none of the target flags (`--skill-dir`, `--skill`, `--workspace-dir`,
+    /// `--iteration`), run it from inside a task env, from the iteration
+    /// directory, or from any directory below either: it disarms every env guard
+    /// of that iteration, not only the one it stands in. With target flags it
+    /// uses them to select the iteration (`--iteration` defaults to the latest),
+    /// and a flagged invocation that resolves no run is never redirected to the
+    /// iteration the cwd is in. Where neither the flags nor the working directory
+    /// reach a run, it sweeps the cwd alone and says which guards it could not
+    /// check, rather than reporting an all-clear for them. The full `teardown`
+    /// removes the guard AND the staged skill set, and reclaims the workspace.
     TeardownGuard(CommonArgs),
     /// Ingest recorded transcripts into run records.
     ///
