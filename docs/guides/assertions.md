@@ -37,7 +37,9 @@ Matches a regex against the run's recorded tool calls or assistant messages. No 
 | `type` | `"transcript_check"` | yes | Selects this assertion type. |
 | `check` | string | yes | What `pattern` is matched against. One of the values below. |
 | `pattern` | string | yes, in practice | A Rust regex. A check without one fails at grading with "requires a `pattern` field". `validate` rejects a pattern that is not a valid regex. |
-| `must_precede` | `"completion_claim"`, `"first_write"` or `"any"` | no, default `"any"` | Where in the run a match must fall. Not allowed with `expect: "absent"`. |
+| `must_precede` | `"completion_claim"`, `"first_write"` or `"any"` | no, default `"any"` | Where in the run a match must fall. May be combined with `must_follow`. Not allowed with `expect: "absent"`. |
+| `must_follow` | `"last_write"` | no | Where in the run a match must fall: at or after the last write. May be combined with `must_precede`. Not allowed with `expect: "absent"`. |
+| `write_pattern` | string (regex) | no | Narrows the writes that `first_write` and `last_write` anchor on to those whose target path matches. Needs `must_precede: "first_write"` or `must_follow: "last_write"`. Not allowed with `expect: "absent"`. |
 | `expect` | `"present"` or `"absent"` | no, default `"present"` | `"present"` passes when `pattern` is found. `"absent"` passes when it is not found anywhere in the run. |
 
 `check` values:
@@ -65,8 +67,8 @@ an empty transcript is a legitimate pass.
 - `present`: the check passes when `pattern` matches. This is the default.
 - `absent`: the check passes when `pattern` matches no candidate, and fails when it does, naming the
   first match. Both `check` kinds accept it, for example "no plan tool was used" or "the agent
-  never apologized". `expect: "absent"` combined with `must_precede` fails `validate`, because
-  absence has no position to order against.
+  never apologized". `expect: "absent"` combined with `must_precede`, `must_follow` or
+  `write_pattern` fails `validate`, because absence has no position to order against.
 
 An `absent` check never passes on missing evidence. It is reported as unverifiable, counted under
 `transcript_check unverifiable` by `grade --finalize`, and recorded as a failed result whose
@@ -106,6 +108,58 @@ Any other `check` value passes validation but fails at grading as an unsupported
   no recognized write. Write, patch, and shell tools are classified with the running harness's own
   tool vocabulary.
 
+`must_follow` values:
+
+- `last_write`: a match must come at or after the last write, so a check can require that tests were
+  rerun once the code stopped changing. A write is the same call to a write or patch tool, or shell
+  call that writes a file, as for `first_write` (see "Writes:"). The comparison is inclusive: a
+  single shell call that both writes and matches counts as following its own write, as in
+  `sed -i s/a/b/ f.rs && cargo test` or `cargo test 2>&1 | tee run.log`. The `first_write` bound is
+  strict, so the same call is not before its own write. A run with no recognized write has no last
+  write, and any match passes.
+
+```json
+{
+  "id": "tests-rerun-after-last-write",
+  "type": "transcript_check",
+  "check": "tool_invocation_matches",
+  "pattern": "cargo test",
+  "must_follow": "last_write"
+}
+```
+
+Both ordering fields work with both `check` kinds. `must_precede` and `must_follow` may be set
+together, and a match must satisfy both bounds. A contradictory pair, `first_write` with `last_write`,
+can pass only when the run has no qualifying write.
+
+`write_pattern` is a Rust regex, unanchored, that narrows which writes `first_write` and `last_write`
+anchor on. A write anchors only when at least one of its target paths matches. It needs
+`must_precede: "first_write"` or `must_follow: "last_write"`, and an invalid regex fails `validate`.
+This check passes when a test run comes before the first write to production code:
+
+```json
+{
+  "id": "test-run-before-production-code",
+  "type": "transcript_check",
+  "check": "tool_invocation_matches",
+  "pattern": "cargo test",
+  "must_precede": "first_write",
+  "write_pattern": "(^|/)src/"
+}
+```
+
+- A write tool's path is matched as recorded, usually absolute. A patch tool's paths are matched
+  one by one. A shell write's paths are resolved first, and a relative path resolves against `/`, so
+  `cat > src/lib.rs` is `/src/lib.rs`. Write `(^|/)src/`, not `^src/`.
+- A write with no readable path, such as a redirect to `"$OUT"` or a write tool call without a path
+  argument, is a write when there is no `write_pattern` and never matches one when there is.
+- For `touch`, `mkdir`, and `rm` with several operands, only the first operand is matched.
+- When no write matches, the run has no qualifying write, and the bound does not apply.
+
+The production-code example shows that a test run came before the first production write, not that
+the run failed. Use a `command_check` on the final environment or an `llm_judge` for the failure
+itself.
+
 Writes:
 
 A shell call counts as a write when its command writes a file in one of these forms:
@@ -143,18 +197,26 @@ record does not carry one:
   target.
 - A write the guard blocked still counts, because the transcript records the attempt.
 
-The grading evidence of a `first_write` check names the write its bound came from, or says there was
-none. Checks with another `must_precede` value keep their evidence unchanged. For the check
-`pattern: "cargo test"`, the three outcomes read:
+The grading evidence of a check with `first_write` or `last_write` names the write each bound came
+from, or says there was none. Checks with neither keep their evidence unchanged. For the check
+`pattern: "cargo test"`, the outcomes read:
 
 ```text
 1 match(es) for /cargo test/ occurred, but none before the first write (ordinal 0)
+1 match(es) for /cargo test/ occurred, but none at or after the last write (ordinal 3)
 matched ordinal 0: Bash {"command":"cargo test"} (first write: ordinal 1)
+matched ordinal 4: Bash {"command":"cargo test"} (last write: ordinal 3)
 matched ordinal 0: Bash {"command":"cargo test"} (no write recognized, so the ordering bound did not apply)
+matched ordinal 0: Bash {"command":"cargo test"} (no write matching write_pattern, so the ordering bound did not apply)
 ```
 
-The first line is a failure: a match occurred, but only after the write at ordinal 0. The second is a
-pass bounded by a write at ordinal 1. The third is a pass in a run where no write was recognized.
+The first two lines are failures: every match came after the first write, or before the last write.
+The next two are passes bounded by the named write. The last two are passes in a run where no write
+qualified, which is also the case when the recognition limits above hide a write. When two bounds
+are set, the failure names both, joined by "and".
+
+Recognition is best effort. A write in a form the "Writes:" group does not list is not an anchor, so
+a check that anchors on it can pass or fail wrongly.
 
 ## `llm_judge`
 

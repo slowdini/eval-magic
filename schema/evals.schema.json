@@ -309,7 +309,7 @@
         "expect": {
           "type": "string",
           "enum": ["present", "absent"],
-          "description": "'present' (default) passes when the pattern is found. 'absent' passes when it is not found anywhere in the transcript; a run whose transcript is missing, unparsed, cut short, or has no conversation record is unverifiable instead of passing. Cannot be combined with must_precede."
+          "description": "'present' (default) passes when the pattern is found. 'absent' passes when it is not found anywhere in the transcript; a run whose transcript is missing, unparsed, cut short, or has no conversation record is unverifiable instead of passing. Cannot be combined with must_precede, must_follow or write_pattern."
         },
         "pattern": {
           "type": "string",
@@ -318,7 +318,16 @@
         "must_precede": {
           "type": "string",
           "enum": ["completion_claim", "first_write", "any"],
-          "description": "Where in the run the match must occur. 'completion_claim' = before the final assistant message; 'first_write' = before the first write: a write or patch tool call, or a shell call whose command writes a file in a form the runner recognizes (passes when no write is recognized); 'any' = anywhere in the run."
+          "description": "Where in the run the match must occur. 'completion_claim' = before the final assistant message; 'first_write' = before the first write: a write or patch tool call, or a shell call whose command writes a file in a form the runner recognizes (passes when no write is recognized); 'any' = anywhere in the run. May be combined with must_follow."
+        },
+        "must_follow": {
+          "type": "string",
+          "enum": ["last_write"],
+          "description": "Where in the run the match must occur: 'last_write' = at or after the last write. A write is a write or patch tool call, or a shell call whose command writes a file in a form the runner recognizes (a redirect, tee, sed -i, touch, mkdir, rm, cp, mv, install). A call that both writes and matches counts as following its own write. Passes when the run has no recognized write. May be combined with must_precede. Cannot be combined with expect: absent."
+        },
+        "write_pattern": {
+          "type": "string",
+          "description": "Rust regex, unanchored, matched against the path each write targets (tool paths as recorded, shell paths resolved with relative paths rooted at /, so use (^|/)src/ rather than ^src/). Narrows which writes first_write and last_write anchor on. Requires must_precede: first_write or must_follow: last_write. Cannot be combined with expect: absent."
         }
       }
     },

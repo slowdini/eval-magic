@@ -22,7 +22,7 @@ use crate::core::{
 };
 
 mod ordering;
-use ordering::{first_write_note, ordering_limit, ordering_name, with_note};
+use ordering::{ordering_bounds, with_note};
 
 /// How a run's tool names are read: the run's own descriptor decides which role
 /// a native name plays; the registry-wide union supplies the portable alias
@@ -251,9 +251,25 @@ pub fn grade_transcript_check_with_context(
         return grade_absence(assertion, &re, invocations, conversation, naming);
     }
 
-    let limit = ordering_limit(assertion.must_precede, conversation, invocations, naming);
-    let order_name = ordering_name(assertion.must_precede, limit);
-    let note = first_write_note(assertion.must_precede, limit);
+    let write_filter = match assertion.write_pattern.as_deref() {
+        Some(write_pattern) => match Regex::new(write_pattern) {
+            Ok(re) => Some(re),
+            Err(err) => {
+                return fail(
+                    &assertion.id,
+                    format!("invalid regex in write_pattern '{write_pattern}': {err}"),
+                );
+            }
+        },
+        None => None,
+    };
+    let bounds = ordering_bounds(
+        assertion,
+        conversation,
+        invocations,
+        naming,
+        write_filter.as_ref(),
+    );
     let mut regex_matches = 0_usize;
 
     if assertion.check == "tool_invocation_matches" {
@@ -262,7 +278,7 @@ pub fn grade_transcript_check_with_context(
                 continue;
             };
             regex_matches += 1;
-            if limit.is_none_or(|ordinal| inv.ordinal < ordinal) {
+            if bounds.admits(inv.ordinal) {
                 let native = describe_invocation(inv);
                 let result = match matched {
                     InvocationMatch::Native => passed(&assertion.id, inv.ordinal, &native),
@@ -270,7 +286,7 @@ pub fn grade_transcript_check_with_context(
                         passed_via_alias(&assertion.id, inv.ordinal, role, alias, &native)
                     }
                 };
-                return with_note(result, &note);
+                return with_note(result, &bounds.note);
             }
         }
     } else if let Some(conversation) = conversation {
@@ -280,18 +296,19 @@ pub fn grade_transcript_check_with_context(
             };
             if re.is_match(text) {
                 regex_matches += 1;
-                if limit.is_none_or(|limit| *ordinal < limit) {
-                    return with_note(passed(&assertion.id, *ordinal, text), &note);
+                if bounds.admits(*ordinal) {
+                    return with_note(passed(&assertion.id, *ordinal, text), &bounds.note);
                 }
             }
         }
     }
 
-    if regex_matches > 0 && limit.is_some() {
+    if regex_matches > 0 && bounds.is_set() {
         return fail(
             &assertion.id,
             format!(
-                "{regex_matches} match(es) for /{pattern}/ occurred, but none before {order_name}"
+                "{regex_matches} match(es) for /{pattern}/ occurred, but none {}",
+                bounds.phrases.join(" and ")
             ),
         );
     }
@@ -449,6 +466,8 @@ mod tests {
             pattern: pattern.map(str::to_string),
             must_precede: None,
             expect: None,
+            must_follow: None,
+            write_pattern: None,
         }
     }
 
@@ -566,6 +585,8 @@ mod tests {
             pattern: Some("(?i)time ?zone".into()),
             must_precede: Some(MustPrecede::FirstWrite),
             expect: None,
+            must_follow: None,
+            write_pattern: None,
         };
         let active = ToolVocabulary {
             write_tools: vec!["Write".into()],
@@ -589,6 +610,8 @@ mod tests {
             pattern: Some("Done".into()),
             must_precede: Some(MustPrecede::FirstWrite),
             expect: None,
+            must_follow: None,
+            write_pattern: None,
         };
         let active = ToolVocabulary {
             write_tools: vec!["Write".into()],
