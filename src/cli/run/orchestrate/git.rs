@@ -12,8 +12,8 @@ use crate::core::RunContext;
 use crate::core::{BASELINE_REF, GitOutput, IsolatedGit, run_git};
 
 const BASELINE_MESSAGE: &str = "eval-magic task baseline";
-const BASELINE_NAME: &str = "eval-magic";
-const BASELINE_EMAIL: &str = "eval-magic@localhost";
+pub(super) const BASELINE_NAME: &str = "eval-magic";
+pub(super) const BASELINE_EMAIL: &str = "eval-magic@localhost";
 const BASELINE_DATE: &str = "2000-01-01T00:00:00Z";
 
 pub(super) fn preflight_git(ctx: &RunContext) -> Result<(), RunError> {
@@ -177,26 +177,14 @@ fn initialize_task_repository(plan: &TaskRepository) -> Result<(), String> {
     // Preserve that source history while severing every route back to it.
     strip_remotes(root, &git)?;
 
-    let hooks_dir = root.join(".git/eval-magic-disabled-hooks");
     fs::create_dir_all(root.join(".git/info"))
         .map_err(|error| format!("could not create Git info directory: {error}"))?;
-    fs::create_dir_all(&hooks_dir)
-        .map_err(|error| format!("could not create empty Git hooks directory: {error}"))?;
     let mut exclude = crate::sandbox::framework_owned_entries().join("\n");
     exclude.push('\n');
     fs::write(root.join(".git/info/exclude"), exclude)
         .map_err(|error| format!("could not configure framework path exclusion: {error}"))?;
 
-    let hooks_path = hooks_dir.to_string_lossy().into_owned();
-    for (name, value) in [
-        ("user.name", BASELINE_NAME),
-        ("user.email", BASELINE_EMAIL),
-        ("commit.gpgSign", "false"),
-        ("tag.gpgSign", "false"),
-        ("core.hooksPath", hooks_path.as_str()),
-    ] {
-        run_checked(&git, root, &["config", "--local", name, value], &[])?;
-    }
+    reassert_runner_git_config(root, &git)?;
 
     // Respects the sourced codebase's `.gitignore`: a real repository ignores
     // its build output, and a forced add here would commit `target/` or
@@ -251,8 +239,32 @@ fn initialize_task_repository(plan: &TaskRepository) -> Result<(), String> {
     remove_reflogs(root)
 }
 
+/// Write the five settings the runner owns into the environment's local config: the committer
+/// identity, no commit or tag signing, and an empty hooks directory.
+///
+/// A command that runs after the repository is established can undo them. `npm ci` runs the
+/// project's `prepare` script, and husky sets `core.hooksPath`, which would re-enable the
+/// project's hooks in an environment whose agent must not run them. So the preparation phase
+/// calls this again after each command.
+pub(super) fn reassert_runner_git_config(root: &Path, git: &IsolatedGit) -> Result<(), String> {
+    let hooks_dir = root.join(".git/eval-magic-disabled-hooks");
+    fs::create_dir_all(&hooks_dir)
+        .map_err(|error| format!("could not create empty Git hooks directory: {error}"))?;
+    let hooks_path = hooks_dir.to_string_lossy().into_owned();
+    for (name, value) in [
+        ("user.name", BASELINE_NAME),
+        ("user.email", BASELINE_EMAIL),
+        ("commit.gpgSign", "false"),
+        ("tag.gpgSign", "false"),
+        ("core.hooksPath", hooks_path.as_str()),
+    ] {
+        run_checked(git, root, &["config", "--local", name, value], &[])?;
+    }
+    Ok(())
+}
+
 /// Remove every reflog of the task repository. A missing directory is not an error.
-fn remove_reflogs(root: &Path) -> Result<(), String> {
+pub(super) fn remove_reflogs(root: &Path) -> Result<(), String> {
     match fs::remove_dir_all(root.join(".git/logs")) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -413,7 +425,7 @@ fn verify_task_repository(root: &Path, git: &IsolatedGit) -> Result<(), String> 
     Ok(())
 }
 
-fn run_checked(
+pub(super) fn run_checked(
     git: &IsolatedGit,
     cwd: &Path,
     args: &[&str],
@@ -438,5 +450,52 @@ fn git_diagnostic(status: Option<i32>, stderr: &[u8]) -> String {
         (Some(code), true) => format!("exit code {code} with no stderr"),
         (None, false) => detail.to_string(),
         (None, true) => "could not start git".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config_value(git: &IsolatedGit, root: &Path, name: &str) -> String {
+        let output = run_checked(git, root, &["config", "--local", "--get", name], &[]).unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn reassert_runner_git_config_restores_what_a_command_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = IsolatedGit::new().unwrap();
+        let template = git.template_dir().to_string_lossy().into_owned();
+        run_checked(
+            &git,
+            root,
+            &["init", "--quiet", "--template", template.as_str()],
+            &[],
+        )
+        .unwrap();
+        // What a project's `prepare` script does: husky points hooks at its own
+        // directory and a tool may rename the committer.
+        for (name, value) in [("core.hooksPath", ".husky"), ("user.name", "husky")] {
+            run_checked(&git, root, &["config", "--local", name, value], &[]).unwrap();
+        }
+
+        reassert_runner_git_config(root, &git).unwrap();
+
+        let hooks_dir = root.join(".git/eval-magic-disabled-hooks");
+        assert_eq!(
+            config_value(&git, root, "core.hooksPath"),
+            hooks_dir.to_string_lossy()
+        );
+        assert_eq!(config_value(&git, root, "user.name"), BASELINE_NAME);
+        assert_eq!(config_value(&git, root, "user.email"), BASELINE_EMAIL);
+        assert_eq!(config_value(&git, root, "commit.gpgSign"), "false");
+        assert_eq!(config_value(&git, root, "tag.gpgSign"), "false");
+        assert!(hooks_dir.is_dir());
+
+        fs::remove_dir_all(&hooks_dir).unwrap();
+        reassert_runner_git_config(root, &git).unwrap();
+        assert!(hooks_dir.is_dir(), "the empty hooks directory is recreated");
     }
 }

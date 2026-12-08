@@ -27,6 +27,7 @@ mod config_model;
 mod conversation;
 mod diff_scope;
 mod env_layout;
+mod env_prep;
 mod git_isolation;
 mod grouping;
 mod guard_policy;

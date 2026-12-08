@@ -33,6 +33,7 @@ use super::statistics::{
 use super::util::mode_str;
 
 mod build;
+mod env_prep;
 mod envs;
 mod git;
 mod resolve;
@@ -40,6 +41,7 @@ mod shadow_preflight;
 mod shell;
 mod skill;
 mod stage;
+mod start_state;
 
 use skill::{RunSkill, TreatmentSkill};
 

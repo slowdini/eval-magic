@@ -23,6 +23,8 @@ pub(super) struct EnvTarget {
     pub conditions: Vec<(&'static str, Option<String>)>,
     /// The single eval whose overlay files populate this environment.
     pub eval_ids: Vec<String>,
+    /// 1-based run within a multi-run cell; `None` for a single-run cell.
+    pub run_index: Option<u32>,
 }
 
 /// Inputs to [`env_targets`].
@@ -61,6 +63,7 @@ pub(super) fn env_targets(input: &EnvLayoutInput) -> Vec<EnvTarget> {
                         group_id: g.id.clone(),
                         conditions: vec![(cond, skill.clone())],
                         eval_ids: g.eval_ids.clone(),
+                        run_index,
                     })
             })
         })
@@ -166,5 +169,26 @@ mod tests {
                 .collect::<Vec<_>>(),
             expected
         );
+        assert_eq!(
+            targets
+                .iter()
+                .map(|target| target.run_index)
+                .collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(1), Some(2)]
+        );
+    }
+
+    #[test]
+    fn a_single_run_environment_has_no_run_index() {
+        let gs = groups();
+        let targets = env_targets(&EnvLayoutInput {
+            iteration_dir: Path::new("/w/mr-review/iteration-1"),
+            groups: &gs,
+            cond_a: "with_skill",
+            cond_b: "without_skill",
+            skill_path_a: None,
+            skill_path_b: None,
+        });
+        assert!(targets.iter().all(|target| target.run_index.is_none()));
     }
 }

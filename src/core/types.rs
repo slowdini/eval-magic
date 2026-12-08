@@ -318,6 +318,11 @@ pub struct Eval {
     /// it did before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_commit: Option<FilesCommit>,
+    /// A command `run` executes once in each of this eval's task environments
+    /// before dispatch. Replaces the config-level default;
+    /// `resolve_request` injects the effective value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_check: Option<EnvCommand>,
 }
 
 /// What an eval's `plan_mode` declaration asks for.
@@ -402,6 +407,27 @@ pub struct GuardPolicyConfig {
     pub allow_tools: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow_commands: Vec<String>,
+}
+
+/// A shell command `run` executes once in each task environment before dispatch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvCommand {
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+}
+
+impl EnvCommand {
+    /// Seconds before an undeclared `timeout_seconds` kills the command.
+    pub const DEFAULT_TIMEOUT_SECONDS: u64 = 600;
+
+    /// How long the command may run before it and its children are killed.
+    pub fn timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(
+            self.timeout_seconds
+                .unwrap_or(Self::DEFAULT_TIMEOUT_SECONDS),
+        )
+    }
 }
 
 /// One scripted user follow-up delivered after an assistant response.
@@ -646,6 +672,9 @@ pub struct EvalsConfig {
     /// Default shell-command policy for evals that do not replace it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard: Option<GuardPolicyConfig>,
+    /// Default environment check for evals that do not replace it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_check: Option<EnvCommand>,
 }
 
 impl EvalsConfig {
@@ -657,6 +686,14 @@ impl EvalsConfig {
     /// complete replacement, including when it is empty.
     pub fn guard_for<'a>(&'a self, eval: &'a Eval) -> Option<&'a GuardPolicyConfig> {
         eval.guard.as_ref().or(self.guard.as_ref())
+    }
+
+    /// Return the environment check effective for `eval`. A per-eval value
+    /// replaces the config default completely.
+    pub fn baseline_check_for<'a>(&'a self, eval: &'a Eval) -> Option<&'a EnvCommand> {
+        eval.baseline_check
+            .as_ref()
+            .or(self.baseline_check.as_ref())
     }
 }
 
@@ -1302,8 +1339,10 @@ mod tests {
             plan_mode: PlanMode::Off,
             plan_source: None,
             files_commit: None,
+            baseline_check: None,
         };
         let out = serde_json::to_value(&eval).unwrap();
+        assert!(out.get("baseline_check").is_none());
         assert!(out.get("files").is_none());
         assert!(out.get("files_root").is_none());
         assert!(out.get("files_commit").is_none());
@@ -1314,6 +1353,54 @@ mod tests {
         assert!(
             out.get("plan_mode").is_none(),
             "an eval outside plan mode serializes exactly as before the field existed"
+        );
+    }
+
+    fn eval_from(value: Value) -> Eval {
+        let mut base = json!({"id": "e1", "prompt": "p", "expected_output": "o"});
+        base.as_object_mut()
+            .unwrap()
+            .extend(value.as_object().unwrap().clone());
+        serde_json::from_value(base).unwrap()
+    }
+
+    fn config_with(baseline_check: Option<Value>, evals: Vec<Eval>) -> EvalsConfig {
+        let mut config = json!({"skill_name": "s", "evals": evals});
+        if let Some(check) = baseline_check {
+            config["baseline_check"] = check;
+        }
+        serde_json::from_value(config).unwrap()
+    }
+
+    #[test]
+    fn baseline_check_for_prefers_the_eval_over_the_config_default() {
+        let eval = eval_from(json!({"baseline_check": {"command": "own"}}));
+        let config = config_with(Some(json!({"command": "default"})), vec![eval.clone()]);
+
+        assert_eq!(config.baseline_check_for(&eval).unwrap().command, "own");
+    }
+
+    #[test]
+    fn baseline_check_for_falls_back_to_the_config_default() {
+        let eval = eval_from(json!({}));
+        let config = config_with(Some(json!({"command": "default"})), vec![eval.clone()]);
+
+        assert_eq!(config.baseline_check_for(&eval).unwrap().command, "default");
+        let bare = config_with(None, vec![eval.clone()]);
+        assert!(bare.baseline_check_for(&eval).is_none());
+    }
+
+    #[test]
+    fn env_command_timeout_defaults_to_600_seconds_and_honors_timeout_seconds() {
+        let default: EnvCommand = serde_json::from_value(json!({"command": "true"})).unwrap();
+        assert_eq!(default.timeout(), std::time::Duration::from_secs(600));
+        let custom: EnvCommand =
+            serde_json::from_value(json!({"command": "true", "timeout_seconds": 7})).unwrap();
+        assert_eq!(custom.timeout(), std::time::Duration::from_secs(7));
+        assert_eq!(
+            serde_json::to_value(&default).unwrap(),
+            json!({"command": "true"}),
+            "an absent timeout stays absent"
         );
     }
 

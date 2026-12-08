@@ -16,8 +16,9 @@ focused internal notes instead of duplicating their details.
    either scripted follow-up turns or a responder policy that derives them.
 2. `eval-magic run` validates the configuration, resolves and copies the skill under test into the
    iteration, creates isolated task roots, stages the requested skill condition from that copy,
-   snapshots the starting state, and writes `RUNBOOK.md`, `dispatch.json`, and related campaign
-   artifacts. The iteration lives in the eval home, which defaults outside the skill's own
+   snapshots the starting state, executes the declared environment-preparation commands
+   (`baseline_check`) and re-snapshots what they leave behind, and writes `RUNBOOK.md`,
+   `dispatch.json`, and related campaign artifacts. The iteration lives in the eval home, which defaults outside the skill's own
    repository (`workspace_root_from`, `src/core/context.rs`). The generated runbook—not a
    checked-in recipe—is the authority for dispatching that particular campaign.
 3. `eval-magic dispatch` runs every task through the selected harness, `--jobs` at a time, each in
@@ -61,8 +62,9 @@ preconditions, handoffs, and recovery commands.
 - `guard-profiles/` contains packaged command-policy defaults discovered and embedded by `build.rs`.
 - `ignore-profiles/` contains packaged tool-ignore targets, discovered and embedded the same way:
   which ignore file a detected formatter or linter reads, so `run` can hide the framework's own
-  staged files from a sourced codebase's tooling. Both families detect through
-  `src/core/tree_profiles.rs`.
+  staged files from a sourced codebase's tooling. A profile can carry `advice_when_missing`, the
+  sentence `run` prints when the tool is detected but its ignore file is absent and may not be
+  created. Both families detect through `src/core/tree_profiles.rs`.
 - `profiles/` contains the `RUNBOOK.md` prose template, embedded in the binary.
 - `tests/cli/` covers CLI and packaging contracts; `tests/run/` covers campaign behavior across
   the run boundary. Focused unit tests normally live beside the implementation.
