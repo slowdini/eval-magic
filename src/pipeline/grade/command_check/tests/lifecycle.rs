@@ -422,7 +422,7 @@ fn a_suite_without_command_checks_needs_no_dispatch_json() {
     )
     .unwrap();
 
-    assert_eq!(summary, CommandCheckSummary::default());
+    assert_eq!(summary, CheckSummary::default());
 }
 
 #[test]

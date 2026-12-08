@@ -108,7 +108,7 @@ fn grade_frozen(
     config: EvalsConfig,
     skill_dir: &Path,
     overwrite: bool,
-) -> CommandCheckSummary {
+) -> CheckSummary {
     grade_command_checks(
         iteration_dir,
         &GradingInstrument::frozen(config, skill_dir),
@@ -514,10 +514,14 @@ fn author_env_may_override_the_outputs_dir_variable() {
     assert!(result.passed, "{}", result.evidence);
 }
 
+const SETUP_SUBJECT: &str = "command_check setup path";
+
 #[test]
 fn validate_setup_relative_rejects_root_git_metadata_and_keeps_other_paths() {
     for relative in [".git", ".git/config", "./.git/config", ".GIT/config"] {
-        let error = validate_setup_relative(relative).unwrap_err().to_string();
+        let error = validate_setup_relative(SETUP_SUBJECT, relative)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains(".git"), "{relative}: {error}");
         assert!(error.contains(relative), "{relative}: {error}");
     }
@@ -526,7 +530,7 @@ fn validate_setup_relative_rejects_root_git_metadata_and_keeps_other_paths() {
         "src/.gitkeep",
         "holdout/.git/config",
     ] {
-        validate_setup_relative(relative)
+        validate_setup_relative(SETUP_SUBJECT, relative)
             .unwrap_or_else(|error| panic!("{relative} should be accepted: {error}"));
     }
 }

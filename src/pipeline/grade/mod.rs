@@ -8,6 +8,8 @@
 //!   (`emit_judge_tasks`), the default mode.
 //! - [`finalize`] — fold judge responses + transcript checks into `grading.json`
 //!   (`--finalize` mode).
+//! - `runner_checks` — the per-task loop `command_check` shares with the other
+//!   runner-owned checks.
 //!
 //! Both modes operate over a shared [`GradeContext`] assembled by the CLI.
 
@@ -18,6 +20,7 @@ pub mod finalize;
 pub mod instrument;
 pub mod judge_tasks;
 mod rubric_verdict;
+mod runner_checks;
 pub mod stale_verdicts;
 pub mod transcript_check;
 
@@ -25,10 +28,11 @@ use std::path::Path;
 
 use crate::core::{AssertionSource, ConditionsRecord, EvalsConfig};
 
-pub use command_check::{CommandCheckSummary, grade_command_checks};
+pub use command_check::grade_command_checks;
 pub use finalize::{FinalizeSummary, finalize};
 pub use instrument::{GradingInstrument, resolve_grading_instrument};
 pub use judge_tasks::{EmitSummary, check_skill_invoked_from_transcript, emit_judge_tasks};
+pub use runner_checks::CheckSummary;
 pub use transcript_check::{
     ToolNaming, absence_unverifiable, grade_transcript_check, grade_transcript_check_with_context,
     unverifiable_absence,
