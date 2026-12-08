@@ -339,7 +339,19 @@
         "matcher": {
           "type": "string",
           "minLength": 1,
-          "description": "(json-hooks) Tool-name matcher the hook registers for; every hooked tool must be declared in [tools] write/patch/shell."
+          "description": "(json-hooks) Tool-name matcher the hook registers for; every hooked tool must be declared in [tools] write/patch/shell, in worktree_tools, or as an entry of mcp_tool_prefixes."
+        },
+        "worktree_tools": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Names of this harness's tools that enter or create a linked working tree (for example EnterWorktree). The arbiter denies a call whose path argument is outside the allowed roots, the containment git worktree add gets, and allows a call with no path argument. With the json-hooks engine every entry must also be a matcher token."
+        },
+        "mcp_tool_prefixes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Tool-name prefixes that mark an MCP tool on this harness (for example mcp__). The arbiter denies every tool whose name starts with one unless the eval's guard.allow_tools names it. With the json-hooks engine every entry must also be a matcher token."
         },
         "command_template": {
           "type": "string",

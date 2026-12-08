@@ -56,7 +56,13 @@ flag = "--model"
 # `guard` subcommand in command_template is a frozen alias for the same reason.
 [guard]
 hooks_file = ".claude/settings.local.json"
-matcher = "Write|Edit|MultiEdit|NotebookEdit|Bash"
+# `matcher` is a regular expression: a prefix such as `mcp__` cannot be written in the exact-name
+# list form, so each exact tool name is anchored (`^Write$`) and `^mcp__` hooks every MCP tool
+# (`mcp__<server>__<tool>`; a plugin's server is `mcp__plugin_<plugin>_<server>`).
+# `worktree_tools` and `mcp_tool_prefixes` tell the arbiter what the two non-vocabulary tokens are.
+matcher = "^Write$|^Edit$|^MultiEdit$|^NotebookEdit$|^Bash$|^EnterWorktree$|^mcp__"
+worktree_tools = ["EnterWorktree"]
+mcp_tool_prefixes = ["mcp__"]
 command_template = '"{exe}" guard "{marker}"'
 hook_entry = '{"matcher":"{matcher}","hooks":[{"type":"command","command":"{command}"}]}'
 verdict_template = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"{reason}"}}'

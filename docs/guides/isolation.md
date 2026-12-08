@@ -99,7 +99,11 @@ shows which setting it used. `ingest` also records the MCP servers each dispatch
 `mcp_servers` in `session-surface.json`, and warns when a dispatch had one an agent could call.
 
 The variable turns off account-level connectors only. A server that comes from another source, such
-as an installed plugin, still appears in `mcp_servers` when it loads.
+as an installed plugin, still appears in `mcp_servers` when it loads. MCP servers that a plugin
+bundles, that your user configuration declares, or that the project configures all still load. A
+guarded run denies every MCP tool unless the eval's `guard.allow_tools` names it, so those servers
+are unreachable by default; see "Control native tools" in `eval-magic docs guard`. An unguarded run
+(`--no-guard`) has no such check.
 
 ## Isolate Codex
 

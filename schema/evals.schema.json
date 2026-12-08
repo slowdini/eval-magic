@@ -222,7 +222,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 },
-          "description": "Shell executable basenames allowed with any arguments, after non-overridable containment checks."
+          "description": "Shell executable basenames allowed with any arguments, after non-overridable containment checks. On a harness that declares MCP tool prefixes (Claude Code: mcp__), also the MCP tool names or mcp__<server> prefixes the agent may call; every other MCP tool is denied."
         },
         "allow_commands": {
           "type": "array",

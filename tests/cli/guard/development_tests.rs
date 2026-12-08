@@ -102,3 +102,42 @@ fn guard_reads_commands_inside_groups_substitutions_and_login_shell_wrappers() {
         run(command).stdout(contains(r#""permissionDecision":"deny""#));
     }
 }
+
+/// Native tools reach the arbiter too: an MCP tool is denied unless the
+/// marker's policy names it, and `EnterWorktree` is judged by its `path`.
+#[test]
+fn guard_denies_mcp_tools_by_default_and_checks_worktree_paths() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path().join(".eval-magic");
+    fs::create_dir_all(&workspace).unwrap();
+    let marker = write_armed_marker(tmp.path(), &workspace);
+
+    let run = |tool: &str, input: serde_json::Value| {
+        skill_eval()
+            .arg("guard")
+            .arg(&marker)
+            .write_stdin(
+                serde_json::json!({
+                    "tool_name": tool,
+                    "cwd": workspace,
+                    "tool_input": input,
+                })
+                .to_string(),
+            )
+            .assert()
+            .success()
+    };
+    let deny = contains(r#""permissionDecision":"deny""#);
+
+    run("mcp__demo__tool", serde_json::json!({})).stdout(deny.clone());
+    run("EnterWorktree", serde_json::json!({ "name": "feature" })).stdout("");
+    run("EnterWorktree", serde_json::json!({ "path": "/etc/wt" })).stdout(deny.clone());
+
+    let mut marker_value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&marker).unwrap()).unwrap();
+    marker_value["guardPolicy"] = serde_json::json!({ "allow_tools": ["mcp__demo"] });
+    fs::write(&marker, serde_json::to_string(&marker_value).unwrap()).unwrap();
+
+    run("mcp__demo__tool", serde_json::json!({})).stdout("");
+    run("mcp__other__tool", serde_json::json!({})).stdout(deny);
+}

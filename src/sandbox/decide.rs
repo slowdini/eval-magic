@@ -2,10 +2,11 @@
 //!
 //! [`decide`] is the single decision point the armed PreToolUse hook consults:
 //! given a tool call and the on-disk guard marker, it allows or denies. Writes
-//! outside every allowed root and recognized Bash targets that escape those roots
-//! are denied; everything else — all read tools, and the orchestrator's own
-//! in-sandbox writes — is allowed. When the guard is not armed, every call is
-//! allowed.
+//! outside every allowed root, recognized Bash targets that escape those roots,
+//! `EnterWorktree`-style paths outside them, and MCP tools the policy does not
+//! allow are denied; everything else — all read tools, and the orchestrator's
+//! own in-sandbox writes — is allowed. When the guard is not armed, every call
+//! is allowed.
 
 use chrono::DateTime;
 use serde::Deserialize;
@@ -17,8 +18,9 @@ use crate::core::fs::artifact_path;
 
 use super::command_policy::COMMAND_POLICY_REASON;
 use super::policy::{
-    BashClassification, apply_patch_paths, classify_bash_denials, command_arg, is_misplaced_write,
-    is_patch_tool, is_shell_tool, is_under_any, is_write_tool, path_arg, resolve_path,
+    BashClassification, apply_patch_paths, classify_bash_denials, command_arg, is_mcp_tool,
+    is_misplaced_write, is_patch_tool, is_shell_tool, is_under_any, is_worktree_tool,
+    is_write_tool, mcp_tool_allowed, path_arg, resolve_path,
 };
 
 /// Prefix every guard denial reason carries. Harnesses surface the reason back
@@ -167,6 +169,37 @@ pub(crate) fn decide_with_cwd(
         .and_then(|m| m.guard_policy.as_ref())
         .unwrap_or(&default_policy);
 
+    if is_mcp_tool(tool_name) {
+        if mcp_tool_allowed(tool_name, &guard_policy.allow_tools) {
+            return GuardEvaluation::allow();
+        }
+        return GuardEvaluation::deny(
+            format!(
+                "{GUARD_REASON_PREFIX}blocked {tool_name} (MCP tools are not permitted in this \
+                 environment)"
+            ),
+            Vec::new(),
+        );
+    }
+
+    if is_worktree_tool(tool_name) {
+        // A `name` call creates `.claude/worktrees/<name>` inside the env's own
+        // repository, so only a `path` call can name a location outside it.
+        if let Some(p) = path_arg(tool_input)
+            && !is_under_any(p, &roots, invocation_cwd)
+        {
+            return GuardEvaluation::deny(
+                format!(
+                    "{GUARD_REASON_PREFIX}{tool_name} path {p} is outside the eval sandbox \
+                     (allowed: {})",
+                    allowed_roots_hint(&roots),
+                ),
+                vec![artifact_path(&resolve_path(p, invocation_cwd))],
+            );
+        }
+        return GuardEvaluation::allow();
+    }
+
     if is_write_tool(tool_name) {
         if let Some(p) = path_arg(tool_input)
             && !is_under_any(p, &roots, invocation_cwd)
@@ -284,6 +317,10 @@ fn policy_clause(denial: &BashClassification) -> String {
     };
     format!("{}: `{shown}`", denial.reason)
 }
+
+#[cfg(test)]
+#[path = "decide_native_tools_tests.rs"]
+mod native_tools_tests;
 
 #[cfg(test)]
 mod tests {

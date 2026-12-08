@@ -69,7 +69,8 @@ pub(crate) struct RunArgs {
     /// runs with relaxed permissions. Recognized development mutations require an
     /// allowance from the eval's `guard` configuration. `allow_commands` grants
     /// literal shell-token prefixes; `allow_tools` grants every invocation of an
-    /// executable basename. A per-eval block replaces the config-level default. With
+    /// executable basename and, on Claude Code, names the MCP tools the agent may
+    /// call. A per-eval block replaces the config-level default. With
     /// no explicit block, eval-magic composes packaged profiles detected from the
     /// staged task tree. See `eval-magic docs guard` for configuration, matching,
     /// packaged profiles, and examples.
@@ -96,11 +97,13 @@ pub(crate) struct RunArgs {
     /// targets are blocked. Commands inside an unquoted `( ... )` group or
     /// `$( ... )` substitution, and the script of a `sh`, `bash`, `dash`, `ksh`, or
     /// `zsh` run with `-c` or a flag cluster such as `-lc`, are checked as commands
-    /// of their own. Every denial appends metadata
-    /// to the task's `.eval-magic-outputs/guard-denials.jsonl`: the tool, the
-    /// reason, the resolved targets, the input keys, and, for shell-tool
-    /// denials only, the command text capped at 300 bytes (never a patch body
-    /// or file content); `ingest` joins those logs into
+    /// of their own. On Claude Code, every MCP tool (`mcp__*`) is blocked unless
+    /// `allow_tools` names it or its `mcp__<server>` prefix, and `EnterWorktree` is
+    /// blocked when its `path` is outside the task environment. Every denial
+    /// appends metadata to the task's `.eval-magic-outputs/guard-denials.jsonl`:
+    /// the tool, the reason, the resolved targets, the input keys, and, for
+    /// shell-tool denials only, the command text capped at 300 bytes (never a
+    /// patch body or file content); `ingest` joins those logs into
     /// `guard-denials.json`, and `aggregate` emits one validity warning per
     /// affected task. Re-arming truncates stale raw records; disarming the guard
     /// preserves the current log. The marker auto-expires after 6h and is torn

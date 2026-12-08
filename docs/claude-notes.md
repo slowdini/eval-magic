@@ -243,13 +243,44 @@ inspect the dispatch templates. The honesty rules and the per-harness traps are 
 
 A guarded run (the guard auto-arms; `--guard`/`--no-guard` make it explicit) merges a
 `PreToolUse` hook into each env's `.claude/settings.local.json` (matcher:
-`Write|Edit|MultiEdit|NotebookEdit|Bash`). Every dispatch runs from its env, so it loads and
-enforces the hook — the recipe never passes `--bare`, which would skip hook discovery. It is the
-only write boundary a dispatch has, since the session itself runs under `bypassPermissions` (see
-"Permission mode"). The hook
+`^Write$|^Edit$|^MultiEdit$|^NotebookEdit$|^Bash$|^EnterWorktree$|^mcp__`). Every dispatch runs
+from its env, so it loads and enforces the hook — the recipe never passes `--bare`, which would
+skip hook discovery. It is the only write boundary a dispatch has, since the session itself runs
+under `bypassPermissions` (see "Permission mode"). The hook
 invokes the hidden `guard` subcommand (**stable on-disk contract — never rename**), which denies
 via Claude Code's `hookSpecificOutput` JSON shape and stays silent to allow. Both layers fail open.
-A deny aborts the offending dispatch; `detect-stray-writes` remains the after-the-fact backstop.
+A deny comes back to the agent as a tool error that carries the reason, and the dispatch continues;
+`detect-stray-writes` remains the after-the-fact backstop.
 The shared cwd-aware policy allows ordinary installs, builds, tests, and in-place edits inside the
 task env, while explicit outside destinations, output escapes, repository-routing escapes, and
 remote Git mutations remain blocked.
+
+The matcher is a regular expression, because a matcher made only of letters, digits and `|` is an
+exact tool-name list that cannot express a prefix; the exact names are anchored (`^Write$`) and
+`^mcp__` hooks every MCP tool. MCP tools are named `mcp__<server>__<tool>`, and a plugin's server is
+`mcp__plugin_<plugin>_<server>`. `ENABLE_CLAUDEAI_MCP_SERVERS=false` removes only the claude.ai
+account connectors, so the arbiter denies every other MCP tool unless `guard.allow_tools` names it
+or its `mcp__<server>` prefix. `EnterWorktree` takes `{name?, path?}`: a `name` creates
+`.claude/worktrees/<name>` inside the env's own repository, so the hook allows it, and a `path`
+switches into a registered working tree and is checked against the env roots. `ExitWorktree`, the
+`Agent` tool and the MCP resource readers (`ListMcpResourcesTool`, `ReadMcpResourceTool`) are not
+hooked.
+
+Verified against `claude` **2.1.339** on 2026-12-08, headless (`-p`, stdin detached),
+`--permission-mode bypassPermissions`, with the hook in the project's `.claude/settings.local.json`
+under the matcher above:
+
+- The hook fires for MCP tools (seen with `mcp__plugin_context7_context7__resolve-library-id`), and
+  its deny blocks the call. The model receives `PreToolUse:<tool> hook error: <reason>` as the tool
+  result.
+- The hook fires for `EnterWorktree`. A call by name arrives with this `tool_input`:
+  `{"name": "probe-wt"}`.
+- `EnterWorktree` with a `name` creates the working tree at `<cwd>/.claude/worktrees/<name>`, on a
+  new branch `worktree-<name>` at the current `HEAD` commit. Uncommitted changes in the original
+  tree are not carried over.
+- Hooks keep firing after the switch. `Bash` and `Write` calls still reach the hook, a deny is
+  still enforced, and the payload `cwd` is the working-tree path. That path is inside the original
+  project, so inside the task env. This is why `EnterWorktree` is checked by `path` instead of
+  denied outright.
+- `EnterWorktree` was a deferred tool in that session: the model loaded it through `ToolSearch`
+  before calling it.

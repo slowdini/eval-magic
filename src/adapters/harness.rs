@@ -93,6 +93,20 @@ pub struct ToolVocabulary {
     pub read_tools: Vec<String>,
 }
 
+/// One harness's native tools that the guard arbiter checks beyond the
+/// write/patch/shell roles: tools that enter a linked working tree, and the
+/// name prefixes that mark MCP tools. Consumers match against the union across
+/// all harnesses
+/// ([`all_guard_native_tools`](super::registry::all_guard_native_tools)).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuardNativeTools {
+    /// Tools that enter or create a linked working tree; a `path` argument is
+    /// checked against the allowed roots.
+    pub worktree_tools: Vec<String>,
+    /// Tool-name prefixes that mark an MCP tool; denied unless allowed.
+    pub mcp_tool_prefixes: Vec<String>,
+}
+
 /// A vocabulary declaring nothing: every name is roleless, so a consumer
 /// holding it classifies and aliases nothing. Borrowable for `'static`, unlike
 /// a `ToolVocabulary::default()` temporary.
@@ -217,6 +231,16 @@ pub trait HarnessAdapter {
     /// guard and no transcript parser contributes nothing.
     fn tool_vocabulary(&self) -> ToolVocabulary {
         ToolVocabulary::default()
+    }
+
+    /// The native tools this harness's guard hook checks beyond
+    /// [`tool_vocabulary`](Self::tool_vocabulary): worktree-entering tools and
+    /// MCP name prefixes. Via
+    /// [`all_guard_native_tools`](super::registry::all_guard_native_tools) this
+    /// feeds the guard arbiter. Default empty: a harness that hooks neither
+    /// contributes nothing.
+    fn guard_native_tools(&self) -> GuardNativeTools {
+        GuardNativeTools::default()
     }
 
     // ── Enhancement: native skill staging (defaulted) ────────────────────────

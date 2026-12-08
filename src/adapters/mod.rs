@@ -40,12 +40,13 @@ mod skills_block;
 pub mod transcript;
 
 pub use harness::{
-    CliDispatchContext, CliManifestContext, EMPTY_TOOL_VOCABULARY, HarnessAdapter,
-    RUNBOOK_TEMPLATE, SkillEvidenceSignature, TokenUsageAggregation, ToolRole, ToolVocabulary,
+    CliDispatchContext, CliManifestContext, EMPTY_TOOL_VOCABULARY, GuardNativeTools,
+    HarnessAdapter, RUNBOOK_TEMPLATE, SkillEvidenceSignature, TokenUsageAggregation, ToolRole,
+    ToolVocabulary,
 };
 pub use registry::{
     DEFAULT_HARNESS_NAME, UnknownHarnessError, adapter_for, all_config_dir_names,
-    all_tool_vocabulary,
+    all_guard_native_tools, all_tool_vocabulary,
 };
 pub use skill_shadow::{
     PluginShadowReport, ShadowAppearance, ShadowFinding, ShadowNamespace, ShadowRelation,

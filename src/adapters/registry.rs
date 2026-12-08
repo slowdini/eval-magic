@@ -21,7 +21,7 @@ use super::descriptor::{
     parse_descriptor_value,
 };
 use super::descriptor_adapter::DescriptorAdapter;
-use super::harness::{HarnessAdapter, ToolVocabulary};
+use super::harness::{GuardNativeTools, HarnessAdapter, ToolVocabulary};
 
 /// One registry entry: a harness identity (the descriptor's `label`), the
 /// descriptor sources that contributed to it (for `harness list`/`show`
@@ -445,12 +445,41 @@ pub fn all_tool_vocabulary() -> &'static ToolVocabulary {
     &ALL
 }
 
+/// The union of every harness's guard-checked native tools (each list sorted,
+/// deduplicated). Computed once behind a `LazyLock` — the guard arbiter
+/// consults it on every hooked tool call.
+pub fn all_guard_native_tools() -> &'static GuardNativeTools {
+    static ALL: LazyLock<GuardNativeTools> = LazyLock::new(|| {
+        let mut union = GuardNativeTools::default();
+        for entry in registry().iter() {
+            let native = entry.adapter.guard_native_tools();
+            union.worktree_tools.extend(native.worktree_tools);
+            union.mcp_tool_prefixes.extend(native.mcp_tool_prefixes);
+        }
+        for list in [&mut union.worktree_tools, &mut union.mcp_tool_prefixes] {
+            list.sort_unstable();
+            list.dedup();
+        }
+        union
+    });
+    &ALL
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use crate::adapters::descriptor::EMBEDDED_DESCRIPTORS;
     use crate::adapters::descriptor::layers::{Layer, embedded_sources};
+
+    #[test]
+    fn all_guard_native_tools_unions_what_the_embedded_harnesses_declare() {
+        // Only Claude Code declares native tools today; a harness that starts
+        // declaring some has to update this pin on purpose.
+        let native = all_guard_native_tools();
+        assert_eq!(native.worktree_tools, ["EnterWorktree"]);
+        assert_eq!(native.mcp_tool_prefixes, ["mcp__"]);
+    }
 
     #[test]
     fn all_config_dir_names_unions_every_adapter() {
