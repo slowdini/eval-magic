@@ -20,6 +20,7 @@ pub mod record_runs;
 pub(crate) mod session_surface;
 pub(crate) mod shadow_verification;
 pub mod slots;
+pub mod usage;
 
 pub use aggregate::{Benchmark, aggregate};
 pub use compare::{CompareResult, compare};
@@ -38,3 +39,4 @@ pub use grade::{
 };
 pub use record_runs::{RecordRunsResult, record_runs};
 pub use slots::{RunSlot, run_slots};
+pub use usage::{ConditionUsage, RoleUsage, RunUsage, collect_run_usage};

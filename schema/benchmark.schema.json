@@ -306,6 +306,33 @@
         }
       }
     },
+    "roleUsage": {
+      "type": "object",
+      "required": ["dispatches", "unreported"],
+      "additionalProperties": false,
+      "description": "Totals over one role's dispatches in a condition: the sums of what the harness reported. A figure no dispatch reported is absent, never zero.",
+      "properties": {
+        "dispatches": { "type": "integer", "minimum": 1, "description": "Dispatches counted for this role." },
+        "unreported": { "type": "integer", "minimum": 0, "description": "Of those, dispatches with neither a token breakdown nor a token total (no log, no result event, killed or timed out). The totals undercount by these." },
+        "total_tokens": { "type": "integer", "description": "Sum of the harness-normalized token totals. Each harness defines its own total; compare the breakdown across harnesses." },
+        "input_tokens": { "type": "integer", "description": "Input tokens neither written to nor read from the prompt cache." },
+        "cache_write_tokens": { "type": "integer", "description": "Tokens written to the prompt cache." },
+        "cache_read_tokens": { "type": "integer", "description": "Tokens read from the prompt cache." },
+        "output_tokens": { "type": "integer", "description": "Output tokens." },
+        "cost_usd": { "type": "number", "description": "Sum of the costs the harness reported, in US dollars, rounded to six decimals. Claude Code reports list API price, not a subscription bill. eval-magic never prices tokens." }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "description": "Totals, not means, over every run of the condition, by role: the eval agent (from timing.json), judges and responders (from their captured event logs). Counts what the retained logs hold. Omitted when nothing was dispatched or recorded.",
+      "properties": {
+        "agent": { "$ref": "#/definitions/roleUsage" },
+        "judge": { "$ref": "#/definitions/roleUsage" },
+        "responder": { "$ref": "#/definitions/roleUsage" }
+      }
+    },
     "caseSummary": {
       "type": "object",
       "required": ["pass_rate"],
@@ -349,7 +376,8 @@
               "rate": { "type": "number", "minimum": 0, "maximum": 1 }
             }
           }
-        }
+        },
+        "usage": { "$ref": "#/definitions/usage" }
       }
     },
     "diffScopeRun": {

@@ -4,7 +4,9 @@
 //! grading endpoints (binary pass rate or sampled vote proportion and pass^k),
 //! `total_tokens`/`duration_ms` (from `timing.json`), per-assertion pass or vote
 //! counts, each eval's own pass rate per condition (`cases`), raw per-run diff
-//! scope, and the skill-invocation determination per condition; computes
+//! scope, per-role usage totals (`usage`) read from `timing.json` and the judge and
+//! responder captures (see [`crate::pipeline::usage`]), and the skill-invocation
+//! determination per condition; computes
 //! mean/stddev and the `a - b` delta; for rubric-scored campaigns, adds the
 //! per-run rubric score, its unverifiable counts, and a stratified rank test
 //! (see [`rubric`] and [`rank_test`]); accumulates validity
@@ -31,6 +33,7 @@ use self::assertions::AssertionRollup;
 use self::cases::CaseRollup;
 use self::rubric::{RubricRollup, RubricTest, RubricUnverifiable};
 use self::unverifiable::UnverifiableRollup;
+use crate::adapters::adapter_for;
 use crate::adapters::skill_shadow::PluginShadowArtifact;
 use crate::core::fs::write_json;
 use crate::core::layout;
@@ -45,6 +48,7 @@ use crate::pipeline::guard_denials::GuardDenialsReport;
 use crate::pipeline::io::now_iso8601;
 use crate::pipeline::permission_denials;
 use crate::pipeline::slots::run_slots;
+use crate::pipeline::usage::{ConditionUsage, RunUsage, collect_run_usage};
 use crate::validation::{SchemaName, validate_against_schema};
 
 /// Mean of a series (0 for an empty series).
@@ -116,6 +120,10 @@ struct ConditionSummary {
     /// artifacts; the suite-level fields above retain their established shape.
     #[serde(skip_serializing_if = "Option::is_none")]
     skill_invocations: Option<BTreeMap<String, SkillInvocationSummary>>,
+    /// Tokens and cost the condition's dispatches reported, by role. Totals over every run, not
+    /// means; absent when nothing was dispatched or recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<ConditionUsage>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -209,6 +217,8 @@ struct Bucket {
     skill_invoked: Vec<bool>,
     skill_invoked_by_skill: HashMap<String, Vec<bool>>,
     had_skill_loaded: bool,
+    /// Usage of every run slot, graded or not.
+    usage: RunUsage,
 }
 
 /// `stray-writes.json` runs, read leniently (only finding counts matter).
@@ -274,6 +284,7 @@ pub fn aggregate(
         );
     }
 
+    let adapter = conditions.harness.map(adapter_for);
     let mut missing_gradings = 0usize;
     let mut warnings: Vec<String> = Vec::new();
     let mut token_sources: HashSet<String> = HashSet::new();
@@ -332,6 +343,13 @@ pub fn aggregate(
                 if plan_never_implemented(&slot.dir) {
                     *plans_never_implemented.entry(cond.clone()).or_default() += 1;
                 }
+                // Before the missing-grading `continue`: judges and responders cost money
+                // whether or not the run was graded.
+                by_condition
+                    .get_mut(cond)
+                    .expect("condition bucket")
+                    .usage
+                    .merge(&collect_run_usage(&slot.dir, adapter));
 
                 if !grading_path.exists() {
                     let run = slot
@@ -454,9 +472,11 @@ pub fn aggregate(
                     })
                     .collect()
             }),
+            usage: (!bucket.usage.is_empty()).then(|| bucket.usage.clone().rounded()),
         };
         run_summary.insert(cond.clone(), serde_json::to_value(&summary)?);
         summaries.insert(cond.clone(), summary);
+        warnings.extend(bucket.usage.unreported_warnings(cond));
     }
 
     let a = &condition_names[0];

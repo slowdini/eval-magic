@@ -97,3 +97,73 @@ fn assertion_counts_accept_an_unverifiable_tally_and_reject_zero() {
         "the tally is omitted when nothing is unverifiable"
     );
 }
+
+/// A valid benchmark whose `with_skill` summary carries `usage`.
+fn benchmark_with_usage(usage: Value) -> Value {
+    let stats = json!({ "mean": 0.0, "stddev": 0.0, "n": 1 });
+    let mut benchmark = benchmark_with_assertion_count(1, 1);
+    benchmark["run_summary"] = json!({
+        "with_skill": {
+            "pass_rate": stats,
+            "duration_ms": stats,
+            "total_tokens": stats,
+            "usage": usage,
+        }
+    });
+    benchmark
+}
+
+fn reported_role() -> Value {
+    json!({
+        "dispatches": 3, "unreported": 1, "total_tokens": 460000,
+        "input_tokens": 300, "cache_write_tokens": 0, "cache_read_tokens": 15,
+        "output_tokens": 60, "cost_usd": 0.75
+    })
+}
+
+#[test]
+fn a_condition_usage_rollup_validates() {
+    let benchmark = benchmark_with_usage(json!({
+        "agent": reported_role(),
+        "judge": reported_role(),
+        "responder": { "dispatches": 4, "unreported": 4 },
+    }));
+    assert!(validates(&benchmark), "all three roles, every figure");
+}
+
+#[test]
+fn a_role_with_zero_dispatches_is_rejected() {
+    let valid = benchmark_with_usage(json!({ "judge": reported_role() }));
+    assert!(validates(&valid), "the control role validates");
+
+    let mut role = reported_role();
+    role["dispatches"] = json!(0);
+    assert!(
+        !validates(&benchmark_with_usage(json!({ "judge": role }))),
+        "a role appears only when it has a dispatch"
+    );
+}
+
+#[test]
+fn an_unknown_usage_figure_is_rejected() {
+    let valid = benchmark_with_usage(json!({ "judge": reported_role() }));
+    assert!(validates(&valid), "the control role validates");
+
+    let mut role = reported_role();
+    role["cost"] = json!(1.0);
+    assert!(
+        !validates(&benchmark_with_usage(json!({ "judge": role }))),
+        "a role carries only the named figures"
+    );
+}
+
+#[test]
+fn an_empty_usage_object_is_rejected() {
+    let valid = benchmark_with_usage(json!({ "agent": reported_role() }));
+    assert!(validates(&valid), "the control usage validates");
+
+    assert!(
+        !validates(&benchmark_with_usage(json!({}))),
+        "usage is omitted when no role has a dispatch"
+    );
+}
