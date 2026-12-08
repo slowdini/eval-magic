@@ -178,6 +178,8 @@ mod tests {
             "npm run test -- --watch=false",
             "npm exec vitest run src/a.test.ts",
             "npm ls --depth=0",
+            "npm view left-pad version",
+            "npm pkg get name",
             "pnpm run format",
             "pnpm exec tsc --noEmit",
             "pnpm ls",
@@ -198,6 +200,77 @@ mod tests {
                 "{command}",
             );
         }
+    }
+
+    /// A profile row claims its tool: every other use of it is then denied.
+    /// `npx` and `bunx` are claimed by no packaged profile, so a Next.js
+    /// project must not lose `npx vitest` just because it also runs `next`.
+    #[test]
+    fn nextjs_profile_does_not_restrict_npx_or_bunx() {
+        let policy = GuardPolicyConfig {
+            profiles: vec![
+                "language/javascript".to_string(),
+                "framework/nextjs".to_string(),
+            ],
+            ..GuardPolicyConfig::default()
+        };
+        let expanded = expand_policy(&policy).unwrap();
+        let roots = vec!["/work/env".to_string()];
+
+        for command in [
+            "npx vitest run src/a.test.ts",
+            "npx --no-install tsc",
+            "npx next dev",
+            "bunx vitest",
+            "bunx next build",
+        ] {
+            assert_eq!(
+                crate::sandbox::policy::classify_bash_with_policy(
+                    command,
+                    &roots,
+                    std::path::Path::new("/work/env"),
+                    &expanded,
+                ),
+                None,
+                "{command}",
+            );
+        }
+        for command in ["npx vitest", "bunx vitest", "npx next dev", "bunx next dev"] {
+            let words: Vec<String> = command.split(' ').map(str::to_string).collect();
+            assert!(!super::claims_command(&words), "{command}");
+        }
+    }
+
+    /// The `pnpm exec next` and `yarn next` rows stay: `yarn` is claimed by the
+    /// JavaScript profile, so without its Next.js row `yarn next dev` is denied.
+    #[test]
+    fn nextjs_profile_still_allows_direct_next_through_pnpm_and_yarn() {
+        let roots = vec!["/work/env".to_string()];
+        let verdict = |profiles: &[&str], command: &str| {
+            let policy = GuardPolicyConfig {
+                profiles: profiles.iter().map(|id| id.to_string()).collect(),
+                ..GuardPolicyConfig::default()
+            };
+            crate::sandbox::policy::classify_bash_with_policy(
+                command,
+                &roots,
+                std::path::Path::new("/work/env"),
+                &expand_policy(&policy).unwrap(),
+            )
+            .map(|denial| denial.reason)
+        };
+
+        for command in ["yarn next dev", "pnpm exec next build", "yarn next start"] {
+            assert_eq!(
+                verdict(&["language/javascript", "framework/nextjs"], command),
+                None,
+                "{command}",
+            );
+        }
+        assert_eq!(
+            verdict(&["language/javascript"], "yarn next dev"),
+            Some("command not allowed by eval guard policy"),
+        );
     }
 
     #[test]

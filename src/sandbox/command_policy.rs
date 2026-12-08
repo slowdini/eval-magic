@@ -86,6 +86,32 @@ fn command_words(command: &str) -> Option<Vec<ShellWord>> {
     Some(words)
 }
 
+const SHELL_WRAPPERS: [&str; 5] = ["sh", "bash", "dash", "ksh", "zsh"];
+
+/// Index of the command flag (`-c`, `-lc`, …) of a shell wrapper whose name is
+/// at `command`, skipping option words before it. `None` when a non-option
+/// word or `--` comes first, so `bash script.sh` is an ordinary command.
+fn wrapper_command_flag(literal: &[String], command: usize) -> Option<usize> {
+    for (offset, word) in literal.iter().enumerate().skip(command + 1) {
+        if is_command_flag_cluster(word) {
+            return Some(offset);
+        }
+        if !word.starts_with('-') || word == "--" {
+            return None;
+        }
+    }
+    None
+}
+
+/// A short-flag cluster that contains `c`: `-c`, `-lc`, `-ec`, `-lic`.
+fn is_command_flag_cluster(word: &str) -> bool {
+    word.strip_prefix('-').is_some_and(|flags| {
+        !flags.is_empty()
+            && flags.bytes().all(|byte| byte.is_ascii_alphabetic())
+            && flags.contains('c')
+    })
+}
+
 enum NormalizedCommand {
     Words(Vec<String>),
     Script(String),
@@ -168,8 +194,11 @@ fn normalized_command(words: &[ShellWord]) -> Option<NormalizedCommand> {
                 }
                 command += 1; // duration
             }
-            "sh" | "bash" | "zsh" if literal.get(command + 1).is_some_and(|word| word == "-c") => {
-                return Some(NormalizedCommand::Script(literal.get(command + 2)?.clone()));
+            name if SHELL_WRAPPERS.contains(&name) => {
+                let Some(flag) = wrapper_command_flag(&literal, command) else {
+                    break;
+                };
+                return Some(NormalizedCommand::Script(literal.get(flag + 1)?.clone()));
             }
             _ => break,
         }

@@ -152,3 +152,106 @@ fn a_dev_prefix_does_not_launder_an_out_of_bounds_target() {
         assert!(classify(command).is_some(), "should deny: {command}");
     }
 }
+
+fn dynamic_word(value: &str) -> ShellToken {
+    ShellToken::Word(ShellWord {
+        value: value.to_string(),
+        dynamic: true,
+        dynamic_prefix: Some(DynamicPrefix {
+            literal: String::new(),
+            kind: DynamicKind::Expansion,
+        }),
+    })
+}
+
+#[test]
+fn lexer_reads_an_unquoted_parenthesis_as_a_separator() {
+    assert_eq!(
+        tokens("(a > b)"),
+        vec![
+            ShellToken::Separator,
+            word("a"),
+            ShellToken::OutputRedirect,
+            word("b"),
+            ShellToken::Separator
+        ]
+    );
+    assert_eq!(
+        tokens("x || (a)"),
+        vec![
+            word("x"),
+            ShellToken::Separator,
+            ShellToken::Separator,
+            word("a"),
+            ShellToken::Separator
+        ]
+    );
+}
+
+#[test]
+fn lexer_leaves_the_dollar_of_a_substitution_dynamic_and_splits_its_body() {
+    assert_eq!(
+        tokens("echo $(date)"),
+        vec![
+            word("echo"),
+            dynamic_word("$"),
+            ShellToken::Separator,
+            word("date"),
+            ShellToken::Separator
+        ]
+    );
+}
+
+#[test]
+fn lexer_keeps_quoted_and_escaped_parentheses_inside_one_literal_word() {
+    assert_eq!(
+        tokens("echo '(a)' \"(b)\" \\(c\\)"),
+        vec![word("echo"), word("(a)"), word("(b)"), word("(c)")]
+    );
+}
+
+#[test]
+fn lexer_marks_a_heredoc_delimiter_followed_by_a_parenthesis_malformed() {
+    assert!(lex_shell("cat <<(x)").malformed);
+    assert!(lex_shell("cat <<(x)\nhi > /etc/y\nx\n").malformed);
+    assert!(!lex_shell("(cat <<EOF\nhi\nEOF\n)").malformed);
+}
+
+#[test]
+fn a_redirect_inside_a_parenthesized_group_is_judged_by_its_target() {
+    for command in [
+        "(git diff > tmp/x.patch)",
+        "( git diff > tmp/x.patch )",
+        "git status --short > tmp/before.txt 2>/dev/null || (mkdir -p tmp && git status --short > tmp/before.txt)",
+        "(echo hi) > tmp/x",
+        "(cat <<EOF > tmp/x\nhi\nEOF\n)",
+    ] {
+        assert_eq!(classify(command), None, "{command}");
+    }
+    for command in [
+        "(echo hi > /etc/x)",
+        "( echo hi > /etc/x )",
+        "(echo hi >/etc/x)",
+        "echo hi | (cat > /etc/x)",
+        "x=$(echo hi > /etc/x)",
+    ] {
+        let denial = classify(command).unwrap_or_else(|| panic!("should deny: {command}"));
+        assert_eq!(denial.reason, OUTPUT_REDIRECTION_REASON, "{command}");
+        assert_eq!(
+            denial.resolved_targets,
+            vec!["/etc/x".to_string()],
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn a_process_substitution_or_substitution_target_still_denies() {
+    for command in ["echo > >(cat)", "cat > $(mktemp)"] {
+        let denial = classify(command).unwrap_or_else(|| panic!("should deny: {command}"));
+        assert_eq!(denial.reason, OUTPUT_REDIRECTION_REASON, "{command}");
+        assert!(denial.resolved_targets.is_empty(), "{command}");
+    }
+    let denial = classify("tee >(cat) < /dev/null").expect("should deny");
+    assert_eq!(denial.reason, OUTPUT_REDIRECTION_REASON);
+}

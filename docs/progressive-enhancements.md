@@ -331,7 +331,9 @@ the templates parse as JSON, and that their `{command}`/`{matcher}`/`{reason}` p
 in string values. Patch payload extraction accepts structured `files` plus raw
 `command`/`patch`/`input`/`content`/`patchText` bodies and validates every source and destination.
 The quote-aware Bash scanner resolves literal redirect and `tee` targets from the invocation cwd;
-dynamic, malformed, or outside targets remain denied. It allows local Git inspection, staging,
+dynamic, malformed, or outside targets remain denied. It reads unquoted `( … )` groups and `$( … )`
+bodies as commands of their own and unwraps `sh`, `bash`, `dash`, `ksh`, and `zsh` run with `-c` or
+a flag cluster containing `c`. It allows local Git inspection, staging,
 commits, and branching within the task boundary, but denies outside/dynamic repository routing,
 `git worktree add` or `git worktree move` whose working-tree path is outside the task boundary, dynamic, or missing,
 remote-capable subcommands, mutating `git remote`, and remote/url config writes.
