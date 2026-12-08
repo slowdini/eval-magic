@@ -109,7 +109,8 @@ one `git add`, and diffs the two trees — so creations, modifications, and dele
 one pass, and an untracked creation is not missed. Raw `files_touched`, `lines_added`,
 `lines_removed`, and zero-context `hunks` go to `diff-scope.json` as totals plus one entry per diff,
 each with its own changed-file list and patch; the environment's patch is `diff.patch`, beside it,
-capped and marked when a diff exceeds the cap.
+capped and marked when a diff exceeds the cap. A modified file in that list also carries its final
+text (`final_content`), bounded per file and per run, so the judge evidence can show the file whole.
 `benchmark.json` preserves the metrics per run even without a `diff_scope` assertion. An assertion
 may gate `max_files_touched`, `max_lines_changed` (added plus removed), and the paths changed
 (`allowed_paths`, `forbidden_paths`), alone or together.
@@ -133,8 +134,9 @@ two touched files, one created and one deleted, which is what the metric has alw
 file counts as one touched file with no countable lines.
 
 This is deliberately a secondary signal: a smaller diff can be focused, but it can also be
-incomplete. Pair a scope gate with a correctness assertion. The patch is the evidence that closes
-that gap — it is what a judge reads to answer whether the work was any good.
+incomplete. Pair a scope gate with a correctness assertion. The patch, with the final text of each
+modified file, is the evidence that closes that gap — it is what a judge reads to answer whether
+the work was any good.
 
 `command_check` is intentionally not a harness enhancement. `run` detects the assertion before
 dispatch so it can validate held-out sources before building. After diff-scope capture, `ingest`

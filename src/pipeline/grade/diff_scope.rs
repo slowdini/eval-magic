@@ -222,6 +222,7 @@ mod tests {
                 status: *status,
                 lines_added: 0,
                 lines_removed: 0,
+                final_content: None,
             })
             .collect()
     }
@@ -252,6 +253,7 @@ mod tests {
             status,
             lines_added: added,
             lines_removed: removed,
+            final_content: None,
         }
     }
 

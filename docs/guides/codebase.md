@@ -400,8 +400,9 @@ During `ingest`, Git measures that difference. Each run gets:
 - `diff-scope.json` — the four counters `files_touched`, `lines_added`, `lines_removed`, and
   `hunks`, and `diffs`, with one entry per diff. Each entry has a `kind`, a `name`, the `base`,
   `head`, and `tree` it was measured between, its own counters, its changed `files` with a status of
-  `added`, `modified`, or `deleted`, and its `patch`. The top-level counters are the sums over
-  `diffs`. The environment's entry is always first.
+  `added`, `modified`, or `deleted` (a modified file also carries its `final_content`, below), and
+  its `patch`. The top-level counters are the sums over `diffs`. The environment's entry is always
+  first.
 - `diff.patch` — the environment's diff, which is the evidence a judge reads to answer whether the
   work was any good. It always exists; for a run that changed nothing it is empty. A diff past the
   capture cap is cut at a line boundary and carries a marker saying so, and `patch.truncated` on
@@ -437,6 +438,31 @@ A `diff_scope` assertion gates `max_files_touched` and `max_lines_changed` (adde
 against exactly these numbers, summed over every diff. It can also bound where the changes land with
 `allowed_paths` and `forbidden_paths`, glob lists matched against the changed-file list of every
 diff. The field reference is `eval-magic docs assertions`.
+
+### The final text of modified files
+
+A patch shows a modified file in hunks. So that a judge can read the file whole, each modified file
+also carries `final_content`: the text it ended with, taken when the diff is measured. Only a
+modified regular file has one. An added file is whole in its patch, and a deleted file, a symlink,
+a submodule, and a file whose type changed have no text to keep. `final_content` has one of two
+shapes:
+
+```json
+{ "bytes": 412, "text": "..." }
+{ "bytes": 40960, "omitted": "too_large" }
+```
+
+`bytes` is the file's size. `omitted` says why the text was not kept:
+
+- `too_large` — the file is over 16 KiB.
+- `not_text` — the file is not valid UTF-8, or holds a NUL byte.
+- `run_cap` — the run had already kept 64 files, or the file is larger than what is left of the
+  run's 96 KiB.
+
+The 64-file and 96 KiB limits cover the whole run, every diff in `diff-scope.json` together. Diffs
+are read in the order of `diffs`, and a diff that is dropped (see below) spends none of it. What
+reaches the judge is described in `eval-magic docs judging`: a file whose text was not kept appears
+in the bundle's changed-file list only.
 
 ### Work outside the environment's working tree
 
