@@ -166,3 +166,43 @@ fn a_plain_package_json_detects_language_javascript_with_dev_and_start() {
     }
     assert!(!commands.contains(&"npx next dev"), "{commands:?}");
 }
+
+/// A claude-code run hooks the native tools the guard checks, and an MCP
+/// allowance authored in `evals.json` reaches the dispatch and the marker.
+#[test]
+fn a_guarded_claude_run_hooks_native_tools_and_freezes_an_mcp_allowance() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = r#"{
+      "skill_name": "mr-review",
+      "guard": { "allow_tools": ["mcp__github"] },
+      "evals": [{
+        "id": "e1",
+        "prompt": "triage the issue",
+        "expected_output": "triaged"
+      }]
+    }"#;
+    let (skill_dir, cwd) = setup(tmp.path(), evals);
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--guard"])
+        .assert()
+        .success();
+
+    let env = cli_env_dir(&cwd, "g1", "with_skill");
+    let settings = read_json(&env.join(".claude/settings.local.json"));
+    let matcher = settings["hooks"]["PreToolUse"][0]["matcher"]
+        .as_str()
+        .unwrap();
+    for token in ["^Bash$", "^EnterWorktree$", "^mcp__"] {
+        assert!(matcher.contains(token), "{token} in {matcher}");
+    }
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let policy = &dispatch["tasks"][0]["guard_policy"];
+    assert_eq!(policy["allow_tools"], serde_json::json!(["mcp__github"]));
+    let marker = read_json(&env.join(".claude/skills/.slow-powers-eval-guard.json"));
+    assert_eq!(marker["guardPolicy"], *policy);
+}

@@ -22,7 +22,7 @@ pub(crate) fn validate_policy_syntax(policy: &GuardPolicyConfig) -> Result<(), S
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-+_.".contains(&byte))
         {
             return Err(format!(
-                "allow_tools entry {tool:?} must be a literal executable basename"
+                "allow_tools entry {tool:?} must be a literal executable basename or an MCP tool name"
             ));
         }
     }

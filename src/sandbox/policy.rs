@@ -3,14 +3,15 @@
 //! Stateless classifiers shared by the armed guard ([`super::decide`]) and
 //! `pipeline::detect-stray-writes`: which tools write, which Bash commands
 //! mutate state outside a sandbox, and whether a path falls under an allowed
-//! root. Tool names come from the adapters' cross-harness vocabulary union
-//! ([`all_tool_vocabulary`]), so no harness's tool naming is hardcoded here.
+//! root. Tool names come from the adapters' cross-harness unions
+//! ([`all_tool_vocabulary`] and [`all_guard_native_tools`]), so no harness's
+//! tool naming is hardcoded here.
 
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::adapters::all_tool_vocabulary;
+use crate::adapters::{all_guard_native_tools, all_tool_vocabulary};
 
 /// True for a tool name that writes the filesystem with a single target path
 /// argument, in any harness's vocabulary.
@@ -37,6 +38,37 @@ pub fn is_shell_tool(tool_name: &str) -> bool {
         .shell_tools
         .iter()
         .any(|t| t == tool_name)
+}
+
+/// True for a tool that enters or creates a linked working tree (Claude Code's
+/// `EnterWorktree`), in any harness's guard data.
+pub fn is_worktree_tool(tool_name: &str) -> bool {
+    all_guard_native_tools()
+        .worktree_tools
+        .iter()
+        .any(|t| t == tool_name)
+}
+
+/// True for an MCP tool: a name that starts with a prefix some harness's guard
+/// data declares (Claude Code's `mcp__`).
+pub fn is_mcp_tool(tool_name: &str) -> bool {
+    all_guard_native_tools()
+        .mcp_tool_prefixes
+        .iter()
+        .any(|prefix| tool_name.starts_with(prefix.as_str()))
+}
+
+/// True when `allow_tools` names this MCP tool exactly or names the server it
+/// belongs to: `mcp__github` allows `mcp__github__create_issue`, while
+/// `mcp__git` does not. Entries are matched on the `__` boundary, not as a
+/// bare string prefix.
+pub fn mcp_tool_allowed(tool_name: &str, allow_tools: &[String]) -> bool {
+    allow_tools.iter().any(|entry| {
+        tool_name == entry
+            || tool_name
+                .strip_prefix(entry.as_str())
+                .is_some_and(|rest| rest.starts_with("__"))
+    })
 }
 
 /// Pull the target path from a write or read tool's arguments (`file_path` →

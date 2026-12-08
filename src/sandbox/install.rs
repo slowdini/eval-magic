@@ -277,7 +277,7 @@ mod tests {
   "hooks": {{
     "PreToolUse": [
       {{
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "matcher": "^Write$|^Edit$|^MultiEdit$|^NotebookEdit$|^Bash$|^EnterWorktree$|^mcp__",
         "hooks": [
           {{
             "type": "command",

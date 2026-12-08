@@ -407,6 +407,47 @@ fn guard_denials_append_privacy_safe_sorted_metadata_and_allows_do_not_log() {
 }
 
 #[test]
+fn a_claude_mcp_denial_returns_the_hook_verdict_and_logs_a_record_without_a_command() {
+    let tmp = TempDir::new().unwrap();
+    let eval_root = absolutize(&tmp.path().join("eval-root"));
+    fs::create_dir_all(&eval_root).unwrap();
+    let log_path = tmp.path().join("guard-denials.jsonl");
+    fs::write(&log_path, "").unwrap();
+    let marker: GuardMarker = serde_json::from_value(json!({
+        "active": true,
+        "allowedRoots": [eval_root],
+        "denialLogPath": absolutize(&log_path),
+    }))
+    .unwrap();
+    let payload = json!({
+        "hook_event_name": "PreToolUse",
+        "cwd": eval_root,
+        "tool_name": "mcp__plugin_figma_figma__use_figma",
+        "tool_input": { "fileKey": "abc", "code": "not persisted" },
+    });
+
+    let out = verdict("claude-code", &payload.to_string(), Some(marker)).expect("should block");
+
+    let out: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert_eq!(
+        out["hookSpecificOutput"]["permissionDecisionReason"],
+        "eval guard: blocked mcp__plugin_figma_figma__use_figma (MCP tools are not permitted in \
+         this environment)"
+    );
+    let raw = fs::read_to_string(&log_path).unwrap();
+    let record: Value = serde_json::from_str(raw.lines().next().unwrap()).unwrap();
+    assert_eq!(record["tool"], "mcp__plugin_figma_figma__use_figma");
+    assert_eq!(record["resolved_targets"], json!([]));
+    assert_eq!(record["input_keys"], json!(["code", "fileKey"]));
+    assert!(
+        record.get("command").is_none(),
+        "only shell tools record a command: {record}"
+    );
+    assert!(!raw.contains("not persisted"), "{raw}");
+}
+
+#[test]
 fn guard_denial_command_is_capped_at_300_bytes_on_a_char_boundary_with_a_marker() {
     let tmp = TempDir::new().unwrap();
     let eval_root = absolutize(&tmp.path().join("eval-root"));

@@ -260,7 +260,10 @@ fn docs_guard_keeps_configuration_defaults_and_boundary_contracts() {
         .stdout(contains("dispatch.json"))
         .stdout(contains("guard_armed"))
         .stdout(contains("unknown"))
-        .stdout(contains("cannot override"));
+        .stdout(contains("cannot override"))
+        .stdout(contains("Control native tools"))
+        .stdout(contains("EnterWorktree"))
+        .stdout(contains("mcp__<server>"));
 
     skill_eval()
         .args(["run", "--help"])

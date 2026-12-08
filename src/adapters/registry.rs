@@ -473,6 +473,15 @@ mod tests {
     use crate::adapters::descriptor::layers::{Layer, embedded_sources};
 
     #[test]
+    fn all_guard_native_tools_unions_what_the_embedded_harnesses_declare() {
+        // Only Claude Code declares native tools today; a harness that starts
+        // declaring some has to update this pin on purpose.
+        let native = all_guard_native_tools();
+        assert_eq!(native.worktree_tools, ["EnterWorktree"]);
+        assert_eq!(native.mcp_tool_prefixes, ["mcp__"]);
+    }
+
+    #[test]
     fn all_config_dir_names_unions_every_adapter() {
         assert_eq!(
             all_config_dir_names(),

@@ -329,7 +329,10 @@ engine, `engine` (the install-mechanism discriminator, default `json-hooks`), an
 fields: `json-hooks` (Antigravity, Claude Code, Codex) declares `hooks_file`, optional `hooks_key`
 (defaults to `"hooks"`), `matcher`, `command_template`, and `hook_entry`; `opencode-plugin` and
 `cline-plugin` declare `plugin_file` instead — plus `[tools]` (the write/patch/shell/read vocabulary) and `run.supports_guard` (validated to stay in lockstep with
-the `[guard]` table). There is no guard code capability: one engine module
+the `[guard]` table). Every engine may also declare `worktree_tools` (tools that enter a linked
+working tree; the arbiter checks their `path`) and `mcp_tool_prefixes` (tool-name prefixes that mark
+MCP tools; denied unless the eval's `allow_tools` names them). Under `json-hooks` each entry must
+also be a `matcher` token. There is no guard code capability: one engine module
 (`src/adapters/guard.rs`) holds three install arms selected by `engine` and a single shared verdict
 path. `json-hooks` merges the rendered hook entry into `hooks_file`; `opencode-plugin` stages an
 embedded JS project plugin (`harnesses/opencode-guard-plugin.js`, `{exe}`/`{marker}` substituted
@@ -342,10 +345,12 @@ array into one `command` string first — and returns `{skip: true, reason}` to 
 auto-loads project plugin dirs in headless dispatches too. The templates' authored JSON key order is
 serialized verbatim — the verdict bytes are the harness's on-disk contract. Validation proves the
 per-engine shape (the schema's conditional requiredness, plus load-time checks barring the other
-engine's fields), that every hooked `matcher` tool is declared in `[tools]` (json-hooks), that
-the templates parse as JSON, and that their `{command}`/`{matcher}`/`{reason}` placeholders sit
-in string values. Patch payload extraction accepts structured `files` plus raw
-`command`/`patch`/`input`/`content`/`patchText` bodies and validates every source and destination.
+engine's fields), that every hooked `matcher` token is declared in `[tools]`, `worktree_tools` or
+`mcp_tool_prefixes`, and that every `worktree_tools` or `mcp_tool_prefixes` entry is a `matcher`
+token (json-hooks), that the templates parse as JSON, and that their
+`{command}`/`{matcher}`/`{reason}` placeholders sit in string values. Patch payload extraction
+accepts structured `files` plus raw `command`/`patch`/`input`/`content`/`patchText` bodies and
+validates every source and destination.
 The quote-aware Bash scanner resolves literal redirect and `tee` targets from the invocation cwd;
 dynamic, malformed, or outside targets remain denied. It reads unquoted `( … )` groups and `$( … )`
 bodies as commands of their own and unwraps `sh`, `bash`, `dash`, `ksh`, and `zsh` run with `-c` or
@@ -358,7 +363,8 @@ Read-only `git remote`, `git remote -v`, `git remote get-url`, and config reads 
 guard arbiter and
 `detect-stray-writes` classify tool names against the cross-harness vocabulary union
 (`all_tool_vocabulary`), so wiring a guard or transcript ingest without declaring the harness's
-tool names is rejected at descriptor load. The hidden `guard` /
+tool names is rejected at descriptor load. The arbiter's worktree and MCP rules read the same kind
+of union (`all_guard_native_tools`). The hidden `guard` /
 `guard-codex` subcommands are frozen hook entry-point aliases (a stable on-disk contract); a new
 guard-capable built-in uses the generic `guard-hook --harness <label>` entry point (OpenCode's
 plugin spawns exactly that) — a descriptor `[guard]` block is all it takes, no bespoke

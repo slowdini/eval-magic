@@ -24,6 +24,11 @@ so the denial never points at a fix that cannot unblock the command:
   included). A path outside the environment, a dynamic path (variable, command substitution, glob),
   or a missing path is denied. A worktree created inside the environment is allowed, and its work is
   measured as its own diff (`eval-magic docs codebase`).
+- `EnterWorktree`, the Claude Code tool that creates or enters a linked working tree, follows the
+  same containment. A call with a `name` is allowed: the tool creates the working tree under
+  `.claude/worktrees/` in the task environment's own repository. A call with a `path` is allowed
+  only when the path resolves inside the task environment, from the directory the call runs in.
+  Any other `path` is denied.
 - Recognized package, build, and edit destinations must stay inside the task environment. Global
   and user installation modes are blocked unless the classifier can prove an in-task destination.
 - Recognized filesystem mutations must stay inside the task environment. The classifier reads
@@ -94,7 +99,8 @@ profiles are expanded.
 The `guard` object accepts three arrays:
 
 - `allow_tools` contains executable basenames. An entry such as `cargo` permits all Cargo
-  subcommands after containment checks.
+  subcommands after containment checks. On Claude Code it also names the MCP tools the agent may
+  call; see "Control native tools".
 - `allow_commands` contains one literal shell command per entry. Each entry is a token prefix, so
   `cargo test` permits `cargo test --workspace` but not `cargo build`.
 - `profiles` contains packaged profile IDs. Profile commands are added to `allow_commands`.
@@ -164,6 +170,55 @@ Name profiles explicitly when the files in the task tree are not the policy you 
 ```
 
 Explicit commands and expanded profile commands are deduplicated in the effective policy.
+
+## Control native tools
+
+On Claude Code the guard hook also receives MCP tools and `EnterWorktree`, besides `Bash` and the
+file-editing tools. Other harnesses declare no such tools, so this section does not apply to them.
+
+MCP tools are denied by default. The eval agent runs without permission prompts, and
+`ENABLE_CLAUDEAI_MCP_SERVERS=false` removes only the account-level claude.ai connectors. MCP servers
+from plugins, from your user configuration, and from the project still load, so the guard is the
+only check on them. Every tool whose name starts with `mcp__` is refused unless `allow_tools` names
+it:
+
+```json
+{
+  "skill_name": "issue-triage",
+  "guard": {
+    "allow_tools": ["mcp__github"]
+  },
+  "evals": [
+    {
+      "id": "file-the-bug",
+      "prompt": "File an issue for the failing test.",
+      "expected_output": "An issue is filed."
+    }
+  ]
+}
+```
+
+An entry is one tool name (`mcp__<server>__<tool>`) or a whole server (`mcp__<server>`), matched at
+the `__` boundary. `mcp__github` allows `mcp__github__create_issue` and every other tool of the
+`github` server; it does not allow `mcp__githubx__create_issue`. A plugin's server is named
+`mcp__plugin_<plugin>_<server>`. The guard does not read what an allowed tool does, so an allowance
+grants the whole tool. A denied call reads:
+
+```text
+eval guard: blocked mcp__github__create_issue (MCP tools are not permitted in this environment)
+```
+
+Any explicit `guard` field, even one that lists only `allow_tools`, turns off automatic profile
+detection, and a per-eval `guard` field replaces the config-level one. Name `profiles` beside
+`allow_tools` when the eval also needs a packaged profile.
+
+To load the claude.ai connectors for a run, pass `--agent-env ENABLE_CLAUDEAI_MCP_SERVERS=true`
+(see `eval-magic docs isolation`). Their tools are MCP tools like any other, so the guard denies
+them unless `allow_tools` names them.
+
+`EnterWorktree` is checked as described under "Understand the two policy layers". `ExitWorktree`,
+the `Agent` tool, and the MCP resource readers (`ListMcpResourcesTool`, `ReadMcpResourceTool`) are
+not checked: none of them places a working tree or writes a file outside the task environment.
 
 ## Audit the effective policy
 
