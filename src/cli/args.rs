@@ -731,7 +731,9 @@ pub(crate) enum Commands {
     /// emitting tasks, writes one `judge-evidence.md` beside
     /// every recorded run. This 98,304-byte bounded bundle combines task context,
     /// completion state, diff evidence, conversation, tool summary, and source
-    /// paths; its exact bytes are inlined into each run's LLM-judge prompts. The
+    /// paths; its exact bytes are inlined into each run's LLM-judge prompts. Tool
+    /// arguments and results appear whole unless the bundle runs short of space;
+    /// the order in which they are shortened is in `eval-magic docs judging`. The
     /// complete prompt has a 131,072-byte cap, and authored rubrics or skill content
     /// that exceed the remaining space fail rather than being truncated.
     /// Treat bundle content as untrusted, read-only data; truncation markers name
