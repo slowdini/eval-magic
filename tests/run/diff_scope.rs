@@ -55,15 +55,29 @@ fn ingest_writes_diff_scope_for_every_run_without_an_assertion() {
     assert_eq!(with["lines_added"], 2);
     assert_eq!(with["lines_removed"], 1);
     assert_eq!(with["hunks"], 2);
+    assert_eq!(with["diffs"].as_array().unwrap().len(), 1);
+    assert_eq!(with["diffs"][0]["kind"], "environment");
+    assert_eq!(with["diffs"][0]["name"], ".");
+    let with_root = dispatch["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["condition"] == "with_skill")
+        .map(|task| Path::new(task["eval_root"].as_str().unwrap()))
+        .unwrap();
     assert_eq!(
-        with["files"],
+        with["diffs"][0]["base"],
+        git_stdout(with_root, &["rev-parse", BASELINE_REF]).trim()
+    );
+    assert_eq!(
+        with["diffs"][0]["files"],
         json!([
             { "path": "notes.txt", "status": "added", "lines_added": 1, "lines_removed": 0 },
             { "path": "source.txt", "status": "modified", "lines_added": 1, "lines_removed": 1 },
         ])
     );
-    assert_eq!(with["patch"]["path"], "diff.patch");
-    assert_eq!(with["patch"]["truncated"], false);
+    assert_eq!(with["diffs"][0]["patch"]["path"], "diff.patch");
+    assert_eq!(with["diffs"][0]["patch"]["truncated"], false);
     let patch = read_str(&with_dir.join("diff.patch"));
     assert!(patch.contains("-old"), "{patch}");
     assert!(patch.contains("+new"), "{patch}");
@@ -72,7 +86,10 @@ fn ingest_writes_diff_scope_for_every_run_without_an_assertion() {
         !patch.contains("artifact.txt"),
         "framework outputs stay out of the patch: {patch}"
     );
-    assert_eq!(with["patch"]["bytes"].as_u64().unwrap(), patch.len() as u64);
+    assert_eq!(
+        with["diffs"][0]["patch"]["bytes"].as_u64().unwrap(),
+        patch.len() as u64
+    );
 
     let without_dir = iteration_dir(&cwd).join("eval-edit/without_skill");
     let without = read_json(&without_dir.join("diff-scope.json"));
@@ -80,7 +97,7 @@ fn ingest_writes_diff_scope_for_every_run_without_an_assertion() {
     assert_eq!(without["lines_added"], 0);
     assert_eq!(without["lines_removed"], 0);
     assert_eq!(without["hunks"], 0);
-    assert_eq!(without["files"], json!([]));
+    assert_eq!(without["diffs"][0]["files"], json!([]));
     assert_eq!(
         read_str(&without_dir.join("diff.patch")),
         "",
@@ -544,7 +561,10 @@ fn revision_mode_measures_and_captures_the_diff_for_both_arms() {
         assert_eq!(measured["files_touched"], 1, "{condition}");
         assert_eq!(measured["lines_added"], 1, "{condition}");
         assert_eq!(measured["lines_removed"], 1, "{condition}");
-        assert_eq!(measured["files"][0]["path"], "source.txt", "{condition}");
+        assert_eq!(
+            measured["diffs"][0]["files"][0]["path"], "source.txt",
+            "{condition}"
+        );
         let patch = read_str(&cell.join("diff.patch"));
         assert!(patch.contains("-old"), "{condition}: {patch}");
         assert!(patch.contains("+new"), "{condition}: {patch}");
@@ -623,7 +643,7 @@ fn ingest_measures_from_the_overlay_commit_when_the_overlay_is_its_own_commit() 
     let with = read_json(&with_dir.join("diff-scope.json"));
     assert_eq!(with["files_touched"], 1);
     assert_eq!(
-        with["files"],
+        with["diffs"][0]["files"],
         json!([
             { "path": "source.txt", "status": "modified", "lines_added": 1, "lines_removed": 1 },
         ])

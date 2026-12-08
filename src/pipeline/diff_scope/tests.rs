@@ -19,6 +19,20 @@ fn git(isolated: &IsolatedGit, root: &Path, args: &[&str]) {
     );
 }
 
+/// `git` in `root`, returning its trimmed stdout and failing the test on a
+/// non-zero exit.
+fn git_out(isolated: &IsolatedGit, root: &Path, args: &[&str]) -> String {
+    let output = isolated.run(root, args, &[]);
+    assert_eq!(
+        output.status,
+        Some(0),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
 /// A task environment as `run` leaves one: a Git repository whose start
 /// state is `refs/eval-magic/baseline`, with framework outputs excluded.
 ///
@@ -259,9 +273,9 @@ fn a_measurement_writes_the_patch_beside_its_metrics() {
     assert!(patch.contains("--- a/source.txt"), "{patch}");
     assert!(patch.contains("-before"), "{patch}");
     assert!(patch.contains("+after"), "{patch}");
-    assert!(!record.patch.truncated, "{record:?}");
-    assert_eq!(record.patch.bytes, patch.len() as u64);
-    assert_eq!(record.patch.path, PATCH_FILE);
+    assert!(!record.diffs[0].patch.truncated, "{record:?}");
+    assert_eq!(record.diffs[0].patch.bytes, patch.len() as u64);
+    assert_eq!(record.diffs[0].patch.path, PATCH_FILE);
 }
 
 /// An agent that changed nothing is a real, reportable outcome: zero
@@ -279,8 +293,8 @@ fn a_run_with_no_changes_reports_zero_metrics_and_an_empty_patch() {
 
     let record = measure_task_diff(&eval_root, &run_dir).unwrap();
     assert_eq!(record.metrics, DiffScopeMetrics::default());
-    assert_eq!(record.patch.bytes, 0);
-    assert!(!record.patch.truncated);
+    assert_eq!(record.diffs[0].patch.bytes, 0);
+    assert!(!record.diffs[0].patch.truncated);
     assert_eq!(fs::read_to_string(run_dir.join(PATCH_FILE)).unwrap(), "");
 }
 
@@ -305,7 +319,7 @@ fn the_record_lists_every_changed_file_with_its_status() {
 
     let record = measure_task_diff(&eval_root, &run_dir).unwrap();
     assert_eq!(
-        record.files,
+        record.diffs[0].files,
         vec![
             ChangedFile {
                 path: "changed.txt".to_string(),
@@ -381,12 +395,16 @@ fn a_diff_past_the_cap_is_captured_truncated_while_the_metrics_stay_whole() {
     fs::write(eval_root.join("generated.txt"), &bulk).unwrap();
 
     let record = measure_task_diff(&eval_root, &run_dir).unwrap();
-    assert!(record.patch.truncated, "{:?}", record.patch);
+    assert!(
+        record.diffs[0].patch.truncated,
+        "{:?}",
+        record.diffs[0].patch
+    );
     assert_eq!(record.metrics.lines_added, lines);
     assert_eq!(record.metrics.files_touched, 1);
 
     let patch = fs::read(run_dir.join(PATCH_FILE)).unwrap();
-    assert_eq!(record.patch.bytes, patch.len() as u64);
+    assert_eq!(record.diffs[0].patch.bytes, patch.len() as u64);
     assert!(
         patch.len() < bulk.len(),
         "a capped patch must be smaller than the diff it stands for"
@@ -423,14 +441,14 @@ fn ignored_files_do_not_count_but_a_force_added_path_still_does() {
 
     let record = measure_task_diff(&eval_root, &run_dir).unwrap();
     assert_eq!(
-        record
+        record.diffs[0]
             .files
             .iter()
             .map(|file| file.path.as_str())
             .collect::<Vec<_>>(),
         vec![".claude/skills/SKILL.md"],
         "{:?}",
-        record.files
+        record.diffs[0].files
     );
     assert_eq!(record.metrics.files_touched, 1);
 }
@@ -455,7 +473,7 @@ fn a_rename_counts_as_the_two_files_it_touches() {
 
     let record = measure_task_diff(&eval_root, &run_dir).unwrap();
     assert_eq!(
-        record.files,
+        record.diffs[0].files,
         vec![
             ChangedFile {
                 path: "moved.txt".to_string(),
@@ -472,4 +490,273 @@ fn a_rename_counts_as_the_two_files_it_touches() {
         ]
     );
     assert_eq!(record.metrics.files_touched, 2);
+}
+
+/// The ids a record carries are what was measured, so a reader can re-run
+/// Git against them: `base` is the commit the baseline ref named, `head` is
+/// where the branch stood, and `tree` is the working tree as a tree object.
+#[test]
+fn the_environment_diff_records_where_it_was_measured_from() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let eval_root = temp.path().join("env");
+    let run_dir = temp.path().join("run");
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
+    fs::write(eval_root.join("source.txt"), "before\n").unwrap();
+
+    baselined_repo(&eval_root);
+    fs::write(eval_root.join("source.txt"), "after\n").unwrap();
+
+    let record = measure_task_diff(&eval_root, &run_dir).unwrap();
+    assert_eq!(record.diffs.len(), 1, "{record:?}");
+    let diff = &record.diffs[0];
+    let isolated = IsolatedGit::new().unwrap();
+    assert_eq!(diff.kind, DiffKind::Environment);
+    assert_eq!(diff.name, ".");
+    assert_eq!(diff.branch.as_deref(), Some("work"));
+    assert_eq!(
+        diff.base,
+        git_out(&isolated, &eval_root, &["rev-parse", BASELINE_REF])
+    );
+    assert_eq!(
+        diff.head,
+        git_out(&isolated, &eval_root, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(diff.base, diff.head);
+    assert_eq!(
+        git_out(
+            &isolated,
+            &eval_root,
+            &["diff", "--name-only", &diff.base, &diff.tree]
+        ),
+        "source.txt"
+    );
+}
+
+/// The recorded ids are enough to reproduce the captured patch with plain
+/// `git diff <base> <tree>` run inside the environment.
+#[test]
+fn git_diff_of_the_recorded_base_and_tree_reproduces_the_patch() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let eval_root = temp.path().join("env");
+    let run_dir = temp.path().join("run");
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
+    fs::write(eval_root.join("source.txt"), "before\n").unwrap();
+
+    baselined_repo(&eval_root);
+    fs::write(eval_root.join("source.txt"), "after\n").unwrap();
+    fs::write(eval_root.join("created.txt"), "fresh\n").unwrap();
+
+    let record = measure_task_diff(&eval_root, &run_dir).unwrap();
+    let diff = &record.diffs[0];
+    let isolated = IsolatedGit::new().unwrap();
+    let reproduced = isolated.run(&eval_root, &["diff", &diff.base, &diff.tree], &[]);
+    assert_eq!(reproduced.status, Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&reproduced.stdout),
+        fs::read_to_string(run_dir.join(PATCH_FILE)).unwrap()
+    );
+}
+
+/// A commit the agent made moves `HEAD` but not the baseline, so the diff is
+/// still measured from where the run started and the commit's files show.
+#[test]
+fn a_commit_on_the_environment_branch_moves_head_and_leaves_base() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let eval_root = temp.path().join("env");
+    let run_dir = temp.path().join("run");
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
+    fs::write(eval_root.join("source.txt"), "before\n").unwrap();
+
+    baselined_repo(&eval_root);
+    let isolated = IsolatedGit::new().unwrap();
+    let baseline = git_out(&isolated, &eval_root, &["rev-parse", BASELINE_REF]);
+    fs::write(eval_root.join("b.txt"), "committed\n").unwrap();
+    git(&isolated, &eval_root, &["add", "b.txt"]);
+    git(
+        &isolated,
+        &eval_root,
+        &[
+            "commit",
+            "--quiet",
+            "--no-gpg-sign",
+            "--no-verify",
+            "-m",
+            "agent work",
+        ],
+    );
+
+    let record = measure_task_diff(&eval_root, &run_dir).unwrap();
+    let diff = &record.diffs[0];
+    assert_eq!(diff.base, baseline);
+    assert_ne!(diff.head, diff.base);
+    assert_eq!(
+        diff.head,
+        git_out(&isolated, &eval_root, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        diff.files,
+        vec![ChangedFile {
+            path: "b.txt".to_string(),
+            status: ChangeStatus::Added,
+            lines_added: 1,
+            lines_removed: 0,
+        }]
+    );
+}
+
+#[test]
+fn a_detached_head_records_no_branch() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let eval_root = temp.path().join("env");
+    let run_dir = temp.path().join("run");
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
+    fs::write(eval_root.join("source.txt"), "before\n").unwrap();
+
+    baselined_repo(&eval_root);
+    let isolated = IsolatedGit::new().unwrap();
+    git(&isolated, &eval_root, &["checkout", "--quiet", "--detach"]);
+
+    let record = measure_task_diff(&eval_root, &run_dir).unwrap();
+    assert_eq!(record.diffs[0].branch, None);
+}
+
+/// `git checkout --orphan` leaves `HEAD` pointing at a branch with no commit.
+/// There is no commit to name as `head`, so the measurement falls back to the
+/// baseline rather than failing.
+#[test]
+fn an_unborn_head_falls_back_to_the_baseline_commit() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let eval_root = temp.path().join("env");
+    let run_dir = temp.path().join("run");
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
+    fs::write(eval_root.join("source.txt"), "before\n").unwrap();
+
+    baselined_repo(&eval_root);
+    let isolated = IsolatedGit::new().unwrap();
+    git(
+        &isolated,
+        &eval_root,
+        &["checkout", "--quiet", "--orphan", "other"],
+    );
+
+    let record = measure_task_diff(&eval_root, &run_dir).unwrap();
+    let diff = &record.diffs[0];
+    assert_eq!(diff.head, diff.base);
+    assert_eq!(diff.branch.as_deref(), Some("other"));
+}
+
+#[test]
+fn totals_are_the_saturating_sum_over_diffs() {
+    let mut first = DiffRecord::fixture(DiffKind::Environment, ".", vec![]);
+    first.metrics = DiffScopeMetrics {
+        files_touched: 1,
+        lines_added: 2,
+        lines_removed: 3,
+        hunks: 4,
+    };
+    let mut second = DiffRecord::fixture(DiffKind::Worktree, "wt", vec![]);
+    second.metrics = DiffScopeMetrics {
+        files_touched: u64::MAX,
+        lines_added: 0,
+        lines_removed: 0,
+        hunks: 0,
+    };
+
+    let record = DiffScopeRecord::from_diffs(vec![first, second]);
+    assert_eq!(
+        record.metrics,
+        DiffScopeMetrics {
+            files_touched: u64::MAX,
+            lines_added: 2,
+            lines_removed: 3,
+            hunks: 4,
+        }
+    );
+}
+
+#[test]
+fn the_record_serializes_counters_flat_and_each_diff_nested() {
+    let record = DiffScopeRecord::from_diffs(vec![DiffRecord::fixture(
+        DiffKind::Environment,
+        ".",
+        vec![ChangedFile {
+            path: "NOTES.md".to_string(),
+            status: ChangeStatus::Modified,
+            lines_added: 3,
+            lines_removed: 1,
+        }],
+    )]);
+    let zero = "0".repeat(40);
+
+    let value = serde_json::to_value(&record).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "files_touched": 1,
+            "lines_added": 3,
+            "lines_removed": 1,
+            "hunks": 0,
+            "diffs": [{
+                "kind": "environment",
+                "name": ".",
+                "base": zero,
+                "head": zero,
+                "tree": zero,
+                "files_touched": 1,
+                "lines_added": 3,
+                "lines_removed": 1,
+                "hunks": 0,
+                "files": [{
+                    "path": "NOTES.md",
+                    "status": "modified",
+                    "lines_added": 3,
+                    "lines_removed": 1
+                }],
+                "patch": {"path": "diff.patch", "bytes": 0, "truncated": false}
+            }]
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<DiffScopeRecord>(value).unwrap(),
+        record
+    );
+}
+
+/// A `diff-scope.json` with `files` and `patch` at the top level rather than
+/// under `diffs` is not a record the graders can read, so reusing it is
+/// refused by name instead.
+#[test]
+fn a_diff_scope_in_the_old_shape_is_rejected_when_reused() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let eval_root = temp.path().join("env");
+    let iteration_dir = temp.path().join("iteration-1");
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::create_dir_all(&iteration_dir).unwrap();
+    let run_dir = iteration_with_one_task(&iteration_dir, &eval_root);
+    fs::write(
+        run_dir.join(RESULT_FILE),
+        serde_json::json!({
+            "files_touched": 0,
+            "lines_added": 0,
+            "lines_removed": 0,
+            "hunks": 0,
+            "files": [],
+            "patch": {"path": "diff.patch", "bytes": 0, "truncated": false}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let error = measure_iteration_diff_scopes(&iteration_dir).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("does not match the diff-scope schema"),
+        "{error}"
+    );
 }
