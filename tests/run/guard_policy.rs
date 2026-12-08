@@ -98,14 +98,7 @@ fn per_eval_guard_replaces_the_default_and_disables_detection() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args([
-            "--skill",
-            "mr-review",
-            "--mode",
-            "new-skill",
-            "--dry-run",
-            "--no-guard",
-        ])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -205,4 +198,37 @@ fn a_guarded_claude_run_hooks_native_tools_and_freezes_an_mcp_allowance() {
     assert_eq!(policy["allow_tools"], serde_json::json!(["mcp__github"]));
     let marker = read_json(&env.join(".claude/skills/.slow-powers-eval-guard.json"));
     assert_eq!(marker["guardPolicy"], *policy);
+}
+
+/// A plan-only dry run still rejects an eval's unknown guard profile: the suite is validated
+/// while the request resolves, before any directory exists.
+#[test]
+fn dry_run_rejects_an_unknown_guard_profile() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = r#"{
+      "skill_name": "mr-review",
+      "evals": [{
+        "id": "e1",
+        "prompt": "triage the issue",
+        "expected_output": "triaged",
+        "guard": { "profiles": ["nope/nothing"] }
+      }]
+    }"#;
+    let (skill_dir, cwd) = setup(tmp.path(), evals);
+    let ws = tmp.path().join("ws");
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .arg("--workspace-dir")
+        .arg(&ws)
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "unknown guard profile \"nope/nothing\"",
+        ));
+
+    assert!(!ws.exists());
 }

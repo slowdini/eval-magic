@@ -29,7 +29,7 @@ fn prepare(root: &Path, evals: Value, extra: &[&str]) -> (std::path::PathBuf, st
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--dry-run"])
+        .args(["--skill", "mr-review", "--no-guard"])
         .args(extra)
         .assert()
         .success();
@@ -262,7 +262,7 @@ fn the_cli_selected_eval_owner_must_belong_to_a_multi_skill_treatment() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--dry-run"])
+        .args(["--skill", "mr-review", "--no-guard"])
         .assert()
         .failure()
         .stderr(predicates::str::contains(
@@ -283,7 +283,7 @@ fn a_multi_skill_treatment_rejects_a_single_stage_name_override() {
         .args([
             "--skill",
             "mr-review",
-            "--dry-run",
+            "--no-guard",
             "--stage-name",
             "custom",
         ])
@@ -327,7 +327,7 @@ fn mode_b_snapshots_and_stages_every_treatment_member() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "revision", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "revision", "--no-guard"])
         .assert()
         .success();
 
@@ -508,7 +508,7 @@ fn provenance_names_the_source_and_revision_of_every_treatment_member() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--dry-run"])
+        .args(["--skill", "mr-review", "--no-guard"])
         .assert()
         .success();
 

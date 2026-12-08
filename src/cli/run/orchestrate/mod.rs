@@ -54,6 +54,8 @@ pub struct RunOptions<'a> {
     pub only: Option<&'a [String]>,
     pub skip: Option<&'a [String]>,
     pub iteration: Option<u32>,
+    /// `--dry-run`: print the plan and return before any directory, file or environment is
+    /// created.
     pub dry_run: bool,
     pub no_stage: bool,
     /// Tri-state write guard: `None` = auto (the preflight resolves it to
@@ -211,7 +213,8 @@ struct StagedTreatmentSkill {
     slug: Option<String>,
 }
 
-/// Build the iteration workspace and dispatch plan for a run.
+/// Build the iteration workspace and dispatch plan for a run. With `opts.dry_run` it prints the
+/// plan and returns before anything is written.
 pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> {
     // Git is a hard runtime dependency for task-repository isolation. Probe it
     // before resolution chooses or creates any iteration workspace.
@@ -291,6 +294,10 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
     let opts = &preflight.opts;
 
     print_run_plan(ctx, opts, &resolved);
+    if opts.dry_run {
+        print_dry_run_summary(opts, &resolved);
+        return Ok(());
+    }
     let staged = stage::stage_conditions(ctx, opts, &resolved)?;
     for warning in &staged.warnings {
         eprintln!("⚠ {warning}");
@@ -303,8 +310,13 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
 
 /// Print the run plan (conditions, selection, staging mode) to stdout.
 fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) {
+    let (verb, note) = if opts.dry_run {
+        ("Planning", " — dry run, nothing is written")
+    } else {
+        ("Preparing", "")
+    };
     println!(
-        "Preparing {} iteration-{} ({})",
+        "{verb} {} iteration-{} ({}){note}",
         ctx.skill_name,
         r.iteration,
         mode_str(r.mode)
@@ -486,10 +498,59 @@ fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) {
         );
     }
     if opts.guard_armed() {
+        let state = if opts.dry_run { "would arm" } else { "armed" };
         println!(
-            "  guard: armed — the write guard blocks out-of-env writes during dispatch (--no-guard to opt out)"
+            "  guard: {state} — the write guard blocks out-of-env writes during dispatch (--no-guard to opt out)"
         );
     }
+}
+
+/// Runs per condition of each selected eval, in config order.
+fn selected_run_counts(opts: &RunOptions, r: &Resolved) -> Vec<u32> {
+    r.selected_evals
+        .iter()
+        .map(|eval| eval.runs.unwrap_or(opts.runs))
+        .collect()
+}
+
+/// 2 conditions × the runs of every selected eval.
+fn planned_dispatch_count(run_counts: &[u32]) -> usize {
+    2 * run_counts.iter().map(|&runs| runs as usize).sum::<usize>()
+}
+
+/// The `N dispatches required (…)` line, without its leading blank line. `num_tasks` is the number
+/// of dispatches the run wrote or, for a dry run, would write.
+fn dispatch_requirement_line(run_counts: &[u32], num_tasks: usize) -> String {
+    let evals = run_counts.len();
+    let uniform_runs = run_counts
+        .first()
+        .filter(|&&n| run_counts.iter().all(|&m| m == n));
+    match uniform_runs {
+        Some(1) => format!("{num_tasks} dispatches required ({evals} evals × 2 conditions)."),
+        Some(n) => {
+            format!("{num_tasks} dispatches required ({evals} evals × 2 conditions × {n} runs).")
+        }
+        None => format!(
+            "{num_tasks} dispatches required ({evals} evals × 2 conditions, per-eval run counts)."
+        ),
+    }
+}
+
+/// What a dry run prints after the plan: the dispatch count and what was not checked.
+fn print_dry_run_summary(opts: &RunOptions, r: &Resolved) {
+    let run_counts = selected_run_counts(opts, r);
+    println!(
+        "\n{}",
+        dispatch_requirement_line(&run_counts, planned_dispatch_count(&run_counts))
+    );
+    println!(
+        "\n--dry-run: nothing was written. Run without --dry-run to prepare iteration-{}.\n  \
+         Not checked in a dry run: the plugin-shadow preflight, ignore-file detection, task-environment\n  \
+         setup, codebase checkout, and each eval's starting_state, setup and baseline_check. `run` itself\n  \
+         spends no model usage; to inspect the generated prompts and RUNBOOK.md, run it normally and\n  \
+         discard the iteration with `eval-magic teardown`.",
+        r.iteration
+    );
 }
 
 /// Print the workspace paths, dispatch count, and the harness-specific next-step
@@ -510,36 +571,11 @@ fn print_next_steps(ctx: &RunContext, opts: &RunOptions, r: &Resolved, num_tasks
         "Runbook:            {} — a human-followed copy of the steps below.",
         r.iteration_dir.join("RUNBOOK.md").display()
     );
-    let run_counts: Vec<u32> = r
-        .selected_evals
-        .iter()
-        .map(|e| e.runs.unwrap_or(opts.runs))
-        .collect();
-    let uniform_runs = run_counts
-        .first()
-        .filter(|&&n| run_counts.iter().all(|&m| m == n));
-    match uniform_runs {
-        Some(1) => println!(
-            "\n{} dispatches required ({} evals × 2 conditions).",
-            num_tasks,
-            r.selected_evals.len()
-        ),
-        Some(n) => println!(
-            "\n{} dispatches required ({} evals × 2 conditions × {n} runs).",
-            num_tasks,
-            r.selected_evals.len()
-        ),
-        None => println!(
-            "\n{} dispatches required ({} evals × 2 conditions, per-eval run counts).",
-            num_tasks,
-            r.selected_evals.len()
-        ),
-    }
+    println!(
+        "\n{}",
+        dispatch_requirement_line(&selected_run_counts(opts, r), num_tasks)
+    );
 
-    if opts.dry_run {
-        println!("\n--dry-run: stopping after workspace prep.");
-        return;
-    }
     let target_args = command_target_args(ctx);
     // One command whatever the plan holds: scripted and one-shot tasks are both
     // runner-driven.
@@ -553,4 +589,31 @@ fn print_next_steps(ctx: &RunContext, opts: &RunOptions, r: &Resolved, num_tasks
             agent_env: &opts.agent_env,
         })
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dispatch_requirement_line, planned_dispatch_count};
+
+    #[test]
+    fn dispatch_requirement_line_covers_the_three_shapes() {
+        assert_eq!(
+            dispatch_requirement_line(&[1, 1], 4),
+            "4 dispatches required (2 evals × 2 conditions)."
+        );
+        assert_eq!(
+            dispatch_requirement_line(&[3, 3], 12),
+            "12 dispatches required (2 evals × 2 conditions × 3 runs)."
+        );
+        assert_eq!(
+            dispatch_requirement_line(&[1, 3], 8),
+            "8 dispatches required (2 evals × 2 conditions, per-eval run counts)."
+        );
+    }
+
+    #[test]
+    fn planned_dispatch_count_is_two_conditions_times_every_run() {
+        assert_eq!(planned_dispatch_count(&[1, 3]), 8);
+        assert_eq!(planned_dispatch_count(&[2]), 4);
+    }
 }

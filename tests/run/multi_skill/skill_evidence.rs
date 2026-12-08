@@ -101,7 +101,13 @@ exec_template = "fallback --cd <eval-root> <dispatch_prompt_path> > <outputs_dir
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--harness", "fallback", "--dry-run"])
+        .args([
+            "--skill",
+            "mr-review",
+            "--harness",
+            "fallback",
+            "--no-guard",
+        ])
         .assert()
         .success();
 

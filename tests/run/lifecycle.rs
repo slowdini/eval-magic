@@ -8,6 +8,7 @@ use predicates::str::contains;
 use std::fs;
 use std::path::Path;
 
+mod dry_run;
 mod guard_provenance;
 mod teardown;
 
@@ -23,7 +24,7 @@ fn missing_git_fails_before_creating_an_iteration() {
         .env("PATH", &empty_path)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .failure()
         .stderr(contains(
@@ -219,26 +220,6 @@ fn teardown_preserves_iteration_with_uncommitted_results() {
 }
 
 #[test]
-fn dry_run_skips_guard_install() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
-    skill_eval()
-        .current_dir(&cwd)
-        .args(["run", "--skill-dir"])
-        .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
-        .assert()
-        .success();
-    // Auto-arm applies, but --dry-run skips the install itself.
-    assert!(!cwd.join(".claude/settings.local.json").exists());
-    assert!(
-        !cli_env_dir(&cwd, "g1", "with_skill")
-            .join(".claude/settings.local.json")
-            .exists()
-    );
-}
-
-#[test]
 fn namespaces_agent_description_and_records_run_nonce() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
@@ -246,7 +227,7 @@ fn namespaces_agent_description_and_records_run_nonce() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -270,7 +251,7 @@ fn records_operator_declared_models_and_label_in_manifests() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .args(["--agent-model", "claude-haiku-4-5-20251001"])
         .args(["--judge-model", "claude-opus-4-8"])
         .args(["--label", "canonical-run"])
@@ -305,7 +286,7 @@ fn omitted_models_and_label_are_absent_from_conditions() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -339,7 +320,7 @@ fn records_a_non_default_judge_sample_count_in_manifests() {
             "new-skill",
             "--judge-samples",
             "10",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -364,7 +345,7 @@ fn bootstrap_content_prepended_before_available_skills() {
         .arg(&skill_dir)
         .args(["--skill", "mr-review", "--mode", "new-skill", "--bootstrap"])
         .arg(&bootstrap)
-        .arg("--dry-run")
+        .arg("--no-guard")
         .assert()
         .success();
 
@@ -401,7 +382,7 @@ fn runs_flag_expands_dispatches_into_run_dirs() {
             "new-skill",
             "--runs",
             "2",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success()
@@ -470,7 +451,7 @@ fn runs_one_keeps_flat_single_run_layout() {
             "new-skill",
             "--runs",
             "1",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -506,7 +487,7 @@ fn runs_zero_is_rejected() {
             "new-skill",
             "--runs",
             "0",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure();
@@ -527,7 +508,7 @@ fn judge_samples_zero_is_rejected() {
             "new-skill",
             "--judge-samples",
             "0",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure()
@@ -545,7 +526,7 @@ fn per_eval_runs_overrides_the_flag() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -582,7 +563,7 @@ fn only_restricts_dispatches_to_named_ids() {
             "new-skill",
             "--only",
             "e1",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success()
@@ -613,7 +594,7 @@ fn only_with_unknown_id_exits_nonzero() {
             "new-skill",
             "--only",
             "nope",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure()

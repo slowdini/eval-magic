@@ -141,7 +141,7 @@ fn descriptor_defaults_and_cli_overrides_are_recorded_and_rendered() {
             "new-skill",
             "--harness",
             "claude-code",
-            "--dry-run",
+            "--no-guard",
             "--agent-env",
             "MODE=cli",
             "--agent-env",
@@ -193,7 +193,7 @@ fn cli_agent_environment_renders_for_every_builtin_harness() {
                 "new-skill",
                 "--harness",
                 harness,
-                "--dry-run",
+                "--no-guard",
                 "--agent-env",
                 "TZ=UTC",
             ])
@@ -244,7 +244,7 @@ fn dispatch_task_revalidates_persisted_agent_environment() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 

@@ -443,7 +443,9 @@ pub(crate) enum Commands {
     /// (`eval-magic harness list`). A `plan_source` case costs one ordinary
     /// act-mode round and needs no capability. Each `llm_judge` or `rubric_judge` assertion creates
     /// its effective sample count of judge tasks per condition and repetition. Review the printed run
-    /// summary and obtain confirmation before spending model usage.
+    /// summary and obtain confirmation before spending model usage. `--dry-run`
+    /// prints that summary (the plan, the dispatch count and the statistical
+    /// floor) and writes nothing.
     ///
     /// Git is required. Every task environment is an independent, clean
     /// repository with a deterministic baseline commit and no remotes (clean

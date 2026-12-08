@@ -81,7 +81,7 @@ fn claude_run_writes_human_followed_runbook() {
             "mr-review",
             "--harness",
             "claude-code",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -434,7 +434,7 @@ fn run_omits_run_mode_from_every_artifact_and_command() {
             "mr-review",
             "--harness",
             "claude-code",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -482,7 +482,7 @@ fn run_mode_flag_is_rejected() {
             "claude-code",
             "--run-mode",
             "hybrid",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure();

@@ -18,7 +18,7 @@ fn stages_into_env_not_cwd() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -60,7 +60,7 @@ fn env_dir_created_even_with_no_stage() {
             "--mode",
             "new-skill",
             "--no-stage",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -82,7 +82,7 @@ fn every_env_has_the_task_scratch_directory() {
             .current_dir(&cwd)
             .args(["run", "--skill-dir"])
             .arg(&skill_dir)
-            .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+            .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
             .args(&extra)
             .assert()
             .success();
@@ -113,7 +113,7 @@ fn overlay_files_are_applied_to_each_private_codebase() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -163,7 +163,7 @@ fn files_root_resolves_nested_overlay_sources_at_codebase_root() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -206,7 +206,7 @@ fn dispatch_tasks_grouped_by_condition() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -343,8 +343,8 @@ fn env_directories_are_named_by_the_blind_key_recorded_in_conditions_json() {
     }
 }
 
-/// A guarded run over a git-sourced codebase (default flags: no `--dry-run`, no
-/// `--no-guard`), returning the run's cwd. The guard files carry each env's path, and
+/// A guarded run over a git-sourced codebase (default flags, so no `--no-guard`),
+/// returning the run's cwd. The guard files carry each env's path, and
 /// the git-sourced checkout carries `.git/config` and a reflog, so this is the run
 /// whose environments hold the most places a name can leak from.
 fn guarded_git_sourced_run(tmp: &Path) -> std::path::PathBuf {
@@ -520,7 +520,7 @@ fn dispatch_outputs_live_under_env() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -545,7 +545,7 @@ fn dispatch_outputs_live_under_env() {
             outputs_dir.display()
         );
         // run.json / timing.json are eval-magic meta: above the env, in iteration-N/.
-        // The files don't exist yet (dry-run), so canonicalize their shared run dir.
+        // The files do not exist until the dispatch runs, so canonicalize their shared run dir.
         let run_record = Path::new(task["run_record_path"].as_str().unwrap());
         let timing = Path::new(task["timing_path"].as_str().unwrap());
         let run_meta_dir = fs::canonicalize(run_record.parent().unwrap()).unwrap();
@@ -749,7 +749,7 @@ fn overlay_is_applied_to_each_private_run_environment() {
             "new-skill",
             "--runs",
             "2",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -777,7 +777,7 @@ fn two_evals_sharing_an_overlay_declaration_succeeds() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -818,7 +818,7 @@ fn env_contains_only_the_staged_skill_no_repo_leakage() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 

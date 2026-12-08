@@ -32,7 +32,7 @@ fn opencode_no_stage_keeps_inline_fallback() {
             "--harness",
             "opencode",
             "--no-stage",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -70,7 +70,7 @@ fn opencode_stages_repo_local_skills_under_opencode() {
             "new-skill",
             "--harness",
             "opencode",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -144,7 +144,7 @@ fn opencode_shadow_preflight_stops_at_the_task_git_repository() {
             "new-skill",
             "--harness",
             "opencode",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success()
@@ -298,7 +298,7 @@ fn opencode_rejects_invalid_stage_name() {
             "opencode",
             "--stage-name",
             "Bad_Name",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure()
@@ -327,7 +327,13 @@ fn opencode_warns_when_live_skill_shadows_staged_skill() {
         .env("OPENCODE_CONFIG_DIR", tmp.path().join("opencode-config"))
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--harness", "opencode", "--dry-run"])
+        .args([
+            "--skill",
+            "mr-review",
+            "--harness",
+            "opencode",
+            "--no-guard",
+        ])
         .assert()
         .success()
         .stderr(contains("Skill-shadow preflight"))

@@ -52,7 +52,7 @@ fn every_task_is_a_clean_local_git_repo_inside_a_dirty_ignored_parent_repo() {
         .env("GIT_CONFIG_VALUE_0", "Injected Config Name")
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -120,7 +120,7 @@ fn explicit_iteration_rebuild_resets_task_git_history_branch_and_remotes() {
             .current_dir(&cwd)
             .args(["run", "--skill-dir"])
             .arg(&skill_dir)
-            .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"]);
+            .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"]);
         if iteration {
             command.args(["--iteration", "1"]);
         }
@@ -170,7 +170,7 @@ fn nested_git_repository_overlay_is_preserved_inside_the_task_repo() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 

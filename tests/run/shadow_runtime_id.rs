@@ -24,7 +24,7 @@ fn staged_runtime_ids_match_staged_slugs_for_every_builtin_harness() {
             .current_dir(&cwd)
             .args(["run", "--skill-dir"])
             .arg(&skill_dir)
-            .args(["--skill", "mr-review", "--harness", harness, "--dry-run"]);
+            .args(["--skill", "mr-review", "--harness", harness, "--no-guard"]);
 
         match harness {
             "claude-code" => {

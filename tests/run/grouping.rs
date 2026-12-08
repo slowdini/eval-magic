@@ -22,7 +22,7 @@ fn single_group_emits_groups_key_and_per_condition_envs() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -65,7 +65,7 @@ fn cli_single_group_emits_groups_and_splits_env_per_condition() {
             "new-skill",
             "--harness",
             "claude-code",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -114,7 +114,7 @@ fn every_eval_gets_a_private_group_and_overlay() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -165,7 +165,7 @@ fn private_groups_use_separate_environments_for_codex() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--harness", "codex", "--dry-run"])
+        .args(["--skill", "mr-review", "--harness", "codex", "--no-guard"])
         .assert()
         .success();
 
