@@ -98,8 +98,8 @@ impl RunUsage {
         merge_role(&mut self.responder, &other.responder);
     }
 
-    /// One warning per role, in agent, judge, responder order, that has dispatches reported no
-    /// usage, saying that the condition's totals undercount. Operational, not a threat to the
+    /// One warning, in agent, judge, responder order, for each role with a dispatch that reported
+    /// no usage, saying that the condition's totals undercount. Operational, not a threat to the
     /// comparison, so it is printed with the stage's other warnings and never stored in an
     /// artifact.
     pub fn unreported_warnings(&self, condition: &str) -> Vec<String> {

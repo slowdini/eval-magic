@@ -236,3 +236,14 @@ fn aggregate_counts_only_the_agent_when_no_harness_is_recorded() {
         ["agent"]
     );
 }
+
+#[test]
+fn aggregate_help_texts_name_the_usage_rollup() {
+    for command in ["aggregate", "finalize", "promote-baseline", "teardown"] {
+        skill_eval()
+            .args([command, "--help"])
+            .assert()
+            .success()
+            .stdout(contains("run_summary.<condition>.usage"));
+    }
+}

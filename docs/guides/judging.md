@@ -416,3 +416,78 @@ Older iterations can have gradings without `judge-evidence.md`. Promotion preser
 by warning about each missing legacy bundle instead of failing, but such a baseline does not retain
 the evidence needed to reproduce its LLM judgment. Re-grade the iteration before promotion when
 that evidence matters.
+
+## What the dispatches cost
+
+Judges and responders are dispatches too. `aggregate` totals the tokens and cost every dispatch
+reported, by role, under `run_summary.<condition>.usage` in `benchmark.json`, so a campaign's spend
+can be read without opening capture files:
+
+```json
+"with_skill": {
+  "total_tokens": { "mean": 41200.0, "stddev": 310.0, "n": 3 },
+  "usage": {
+    "agent": { "dispatches": 3, "unreported": 0, "total_tokens": 123600, "input_tokens": 300,
+               "cache_write_tokens": 0, "cache_read_tokens": 15, "output_tokens": 60,
+               "cost_usd": 0.75 },
+    "judge": { "dispatches": 18, "unreported": 1, "total_tokens": 2070000, "input_tokens": 340,
+               "cache_write_tokens": 0, "cache_read_tokens": 3400, "output_tokens": 85,
+               "cost_usd": 4.25 },
+    "responder": { "dispatches": 4, "unreported": 0, "total_tokens": 460000, "cost_usd": 0.5 }
+  }
+}
+```
+
+A role appears only when it has a dispatch, and `usage` only when a role does. Each role is read
+from a different place in a run's directory:
+
+| Role | One dispatch is | Read from |
+|---|---|---|
+| `agent` | The run, however many rounds it took | `timing.json` |
+| `judge` | One `judge-responses/<verdict>/` capture, including the skill-invocation meta judge | The capture's events log |
+| `responder` | One `responder/turn-<n>/` capture | The capture's events log |
+
+The `<verdict>.json` files beside the judge captures are verdicts, not dispatches, and add nothing.
+
+| Key | Meaning |
+|---|---|
+| `dispatches` | Dispatches counted for the role. |
+| `unreported` | Of those, dispatches that reported neither a breakdown nor a token total. |
+| `total_tokens` | Sum of the harness-normalized token totals. |
+| `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, `output_tokens` | Sums of the reported breakdown figures. |
+| `cost_usd` | Sum of the reported costs, rounded to six decimal places. |
+
+Every figure is a total over every run of the condition, not a mean. It is not comparable to the
+`total_tokens` statistic beside `usage`, which is the mean, standard deviation, and `n` of the
+agent's per-run token total.
+
+A figure no dispatch reported is absent, never `0`. A dispatch with no log, no result event, or no
+usable figures (for example one that was killed or timed out) counts in `dispatches` and
+`unreported` only, so the totals undercount by it. `aggregate` prints a warning on stderr for each
+condition and role with an unreported dispatch:
+
+```text
+⚠ condition 'with_skill': 1 of 18 judge dispatch(es) reported no usage; usage totals undercount
+```
+
+The warning is operational. It is not a validity warning and does not appear in `benchmark.json`,
+because an accounting gap does not threaten the pass-rate comparison.
+
+`cost_usd` is the figure the harness reports; eval-magic never prices tokens. Claude Code reports
+list API price, not a subscription bill. OpenCode reports the model's `cost`, which is `0.0` for a
+free model. Cline reports `totalCost`. Codex and Antigravity report no cost, so their `cost_usd`
+is absent. All five built-in harnesses report a token breakdown. A declarative harness descriptor
+reports one only when it declares `[transcript.extract.usage]` (see `eval-magic docs byoh`), and
+otherwise reports `total_tokens` alone. A harness with no usable log leaves its dispatches
+`unreported`.
+
+The totals count what the retained logs hold:
+
+- `dispatch --judges --overwrite` replaces a capture, and the discarded attempt is not counted.
+- An ungraded run's judges and responders still count.
+- A run with no `timing.json` counts no agent dispatch. The incomplete-timing validity warning
+  reports that gap.
+
+`promote-baseline` copies `benchmark.json`, so a baseline keeps the figures. `teardown` removes a
+promoted iteration together with its capture logs, which leaves the baseline's copy as the record
+of what the campaign cost.

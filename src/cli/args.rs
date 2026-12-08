@@ -542,6 +542,10 @@ pub(crate) enum Commands {
     /// environments go with it (and the shared `.envs/` directory once it is
     /// empty).
     ///
+    /// A promoted iteration is removed with its dispatch logs; the per-role usage
+    /// totals (`run_summary.<condition>.usage`) survive in the promoted baseline's
+    /// `benchmark.json`. See `eval-magic docs judging`.
+    ///
     /// An iteration that holds results never promoted to `evals/baseline/` is kept
     /// with its environments and listed with two ways forward: `promote-baseline`
     /// to commit it, or `teardown --iteration <N> --discard` to throw it away.
@@ -628,7 +632,9 @@ pub(crate) enum Commands {
     /// Each run's per-diff changed-file lists and its `diff.patch` (the
     /// environment's diff) stay beside the run rather than being rolled up, as do
     /// the patches of any worktree or branch the agent moved, which `diff_scope`
-    /// thresholds count with the environment's. If a live
+    /// thresholds count with the environment's. The benchmark also carries
+    /// `run_summary.<condition>.usage`, the per-role token and cost totals (see
+    /// `aggregate`). If a live
     /// guard remains armed — the cwd guard, or any per-task Cli env guard — prints
     /// a `teardown` reminder before source edits. Requires `--iteration`.
     Finalize(CommonArgs),
@@ -821,6 +827,14 @@ pub(crate) enum Commands {
     /// necessarily better. In rendered JSON, `n: 0` means unavailable, never a
     /// measured zero.
     ///
+    /// Each condition's `run_summary.<condition>.usage` totals the tokens and
+    /// cost its dispatches reported, by role: the eval agent from `timing.json`,
+    /// judges from `judge-responses/`, responders from `responder/`. The figures
+    /// are totals over every run, not means, and a figure the harness did not
+    /// report is absent, not zero. `unreported` counts dispatches with no usable
+    /// log; a role with any prints a warning here, not a validity warning. See
+    /// `eval-magic docs judging`.
+    ///
     /// Isolating dispatches from the live sources a shadow finding names, and
     /// confirming it worked, is `eval-magic docs isolation`.
     Aggregate(CommonArgs),
@@ -858,7 +872,9 @@ pub(crate) enum Commands {
     /// evidence bundles land under `evidence/`, and `BASELINE.md` records
     /// provenance. Missing bundles from compatible legacy iterations warn without
     /// blocking promotion. An existing hand-authored `NOTES.md` is retained; one
-    /// is scaffolded when absent. Promote before teardown when the result is worth
+    /// is scaffolded when absent. The promoted `benchmark.json` carries
+    /// `run_summary.<condition>.usage`, so a baseline keeps its token and cost
+    /// totals after `teardown`. Promote before teardown when the result is worth
     /// keeping. See `eval-magic docs judging` for the evidence contract.
     PromoteBaseline(PromoteBaselineArgs),
     /// Validate `evals.json` files against the bundled schemas.
