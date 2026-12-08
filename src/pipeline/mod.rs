@@ -29,8 +29,8 @@ pub use detect_stray_writes::{
     detect_stray_writes_report,
 };
 pub use diff_scope::{
-    DiffKind, DiffRecord, DiffScopeMetrics, DiffScopeRecord, DiffScopeSummary, PatchRecord,
-    measure_iteration_diff_scopes,
+    ContentOmission, DiffKind, DiffRecord, DiffScopeMetrics, DiffScopeRecord, DiffScopeSummary,
+    FinalContent, PatchRecord, measure_iteration_diff_scopes,
 };
 pub use error::PipelineError;
 pub use grade::{

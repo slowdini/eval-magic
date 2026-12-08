@@ -14,8 +14,8 @@ use crate::core::{BASELINE_REF, IsolatedGit};
 use crate::pipeline::error::PipelineError;
 
 use super::{
-    DiffKind, DiffRecord, DiffTarget, Measured, finish_diff, git_checked, measure_commit,
-    measure_working_tree,
+    ContentBudget, DiffKind, DiffRecord, DiffTarget, Measured, finish_diff, git_checked,
+    measure_commit, measure_working_tree,
 };
 
 /// The most worktree and ref diffs one run keeps. Past it, candidates are named
@@ -281,7 +281,9 @@ pub(super) struct OtherDiffContext<'a> {
 /// What has been decided so far: the diffs kept, the candidates named and left
 /// unmeasured, and the trees and patch names already taken.
 struct Collected<'a> {
+    git: &'a IsolatedGit,
     run_dir: &'a Path,
+    budget: &'a mut ContentBudget,
     diffs: Vec<DiffRecord>,
     omitted: Vec<String>,
     kept_trees: Vec<String>,
@@ -307,8 +309,14 @@ impl Collected<'_> {
         }
         self.kept_trees.push(measured.tree.clone());
         let patch_name = patch_file_name(target.kind, slug_source, &mut self.taken);
-        self.diffs
-            .push(finish_diff(self.run_dir, target, &patch_name, measured)?);
+        self.diffs.push(finish_diff(
+            self.git,
+            self.run_dir,
+            target,
+            &patch_name,
+            measured,
+            self.budget,
+        )?);
         Ok(())
     }
 }
@@ -325,10 +333,13 @@ impl Collected<'_> {
 pub(super) fn measure_other_diffs(
     git: &IsolatedGit,
     context: &OtherDiffContext<'_>,
+    budget: &mut ContentBudget,
 ) -> Result<OtherDiffs, PipelineError> {
     let refs = moved_refs(git, context.eval_root, &context.listing.checked_out)?;
     let mut collected = Collected {
+        git,
         run_dir: context.run_dir,
+        budget,
         diffs: Vec::new(),
         omitted: Vec::new(),
         kept_trees: vec![context.environment_tree.to_string()],

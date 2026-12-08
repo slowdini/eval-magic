@@ -587,6 +587,45 @@ mod tests {
     }
 
     #[test]
+    fn validates_final_content_variants() {
+        let id = "a".repeat(40);
+        let with_content = |content: Value| {
+            json!({
+                "files_touched": 1, "lines_added": 1, "lines_removed": 1, "hunks": 1,
+                "diffs": [{
+                    "kind": "environment", "name": ".", "base": id, "head": id, "tree": id,
+                    "files_touched": 1, "lines_added": 1, "lines_removed": 1, "hunks": 1,
+                    "files": [{
+                        "path": "a.rs", "status": "modified", "lines_added": 1,
+                        "lines_removed": 1, "final_content": content
+                    }],
+                    "patch": { "path": "diff.patch", "bytes": 0, "truncated": false }
+                }]
+            })
+        };
+        let accepted = |content: Value| {
+            validate_against_schema::<Value>(
+                SchemaName::DiffScope,
+                &with_content(content),
+                "diff-scope.json",
+            )
+            .is_ok()
+        };
+
+        assert!(accepted(json!({ "bytes": 6, "text": "after\n" })));
+        assert!(accepted(json!({ "bytes": 20_000, "omitted": "too_large" })));
+        assert!(!accepted(json!({ "bytes": 1, "omitted": "huge" })));
+        assert!(!accepted(
+            json!({ "bytes": 1, "text": "a", "omitted": "not_text" })
+        ));
+        assert!(
+            !accepted(json!({ "text": "a" })),
+            "the blob size is required"
+        );
+        assert!(!accepted(json!({ "bytes": 1, "text": "a", "extra": true })));
+    }
+
+    #[test]
     fn validates_guard_denials_and_rejects_unexpected_payload_content() {
         let report = serde_json::json!({
             "generated": "2026-07-26T12:00:00.000Z",

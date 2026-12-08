@@ -15,12 +15,20 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with_files(0)
+}
+
+/// A fixture whose baseline also tracks `f00.txt`, `f01.txt`, and so on.
+fn fixture_with_files(count: usize) -> Fixture {
     let temp = tempfile::TempDir::new().unwrap();
     let eval_root = temp.path().join("env");
     let run_dir = temp.path().join("run");
     fs::create_dir_all(&eval_root).unwrap();
     fs::create_dir_all(&run_dir).unwrap();
     fs::write(eval_root.join("source.txt"), "before\n").unwrap();
+    for n in 0..count {
+        fs::write(eval_root.join(format!("f{n:02}.txt")), "before\n").unwrap();
+    }
     baselined_repo(&eval_root);
     Fixture {
         temp,
@@ -386,5 +394,62 @@ fn more_than_sixteen_other_diffs_are_capped_and_the_rest_named_in_omitted() {
         )),
         "{:?}",
         summary.warnings
+    );
+}
+
+fn final_text(diff: &DiffRecord) -> Option<&str> {
+    match diff.files.first()?.final_content.as_ref()? {
+        FinalContent::Text { text, .. } => Some(text),
+        FinalContent::Omitted { .. } => None,
+    }
+}
+
+/// A file modified in a linked worktree and one modified on a branch checked
+/// out nowhere are read from the repository the diff names, not from the
+/// environment's working tree.
+#[test]
+fn blobs_are_read_with_the_diff_s_own_directory() {
+    let f = fixture();
+    let worktree = f.worktree("wt");
+    f.commit_file(&worktree, "source.txt", "worktree\n");
+    f.git(&f.eval_root, &["checkout", "--quiet", "-b", "side"]);
+    f.commit_file(&f.eval_root, "source.txt", "branch\n");
+    f.git(&f.eval_root, &["checkout", "--quiet", "work"]);
+
+    let record = f.measure();
+
+    assert_eq!(
+        final_text(of_kind(&record, DiffKind::Worktree)[0]),
+        Some("worktree\n")
+    );
+    assert_eq!(
+        final_text(of_kind(&record, DiffKind::Ref)[0]),
+        Some("branch\n")
+    );
+}
+
+#[test]
+fn the_content_budget_is_shared_by_every_diff() {
+    let f = fixture_with_files(64);
+    for n in 0..64 {
+        fs::write(f.eval_root.join(format!("f{n:02}.txt")), "after\n").unwrap();
+    }
+    let worktree = f.worktree("wt");
+    f.commit_file(&worktree, "source.txt", "worktree\n");
+
+    let record = f.measure();
+
+    assert!(
+        record.diffs[0]
+            .files
+            .iter()
+            .all(|file| matches!(file.final_content, Some(FinalContent::Text { .. })))
+    );
+    assert_eq!(
+        of_kind(&record, DiffKind::Worktree)[0].files[0].final_content,
+        Some(FinalContent::Omitted {
+            bytes: 9,
+            omitted: ContentOmission::RunCap
+        })
     );
 }
