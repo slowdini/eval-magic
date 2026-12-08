@@ -225,12 +225,13 @@ Multi-sample prompts and responses add `__sample-N` to the assertion id in their
 nonempty response independently, so rerunning fills only missing samples. During `finalize`, a
 missing response fails that sample and leaves the other samples intact.
 
-When a run mixes sampled and binary assertions, each authored assertion has equal weight in the
-run summary. A binary assertion contributes either 0 or 1; a sampled assertion contributes its
-vote proportion to `vote_proportion` and its `p^N` value to `pass_power_k`. `benchmark.json`
-reports both endpoints by condition, their deltas, and pooled per-assertion vote counts. The run
-plan prints these non-binary endpoints instead of a Fisher exact floor. Fully binary campaigns
-retain the Fisher sample-size line.
+When a run mixes sampled and binary assertions, each authored assertion counts in the run summary
+by its `weight`, which is 1 unless authored (see `eval-magic docs assertions`). A binary assertion
+contributes either 0 or 1; a sampled assertion contributes its vote proportion to
+`vote_proportion` and its `p^N` value to `pass_power_k`. `benchmark.json` reports both endpoints by
+condition, their deltas, and pooled per-assertion vote counts. The run plan prints these
+non-binary endpoints instead of a Fisher exact floor. Fully binary campaigns retain the Fisher
+sample-size line.
 
 An effective sample count of one preserves the binary artifact contract: the legacy response
 filename, assertion-level `passed`, `evidence`, and `confidence`, binary grading summary, and
@@ -294,7 +295,8 @@ successfully once their verdicts exist.
 ### Where rubric scores go
 
 Rubric scores are their own endpoint and never move `pass_rate`. In `grading.json`, the pass/fail
-`summary` covers only the other assertions, and `score_summary` rolls up the rubric ones: how many
+`summary` covers only the other assertions with a `weight` above 0, and its `pass_rate` is their
+weighted mean (see `eval-magic docs assertions`). `score_summary` rolls up the rubric ones: how many
 scored and how many were unverifiable, summed points out of the scored assertions' maximum, and
 `normalized`, the equal-weight mean of their normalized scores. `normalized` is the run's rubric
 score. A grading with no `rubric_judge` assertion has no `score_summary` and keeps its exact shape.
@@ -303,8 +305,9 @@ score. A grading with no `rubric_judge` assertion has no `score_summary` and kee
 scores) and `rubric_unverifiable` (assertion results and verdicts kept out of it), the score's
 `delta`, and per assertion the mean points, scored and unverifiable runs, and how many verdicts
 chose each level. A validity warning names each condition that lost verdicts, because a condition
-that loses more of them is compared on fewer, possibly easier, results. A run whose only
-assertions are rubrics contributes no `pass_rate` sample, rather than a 0.
+that loses more of them is compared on fewer, possibly easier, results. A run with no assertion of
+weight above 0, whether it has only rubrics or every pass/fail assertion at weight 0, contributes
+no `pass_rate` sample, rather than a 0.
 
 ### The rank test
 

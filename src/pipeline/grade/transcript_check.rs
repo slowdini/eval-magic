@@ -104,6 +104,7 @@ fn fail(id: &str, evidence: String) -> AssertionResult {
         evidence,
         confidence: Some(1.0),
         grader: Some(Grader::TranscriptCheck),
+        weight: None,
     }
 }
 
@@ -359,6 +360,7 @@ fn grade_absence(
             evidence: format!("/{pattern}/ not found in the transcript, as expected"),
             confidence: Some(1.0),
             grader: Some(Grader::TranscriptCheck),
+            weight: None,
         },
     }
 }
@@ -420,6 +422,7 @@ fn result_for(
         evidence: format!("matched ordinal {ordinal}{via}: {snippet}"),
         confidence: Some(1.0),
         grader: Some(Grader::TranscriptCheck),
+        weight: None,
     }
 }
 
@@ -497,6 +500,7 @@ mod tests {
             pattern: pattern.map(str::to_string),
             must_precede: None,
             expect: None,
+            weight: None,
         }
     }
 
@@ -614,6 +618,7 @@ mod tests {
             pattern: Some("(?i)time ?zone".into()),
             must_precede: Some(MustPrecede::FirstWrite),
             expect: None,
+            weight: None,
         };
         let active = ToolVocabulary {
             write_tools: vec!["Write".into()],
@@ -637,6 +642,7 @@ mod tests {
             pattern: Some("Done".into()),
             must_precede: Some(MustPrecede::FirstWrite),
             expect: None,
+            weight: None,
         };
         let active = ToolVocabulary {
             write_tools: vec!["Write".into()],

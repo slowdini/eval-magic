@@ -385,6 +385,67 @@ mod tests {
         );
     }
 
+    /// A grading with one weighted binary result and one weighted sampled result.
+    fn weighted_grading(binary_weight: Value, sampled_weight: Value) -> Value {
+        json!({
+            "assertion_results": [
+                {
+                    "id": "gate",
+                    "passed": true,
+                    "evidence": "exit code matched",
+                    "confidence": 1.0,
+                    "grader": "command_check",
+                    "weight": binary_weight
+                },
+                {
+                    "id": "judged",
+                    "grader": "llm_judge",
+                    "votes": {
+                        "passed": 1,
+                        "failed": 1,
+                        "total": 2,
+                        "proportion": 0.5,
+                        "pass_power_k": 0.25
+                    },
+                    "judge_samples": [
+                        { "sample_index": 1, "passed": true, "evidence": "yes", "confidence": 0.9 },
+                        { "sample_index": 2, "passed": false, "evidence": "no", "confidence": 0.9 }
+                    ],
+                    "weight": sampled_weight
+                }
+            ],
+            "summary": {
+                "total": 2,
+                "pass_rate": 0.625,
+                "vote_proportion": 0.625,
+                "pass_power_k": 0.625
+            }
+        })
+    }
+
+    #[test]
+    fn grading_schema_accepts_weight_on_binary_and_sampled_results() {
+        for (binary, sampled) in [(json!(0.25), json!(3)), (json!(0), json!(0.0))] {
+            let data = weighted_grading(binary, sampled);
+            let result: Result<Value, _> =
+                validate_against_schema(SchemaName::Grading, &data, "grading.json");
+            assert!(
+                result.is_ok(),
+                "weighted grading should validate: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn grading_schema_rejects_a_negative_weight() {
+        for (binary, sampled) in [(json!(-0.25), json!(1)), (json!(1), json!(-1))] {
+            let data = weighted_grading(binary, sampled);
+            let result: Result<Value, _> =
+                validate_against_schema(SchemaName::Grading, &data, "grading.json");
+            assert!(result.is_err(), "a negative weight should not validate");
+        }
+    }
+
     #[test]
     fn validates_v3_plugin_shadow_artifacts() {
         let artifact = json!({
