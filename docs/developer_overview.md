@@ -16,8 +16,9 @@ focused internal notes instead of duplicating their details.
    either scripted follow-up turns or a responder policy that derives them.
 2. `eval-magic run` validates the configuration, resolves and copies the skill under test into the
    iteration, creates isolated task roots, stages the requested skill condition from that copy,
-   snapshots the starting state, executes the declared environment-preparation commands
-   (`baseline_check`) and re-snapshots what they leave behind, and writes `RUNBOOK.md`,
+   snapshots the starting state, prepares each environment as declared (the `setup` command, then
+   the eval's `starting_state` branch and uncommitted files, then the `baseline_check` command) and
+   re-snapshots what that leaves behind, and writes `RUNBOOK.md`,
    `dispatch.json`, and related campaign artifacts. The iteration lives in the eval home, which defaults outside the skill's own
    repository (`workspace_root_from`, `src/core/context.rs`). The generated runbook—not a
    checked-in recipe—is the authority for dispatching that particular campaign.

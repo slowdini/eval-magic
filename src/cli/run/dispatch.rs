@@ -549,6 +549,8 @@ mod tests {
                 plan_source: None,
                 files_commit: None,
                 baseline_check: None,
+                setup: None,
+                starting_state: None,
             })
             .collect()
     }

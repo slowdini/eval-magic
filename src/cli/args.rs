@@ -444,7 +444,8 @@ pub(crate) enum Commands {
     ///
     /// Git is required. Every task environment is an independent, clean
     /// repository with a deterministic baseline commit and no remotes (clean
-    /// unless a declared preparation command left files behind). Each is
+    /// unless the eval declares `starting_state` or a preparation command left
+    /// files behind). Each is
     /// created under `<workspace>/.envs/`, named by an opaque key, so its path
     /// does not name the skill or the arm; `dispatch.json` lists them. An eval
     /// that declares `files_commit` has its `files` overlay committed
@@ -452,7 +453,8 @@ pub(crate) enum Commands {
     /// `eval-magic docs codebase`. A source
     /// with no Git history of its own is initialized on branch work; a Git
     /// codebase keeps its own branch, or the repository's default branch when
-    /// its ref is a tag or commit. The runner owns its root `.git`; task outputs
+    /// its ref is a tag or commit, unless `starting_state` names a new branch.
+    /// The runner owns its root `.git`; task outputs
     /// remain ignored, and rebuilding an explicit iteration resets prior Git
     /// history, branches, and remotes before dispatch. The runner clears each
     /// environment's reflog after it has made its commits, so the reflog
@@ -478,16 +480,27 @@ pub(crate) enum Commands {
     /// `.eslintignore`), `run` warns instead and names the remedies. See
     /// `eval-magic docs codebase`.
     ///
-    /// An eval, or the config as a default, can declare a `baseline_check`: a
-    /// shell command `run` executes once in each task environment after the
-    /// baseline commit and before dispatch. It runs from the environment root,
-    /// outside the write guard, with your own environment plus
-    /// `EVAL_MAGIC_EVALS_DIR`, bounded by `timeout_seconds` (default 600). A
-    /// failing check only warns, including when the two arms disagree;
-    /// `env-prep.json` records each exit code and the full output is kept under
-    /// `env-prep/`. Files a command leaves behind are part of the start state,
-    /// so the baseline ref is moved to a snapshot of them. See
+    /// An eval, or the config as a default, can declare two shell commands that
+    /// `run` executes once in each task environment after the baseline commit
+    /// and before dispatch. Each runs from the environment root, outside the
+    /// write guard, with your own environment plus `EVAL_MAGIC_EVALS_DIR`,
+    /// bounded by `timeout_seconds` (default 600). `setup` runs first, to
+    /// install dependencies (for example `npm ci`): a non-zero exit or a
+    /// timeout stops `run` before anything is dispatched. `baseline_check` runs
+    /// next, to learn whether the project's own checks already pass: a failure
+    /// only warns, including when the two arms disagree. `env-prep.json`
+    /// records each exit code and the full output is kept under `env-prep/`.
+    /// Files a command leaves behind are part of the start state, so the
+    /// baseline ref is moved to a snapshot of them. See
     /// `eval-magic docs codebase`.
+    ///
+    /// An eval can also declare `starting_state`, for tasks that continue
+    /// someone else's unfinished work: a `branch` the environment starts on,
+    /// and `uncommitted_files` copied in after `setup` and left uncommitted
+    /// (modified or untracked). They are not listed in the agent's prompt. The
+    /// baseline ref is moved to a snapshot of them, so only the agent's own
+    /// edits are measured. A branch git rejects, or a missing source file,
+    /// fails `run` before anything is built. See `eval-magic docs codebase`.
     Run(RunArgs),
     /// Run every task in a prepared iteration through its harness CLI.
     ///
@@ -918,10 +931,13 @@ pub(crate) enum Commands {
     /// `files_root` resolves overlay sources
     /// applied at the codebase root, `files_commit` records that overlay as its
     /// own commit under an author, date and message you supply (see
-    /// `eval-magic docs codebase`), `baseline_check` is a command run once in
-    /// each environment before dispatch, to learn whether the project's own
-    /// check is already red (see `eval-magic docs codebase`), and a per-eval
-    /// `runs` value overrides `run --runs`. Add
+    /// `eval-magic docs codebase`), `setup` is a command run once in each
+    /// environment before dispatch, to install dependencies, `baseline_check`
+    /// is a command run after it, to learn whether the project's own check is
+    /// already red (see `eval-magic docs codebase`), `starting_state` starts
+    /// the environment on a branch with files left uncommitted, for a task that
+    /// continues someone else's work (see `eval-magic docs codebase`), and a
+    /// per-eval `runs` value overrides `run --runs`. Add
     /// assertions after the first iteration, then check the file with
     /// `eval-magic validate`.
     Init(InitArgs),

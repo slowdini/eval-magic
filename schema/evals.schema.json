@@ -27,9 +27,13 @@
       "$ref": "#/definitions/guardPolicy",
       "description": "Default shell-command policy for guarded runs. A per-eval guard block replaces it. When neither is present, eval-magic detects packaged profiles from the task tree."
     },
+    "setup": {
+      "$ref": "#/definitions/envCommand",
+      "description": "Default setup for every eval: a command `run` executes once in each task environment, before any baseline_check and before dispatch, to install dependencies or otherwise prepare the project (for example npm ci). A non-zero exit or a timeout stops run before anything is dispatched. What it leaves behind becomes the environment the agent starts from, not the agent's change. A per-eval setup replaces this default."
+    },
     "baseline_check": {
       "$ref": "#/definitions/envCommand",
-      "description": "Default check for every eval: a command `run` executes once in each task environment, on the environment as the agent will find it, after the baseline commit and before dispatch. A non-zero exit or a timeout only warns and is recorded in env-prep.json. A per-eval baseline_check replaces this default. Declare a check that should pass: the warning means the agent starts on a red project."
+      "description": "Default check for every eval: a command `run` executes once in each task environment, on the environment as the agent will find it, after the baseline commit and any setup, before dispatch. A non-zero exit or a timeout only warns and is recorded in env-prep.json. A per-eval baseline_check replaces this default. Declare a check that should pass: the warning means the agent starts on a red project."
     },
     "evals": {
       "type": "array",
@@ -125,6 +129,24 @@
         }
       }
     },
+    "startingState": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A new branch, created at the baseline HEAD, that the environment is switched to before the agent starts. The codebase's own branch stays at the same commit. The name must not already exist in the environment: the codebase's own branch names are taken, and a source with no history uses work."
+        },
+        "uncommitted_files": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Destination paths relative to the task repository, copied in after the branch switch and left uncommitted: a path the codebase has shows as modified, a new path as untracked. Sources resolve exactly like files (beneath the skill's evals/ directory, or beneath files_root), but unlike files they are not committed and are not named in the agent's prompt. Must not overlap files or any command_check setup_files, and may not start with .git."
+        }
+      }
+    },
     "eval": {
       "type": "object",
       "required": ["id", "prompt", "expected_output"],
@@ -182,6 +204,10 @@
           "$ref": "#/definitions/filesCommit",
           "description": "Record this eval's files overlay as its own commit, under the message, author and date given here, instead of folding it into the `eval-magic task baseline` commit. The runner's own files (staged skills, guard files, ignore-file patches) go in a separate `eval-magic task baseline` commit directly beneath it. Requires files; there is no config-level default. `git show HEAD` still shows the overlay's diff. See `eval-magic docs codebase`."
         },
+        "starting_state": {
+          "$ref": "#/definitions/startingState",
+          "description": "The git state this eval's environments start in: a named branch and files left uncommitted, applied after the baseline commit and any setup. Per eval only; there is no config-level default. The baseline ref is moved to a snapshot of the resulting tree, so only the agent's own edits count as its change. See `eval-magic docs codebase`."
+        },
         "runs": {
           "type": "integer",
           "minimum": 1,
@@ -194,6 +220,10 @@
         "guard": {
           "$ref": "#/definitions/guardPolicy",
           "description": "Shell-command policy for this eval. Presence replaces the config-level guard policy and disables automatic profile detection."
+        },
+        "setup": {
+          "$ref": "#/definitions/envCommand",
+          "description": "This eval's setup. Replaces the config-level default."
         },
         "baseline_check": {
           "$ref": "#/definitions/envCommand",

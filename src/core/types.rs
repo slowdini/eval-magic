@@ -356,6 +356,29 @@ pub struct Eval {
     /// `resolve_request` injects the effective value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_check: Option<EnvCommand>,
+    /// A command `run` executes once in each of this eval's task environments,
+    /// before any `baseline_check`, to prepare the project (for example install
+    /// dependencies). Replaces the config-level default; `resolve_request`
+    /// injects the effective value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<EnvCommand>,
+    /// The git state this eval's task environments start in: a named branch and files left
+    /// uncommitted. Per eval only; it is never injected from the config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting_state: Option<StartingState>,
+}
+
+/// The git state an eval's environments start in, applied after the baseline commit and any
+/// `setup`. See `eval-magic docs codebase`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartingState {
+    /// A new branch, created at the baseline `HEAD`, that the agent starts on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Destination paths, relative to the environment root, copied in after the branch switch
+    /// and left uncommitted. Sources resolve as `files` do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncommitted_files: Option<Vec<String>>,
 }
 
 /// What an eval's `plan_mode` declaration asks for.
@@ -708,6 +731,9 @@ pub struct EvalsConfig {
     /// Default environment check for evals that do not replace it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_check: Option<EnvCommand>,
+    /// Default environment setup for evals that do not replace it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<EnvCommand>,
 }
 
 impl EvalsConfig {
@@ -727,6 +753,12 @@ impl EvalsConfig {
         eval.baseline_check
             .as_ref()
             .or(self.baseline_check.as_ref())
+    }
+
+    /// Return the environment setup effective for `eval`. A per-eval value
+    /// replaces the config default completely.
+    pub fn setup_for<'a>(&'a self, eval: &'a Eval) -> Option<&'a EnvCommand> {
+        eval.setup.as_ref().or(self.setup.as_ref())
     }
 }
 
@@ -1373,9 +1405,13 @@ mod tests {
             plan_source: None,
             files_commit: None,
             baseline_check: None,
+            setup: None,
+            starting_state: None,
         };
         let out = serde_json::to_value(&eval).unwrap();
         assert!(out.get("baseline_check").is_none());
+        assert!(out.get("setup").is_none());
+        assert!(out.get("starting_state").is_none());
         assert!(out.get("files").is_none());
         assert!(out.get("files_root").is_none());
         assert!(out.get("files_commit").is_none());
@@ -1816,6 +1852,10 @@ mod tests {
 #[cfg(test)]
 #[path = "types/artifact_tests.rs"]
 mod artifact_tests;
+
+#[cfg(test)]
+#[path = "types/env_command_tests.rs"]
+mod env_command_tests;
 
 #[cfg(test)]
 #[path = "types/mutation_check_tests.rs"]

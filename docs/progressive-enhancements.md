@@ -99,10 +99,10 @@ Every canonical `(eval, condition, run)` gets a distinct `eval_root` provisioned
 codebase. After overlays, staging, and guard installation, `run` commits the task state (with
 `files_commit`, the runner's files first and the overlay as its own commit on top), marks it
 with `refs/eval-magic/baseline`, and runs shadow preflight at the resulting repository boundary.
-Git is therefore a runtime prerequisite; each task starts clean (unless a declared preparation
-command left files behind) and has no remotes. Nothing writes into an environment after the ref is
-last moved, at most once per environment at the end of preparation, so it names exactly what the
-agent started from.
+Git is therefore a runtime prerequisite; each task starts clean (unless the eval declares
+`starting_state` or a declared preparation command left files behind) and has no remotes. Nothing
+writes into an environment after the ref is last moved, at most once per environment at the end of
+preparation, so it names exactly what the agent started from.
 
 During `ingest`, before any held-out setup is injected, Git measures the final environment against
 that ref. The runner seeds a scratch index from the baseline, brings it up to the working tree with

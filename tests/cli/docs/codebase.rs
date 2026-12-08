@@ -131,5 +131,11 @@ fn keeps_the_environment_preparation_contract() {
         .stdout(contains("env-prep.json"))
         .stdout(contains("EVAL_MAGIC_EVALS_DIR"))
         .stdout(contains("outside the write guard"))
-        .stdout(contains("eval-magic start state"));
+        .stdout(contains("eval-magic start state"))
+        .stdout(contains("Install dependencies with `setup`"))
+        .stdout(contains("npm ci"))
+        .stdout(contains("rerun with --iteration"))
+        .stdout(contains("starting_state"))
+        .stdout(contains("uncommitted_files"))
+        .stdout(contains("Start from someone else's uncommitted work"));
 }

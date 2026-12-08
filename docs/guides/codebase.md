@@ -252,8 +252,79 @@ environment is the evidence, per arm and per run. `run` also prints the files it
 
 ## Prepare the environment before the agent starts
 
-`run` can execute a shell command once in each task environment before the agent starts. The
-command a suite declares is a `baseline_check`.
+`run` can execute two shell commands once in each task environment before the agent starts, in this
+order: `setup`, which prepares the project, then `baseline_check`, which tests it. An eval declares
+either, both, or neither. Between the two, `run` applies the eval's `starting_state` when it declares
+one: a branch to start on and files to leave uncommitted, described in "Start from someone else's
+uncommitted work". Once the steps have run, `run` brings the baseline ref up to date with what they
+left behind, so the run is measured against the environment as the agent finds it.
+
+### Install dependencies with `setup`
+
+A checkout does not contain `node_modules/` or any other installed dependency unless the project
+commits it. A suite that needs them has two poor options: tell the agent to install in every
+prompt, which spends a turn and spends it differently in each arm, or give up on running the
+project's own tests. `setup` is a command `run` executes in every environment before the agent
+starts, so both arms begin with the project ready.
+
+```json
+{
+  "skill_name": "slow-powers",
+  "codebase": { "url": "https://github.com/slowdini/example-project", "ref": "v1.4.0" },
+  "setup": { "command": "npm ci", "timeout_seconds": 900 },
+  "baseline_check": { "command": "npm run lint" },
+  "evals": [
+    { "id": "fix-lint", "prompt": "...", "expected_output": "..." }
+  ]
+}
+```
+
+Declared at the top level, `setup` is the default for every eval. Declared on an eval, it replaces
+that default completely. `command` and `timeout_seconds` follow the rules given for `baseline_check`
+below: POSIX shell text, a timeout of at least 1 second that defaults to 600, and the command and
+its child processes killed at the deadline. `setup` runs first in each environment, from the
+environment root and outside the write guard, with the same environment variables as
+`baseline_check`. It runs once per environment, for both arms and every repetition, so `--runs 10`
+runs it 20 times. It is not `command_check`'s `setup_files`, which injects held-out files at grading
+time.
+
+**What a failure does.** A failing `setup` stops `run`, because every task would start on an
+environment the suite did not intend. A non-zero exit, a timeout, a signal, or a shell that could
+not be started fails it. `run` stops at the first failing environment: no later environment starts,
+and nothing else runs in that one, neither its `baseline_check` nor the Git steps that follow the
+commands. Before it exits, `run` writes `env-prep.json` and the failing command's log, so the record
+holds every environment prepared so far plus the failing one. The error names the command, the
+environment, and the reason, shows the last 10 lines the command printed, and says how to run again:
+
+```
+error: setup `npm ci` failed in eval 'fix-lint', without_skill: exit code 1
+  last output:
+    npm ERR! code ENOTFOUND
+  full log: /…/iteration-3/env-prep/fix-lint-without_skill-setup.log
+  iteration-3 is incomplete: fix the setup command, then rerun with --iteration 3
+```
+
+The output block lists stdout, then stderr, so the command's own error message is the last thing
+shown. It skips blank lines and is left out when the command printed nothing or could not be
+started; the log file keeps both streams under their own headings. Fix the command, then run
+`eval-magic run` again with `--iteration 3`: `--iteration N` rebuilds that iteration and replaces
+its record and logs.
+
+**What it may leave behind.** Anything: new files, edits to tracked files, commits, staged changes,
+a branch switch. Whatever it leaves is the environment the agent starts from, not the agent's
+change, and "What a command leaves behind is the start state" below describes how `run` records
+that. What it means for the command you write:
+
+- A project that does not ignore `node_modules/` snapshots all of it after `npm ci`, so ignore it
+  in the project's `.gitignore` before relying on `setup`.
+- Git settings the command changes are put back. A `prepare` script, such as husky's, that points
+  `core.hooksPath` at the project's own hooks is undone, so the environment's hooks stay disabled.
+  The reflog is removed afterwards.
+- Changes staged with `git add` stay staged, and the snapshot includes them.
+- Do not delete what `run` placed in the environment root. `git clean -x` removes the ignored
+  `.eval-magic-outputs/` directory the dispatch needs.
+- A remote the command adds stays, but the armed write guard denies every remote Git operation, so
+  it is usable only in a `--no-guard` suite.
 
 ### Check the project with `baseline_check`
 
@@ -281,9 +352,11 @@ command. `command` is POSIX shell text, run with `sh -c`, and as trusted as a `c
 command. `timeout_seconds` is an integer of at least 1 and defaults to 600. At the deadline the
 command and its child processes are killed, and the check counts as failed.
 
-**When it runs.** After the baseline commit and the ignore files are written, before dispatch, one
-environment at a time. Every environment of an eval that declares a check runs it: both arms and
-every repetition, so `--runs 10` runs it 20 times.
+**When it runs.** After the baseline commit and the ignore files are written, and after the
+environment's `setup` and `starting_state` when declared, before dispatch, one environment at a
+time. It sees the environment as the agent will find it, with whatever `setup` installed and the
+`starting_state` put in place. Every environment of an eval
+that declares a check runs it: both arms and every repetition, so `--runs 10` runs it 20 times.
 
 **Where it runs.** From the environment root, outside the write guard. The guard governs the
 agent's tool calls from dispatch on, and `run`'s own processes are not tool calls. The command gets
@@ -315,31 +388,33 @@ is flakiness, so it earns only the failure warning. Declare a check that should 
 means the agent starts on a red project, so a check that is red on purpose only adds noise; leave it
 undeclared.
 
-**What it leaves behind is the start state.** Files a command writes, such as a `node_modules/`
-directory or generated code, are part of what the agent finds, so they must not count as the agent's
-change. After the command, `run` points `refs/eval-magic/baseline` at the working tree as the agent
-will find it:
+**What a command leaves behind is the start state.** Files a command writes, such as a
+`node_modules/` directory or generated code, are part of what the agent finds, and so are the files
+a `starting_state` leaves uncommitted, so none of them may count as the agent's change. After the
+last step of an environment, `run` points `refs/eval-magic/baseline` at the working tree as the
+agent will find it:
 
-- The command left the tree as `HEAD` has it: nothing moves, and the ref names `HEAD`, as it does
-  for an eval with no check.
-- The command created or changed files: the ref moves to a snapshot commit, `eval-magic start
-  state`, whose only parent is `HEAD`. It carries the runner's identity and `HEAD`'s date. `HEAD`,
-  the branch, and the index do not move, so `git log` shows no extra commit and `git status` lists the
-  files as untracked or modified. `git log --all` lists the snapshot.
-- The command committed its changes: the ref moves to `HEAD`, and no snapshot is made.
+- The steps left the tree as `HEAD` has it: nothing moves, and the ref names `HEAD`, as it does
+  for an eval that declares no command. A `starting_state` that declares only a `branch` is this
+  case.
+- A command created or changed files, or a `starting_state` left uncommitted files: the ref moves to
+  a snapshot commit, `eval-magic start state`, whose only parent is `HEAD`. It carries the runner's
+  identity and `HEAD`'s date. `HEAD`, the branch, and the index do not move, so `git log` shows no
+  extra commit and `git status` lists the files as untracked or modified. `git log --all` lists the
+  snapshot.
+- A command committed its changes: the ref moves to `HEAD`, and no snapshot is made.
 
 Files the codebase's `.gitignore` or `.git/info/exclude` ignore are in neither the snapshot nor the
-measurement, as build output never counts toward a run's touched files. A project that does not
-ignore `node_modules/` snapshots all of it after `npm ci`, so ignore it before relying on a check
-that installs.
+measurement, as build output never counts toward a run's touched files. The exception is a path an
+eval names in `uncommitted_files`: it is in the snapshot even when the codebase ignores it.
 
-Git settings the command changes are put back: the committer identity, signing, and the empty hooks
-directory are rewritten after it exits, because a project's `prepare` script can point
+Git settings a command changes are put back: the committer identity, signing, and the empty hooks
+directory are rewritten after the last step, because a project's `prepare` script can point
 `core.hooksPath` at the project's own hooks. The reflog is removed afterwards, because a command
-such as `git checkout -b` writes to it.
+such as `git checkout -b`, or a `starting_state` branch, writes to it.
 
 **The record.** `env-prep.json` in the iteration directory has one entry per environment that ran a
-command, and each full output is kept under `env-prep/`:
+command or applied a `starting_state`, and each command's full output is kept under `env-prep/`:
 
 ```json
 {
@@ -364,11 +439,18 @@ command, and each full output is kept under `env-prep/`:
 }
 ```
 
+An entry holds a `setup` object and a `baseline_check` object of this shape, for whichever the eval
+declares; the log of a `setup` is `env-prep/fix-lint-with_skill-run-2-setup.log`. An eval that
+declares a `starting_state` adds a `starting_state` object between them, holding the `branch` and
+`uncommitted_files` as declared, each present only when declared. A failed `setup` ends the record:
+its entry has no `baseline_check`, and no later environment appears.
+
 `run_index` is present only for a cell with several runs. `exit_code` is `null` for a timeout, a
 signal, or a command that could not be started; the last also carries an `error` string. `passed`
 means exit code 0 without a timeout. The log holds `--- stdout ---` and `--- stderr ---` sections,
 each cut to its last 262144 bytes under a notice when the output was longer. The record exists only
-when a command ran, and a rebuild with `--iteration` deletes a stale one.
+when an eval declared a command or a `starting_state`, and a rebuild with `--iteration` deletes a
+stale one.
 
 ## What the environment contains
 
@@ -379,10 +461,11 @@ Each dispatch gets its own private environment holding:
 - hooks disabled, and a fixed committer identity for the runner's own commits, except an overlay
   commit the suite names with `files_commit`
 - the branch the codebase itself was on: the branch a `ref` names, or the repository's default
-  branch when the ref is a tag or a SHA
+  branch when the ref is a tag or a SHA; or the branch `starting_state` names, created at the same
+  commit
 - `refs/eval-magic/baseline`, marking the state the agent started from, which is `HEAD`, the overlay
-  commit when the eval declares `files_commit`, unless a declared preparation command changed the
-  tree; then it is a snapshot commit of the tree as the agent finds it
+  commit when the eval declares `files_commit`, unless a declared preparation command or
+  `starting_state` changed the tree; then it is a snapshot commit of the tree as the agent finds it
 - an empty reflog: `git reflog` shows only what the agent does, and nothing about where the
   checkout came from
 
@@ -421,6 +504,8 @@ What counts is what Git counts, under the same rules the baseline commit was bui
   thousands of touched files.
 - Overlay files and staged skills count even when the codebase ignores their paths — they are
   committed into the baseline regardless, so a change to one is always visible.
+- Files a `starting_state` leaves uncommitted are part of the start state, so only the agent's own
+  edits to them count.
 - Framework artifacts under `.eval-magic-outputs/` never count.
 - The task-local scratch directory never counts. Dispatch prompts designate `<eval-root>/tmp/` for
   temporary work and tell the agent to use it, so what lands there is the framework's instruction
@@ -588,8 +673,8 @@ commit is empty where an arm has nothing to place, for example the control arm o
 run. A codebase with no history gets the framework commit as its root commit.
 
 Measurement is unchanged: `refs/eval-magic/baseline` names `HEAD`, which is the overlay commit,
-unless a preparation command changed the tree (see "Prepare the environment before the agent
-starts"). The snapshot commit is reachable only through that ref, so `git show HEAD` still lists
+unless a preparation command or a `starting_state` changed the tree (see "Prepare the environment
+before the agent starts"). The snapshot commit is reachable only through that ref, so `git show HEAD` still lists
 the overlay alone.
 
 Two limits apply:
@@ -599,6 +684,106 @@ Two limits apply:
   findable through history needs the overlay to ride inside a larger believable change.
 - The `eval-magic task baseline` commit stays in `git log`, at `HEAD~1`, under the runner's
   identity. The agent's own commits are authored by the runner's identity as well.
+
+## Start from someone else's uncommitted work
+
+A task that continues unfinished work, or that must start on a feature branch, needs an environment
+that looks like a colleague's working copy: a branch that is not the codebase's own, and files that
+are modified or new but not committed. `files` cannot produce that, because it commits what it
+places, and spending the agent's own turns on it would make the work the agent's. An eval's
+`starting_state` declares it:
+
+```json
+{
+  "id": "finish-someone-elses-work",
+  "prompt": "Pick up where the previous developer stopped and make the tests pass.",
+  "expected_output": "the shopping-list aggregation, with passing tests",
+  "starting_state": {
+    "branch": "feature/shopping-list",
+    "uncommitted_files": ["src/shopping/aggregate.ts", "notes/wip.md"]
+  }
+}
+```
+
+In that eval's environments, `git branch --show-current` is `feature/shopping-list`, and `git status
+--porcelain --untracked-files=all` shows ` M src/shopping/aggregate.ts` and `?? notes/wip.md`.
+
+`starting_state` takes at least one of two keys and no others. It belongs to one eval: there is no
+config-level default, because a branch or a set of unfinished files is specific to a task.
+
+| Key | Meaning |
+| --- | --- |
+| `branch` | A new branch, created at the environment's `HEAD` with `git checkout -b`, that the agent starts on. The codebase's own branch stays where it was, at the same commit. |
+| `uncommitted_files` | Destination paths relative to the environment root, copied into the working tree after the branch switch and left unstaged. A path the codebase has shows as modified, a new path as untracked. An entry may be a directory; it is copied whole. |
+
+**The branch.** The name must not already exist in the environment. The codebase's own branch names
+are taken, and a source with no history starts on `work`. Validation rejects a blank name and one
+that starts with `-`. `run` also asks git whether the name is a valid branch name, before it builds
+anything, and stops on a rejection:
+
+```
+error: eval 'finish-someone-elses-work': starting_state.branch "a..b" is rejected by git: fatal: 'a..b' is not a valid branch name
+```
+
+A name the environment already has is known only once the environment exists, so that failure comes
+during preparation.
+
+**The files.** Sources resolve as `files` do: at the same relative path beneath the skill's
+`evals/` directory, or beneath `files_root` when the eval sets it. A missing source stops `run`
+before anything is built:
+
+```
+error: starting_state file not found: /…/evals/src/shopping/aggregate.ts
+```
+
+A destination may not be absolute, contain `..`, or have `.git` as its first component. It may not
+overlap a path in
+the same eval's `files` or in a `command_check`'s `setup_files`, meaning equal to it, inside it, or
+containing it: a file is either committed in the overlay or left uncommitted, and a held-out setup
+file must stay out of the agent's reach. `eval-magic validate` reports each of these.
+
+**What the agent is told.** `files` are committed, with `files_commit` under an identity you supply,
+and the dispatch prompt lists them by default. `uncommitted_files` are not committed and not listed:
+the agent finds them through `git status`, so the prompt has to say to continue the work in
+progress, as the example does. To start with staged changes instead, have `setup` run `git add`;
+they stay staged.
+
+**When it is applied.** In each environment of the eval, `setup` runs first, then `run` creates the
+branch and copies the files, then `baseline_check` runs, then the Git steps that close the phase.
+`setup` can install or generate files but cannot overwrite the declared ones, and the check sees the
+environment as the agent finds it. No progress line is printed for it. An eval that declares only a
+`starting_state` is still prepared: its environments are in `env-prep.json`, which records the
+`branch` and `uncommitted_files` as declared:
+
+```json
+{
+  "eval_id": "finish-someone-elses-work",
+  "condition": "with_skill",
+  "starting_state": {
+    "branch": "feature/shopping-list",
+    "uncommitted_files": ["src/shopping/aggregate.ts", "notes/wip.md"]
+  }
+}
+```
+
+**How it is measured.** The branch and the files are the start state, not the agent's change. The
+baseline ref moves to an `eval-magic start state` snapshot that includes the files, as "What a
+command leaves behind is the start state" describes, so `diff_scope` and `diff.patch` count only what
+the agent changes afterwards: its edit to a declared file is the one difference. The branch sits at
+the snapshot's parent, so it is not measured as work outside the working tree. A destination the
+codebase's `.gitignore` covers is still in the snapshot, although `git status` does not list it, and
+because the baseline tracks it, a change to it is measured. Nothing is staged and nothing is
+committed. The eval can also declare `files` and `files_commit`: the overlay commit is `HEAD`, the
+branch starts there, and the uncommitted files sit on top.
+
+**What a failure does.** A branch name git rejects and a source that is missing stop `run` before it
+creates the iteration. A branch the environment already has, or a copy that cannot be made, stops
+`run` during preparation, as a failing `setup` does, but writes no `env-prep.json`:
+
+```
+error: could not apply starting_state in eval 'finish-someone-elses-work', with_skill: git checkout -q -b main failed: exit code 128: fatal: a branch named 'main' already exists
+  iteration-3 is incomplete: fix the starting_state, then rerun with --iteration 3
+```
 
 ## A `path` source is not reproducible elsewhere
 
@@ -629,9 +814,11 @@ git status --porcelain
 
 `git remote -v` and `git status --porcelain` are both empty, and the two revisions match: the
 baseline ref names exactly what the agent started from. That holds for an eval that declares no
-`baseline_check`, or whose check left the tree as it found it. When a check left files behind,
-`git status --porcelain` lists them, and the baseline ref is the `eval-magic start state` commit on
-top of `HEAD` rather than `HEAD` itself.
+`setup`, `baseline_check`, or `starting_state`, or whose commands left the tree as they found it.
+When a command left files behind, or the eval declares `uncommitted_files`, `git status --porcelain`
+lists them (except a declared file the codebase ignores), and the baseline ref is the
+`eval-magic start state` commit on top of `HEAD` rather than `HEAD` itself. An eval that declares a
+`starting_state` `branch` is on that branch: `git branch --show-current` names it.
 
 After a dispatch and `ingest`, read what the run produced:
 

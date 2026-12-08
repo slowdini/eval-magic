@@ -34,6 +34,9 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
     if let Some(check) = &validated.baseline_check {
         validate_env_command(check, source, "baseline_check")?;
     }
+    if let Some(command) = &validated.setup {
+        validate_env_command(command, source, "setup")?;
+    }
 
     let mut seen = HashSet::new();
     for (index, ev) in validated.evals.iter().enumerate() {
@@ -48,8 +51,12 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
             validate_guard_policy(policy, source, &format!("eval '{}', guard", ev.id))?;
         }
         validate_files_commit(ev, source)?;
+        validate_starting_state(ev, source)?;
         if let Some(check) = &ev.baseline_check {
             validate_env_command(check, source, &format!("eval '{}', baseline_check", ev.id))?;
+        }
+        if let Some(command) = &ev.setup {
+            validate_env_command(command, source, &format!("eval '{}', setup", ev.id))?;
         }
 
         for (turn_index, turn) in ev.turns.as_deref().unwrap_or(&[]).iter().enumerate() {
@@ -84,7 +91,18 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
             }
         }
 
-        let visible = ev.files.as_deref().unwrap_or(&[]);
+        // Everything the agent can see in its environment from the start: the committed
+        // overlay and the files a `starting_state` leaves uncommitted.
+        let visible: Vec<&String> = ev
+            .files
+            .iter()
+            .flatten()
+            .chain(
+                ev.starting_state
+                    .iter()
+                    .flat_map(|state| state.uncommitted_files.iter().flatten()),
+            )
+            .collect();
         for assertion in ev.assertions.as_deref().unwrap_or(&[]) {
             if let Assertion::RubricJudge(rubric) = assertion {
                 let mut points = HashSet::new();
@@ -238,7 +256,7 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                         ),
                     });
                 }
-                for overlay in visible {
+                for overlay in &visible {
                     let Ok(overlay_path) = normalize_relative(overlay) else {
                         continue;
                     };
@@ -350,6 +368,57 @@ fn validate_files_commit(ev: &Eval, source: &str) -> Result<(), ValidationError>
         return Err(invalid(format!(
             "eval '{id}': files_commit.date {date:?} must be an RFC 3339 timestamp with whole seconds and a Z or +hh:mm offset, such as 2026-03-02T16:40:00Z"
         )));
+    }
+    Ok(())
+}
+
+/// What the schema leaves to code: that the branch is usable and the uncommitted paths stay
+/// inside the environment and do not collide with the committed overlay. An empty object, an
+/// empty list, an empty string and unknown keys are the schema's. Whether git accepts the branch
+/// name is asked at `run`, which has git; a path that overlaps a `command_check`'s
+/// `setup_files` is rejected by that check's own validation.
+fn validate_starting_state(ev: &Eval, source: &str) -> Result<(), ValidationError> {
+    let Some(state) = &ev.starting_state else {
+        return Ok(());
+    };
+    let invalid = |message: String| ValidationError::InvalidConfig {
+        path: source.to_string(),
+        message,
+    };
+    let id = &ev.id;
+    if let Some(branch) = &state.branch {
+        if branch.trim().is_empty() {
+            return Err(invalid(format!(
+                "eval '{id}': starting_state.branch must be non-empty text"
+            )));
+        }
+        if branch.starts_with('-') {
+            return Err(invalid(format!(
+                "eval '{id}': starting_state.branch {branch:?} must not start with '-'"
+            )));
+        }
+    }
+    for path in state.uncommitted_files.as_deref().unwrap_or(&[]) {
+        let Ok(normalized) = normalize_relative(path) else {
+            return Err(invalid(format!(
+                "eval '{id}': starting_state.uncommitted_files path must be relative and stay within the task environment: {path}"
+            )));
+        };
+        if crate::core::git::is_root_git_metadata(&normalized) {
+            return Err(invalid(format!(
+                "eval '{id}': starting_state.uncommitted_files path '{path}' uses reserved runner-owned Git metadata (.git) at task root"
+            )));
+        }
+        for file in ev.files.as_deref().unwrap_or(&[]) {
+            let Ok(file_path) = normalize_relative(file) else {
+                continue;
+            };
+            if paths_overlap(&file_path, &normalized) {
+                return Err(invalid(format!(
+                    "eval '{id}': starting_state.uncommitted_files path '{path}' and files path '{file}' overlap; a file is either committed in the overlay or left uncommitted, not both"
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -1767,3 +1836,6 @@ mod multi_skill_tests;
 
 #[cfg(test)]
 mod mutation_check_tests;
+
+#[cfg(test)]
+mod starting_state_tests;

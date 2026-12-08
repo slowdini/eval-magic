@@ -172,6 +172,44 @@ fn run_help_describes_baseline_check() {
         .stdout(contains("env-prep.json"));
 }
 
+/// `run` executes a declared `setup` before any `baseline_check`; both help texts name the field
+/// and `run --help` shows the dependency install it exists for. The needles carry their
+/// backticks: bare `setup` and `npm` already occur elsewhere in the help, and clap wraps lines,
+/// so each is a single token.
+#[test]
+fn run_help_describes_setup() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`setup`"))
+        .stdout(contains("`npm"));
+    skill_eval()
+        .args(["init", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`setup`"));
+}
+
+/// An eval can declare a `starting_state`: a branch and uncommitted files. Both help texts name
+/// the field and `run --help` says the files stay uncommitted. Backticked needles, single tokens,
+/// because clap wraps lines.
+#[test]
+fn run_help_describes_starting_state() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`starting_state`"))
+        .stdout(contains("`uncommitted_files`"))
+        .stdout(contains("uncommitted"));
+    skill_eval()
+        .args(["init", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`starting_state`"));
+}
+
 #[test]
 fn run_help_documents_cost_and_runbook_authority() {
     skill_eval()
