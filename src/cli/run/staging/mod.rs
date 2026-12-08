@@ -76,6 +76,10 @@ pub struct StageSkillOpts<'a> {
     /// slug. Not caught by the prefix scan, so the caller must also call
     /// [`register_staged_skill_for_cleanup`].
     pub stage_name_override: Option<&'a str>,
+    /// Stage under `skill_name` itself instead of the generated slug (`run --neutral-prompt`).
+    /// Unlike `stage_name_override` this does not refuse to clobber: a pre-existing directory is
+    /// backed up and replaced like a generated slug, and restored at cleanup.
+    pub real_name: bool,
     pub harness: Harness,
 }
 
@@ -89,6 +93,7 @@ impl Default for StageSkillOpts<'_> {
             repo_root: Path::new(""),
             assets_dir: None,
             stage_name_override: None,
+            real_name: false,
             harness: Harness::default(),
         }
     }
@@ -160,19 +165,23 @@ fn prune_if_empty(dir: &Path) -> Result<(), RunError> {
     Ok(())
 }
 
-/// Stage one skill under the harness's skills dir and return its slug. For
-/// harnesses whose adapter opts in, the frontmatter `name:` is rewritten to the
-/// slug.
+/// Stage one skill under the harness's skills dir and return its slug (the skill's own name
+/// under [`StageSkillOpts::real_name`]). For harnesses whose adapter opts in, the frontmatter
+/// `name:` is rewritten to the slug.
 pub fn stage_skill_for_harness(opts: &StageSkillOpts) -> Result<String, RunError> {
     let adapter = adapter_for(opts.harness);
-    let slug = match opts.stage_name_override {
-        Some(name) => name.to_string(),
-        None => adapter.staged_slug(
-            STAGED_SKILL_PREFIX,
-            opts.iteration,
-            opts.condition,
-            opts.skill_name,
-        ),
+    let slug = if opts.real_name {
+        opts.skill_name.to_string()
+    } else {
+        match opts.stage_name_override {
+            Some(name) => name.to_string(),
+            None => adapter.staged_slug(
+                STAGED_SKILL_PREFIX,
+                opts.iteration,
+                opts.condition,
+                opts.skill_name,
+            ),
+        }
     };
     adapter.validate_stage_name(&slug).map_err(RunError::msg)?;
     let skills_dir = skills_dir_for_harness(opts.repo_root, opts.harness);

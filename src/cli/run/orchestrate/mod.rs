@@ -58,6 +58,9 @@ pub struct RunOptions<'a> {
     /// active), `Some` = explicit `--guard` / `--no-guard`.
     pub guard: Option<bool>,
     pub stage_name: Option<&'a str>,
+    /// `--neutral-prompt`: omit the eval framing, overlay list and staged-identifier sentences from
+    /// every dispatch prompt, and stage every skill under test under its real name.
+    pub neutral_prompt: bool,
     /// Runs per condition cell; per-eval `runs` overrides take precedence.
     pub runs: u32,
     /// Operator-declared models + label, persisted into `conditions.json` for
@@ -464,6 +467,11 @@ fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) {
     if opts.no_stage {
         println!(
             "  staging: disabled (--no-stage) — skills will be inlined into dispatch_prompt for harnesses without project-local skill discovery"
+        );
+    }
+    if opts.neutral_prompt {
+        println!(
+            "  prompt: neutral (--neutral-prompt) — no eval framing, overlay list or staged identifier in the prompt; staged skills keep their real names (eval-magic docs isolation)"
         );
     }
     if opts.guard_armed() {

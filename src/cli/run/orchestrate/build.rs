@@ -91,6 +91,7 @@ pub(super) fn write_dispatch(
         harness_file: ctx.harness_file.as_deref().map(artifact_path),
         harness_descriptor_digest: Some(crate::adapters::registry::descriptor_digest(ctx.harness)),
         guard_armed: Some(opts.guard_armed()),
+        neutral_prompt: opts.neutral_prompt,
     };
     write_json(&r.iteration_dir.join("conditions.json"), &conditions)?;
     let guard_armed = conditions
@@ -281,6 +282,7 @@ pub(super) fn write_dispatch(
                         eval_root: Some(env_root_str.as_str()),
                         codebase: codebase_record.as_ref(),
                         skill_source: Some(&skill_source_record),
+                        neutral_prompt: opts.neutral_prompt,
                     })?;
                     task.guard_policy = staged
                         .guard_policies
