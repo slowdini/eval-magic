@@ -366,6 +366,7 @@ mod tests {
             events: Vec::new(),
             session_id: Some("s".into()),
             total_tokens: None,
+            usage: None,
             duration_ms: None,
             final_text: Some(final_text.into()),
         }

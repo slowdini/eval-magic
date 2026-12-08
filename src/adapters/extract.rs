@@ -144,6 +144,7 @@ pub(crate) fn parse_full(spec: &ExtractSpec, path: &Path) -> io::Result<Transcri
             .tokens
             .as_ref()
             .and_then(|t| extract_tokens(t, &records)),
+        usage: None,
         duration_ms: spec
             .duration
             .as_ref()

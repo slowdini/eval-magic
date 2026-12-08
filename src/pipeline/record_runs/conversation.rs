@@ -1,7 +1,7 @@
 use super::*;
 use crate::adapters::TokenUsageAggregation;
 use crate::adapters::transcript::TranscriptEvent;
-use crate::core::{ConversationEvent, ConversationRecord, ToolInvocation};
+use crate::core::{ConversationEvent, ConversationRecord, ToolInvocation, UsageTotals};
 
 pub(super) struct TaskEvidence {
     pub summary: Option<TranscriptSummary>,
@@ -151,13 +151,18 @@ pub(super) fn evidence_for_task(
     }
 
     let summary = (!summaries.is_empty()).then(|| {
-        let total_tokens = match adapter_for(harness).conversation_token_usage_aggregation() {
+        let aggregation = adapter_for(harness).conversation_token_usage_aggregation();
+        let total_tokens = match aggregation {
             TokenUsageAggregation::Sum => {
                 sum_some(summaries.iter().map(|summary| summary.total_tokens))
             }
             TokenUsageAggregation::Last => {
                 summaries.last().and_then(|summary| summary.total_tokens)
             }
+        };
+        let usage = match aggregation {
+            TokenUsageAggregation::Sum => sum_usage(summaries.iter().map(|summary| summary.usage)),
+            TokenUsageAggregation::Last => summaries.last().and_then(|summary| summary.usage),
         };
         let duration_ms = sum_some(summaries.iter().map(|summary| summary.duration_ms));
         let final_text = summaries
@@ -169,6 +174,7 @@ pub(super) fn evidence_for_task(
             events: transcript_events,
             session_id: None,
             total_tokens,
+            usage,
             duration_ms,
             final_text,
         }
@@ -197,6 +203,15 @@ fn sum_some(values: impl Iterator<Item = Option<i64>>) -> Option<i64> {
         (Some(sum), None) => Some(sum),
         (None, Some(value)) => Some(value),
         (Some(sum), Some(value)) => Some(sum.saturating_add(value)),
+    })
+}
+
+/// The rounds' usage figures added up; `None` when no round reported any.
+fn sum_usage(values: impl Iterator<Item = Option<UsageTotals>>) -> Option<UsageTotals> {
+    values.flatten().fold(None, |sum, value| {
+        let mut sum = sum.unwrap_or_default();
+        sum.add(&value);
+        Some(sum)
     })
 }
 

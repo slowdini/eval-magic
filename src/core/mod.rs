@@ -7,6 +7,7 @@
 //! - [`git`]          — git spawned with the operator's configuration held off
 //! - [`runtime`]      — runtime helpers (plain git spawning, POSIX shell discovery)
 //! - [`timing`]       — run timing measurements and per-metric provenance
+//! - [`usage`]        — token and cost figures a dispatch reported
 //!
 //! The submodules are re-exported flat here so downstream code writes
 //! `crate::core::Eval` rather than `crate::core::types::Eval`.
@@ -21,6 +22,7 @@ pub mod runtime;
 pub mod timing;
 pub mod tree_profiles;
 pub mod types;
+pub mod usage;
 
 pub use capabilities::HarnessRunCapabilities;
 pub use context::{ContextError, DetectInput, Harness, RunContext, detect_run_context};
@@ -33,3 +35,4 @@ pub(crate) use runtime::{
     validate_agent_environment_entry,
 };
 pub use types::*;
+pub use usage::UsageTotals;

@@ -137,6 +137,16 @@ Historical or externally produced completion artifacts without `duration_ms` fal
 transcript duration when the harness exposes one; existing `timing.json` files are preserved unless
 you pass `--overwrite`.
 
+`timing.json` also carries a `usage` object when the harness's transcript reports a breakdown
+beneath the token total: `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, and
+`output_tokens`, plus `cost_usd` where the harness reports one. It shares `token_source`. A figure
+the harness does not report is absent from `usage`, never `0`, and a harness that reports no
+breakdown writes no `usage` at all. A multi-turn run combines its rounds the way it combines
+`total_tokens`: the rounds are summed, or the last round's figures are used for a harness whose
+resumed turns report cumulative usage. `cost_usd` is the figure the harness reports and is never
+computed by eval-magic; for Claude Code it is the CLI's list-price figure, not a subscription bill.
+A `timing.json` written without `usage` keeps no `usage` until you re-ingest with `--overwrite`.
+
 ## Cross-harness behaviour
 
 The responder needs no per-harness support and no descriptor field. It reads

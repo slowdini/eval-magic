@@ -877,6 +877,7 @@ mod tests {
             events: Vec::new(),
             session_id: Some("session-1".into()),
             total_tokens: None,
+            usage: None,
             duration_ms: None,
             final_text: Some("Which timezone?\nPlease include the locale.".into()),
         };

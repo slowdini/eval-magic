@@ -252,6 +252,7 @@ pub fn parse_opencode_events_full(jsonl_path: &Path) -> io::Result<TranscriptSum
         events: extract_events(&records),
         session_id,
         total_tokens,
+        usage: None,
         duration_ms,
         final_text,
     })

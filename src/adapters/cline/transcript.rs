@@ -302,6 +302,7 @@ pub fn parse_cline_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
         tool_invocations: invocations,
         session_id: None,
         total_tokens,
+        usage: None,
         duration_ms,
         final_text,
     })

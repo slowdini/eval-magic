@@ -259,6 +259,7 @@ pub fn parse_antigravity_events_full(jsonl_path: &Path) -> io::Result<Transcript
         events,
         session_id,
         total_tokens,
+        usage: None,
         duration_ms,
         final_text: result_response.or(last_assistant_text),
     })

@@ -345,7 +345,13 @@ fn assembles_claude_records_from_each_tasks_events() {
             "total_tokens": 125,
             "duration_ms": 30_000,
             "token_source": "transcript",
-            "duration_source": "transcript"
+            "duration_source": "transcript",
+            "usage": {
+                "input_tokens": 100,
+                "cache_write_tokens": 0,
+                "cache_read_tokens": 5,
+                "output_tokens": 20
+            }
         })
     );
 }

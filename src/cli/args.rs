@@ -563,6 +563,13 @@ pub(crate) enum Commands {
     /// when available. Use `--overwrite` to regenerate records and timing after
     /// accounting changes. Folded into `ingest`.
     ///
+    /// When the harness's transcript reports a breakdown beneath the token
+    /// total, `timing.json` also records a `usage` object beside `total_tokens`:
+    /// input, cache-write, cache-read and output tokens, and cost where the
+    /// harness reports one. A figure the harness does not report is absent, not
+    /// zero. A resumed conversation combines its rounds the way it combines the
+    /// token total (see `eval-magic docs conversations`).
+    ///
     /// For harnesses whose captures identify a refused tool call, it also writes
     /// `permission-denials.json` and warns on
     /// stderr: the dispatch can exit 0 either way, so a run the harness refused

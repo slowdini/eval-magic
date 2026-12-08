@@ -161,7 +161,8 @@ stream needing cross-event state — keyed `tool_use`/`tool_result` joins, shape
 coercion — is real per-harness code behind a named capability. If a stream needs more than the
 extract primitives, it's a code capability, not a bigger DSL.
 
-*What it unlocks:* `transcript_check` assertions, token capture, historical duration fallback,
+*What it unlocks:* `transcript_check` assertions, token and cost capture (a total, plus a breakdown
+where the stream reports one), historical duration fallback,
 automatic `run.json`/`timing.json` assembly by `ingest`, and — where the transcript exposes a skill-tool
 event — a deterministic `__skill_invoked` meta-check. Paired with `[tools]`, tool patterns are
 portable: grading identifies a native tool name's role from the run's own descriptor and retries
@@ -255,7 +256,8 @@ harness omits this capability; silently starting a fresh session would make the 
 
 *Descriptor fields:* `[conversation].resume_exec_template`, with required
 `<eval-root>`, `<outputs_dir>`, `{session_arg}`, and `{prompt_arg}` placeholders, plus optional
-`token_usage_aggregation` (`sum` by default, `last` for cumulative session reports). It requires
+`token_usage_aggregation` (`sum` by default, `last` for cumulative session reports; it governs the
+`usage` breakdown as well as the total). It requires
 `dispatch.exec_template` and transcript parsing. Declarative transcript extraction must include
 `assistant_messages` and `session_id`; named built-in parsers provide the same normalized fields.
 

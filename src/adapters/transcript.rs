@@ -9,7 +9,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::core::ToolInvocation;
+use crate::core::{ToolInvocation, UsageTotals};
 use crate::sandbox::{bounded_command, is_shell_tool};
 
 /// One ordered, user-visible or tool event parsed from a harness transcript.
@@ -167,6 +167,10 @@ pub struct TranscriptSummary {
     /// Harness-normalized total token usage, as reported by the persisted
     /// transcript.
     pub total_tokens: Option<i64>,
+    /// Token and cost breakdown behind `total_tokens`, where the harness reports one. `None` means
+    /// the transcript carries no breakdown; it is never an all-zero value.
+    #[serde(default)]
+    pub usage: Option<UsageTotals>,
     /// Wall-clock duration when the transcript exposes a reliable duration or
     /// enough timestamps to derive one.
     pub duration_ms: Option<i64>,

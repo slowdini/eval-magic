@@ -195,7 +195,8 @@ label = "{label}"
 ## <eval-root>/<outputs_dir> per round. The command must resume (not fork) the named session and
 ## write a fresh events file under the round's <outputs_dir>.
 ## token_usage_aggregation is "sum" by default. Set it to "last" only when each resumed turn's
-## transcript reports cumulative native-session usage rather than independent per-turn usage.
+## transcript reports cumulative native-session usage rather than independent per-turn usage. It
+## governs the `usage` breakdown in timing.json as well as the token total.
 ## VERIFY: start one session, recover its id, resume it with a second prompt, and confirm the
 ## second transcript identifies the same session; compare the two usage reports before choosing
 ## an aggregation mode.

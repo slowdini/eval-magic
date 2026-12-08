@@ -249,6 +249,7 @@ pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
         events: extract_events(&records),
         session_id,
         total_tokens,
+        usage: None,
         duration_ms,
         final_text,
     })

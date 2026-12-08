@@ -420,6 +420,7 @@ fn timing_for_task(
         duration_ms,
         token_source,
         duration_source,
+        usage: complete_summary.and_then(|summary| summary.usage),
     })
 }
 
