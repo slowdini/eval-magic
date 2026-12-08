@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod drift;
 mod extract;
 mod guard_provenance;
 
@@ -495,7 +496,8 @@ exec_template = "definitely-missing-cli{mode_args} <dispatch_prompt_path>"
         .stderr(
             contains("harness descriptor drift")
                 .and(contains("--harness-file"))
-                .and(contains(wire_path(&file))),
+                .and(contains(wire_path(&file)))
+                .and(contains("pass --accept-harness-drift")),
         );
     skill_eval()
         .current_dir(&cwd)

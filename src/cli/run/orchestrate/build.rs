@@ -102,6 +102,7 @@ pub(super) fn write_dispatch(
         harness_descriptor_digest: Some(crate::adapters::registry::descriptor_digest(ctx.harness)),
         guard_armed: Some(opts.guard_armed()),
         neutral_prompt: opts.neutral_prompt,
+        harness_descriptor_acknowledged: Vec::new(),
     };
     write_json(&r.iteration_dir.join("conditions.json"), &conditions)?;
     let guard_armed = conditions

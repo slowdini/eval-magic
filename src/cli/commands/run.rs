@@ -7,7 +7,9 @@ use anyhow::{anyhow, bail};
 use crate::adapters::adapter_for;
 use crate::cli::args::{DispatchArgs, RunArgs};
 use crate::cli::run;
-use crate::cli::{iteration_dir, parse_id_list, run_context_from, run_context_with_bootstrap};
+use crate::cli::{
+    iteration_dir, parse_id_list, resolve_iteration, run_context_from, run_context_with_bootstrap,
+};
 use crate::core::validate_agent_environment_entry;
 
 fn parse_agent_environment(values: &[String]) -> anyhow::Result<BTreeMap<String, String>> {
@@ -63,10 +65,14 @@ pub(crate) fn run_run(args: RunArgs) -> anyhow::Result<()> {
 /// Execute a prepared iteration's tasks through the harness.
 pub(crate) fn run_dispatch(args: DispatchArgs) -> anyhow::Result<()> {
     let ctx = run_context_from(&args.common)?;
-    let iteration_dir = iteration_dir(&ctx, args.common.iteration)?;
-    if let Some(warning) = crate::cli::harness_descriptor_drift_warning(&ctx, &iteration_dir) {
-        eprintln!("⚠ {warning}");
-    }
+    let iteration = resolve_iteration(&ctx, args.common.iteration)?;
+    let iteration_dir = iteration_dir(&ctx, Some(iteration))?;
+    crate::cli::report_harness_descriptor_drift(
+        &ctx,
+        &iteration_dir,
+        iteration,
+        args.accept_harness_drift,
+    )?;
     // `--timeout 0` means "no deadline", which is the only way to say it with a
     // plain seconds flag.
     let timeout = (args.timeout > 0).then(|| std::time::Duration::from_secs(args.timeout));

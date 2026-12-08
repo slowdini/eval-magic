@@ -341,8 +341,10 @@ Strata multiply. With perfect separation, one eval at `r` runs per condition rea
 `2 / C(2r, r)`, the same floor as a Fisher exact test on a binary endpoint; `E` such evals reach
 `2 / C(2r, r)^E`. Three evals at three runs each can reach 0.00025, where each alone stops at
 0.10. Before dispatch, `run` prints that floor for the campaign's rubric evals in place of their
-Fisher line. It is the best case: a rubric shows a difference with fewer runs only when the levels
-actually separate the conditions.
+Fisher line. When no selected eval has a rubric and two or more are selected, `run` prints one
+extra line with the floor the campaign would reach if every eval were scored by rubric, so the
+sample-size decision can be made before the rubrics are written. It is the best case: a rubric
+shows a difference with fewer runs only when the levels actually separate the conditions.
 
 ## How the bounds work
 

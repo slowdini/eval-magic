@@ -572,7 +572,8 @@ fn teardown_reclaims_promoted_and_keeps_uncommitted() {
         .success()
         .stdout(contains("Reclaimed 1 workspace iteration(s)"))
         .stderr(contains("Kept 1 workspace iteration(s)"))
-        .stderr(contains("promote-baseline"));
+        .stderr(contains("promote-baseline"))
+        .stderr(contains("--discard"));
 
     assert!(!promoted.exists());
     assert!(kept.exists());
@@ -583,7 +584,8 @@ fn teardown_reclaims_promoted_and_keeps_uncommitted() {
 /// The eval home moved out of the skill repo, but the hint kept naming the old
 /// `.eval-magic/<skill>/` default — a path that no longer exists, printed beside
 /// a `promote-baseline` command carrying the correct absolute `--workspace-dir`
-/// (#298). Only a workspace away from the legacy default can catch it.
+/// (#298). Only a workspace away from the legacy default can catch it. The hint now
+/// offers `teardown --discard`, whose target flags carry the workspace.
 #[test]
 fn teardown_discard_hint_names_the_workspace_the_run_used() {
     let (_tmp, root) = canonical_root();
@@ -604,16 +606,30 @@ fn teardown_discard_hint_names_the_workspace_the_run_used() {
         .arg(&workspace)
         .assert()
         .success()
+        .stderr(contains("or throw one away:"))
         .stderr(contains(format!(
-            "delete {}/ manually",
-            workspace.join("mr-review").display()
-        )))
-        // The kept iteration's environments live outside its directory, so the
-        // discard hint names them too.
-        .stderr(contains(format!(
-            "environments in {}/",
-            layout::envs_dir(&kept).display()
+            "--workspace-dir {} --iteration <N> --discard",
+            workspace.display()
         )));
 
     assert!(kept.exists());
+}
+
+/// `teardown --discard` names the iteration it deletes, so it cannot default to "the latest".
+#[test]
+fn teardown_discard_requires_an_iteration() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, _skill_sub) = write_skill_md(&root, "---\nname: mr-review\n---\nbody\n");
+    let cwd = root.join("work");
+    fs::create_dir_all(&cwd).unwrap();
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["teardown", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--discard"])
+        .assert()
+        .failure()
+        .code(2)
+        .stderr(contains("--iteration"));
 }

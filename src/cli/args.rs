@@ -51,7 +51,10 @@ pub(crate) struct Cli {
     /// decide whether a comparison is valid (dispatch templates, shadow
     /// isolation). Follow those commands verbatim: `run` records the resolved
     /// descriptor's digest in conditions.json, and `dispatch`/`ingest` warn
-    /// when a follow-up resolves a different one.
+    /// when a follow-up resolves a different one. When the difference is a
+    /// deliberate descriptor edit, pass `--accept-harness-drift` to `dispatch`
+    /// or `ingest` once to record the new digest in conditions.json and
+    /// silence the warning for it.
     #[arg(long, global = true, value_name = "PATH")]
     pub harness_file: Option<String>,
     #[command(subcommand)]
@@ -366,6 +369,52 @@ pub struct DispatchArgs {
     /// fill the gaps. See `eval-magic docs byoh`.
     #[arg(long)]
     pub judges: bool,
+    /// Accept a deliberate edit to the harness descriptor since `run`.
+    ///
+    /// The drift warning appears when the descriptor this invocation resolves
+    /// differs from the one `run` recorded in `conditions.json`. After
+    /// confirming the edit was deliberate, pass this flag to record the current
+    /// digest as acknowledged for this iteration: later `dispatch` and `ingest`
+    /// invocations that resolve it stay silent, and a further edit warns again.
+    /// It does nothing when there is no drift, and fails when `conditions.json`
+    /// cannot be read.
+    #[arg(long)]
+    pub accept_harness_drift: bool,
+}
+
+/// `ingest`: the shared target flags plus `--accept-harness-drift`.
+#[derive(Debug, Args)]
+pub struct IngestArgs {
+    #[command(flatten)]
+    pub common: CommonArgs,
+    /// Accept a deliberate edit to the harness descriptor since `run`.
+    ///
+    /// The drift warning appears when the descriptor this invocation resolves
+    /// differs from the one `run` recorded in `conditions.json`. After
+    /// confirming the edit was deliberate, pass this flag to record the current
+    /// digest as acknowledged for this iteration: later `dispatch` and `ingest`
+    /// invocations that resolve it stay silent, and a further edit warns again.
+    /// It does nothing when there is no drift, and fails when `conditions.json`
+    /// cannot be read.
+    #[arg(long)]
+    pub accept_harness_drift: bool,
+}
+
+/// `teardown`: the shared target flags plus `--discard`.
+#[derive(Debug, Args)]
+pub struct TeardownArgs {
+    #[command(flatten)]
+    pub common: CommonArgs,
+    /// Also delete the iteration named by `--iteration`, even though it holds
+    /// results that were never promoted.
+    ///
+    /// The deletion is permanent: nothing moves to a trash, and the results are
+    /// gone unless `promote-baseline` already copied them to `evals/baseline/`.
+    /// Requires `--iteration`, so the iteration to lose is always named, never
+    /// "the latest". Every other iteration follows the normal rules. The command
+    /// fails before deleting anything when the named iteration does not exist.
+    #[arg(long, requires = "iteration")]
+    pub discard: bool,
 }
 
 /// Every subcommand on the CLI.
@@ -487,23 +536,33 @@ pub(crate) enum Commands {
     Snapshot(SnapshotArgs),
     /// Tear down a workspace.
     ///
-    /// Disarms the guard, removes the staged skill set, and reclaims the workspace
-    /// artifacts that are safe to delete, including an iteration's task
-    /// environments (and the shared `.envs/` directory once it is empty). An
-    /// iteration that holds unpromoted results is kept with its environments.
+    /// Disarms the guard, removes the staged skill set, and reclaims what is safe
+    /// to delete: promoted iterations, iterations that never produced a run record
+    /// or grading, and snapshots reproducible from a git ref. An iteration's task
+    /// environments go with it (and the shared `.envs/` directory once it is
+    /// empty).
+    ///
+    /// An iteration that holds results never promoted to `evals/baseline/` is kept
+    /// with its environments and listed with two ways forward: `promote-baseline`
+    /// to commit it, or `teardown --iteration <N> --discard` to throw it away.
     /// Run it at the end of a run.
-    Teardown(CommonArgs),
+    Teardown(TeardownArgs),
     /// Disarm the write guard.
     ///
     /// Removes only the write guard (e.g. mid-run, before hand-editing files the
     /// guard would block) — at the invocation cwd, and in every
-    /// per-`(group, condition)` env of the iteration the shared target flags
-    /// select (`--skill-dir`/`--skill`, `--workspace-dir`, `--iteration`;
-    /// `--iteration` defaults to the latest). Running it from inside a task env
-    /// needs no flags: that env is the cwd. Where those flags resolve no run, it
-    /// sweeps the cwd alone and says which guards it could not check, rather
-    /// than reporting an all-clear for them. The full `teardown` removes the
-    /// guard AND the staged skill set, and reclaims the workspace.
+    /// per-`(group, condition)` env of one iteration.
+    ///
+    /// With none of the target flags (`--skill-dir`, `--skill`, `--workspace-dir`,
+    /// `--iteration`), run it from inside a task env, from the iteration
+    /// directory, or from any directory below either: it disarms every env guard
+    /// of that iteration, not only the one it stands in. With target flags it
+    /// uses them to select the iteration (`--iteration` defaults to the latest),
+    /// and a flagged invocation that resolves no run is never redirected to the
+    /// iteration the cwd is in. Where neither the flags nor the working directory
+    /// reach a run, it sweeps the cwd alone and says which guards it could not
+    /// check, rather than reporting an all-clear for them. The full `teardown`
+    /// removes the guard AND the staged skill set, and reclaims the workspace.
     TeardownGuard(CommonArgs),
     /// Ingest recorded transcripts into run records.
     ///
@@ -544,7 +603,7 @@ pub(crate) enum Commands {
     /// under `outputs/turn-<n>/`. Dispatch the judge tasks it lists with
     /// `eval-magic dispatch --judges`.
     /// Re-running after a fix is safe — every sub-step skips work already done.
-    Ingest(CommonArgs),
+    Ingest(IngestArgs),
     #[command(about = super::compare_args::ABOUT, long_about = super::compare_args::LONG_ABOUT)]
     Compare(super::compare_args::CompareArgs),
     /// Finalize grading after judge responses are in.

@@ -28,6 +28,7 @@ use crate::source::ResolvedSource;
 use super::RunError;
 use super::statistics::{
     format_minimum_attainable_fisher_p_value, format_minimum_attainable_rank_p_value,
+    rubric_hint_line,
 };
 use super::util::mode_str;
 
@@ -399,8 +400,11 @@ fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) {
     // Runs per condition of each eval whose endpoint is a rubric score. Those
     // evals are the strata of the rank test, so they leave the Fisher floor.
     let mut rubric_runs: Vec<u32> = Vec::new();
+    // Runs per condition of every selected eval, for the hypothetical rubric floor.
+    let mut all_runs: Vec<u32> = Vec::new();
     for eval in &r.selected_evals {
         let runs = eval.runs.unwrap_or(opts.runs);
+        all_runs.push(runs);
         let assertions = eval.assertions.as_deref().unwrap_or(&[]);
         if assertions
             .iter()
@@ -463,6 +467,11 @@ fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) {
             rubric_runs.len(),
             format_minimum_attainable_rank_p_value(&rubric_runs)
         );
+    }
+    if rubric_runs.is_empty()
+        && let Some(hint) = rubric_hint_line(&all_runs)
+    {
+        println!("  {hint}");
     }
     if opts.no_stage {
         println!(

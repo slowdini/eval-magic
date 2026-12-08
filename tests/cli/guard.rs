@@ -539,5 +539,11 @@ fn teardown_guard_says_when_it_could_not_check_the_env_guards() {
         .success()
         .stdout(contains("invocation cwd"))
         .stderr(contains("Task env guards were not checked"))
+        .stderr(contains(
+            "this directory is not inside a run's task envs or iteration directory",
+        ))
+        .stderr(contains(
+            "Run it from inside a task env or its iteration directory",
+        ))
         .stderr(contains("eval-magic teardown"));
 }

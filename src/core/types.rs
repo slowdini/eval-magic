@@ -786,6 +786,11 @@ pub struct ConditionsRecord {
     /// flag (or before it existed) reads as framed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub neutral_prompt: bool,
+    /// Descriptor digests the operator accepted with `--accept-harness-drift` after a deliberate
+    /// edit mid-iteration. A digest listed here no longer raises the drift warning. Omitted when
+    /// empty, so a record written before this field existed round-trips unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub harness_descriptor_acknowledged: Vec<String>,
 }
 
 /// Comparison mode for a run.
@@ -1657,6 +1662,7 @@ mod tests {
             harness_descriptor_digest: None,
             guard_armed: None,
             neutral_prompt: false,
+            harness_descriptor_acknowledged: Vec::new(),
         };
         let out = serde_json::to_value(&rec).unwrap();
         assert_eq!(out.get("mode"), Some(&Value::String("new-skill".into())));

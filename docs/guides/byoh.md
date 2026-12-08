@@ -43,6 +43,12 @@ templates, shadow isolation). Follow the generated commands verbatim: dropping t
 different descriptor, and `dispatch`/`ingest` compare the resolved descriptor against the digest
 `run` records in `conditions.json` and warn when the two differ.
 
+`dispatch` runs the descriptor frozen into `dispatch.json` at prep whatever it resolves now, so
+the warning is about the stages that resolve the descriptor by label. After a deliberate edit to a
+descriptor file, pass `--accept-harness-drift` to `dispatch` or `ingest` once: it records the new
+digest in `conditions.json` (`harness_descriptor_acknowledged`), and later invocations that
+resolve that digest stay silent. A further edit produces a new digest and warns again.
+
 ## Add a dispatch command first
 
 The highest-leverage field is `[dispatch].exec_template`. It is the command `eval-magic dispatch`
