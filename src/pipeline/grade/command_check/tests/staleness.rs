@@ -337,3 +337,59 @@ fn editing_only_the_weight_reuses_the_cached_result() {
         "the command must not have run a second time"
     );
 }
+
+/// The timeout bounds what the command may do, so a result produced under one limit is not
+/// evidence for another.
+#[test]
+fn editing_timeout_seconds_executes_again() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+
+    let first = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
+    assert_eq!(first.executed, 1);
+
+    let timed = || evals_with(&append_command(), json!({ "timeout_seconds": 60 }));
+    let edited = grade_frozen(&iteration_dir, timed(), &skill_dir, false);
+    assert_eq!((edited.executed, edited.reused), (1, 0));
+
+    let unchanged = grade_frozen(&iteration_dir, timed(), &skill_dir, false);
+    assert_eq!((unchanged.executed, unchanged.reused), (0, 1));
+}
+
+/// Declaring an exit code as "could not run" changes how a result is read, so it is part of what
+/// makes a cached result current.
+#[test]
+fn editing_unverifiable_exit_code_executes_again() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+
+    let first = grade_frozen(&iteration_dir, evals(&exit_command(125)), &skill_dir, false);
+    assert_eq!(
+        (first.executed, first.failed, first.unverifiable),
+        (1, 1, 0)
+    );
+
+    let declared = evals_with(&exit_command(125), json!({ "unverifiable_exit_code": 125 }));
+    let edited = grade_frozen(&iteration_dir, declared, &skill_dir, false);
+    assert_eq!(
+        (
+            edited.executed,
+            edited.reused,
+            edited.failed,
+            edited.unverifiable
+        ),
+        (1, 0, 0, 1)
+    );
+}

@@ -336,3 +336,104 @@ fn finalize_reweights_without_rerunning_when_only_the_weight_changes() {
         "re-weighting must not rewrite stored results"
     );
 }
+
+#[test]
+fn finalize_carries_an_unverifiable_command_check_into_grading_json() {
+    let (_tmp, root) = canonical_root();
+    let skill_dir = root.join("skill-dir");
+    let skill_sub = skill_dir.join("mr-review");
+    fs::create_dir_all(skill_sub.join("evals")).unwrap();
+    fs::write(
+        skill_sub.join("SKILL.md"),
+        "---\nname: mr-review\ndescription: review MRs\n---\n\nbody\n",
+    )
+    .unwrap();
+    fs::write(
+        skill_sub.join("evals/evals.json"),
+        serde_json::to_string_pretty(&json!({
+            "skill_name": "mr-review",
+            "codebase": { "path": "." },
+            "evals": [{
+                "id": "pos-eval",
+                "prompt": "Fix it.",
+                "expected_output": "tests pass",
+                "assertions": [{
+                    "id": "gate",
+                    "type": "command_check",
+                    "command": "cargo test --test gate",
+                    "timeout_seconds": 5
+                }]
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let cwd = root.join("work");
+    let iteration_dir = cwd
+        .join(".eval-magic")
+        .join("mr-review")
+        .join("iteration-1");
+    let cond_dir = iteration_dir.join("eval-pos-eval").join("without_skill");
+    fs::create_dir_all(cond_dir.join("command-checks")).unwrap();
+    fs::write(
+        iteration_dir.join("conditions.json"),
+        serde_json::to_string(&json!({
+            "mode": "new-skill",
+            "conditions": [{"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null}],
+            "timestamp": "2026-12-08T00:00:00.000Z",
+            "harness": "claude-code"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        cond_dir.join("command-checks/gate.json"),
+        serde_json::to_string(&json!({
+            "id": "gate",
+            "passed": false,
+            "evidence": "command timed out after 5s",
+            "unverifiable": "timed_out",
+            "expected_exit_code": 0,
+            "actual_exit_code": null,
+            "stdout": "",
+            "stderr": ""
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let output = skill_eval()
+        .current_dir(&cwd)
+        .args(["grade", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--iteration", "1", "--finalize"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let stdout = String::from_utf8(output).unwrap();
+
+    let grading = read_json(&cond_dir.join("grading.json"));
+    let result = &grading["assertion_results"][0];
+    assert_eq!(result["passed"], json!(false), "{result}");
+    assert_eq!(result["unverifiable"], json!("timed_out"), "{result}");
+    assert_eq!(result["evidence"], json!("command timed out after 5s"));
+    assert_eq!(
+        grading["summary"],
+        json!({
+            "passed": 0, "failed": 1, "total": 1, "pass_rate": 0.0, "unverifiable": 1
+        })
+    );
+    assert!(
+        stdout.contains(
+            "1 command_check unverifiable (timed out or could not run), counted as failed and \
+             tallied separately."
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("0 substantive assertion(s) graded"),
+        "{stdout}"
+    );
+}

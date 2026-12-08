@@ -73,8 +73,16 @@
         "grader": {
           "type": "string",
           "enum": ["transcript_check", "llm_judge", "rubric_judge", "command_check", "diff_scope"]
-        }
-      }
+        },
+        "unverifiable": { "$ref": "#/definitions/checkUnverifiable" }
+      },
+      "if": { "required": ["unverifiable"] },
+      "then": { "properties": { "passed": { "const": false } } }
+    },
+    "checkUnverifiable": {
+      "type": "string",
+      "enum": ["timed_out", "could_not_run", "inconclusive", "evidence_incomplete"],
+      "description": "Why a runner-owned check established neither a pass nor a failure: timed_out (the command outran its timeout_seconds and was killed), could_not_run (the command was not found or not executable, or exited with the check's unverifiable_exit_code), inconclusive (the check's own control run failed, so its result proves nothing), evidence_incomplete (the transcript the check needs is missing or cut short). The result has passed: false and counts as failed, by its weight."
     },
     "assertionResult": {
       "oneOf": [
@@ -157,8 +165,11 @@
           "type": "number",
           "minimum": 0,
           "description": "The authored weight of the assertion this result grades, stamped by finalize. Absent means 1."
-        }
-      }
+        },
+        "unverifiable": { "$ref": "#/definitions/checkUnverifiable" }
+      },
+      "if": { "required": ["unverifiable"] },
+      "then": { "properties": { "passed": { "const": false } } }
     },
     "sampledAssertionResult": {
       "type": "object",
@@ -218,7 +229,8 @@
         "passed": { "type": "integer", "minimum": 0, "description": "Counts only results with a weight above 0." },
         "failed": { "type": "integer", "minimum": 0, "description": "Counts only results with a weight above 0." },
         "total": { "type": "integer", "minimum": 0, "description": "Counts only results with a weight above 0." },
-        "pass_rate": { "type": "number", "minimum": 0, "maximum": 1, "description": "Weighted mean of the counted results' pass (1) or fail (0); equals passed / total when every weight is 1." }
+        "pass_rate": { "type": "number", "minimum": 0, "maximum": 1, "description": "Weighted mean of the counted results' pass (1) or fail (0); equals passed / total when every weight is 1." },
+        "unverifiable": { "type": "integer", "minimum": 1, "description": "Counted results that carry an unverifiable marker; each is also in failed. Omitted when none." }
       }
     },
     "sampledGradingSummary": {
@@ -229,7 +241,8 @@
         "total": { "type": "integer", "minimum": 0, "description": "Counts only results with a weight above 0." },
         "pass_rate": { "type": "number", "minimum": 0, "maximum": 1, "description": "Compatibility alias for vote_proportion in a sampled grading." },
         "vote_proportion": { "type": "number", "minimum": 0, "maximum": 1, "description": "Weighted mean of each counted assertion's binary result or sampled vote proportion." },
-        "pass_power_k": { "type": "number", "minimum": 0, "maximum": 1, "description": "Weighted mean of each counted assertion's binary result or sampled pass^k value." }
+        "pass_power_k": { "type": "number", "minimum": 0, "maximum": 1, "description": "Weighted mean of each counted assertion's binary result or sampled pass^k value." },
+        "unverifiable": { "type": "integer", "minimum": 1, "description": "Counted results that carry an unverifiable marker; each is also in failed. Omitted when none." }
       }
     }
   }

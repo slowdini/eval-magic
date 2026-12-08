@@ -164,11 +164,22 @@ pub struct AssertionCommandCheck {
     pub expect_exit_code: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expect_stdout: Option<String>,
+    /// Longest the command may run, in seconds, per run (so per matrix cell). Absent means 1800.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+    /// An exit code that means "could not run" rather than "failed", for a command that checks
+    /// its own dependencies. Must differ from `expect_exit_code`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverifiable_exit_code: Option<i32>,
     /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
     /// without counting it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
 }
+
+/// The longest a runner-owned check command may run when it sets no `timeout_seconds`, in
+/// seconds. Matches the default of `dispatch --timeout`.
+pub const DEFAULT_CHECK_TIMEOUT_SECONDS: u64 = 1800;
 
 /// A deterministic threshold over the diff scope of the final task environment
 /// and of any worktree or branch the run moved.
@@ -1225,6 +1236,34 @@ mod tests {
             assert_eq!(parsed.weight(), Some(0.1), "{authored}");
             assert_eq!(serde_json::to_value(&parsed).unwrap(), weighted);
         }
+    }
+
+    #[test]
+    fn command_check_timeout_and_unverifiable_exit_code_round_trip_and_stay_absent_when_unset() {
+        let plain: Assertion = serde_json::from_value(
+            json!({"id": "c", "type": "command_check", "command": "cargo test"}),
+        )
+        .unwrap();
+        let Assertion::CommandCheck(plain_check) = &plain else {
+            panic!("expected a command_check");
+        };
+        assert_eq!(plain_check.timeout_seconds, None);
+        assert_eq!(plain_check.unverifiable_exit_code, None);
+        let value = serde_json::to_value(&plain).unwrap();
+        assert!(value.get("timeout_seconds").is_none(), "{value}");
+        assert!(value.get("unverifiable_exit_code").is_none(), "{value}");
+
+        let authored = json!({
+            "id": "c", "type": "command_check", "command": "cargo test",
+            "timeout_seconds": 600, "unverifiable_exit_code": 125
+        });
+        let parsed: Assertion = serde_json::from_value(authored.clone()).unwrap();
+        let Assertion::CommandCheck(check) = &parsed else {
+            panic!("expected a command_check");
+        };
+        assert_eq!(check.timeout_seconds, Some(600));
+        assert_eq!(check.unverifiable_exit_code, Some(125));
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), authored);
     }
 
     #[test]

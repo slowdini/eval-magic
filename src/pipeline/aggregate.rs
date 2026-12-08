@@ -16,6 +16,7 @@ mod assertions;
 mod cases;
 mod rank_test;
 mod rubric;
+mod unverifiable;
 
 pub use rank_test::log10_minimum_attainable_p;
 
@@ -29,6 +30,7 @@ use serde_json::Value;
 use self::assertions::AssertionRollup;
 use self::cases::CaseRollup;
 use self::rubric::{RubricRollup, RubricTest, RubricUnverifiable};
+use self::unverifiable::UnverifiableRollup;
 use crate::adapters::skill_shadow::PluginShadowArtifact;
 use crate::core::fs::write_json;
 use crate::core::layout;
@@ -280,6 +282,7 @@ pub fn aggregate(
     let mut cases = CaseRollup::default();
     let mut has_sampled_gradings = false;
     let mut rubric = RubricRollup::default();
+    let mut unverifiable = UnverifiableRollup::default();
     let mut diff_scope_by_condition: HashMap<String, Vec<DiffScopeRun>> = condition_names
         .iter()
         .map(|condition| (condition.clone(), Vec::new()))
@@ -342,6 +345,7 @@ pub fn aggregate(
                 let grading: GradingResult =
                     serde_json::from_str(&fs::read_to_string(&grading_path)?)?;
                 assertion_counts.record(eval_id, cond, &grading.assertion_results)?;
+                unverifiable.record(cond, &grading.assertion_results);
                 let bucket = by_condition.get_mut(cond).expect("condition bucket");
                 bucket.graded_runs += 1;
                 if let Some(score) = &grading.score_summary {
@@ -524,6 +528,11 @@ pub fn aggregate(
         condition_names
             .iter()
             .filter_map(|cond| rubric.validity_warning(cond)),
+    );
+    validity_warnings.extend(
+        condition_names
+            .iter()
+            .filter_map(|cond| unverifiable.validity_warning(cond)),
     );
 
     for cond in &condition_names {

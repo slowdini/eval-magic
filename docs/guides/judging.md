@@ -126,11 +126,13 @@ Cached judge responses are keyed by assertion id. Rewording an `llm_judge` rubri
 `rubric_judge` question or level, under the same id leaves the previous verdict in place; `grade`
 names each such assertion, and `eval-magic dispatch --judges --overwrite` re-judges it.
 
-Command-check results use both the authored definition digest and the exact `run.json` digest as
-their cache key. `grade` reuses only an exact match. A missing or mismatched digest executes the
-check again and replaces the result, so a legacy result, an edited check, or a changed run record
-refreshes without `eval-magic grade --overwrite`; that option forces even an exact match to execute
-again.
+Command-check results are keyed by three digests: the authored definition, the
+exact `run.json` digest, and the content of the resolved `setup_files`. `grade` reuses only an exact
+match. A missing or mismatched digest executes the check again and replaces the result, so a legacy
+result, an edited check, an edited setup file, or a changed run record refreshes without
+`eval-magic grade --overwrite`; that option forces even an exact match to execute again. The
+definition digest ignores `weight` and includes `timeout_seconds` and `unverifiable_exit_code`, so
+re-weighting a check reuses its result, while changing either of the other two runs it again.
 
 A command check is eligible only after its task has a runner-owned `run.json`. Partial ingest leaves
 an incomplete task environment untouched: no held-out setup, command execution, or result write. If
@@ -287,6 +289,9 @@ from every score and recorded as unverifiable, with the reason:
 | `malformed` | The file is not a JSON object with a whole, non-negative `points`. |
 | `off_rubric` | `points` is a number that is not one of the authored levels. |
 | `judge_unverifiable` | The judge wrote `points: null`: the evidence cannot answer the question. |
+
+`command_check` and `transcript_check` results use the same word through an `unverifiable` field
+but, unlike a rubric verdict, count as failed; see `eval-magic docs assertions`.
 
 An assertion's score in `grading.json` is the mean of its verified verdicts, under `score`, beside
 every verdict in `judge_samples`. One with no verified verdict has `points: null` and is left out of

@@ -333,6 +333,12 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
                 s.rubric_unverifiable
             );
         }
+        if s.check_unverifiable > 0 {
+            println!(
+                "{} command_check unverifiable (timed out or could not run), counted as failed and tallied separately.",
+                s.check_unverifiable
+            );
+        }
         if s.meta_failures > 0 {
             eprintln!(
                 "\n⚠ {} run(s) failed the skill-invocation meta-check. Substantive results for those runs may be unreliable.",
@@ -352,8 +358,14 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
         );
         let commands = pipeline::grade_command_checks(&dir, &instrument, common.overwrite)?;
         if commands.executed + commands.reused + commands.skipped_incomplete > 0 {
+            // Named only when there is one, so a run with none reads exactly as before.
+            let unverifiable = if commands.unverifiable > 0 {
+                format!(", {} unverifiable", commands.unverifiable)
+            } else {
+                String::new()
+            };
             println!(
-                "Command checks: {} executed, {} reused, {} failed, {} skipped (missing run.json)",
+                "Command checks: {} executed, {} reused, {} failed{unverifiable}, {} skipped (missing run.json)",
                 commands.executed, commands.reused, commands.failed, commands.skipped_incomplete
             );
         }

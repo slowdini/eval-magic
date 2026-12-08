@@ -4,13 +4,17 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::ExitStatus;
+use std::time::Duration;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::core::fs::write_json;
-use crate::core::{Assertion, AssertionCommandCheck, clear_git_environment};
+use crate::core::runtime::{ShellOutcome, run_captured_in_posix_shell};
+use crate::core::{
+    Assertion, AssertionCommandCheck, CheckUnverifiable, DEFAULT_CHECK_TIMEOUT_SECONDS,
+};
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::grade::instrument::GradingInstrument;
 use crate::validation::{SchemaName, validate_against_schema};
@@ -34,6 +38,10 @@ pub struct CommandCheckResult {
     pub id: String,
     pub passed: bool,
     pub evidence: String,
+    /// Set when the command established neither a pass nor a failure: it timed out, or it could
+    /// not be run. `passed` is `false` whenever this is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverifiable: Option<CheckUnverifiable>,
     pub expected_exit_code: i32,
     pub actual_exit_code: Option<i32>,
     pub stdout: String,
@@ -61,6 +69,9 @@ pub struct CommandCheckCellResult {
     pub env: BTreeMap<String, String>,
     pub passed: bool,
     pub evidence: String,
+    /// Set when this cell's command established neither a pass nor a failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverifiable: Option<CheckUnverifiable>,
     pub actual_exit_code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
@@ -71,6 +82,8 @@ pub struct CommandCheckSummary {
     pub executed: usize,
     pub reused: usize,
     pub failed: usize,
+    /// Executed checks that established neither a pass nor a failure; not counted in `failed`.
+    pub unverifiable: usize,
     /// Tasks skipped because their runner-owned `run.json` is absent.
     pub skipped_incomplete: usize,
     /// Safety warnings returned rather than printed: the CLI handler owns how
@@ -221,7 +234,9 @@ pub fn grade_command_checks(
             restored?;
             result.run_record_digest = Some(run_record_digest.clone());
             result.setup_digest = Some(setup_digest.clone());
-            if !result.passed {
+            if result.unverifiable.is_some() {
+                summary.unverifiable += 1;
+            } else if !result.passed {
                 summary.failed += 1;
             }
             fs::create_dir_all(&results_dir)?;
@@ -400,7 +415,8 @@ fn validate_setup_relative(relative: &str) -> Result<(), PipelineError> {
     Ok(())
 }
 
-/// Execute one trusted command-check assertion through the platform shell.
+/// Execute one trusted command-check assertion through the POSIX shell `dispatch` uses, bounding
+/// each command run by its `timeout_seconds`.
 pub(super) fn execute_command_check(
     assertion: &AssertionCommandCheck,
     eval_root: &Path,
@@ -415,6 +431,7 @@ pub(super) fn execute_command_check(
             id: assertion.id.clone(),
             passed: cell.passed,
             evidence: cell.evidence,
+            unverifiable: cell.unverifiable,
             expected_exit_code: assertion.expect_exit_code,
             actual_exit_code: cell.actual_exit_code,
             stdout: cell.stdout,
@@ -432,6 +449,17 @@ pub(super) fn execute_command_check(
         .collect::<Result<Vec<_>, _>>()?;
     let passed_count = cells.iter().filter(|cell| cell.passed).count();
     let passed = passed_count == cells.len();
+    // The check is unverifiable only when no cell failed definitively: a cell that ran and did
+    // not pass is a real failure, whatever the other cells could not do.
+    let unverifiable = if passed
+        || cells
+            .iter()
+            .any(|cell| !cell.passed && cell.unverifiable.is_none())
+    {
+        None
+    } else {
+        cells.iter().find_map(|cell| cell.unverifiable)
+    };
     let mut evidence = format!("{passed_count}/{} matrix cells passed", cells.len());
     if !passed {
         let failed_cells = cells
@@ -455,6 +483,7 @@ pub(super) fn execute_command_check(
         id: assertion.id.clone(),
         passed,
         evidence,
+        unverifiable,
         expected_exit_code: assertion.expect_exit_code,
         actual_exit_code: None,
         stdout: String::new(),
@@ -523,45 +552,76 @@ fn matrix_environments(assertion: &AssertionCommandCheck) -> Vec<BTreeMap<String
     cells
 }
 
+/// The seconds one command run may take: the authored `timeout_seconds`, else the default.
+fn effective_timeout_seconds(assertion: &AssertionCommandCheck) -> u64 {
+    assertion
+        .timeout_seconds
+        .unwrap_or(DEFAULT_CHECK_TIMEOUT_SECONDS)
+}
+
+/// Run one command (one matrix cell) and judge how it ended.
+///
+/// The order is fixed: a timeout, then an exit code that means the command could not run (see
+/// [`classify_unverifiable`]), then the ordinary exit-code, signal and `expect_stdout` judgment.
 fn execute_command_check_cell(
     assertion: &AssertionCommandCheck,
     eval_root: &Path,
     outputs_dir: &Path,
     env: BTreeMap<String, String>,
 ) -> Result<CommandCheckCellResult, PipelineError> {
-    let mut command = Command::new("sh");
-    command.arg("-c").arg(&assertion.command);
-
-    command.current_dir(eval_root);
-    // The task root defines repository discovery for runner-owned checks.
-    // Explicit eval-author overlays are applied afterward, so a check may
-    // intentionally restore a routing variable when that is part of the test.
-    clear_git_environment(&mut command);
-    // The runner-supplied location of the captured artifacts, such as a
-    // plan-only run's `plan.md`. Set before the author's overlay so a check
-    // may deliberately replace it.
-    command.env(OUTPUTS_DIR_VARIABLE, outputs_dir);
-    command.envs(&env);
-    let output = command.output();
-
-    let output = output.map_err(|error| {
+    // The runner-supplied location of the captured artifacts, such as a plan-only run's
+    // `plan.md`. Set before the author's overlay so a check may deliberately replace it.
+    let mut command_env = BTreeMap::from([(
+        OUTPUTS_DIR_VARIABLE.to_string(),
+        outputs_dir.to_string_lossy().into_owned(),
+    )]);
+    command_env.extend(env.clone());
+    // The task root defines repository discovery for runner-owned checks: the helper clears the
+    // caller's git routing before the overlay above, so a check may intentionally restore a
+    // routing variable when that is part of the test.
+    let run = run_captured_in_posix_shell(
+        &assertion.command,
+        eval_root,
+        &command_env,
+        Some(Duration::from_secs(effective_timeout_seconds(assertion))),
+    )
+    .map_err(|error| {
         PipelineError::Message(format!(
             "could not launch the POSIX shell for command_check '{}': {error}",
             assertion.id
         ))
     })?;
-    let complete_stdout = String::from_utf8_lossy(&output.stdout);
-    let complete_stderr = String::from_utf8_lossy(&output.stderr);
-    let actual_exit_code = output.status.code();
-    let mut failures = Vec::new();
+    let complete_stdout = String::from_utf8_lossy(&run.stdout);
+    let complete_stderr = String::from_utf8_lossy(&run.stderr);
+    let actual_exit_code = match &run.outcome {
+        ShellOutcome::Exited(status) => status.code(),
+        ShellOutcome::TimedOut => None,
+    };
 
-    match actual_exit_code {
-        Some(actual) if actual != assertion.expect_exit_code => failures.push(format!(
-            "expected exit code {}, got {actual}",
-            assertion.expect_exit_code
-        )),
-        Some(_) => {}
-        None => failures.push(termination_evidence(&output.status)),
+    if let Some((kind, evidence)) = classify_unverifiable(assertion, &run.outcome) {
+        return Ok(CommandCheckCellResult {
+            env,
+            passed: false,
+            evidence,
+            unverifiable: Some(kind),
+            actual_exit_code,
+            stdout: truncate_diagnostic(&complete_stdout),
+            stderr: truncate_diagnostic(&complete_stderr),
+        });
+    }
+
+    let mut failures = Vec::new();
+    match &run.outcome {
+        ShellOutcome::Exited(status) => match status.code() {
+            Some(actual) if actual != assertion.expect_exit_code => failures.push(format!(
+                "expected exit code {}, got {actual}",
+                assertion.expect_exit_code
+            )),
+            Some(_) => {}
+            None => failures.push(termination_evidence(status)),
+        },
+        // A timeout was classified above, which returned.
+        ShellOutcome::TimedOut => {}
     }
 
     if let Some(pattern) = &assertion.expect_stdout {
@@ -595,9 +655,52 @@ fn execute_command_check_cell(
         env,
         passed,
         evidence,
+        unverifiable: None,
         actual_exit_code,
         stdout: truncate_diagnostic(&complete_stdout),
         stderr: truncate_diagnostic(&complete_stderr),
+    })
+}
+
+/// Why a command established neither a pass nor a failure, if it did not, with the evidence to
+/// record. Checked in order:
+///
+/// 1. The run was killed at its timeout.
+/// 2. Its exit code is the one the check expects: judged normally, even if it is 126 or 127.
+/// 3. The shell's own "could not run" codes, 126 (found but not executable) and 127 (not found).
+/// 4. The check's `unverifiable_exit_code`.
+///
+/// Anything else returns `None`: another exit code, a signal and an `expect_stdout` mismatch are
+/// ordinary failures.
+fn classify_unverifiable(
+    assertion: &AssertionCommandCheck,
+    outcome: &ShellOutcome,
+) -> Option<(CheckUnverifiable, String)> {
+    let ShellOutcome::Exited(status) = outcome else {
+        return Some((
+            CheckUnverifiable::TimedOut,
+            format!(
+                "command timed out after {}s",
+                effective_timeout_seconds(assertion)
+            ),
+        ));
+    };
+    // A signal leaves no exit code to classify.
+    let code = status.code()?;
+    if code == assertion.expect_exit_code {
+        return None;
+    }
+    if code == 126 || code == 127 {
+        return Some((
+            CheckUnverifiable::CouldNotRun,
+            format!("command not found or not executable (exit {code})"),
+        ));
+    }
+    (assertion.unverifiable_exit_code == Some(code)).then(|| {
+        (
+            CheckUnverifiable::CouldNotRun,
+            format!("command exited {code}, which this check declares as \"could not run\""),
+        )
     })
 }
 

@@ -6,6 +6,7 @@ use std::fs;
 
 mod lifecycle;
 mod staleness;
+mod unverifiable;
 
 fn check(command: &str) -> AssertionCommandCheck {
     AssertionCommandCheck {
@@ -16,13 +17,15 @@ fn check(command: &str) -> AssertionCommandCheck {
         matrix: None,
         expect_exit_code: 0,
         expect_stdout: None,
+        timeout_seconds: None,
+        unverifiable_exit_code: None,
         weight: None,
     }
 }
 
 /// A `__fixture` invocation as a shell command line.
 ///
-/// `execute_command_check` hands the string to `sh -c`. Double-quoting the
+/// `execute_command_check` hands the string to the POSIX shell's `-c`. Double-quoting the
 /// program path and arguments preserves spaces and literal fixture values.
 fn fixture(args: &[&str]) -> String {
     let exe = crate::core::runtime::test_binary_path();
@@ -172,7 +175,7 @@ fn expected_and_unexpected_exit_codes_are_assertion_results() {
     assert!(failed.evidence.contains("got 3"));
 }
 
-/// An eval author's `command_check` reaches `sh -c` with its own quoting intact.
+/// An eval author's `command_check` reaches the POSIX shell with its own quoting intact.
 #[test]
 fn command_reaches_the_posix_shell_with_its_quoting_intact() {
     let root = tempfile::TempDir::new().unwrap();

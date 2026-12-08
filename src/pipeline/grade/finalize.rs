@@ -42,6 +42,9 @@ pub struct FinalizeSummary {
     pub total_graded: usize,
     pub total_meta_graded: usize,
     pub total_unverifiable: usize,
+    /// `command_check` results that established neither a pass nor a failure; not in
+    /// `total_graded`.
+    pub check_unverifiable: usize,
     /// `rubric_judge` assertions left with no verified verdict.
     pub rubric_unverifiable: usize,
     pub meta_failures: usize,
@@ -145,16 +148,15 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                         &naming,
                                     ),
                                 };
-                                assertion_results.push(result.into());
-                                let unverifiable =
-                                    if tc.expect == Some(TranscriptExpectation::Absent) {
-                                        absence_gap.is_some()
-                                    } else {
-                                        match tc.check.as_str() {
+                                // An absence check is unverifiable exactly when it carries the
+                                // marker; a presence check is when its transcript is empty.
+                                let unverifiable = result.unverifiable.is_some()
+                                    || (tc.expect != Some(TranscriptExpectation::Absent)
+                                        && match tc.check.as_str() {
                                             "assistant_message_matches" => conversation.is_none(),
                                             _ => invocations.is_empty(),
-                                        }
-                                    };
+                                        });
+                                assertion_results.push(result.into());
                                 if unverifiable {
                                     summary.total_unverifiable += 1;
                                 } else {
@@ -237,6 +239,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                             confidence: Some(0.0),
                                             grader: Some(Grader::LlmJudge),
                                             weight: None,
+                                            unverifiable: None,
                                         }
                                         .into(),
                                     );
@@ -252,6 +255,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                         confidence: Some(response.confidence.unwrap_or(0.0)),
                                         grader: Some(Grader::LlmJudge),
                                         weight: None,
+                                        unverifiable: None,
                                     }
                                     .into(),
                                 );
@@ -291,6 +295,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                     &serde_json::from_str(&fs::read_to_string(&result_path)?)?,
                                     &result_path.to_string_lossy(),
                                 )?;
+                                let unverifiable = result.unverifiable;
                                 assertion_results.push(
                                     AssertionResult {
                                         id: check.id.clone(),
@@ -299,10 +304,15 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                         confidence: Some(1.0),
                                         grader: Some(Grader::CommandCheck),
                                         weight: None,
+                                        unverifiable,
                                     }
                                     .into(),
                                 );
-                                summary.total_graded += 1;
+                                if unverifiable.is_some() {
+                                    summary.check_unverifiable += 1;
+                                } else {
+                                    summary.total_graded += 1;
+                                }
                             }
                             Assertion::DiffScope(check) => {
                                 let result_path = slot.dir.join("diff-scope.json");
@@ -348,6 +358,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 evidence: response.evidence.unwrap_or_default(),
                                 confidence: Some(response.confidence.unwrap_or(0.0)),
                                 grader: Some(response.grader.unwrap_or(Grader::LlmJudge)),
+                                unverifiable: None,
                             });
                             summary.total_meta_graded += 1;
                             scalar_meta_failed |= !*multi_skill && !passed;
@@ -374,6 +385,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 ),
                                 confidence: Some(0.0),
                                 grader: Some(Grader::LlmJudge),
+                                unverifiable: None,
                             });
                         }
                     }

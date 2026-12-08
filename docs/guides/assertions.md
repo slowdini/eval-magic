@@ -59,6 +59,28 @@ anything again.
 deviation and count of that eval's per-run `pass_rate`, over the runs that have a pass/fail
 endpoint.
 
+### Unverifiable results
+
+A runner-owned check can end without establishing a pass or a failure. Its result then carries an
+`unverifiable` field that says why:
+
+- `timed_out`: a `command_check` command outran its `timeout_seconds` and was killed.
+- `could_not_run`: a `command_check` command was not found, was not executable, or exited with its
+  `unverifiable_exit_code`.
+- `evidence_incomplete`: a `transcript_check` with `expect: "absent"` could not be graded, because
+  the run's transcript is missing or cut short.
+
+An unverifiable result has `passed: false` and counts as failed, by its weight like any other
+failed result. The cause is often the agent's own work, such as a loop that never ends or code that
+does not build, so dropping the result would reward it. `summary` carries an `unverifiable` count of
+the counted results that have the field, omitted when there are none. `benchmark.json` adds an
+`unverifiable` count to each per-assertion cell, for example `{ "passed": 0, "n": 3,
+"unverifiable": 2 }`, and one validity warning for each condition that lost a counted result this
+way, because a condition that loses more checks than the other is not compared like for like. A
+result with `weight` 0 is not tallied in `summary` and raises no warning, since it does not touch
+`pass_rate`; its per-assertion cell still shows it. To run a `command_check` again, see Reuse and
+re-running under `command_check`.
+
 ## `transcript_check`
 
 Matches a regex against the run's recorded tool calls or assistant messages. No model is involved.
@@ -114,8 +136,8 @@ an empty transcript is a legitimate pass.
   `write_pattern` fails `validate`, because absence has no position to order against.
 
 An `absent` check never passes on missing evidence. It is reported as unverifiable, counted under
-`transcript_check unverifiable` by `grade --finalize`, and recorded as a failed result whose
-evidence starts with `unverifiable:`, when:
+`transcript_check unverifiable` by `grade --finalize`, and recorded as a failed result with
+`unverifiable: "evidence_incomplete"`, whose evidence also starts with `unverifiable:`, when:
 
 - the run has no `run.json`;
 - the run record has no conversation record, so the completeness of its transcript is unknown;
@@ -340,16 +362,19 @@ when the exit code, and the stdout pattern if given, match.
 |-------|------|----------|---------|
 | `id` | string | yes | Names the assertion in results. It also names the result file `command-checks/<id>.json`, so it must be a single path component with no separators or `..`. |
 | `type` | `"command_check"` | yes | Selects this assertion type. |
-| `command` | string | yes | A POSIX shell command line, run as `sh -c`. Non-empty. You write it, and the runner trusts it. |
+| `command` | string | yes | A POSIX shell command line. Non-empty. You write it, and the runner trusts it. |
 | `setup_files` | array of strings | no | Held-out files copied into the environment before the command runs and removed after it. See below. |
 | `env` | object of strings | no | Environment variables for the command. At least one entry. Values may be empty strings. |
 | `matrix` | object of string arrays | no | Environment variables to vary. At least one entry, and each list holds at least one distinct value. |
 | `expect_exit_code` | integer | no, default 0 | The exit code that counts as success. |
 | `expect_stdout` | string | no | A regex that must match somewhere in the command's complete stdout. |
+| `timeout_seconds` | integer, at least 1 | no, default 1800 | Longest the command may run, in seconds, per run; each matrix cell is bounded separately. See Timeout and unverifiable results. |
+| `unverifiable_exit_code` | integer | no | An exit code that means the command could not run. Must differ from `expect_exit_code`. See Timeout and unverifiable results. |
 | `weight` | number, at least 0 | no, default 1 | How much this result counts toward `pass_rate`. `0` records it without counting it. See How results count. |
 
 ### Where it runs
 
+The command runs through the same POSIX shell as `dispatch`, so `EVAL_MAGIC_SH` selects it here too.
 The working directory is the task environment: the per-task copy of the codebase that the agent
 worked in. The runner clears the Git routing variables it inherited, so Git commands inside the
 check act on that environment's repository. `env`, then `matrix`, are applied afterward and may
@@ -371,6 +396,56 @@ The check fails when the exit code differs from `expect_exit_code`, when `expect
 does not match, or when the process ends without an exit code, such as when a signal kills it.
 Stdout and stderr are kept in the result, each cut to 2 KiB, but `expect_stdout` matches the
 complete stdout before that cut. An invalid `expect_stdout` regex fails the check at grading.
+
+### Timeout and unverifiable results
+
+A command that hangs, or that could not be run at all, says nothing about the agent's work, so the
+runner records it as unverifiable instead of as an ordinary failure. Each command run ends in one of
+these outcomes, checked in this order before `expect_stdout` is looked at:
+
+| The command | `unverifiable` | Evidence |
+|-------------|----------------|----------|
+| outruns `timeout_seconds` and is killed | `timed_out` | `command timed out after 600s` |
+| exits 126 or 127, the shell's codes for "not executable" and "not found" | `could_not_run` | `command not found or not executable (exit 127)` |
+| exits with `unverifiable_exit_code` | `could_not_run` | `command exited 125, which this check declares as "could not run"` |
+| ends any other way: another exit code, a signal, an `expect_stdout` mismatch | none | judged as in Exit code and stdout |
+
+The expected exit code wins: a check with `expect_exit_code: 127` that exits 127 is judged like any
+other, and `validate` rejects an `unverifiable_exit_code` equal to `expect_exit_code`.
+
+`timeout_seconds` defaults to 1800 and bounds each command run, so each `matrix` cell has its own
+limit. When it expires the runner kills the whole process group: the shell and everything it
+started, so a test runner the command launched does not keep running. The result records no exit
+code, and keeps the stdout and stderr written before the kill, each cut to 2 KiB.
+
+For a `matrix` check, each cell carries its own `unverifiable` value, and every cell still runs. The
+check as a whole is unverifiable only when no cell failed on its own: if any cell ran and did not
+pass, the check is an ordinary failure, whatever the other cells could not do. Otherwise it carries
+the first unverifiable cell's value, in cell order. Its evidence keeps the `N/M matrix cells
+passed; failed cells: ...` form, with each cell's own evidence in the parentheses.
+
+A runner that exits 1 because its dependencies are missing, such as an absent `node_modules`, looks
+the same as a failing test, and the runner cannot tell them apart. Only `unverifiable_exit_code`
+can: have the command check for what it needs and exit with a code the check declares.
+
+```json
+{
+  "id": "suite-green",
+  "type": "command_check",
+  "command": "command -v npm >/dev/null || exit 125; npm test --silent",
+  "timeout_seconds": 600,
+  "unverifiable_exit_code": 125
+}
+```
+
+If the suite runs past 600 seconds, `grading.json` records the result below. If `npm` is not
+installed, the same fields read `could_not_run`. Either way the result counts as failed, as
+How results count describes.
+
+```json
+{ "id": "suite-green", "passed": false, "evidence": "command timed out after 600s",
+  "confidence": 1.0, "grader": "command_check", "unverifiable": "timed_out" }
+```
 
 ### Matrix
 
@@ -434,6 +509,11 @@ so editing only the weight reuses the stored result. A setup file whose source i
 missing fails grading even when a stored result exists. `eval-magic grade --overwrite` ignores
 every stored result and executes each check again. A result stored by an older version of
 eval-magic, without all three digests, is executed once.
+
+An unverifiable result is stored and reused like any other, so a command that timed out is not run
+again by the next `grade`. To retry it, run `grade --overwrite`, or edit the check: changing
+`timeout_seconds` or `unverifiable_exit_code` makes the next `grade` execute it, and changing only
+`weight` does not.
 
 Command checks need task-scoped environments. Grading stops with a "fresh iteration" error when two
 dispatch tasks share one environment, so build a new iteration rather than grading such a

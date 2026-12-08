@@ -23,6 +23,7 @@ pub fn grade_diff_scope(
                 confidence: Some(1.0),
                 grader: Some(Grader::DiffScope),
                 weight: None,
+                unverifiable: None,
             };
         }
     };
@@ -96,6 +97,7 @@ pub fn grade_diff_scope(
         confidence: Some(1.0),
         grader: Some(Grader::DiffScope),
         weight: None,
+        unverifiable: None,
     }
 }
 

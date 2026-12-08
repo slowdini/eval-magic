@@ -237,6 +237,11 @@
           "type": "integer",
           "minimum": 1,
           "description": "Number of observed assertion results in this cell."
+        },
+        "unverifiable": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many of the n results were unverifiable; omitted when none."
         }
       }
     },

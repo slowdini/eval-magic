@@ -2,6 +2,37 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Why a runner-owned check established neither a pass nor a failure.
+///
+/// A result that carries one has `passed: false` and counts as failed, by its weight; the
+/// marker only says why, so a run that lost checks is not read as one that failed them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckUnverifiable {
+    /// The command outran its `timeout_seconds` and was killed.
+    TimedOut,
+    /// The command could not be run: the shell reported 126 or 127, or it exited with the check's
+    /// `unverifiable_exit_code`.
+    CouldNotRun,
+    /// The check's own control run failed, so its verdict proves nothing. Written by
+    /// `mutation_check`; nothing in this version writes it.
+    Inconclusive,
+    /// A `transcript_check` absence check whose transcript is missing or cut short.
+    EvidenceIncomplete,
+}
+
+impl CheckUnverifiable {
+    /// The serialized spelling, used in evidence and CLI text.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckUnverifiable::TimedOut => "timed_out",
+            CheckUnverifiable::CouldNotRun => "could_not_run",
+            CheckUnverifiable::Inconclusive => "inconclusive",
+            CheckUnverifiable::EvidenceIncomplete => "evidence_incomplete",
+        }
+    }
+}
+
 /// The result of grading one binary assertion.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssertionResult {
@@ -15,6 +46,10 @@ pub struct AssertionResult {
     /// The authored weight, stamped by `finalize`; absent means 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
+    /// Set when the check established neither a pass nor a failure. `passed` is `false` whenever
+    /// this is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverifiable: Option<CheckUnverifiable>,
 }
 
 /// A framework-injected binary result. Multi-skill invocation checks name the
@@ -31,6 +66,10 @@ pub struct MetaResult {
     pub confidence: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grader: Option<Grader>,
+    /// Set when the check established neither a pass nor a failure. `passed` is `false` whenever
+    /// this is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverifiable: Option<CheckUnverifiable>,
 }
 
 /// One verdict inside a multi-sample LLM assertion result.
@@ -244,6 +283,15 @@ impl GradedAssertionResult {
     pub fn counts_toward_pass_rate(&self) -> bool {
         self.is_pass_fail() && self.weight() > 0.0
     }
+
+    /// The marker saying why a check established neither a pass nor a failure. Only a binary
+    /// result can carry one; sampled and rubric results read `None`.
+    pub fn unverifiable(&self) -> Option<CheckUnverifiable> {
+        match self {
+            Self::Binary(result) => result.unverifiable,
+            Self::Scored(_) | Self::Sampled(_) => None,
+        }
+    }
 }
 
 /// Which grader produced an assertion result.
@@ -363,6 +411,9 @@ pub struct BinaryGradingSummary {
     pub failed: u32,
     pub total: u32,
     pub pass_rate: f64,
+    /// Counted results that carry an `unverifiable` marker; each is also in `failed`.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub unverifiable: u32,
 }
 
 /// Weighted-mean endpoints for a grading containing sampled judges.
@@ -373,6 +424,14 @@ pub struct SampledGradingSummary {
     pub pass_rate: f64,
     pub vote_proportion: f64,
     pub pass_power_k: f64,
+    /// Counted results that carry an `unverifiable` marker; each also weighs 0 in
+    /// `vote_proportion`.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub unverifiable: u32,
+}
+
+fn is_zero_count(count: &u32) -> bool {
+    *count == 0
 }
 
 /// Per-run grading summary, preserving the exact legacy shape until an
@@ -393,6 +452,10 @@ impl GradingSummary {
             .filter(|result| result.counts_toward_pass_rate())
             .collect();
         let total = scored.len() as u32;
+        let unverifiable = scored
+            .iter()
+            .filter(|result| result.unverifiable().is_some())
+            .count() as u32;
         let mean = |value: fn(&GradedAssertionResult) -> f64| {
             weighted_mean(scored.iter().map(|result| (result.weight(), value(result))))
         };
@@ -406,6 +469,7 @@ impl GradingSummary {
                 pass_rate: vote_proportion,
                 vote_proportion,
                 pass_power_k: mean(GradedAssertionResult::pass_power_k),
+                unverifiable,
             })
         } else {
             let passed = scored
@@ -417,6 +481,7 @@ impl GradingSummary {
                 failed: total - passed,
                 total,
                 pass_rate: mean(GradedAssertionResult::vote_proportion),
+                unverifiable,
             })
         }
     }
@@ -516,6 +581,7 @@ mod tests {
             confidence: None,
             grader: None,
             weight,
+            unverifiable: None,
         })
     }
 
@@ -601,6 +667,7 @@ mod tests {
             failed,
             total,
             pass_rate,
+            unverifiable: 0,
         })
     }
 
@@ -670,6 +737,7 @@ mod tests {
                 vote_proportion: 0.875,
                 // (1 * 0.25 + 3 * 1) / 4
                 pass_power_k: 0.8125,
+                unverifiable: 0,
             })
         );
     }
@@ -719,5 +787,135 @@ mod tests {
             assert_eq!(round_trip, result);
             assert_eq!(round_trip.weight(), 0.5);
         }
+    }
+
+    /// A failed binary result carrying `marker`, with an authored weight.
+    fn with_marker(
+        id: &str,
+        marker: CheckUnverifiable,
+        weight: Option<f64>,
+    ) -> GradedAssertionResult {
+        let GradedAssertionResult::Binary(mut result) = binary(id, false, weight) else {
+            unreachable!("binary builds a binary result");
+        };
+        result.unverifiable = Some(marker);
+        GradedAssertionResult::Binary(result)
+    }
+
+    #[test]
+    fn an_unverifiable_result_is_a_failure_and_is_tallied_separately() {
+        let results = [
+            binary("pass", true, None),
+            binary("fail", false, None),
+            with_marker("hung", CheckUnverifiable::TimedOut, None),
+        ];
+        assert_eq!(
+            GradingSummary::from_results(&results),
+            GradingSummary::Binary(BinaryGradingSummary {
+                passed: 1,
+                failed: 2,
+                total: 3,
+                pass_rate: 1.0 / 3.0,
+                unverifiable: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn a_zero_weight_unverifiable_result_is_not_tallied() {
+        let results = [
+            binary("pass", true, None),
+            with_marker("hung", CheckUnverifiable::TimedOut, Some(0.0)),
+        ];
+        assert_eq!(
+            GradingSummary::from_results(&results),
+            binary_summary(1, 0, 1, 1.0)
+        );
+    }
+
+    #[test]
+    fn the_unverifiable_tally_is_omitted_from_a_serialized_summary_when_zero_and_present_otherwise()
+    {
+        let none = GradingSummary::from_results(&[binary("a", true, None)]);
+        let value = serde_json::to_value(none).unwrap();
+        assert!(value.get("unverifiable").is_none(), "{value}");
+
+        let some =
+            GradingSummary::from_results(&[with_marker("a", CheckUnverifiable::CouldNotRun, None)]);
+        let value = serde_json::to_value(some).unwrap();
+        assert_eq!(value["unverifiable"], serde_json::json!(1));
+        assert_eq!(value["failed"], serde_json::json!(1));
+
+        // The sampled summary carries the same tally; it too counts results with a marker.
+        let sampled_some = GradingSummary::from_results(&[
+            sampled("judge", 1, 2, None),
+            with_marker("hung", CheckUnverifiable::TimedOut, None),
+        ]);
+        let value = serde_json::to_value(sampled_some).unwrap();
+        assert_eq!(value["unverifiable"], serde_json::json!(1));
+        let sampled_none = GradingSummary::from_results(&[sampled("judge", 1, 2, None)]);
+        let value = serde_json::to_value(sampled_none).unwrap();
+        assert!(value.get("unverifiable").is_none(), "{value}");
+
+        // A summary written before the field existed still reads, as no unverifiable results.
+        let legacy: GradingSummary = serde_json::from_value(
+            serde_json::json!({"passed": 1, "failed": 0, "total": 1, "pass_rate": 1.0}),
+        )
+        .unwrap();
+        assert_eq!(legacy, binary_summary(1, 0, 1, 1.0));
+    }
+
+    #[test]
+    fn check_unverifiable_labels_match_their_serialized_form() {
+        let labels = [
+            (CheckUnverifiable::TimedOut, "timed_out"),
+            (CheckUnverifiable::CouldNotRun, "could_not_run"),
+            (CheckUnverifiable::Inconclusive, "inconclusive"),
+            (CheckUnverifiable::EvidenceIncomplete, "evidence_incomplete"),
+        ];
+        for (kind, label) in labels {
+            assert_eq!(kind.as_str(), label);
+            assert_eq!(
+                serde_json::to_value(kind).unwrap(),
+                serde_json::json!(label)
+            );
+        }
+    }
+
+    #[test]
+    fn a_marker_round_trips_on_a_binary_result_and_on_a_meta_result() {
+        let result = with_marker("hung", CheckUnverifiable::TimedOut, None);
+        assert_eq!(result.unverifiable(), Some(CheckUnverifiable::TimedOut));
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["unverifiable"], serde_json::json!("timed_out"));
+        let round_trip: GradedAssertionResult = serde_json::from_value(value).unwrap();
+        assert_eq!(round_trip, result);
+
+        let meta = MetaResult {
+            id: "skill-invoked".to_string(),
+            skill_name: None,
+            passed: false,
+            evidence: "no transcript".to_string(),
+            confidence: None,
+            grader: None,
+            unverifiable: Some(CheckUnverifiable::EvidenceIncomplete),
+        };
+        let value = serde_json::to_value(&meta).unwrap();
+        assert_eq!(
+            value["unverifiable"],
+            serde_json::json!("evidence_incomplete")
+        );
+        assert_eq!(serde_json::from_value::<MetaResult>(value).unwrap(), meta);
+        let unmarked = MetaResult {
+            unverifiable: None,
+            ..meta
+        };
+        let value = serde_json::to_value(&unmarked).unwrap();
+        assert!(value.get("unverifiable").is_none(), "{value}");
+
+        // Results without the marker carry none, and a sampled or rubric result cannot have one.
+        assert_eq!(binary("a", false, None).unverifiable(), None);
+        assert_eq!(sampled("b", 1, 2, None).unverifiable(), None);
+        assert_eq!(rubric_result("c", 0, 2, &[Some(1)]).unverifiable(), None);
     }
 }

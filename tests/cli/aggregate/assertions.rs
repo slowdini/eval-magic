@@ -370,7 +370,7 @@ fn aggregate_without_rubrics_omits_every_rubric_field() {
 }
 
 /// Write run `run` of eval `e1` with the given grading and complete timing.
-fn write_timed_run(
+pub(super) fn write_timed_run(
     iteration_dir: &std::path::Path,
     condition: &str,
     run: u32,
