@@ -5,7 +5,8 @@
 //! `{"init", "step_update", "result"}`. Text deltas (`agent_response`) and
 //! tool lifecycle transitions (`ACTIVE` -> `DONE`/`ERROR`) arrive keyed by
 //! `step_index`, while `result` carries the terminal `response`,
-//! `conversation_id`, `duration_seconds`, blended-cache `usage`, and optional
+//! `conversation_id`, `duration_seconds`, blended-cache `usage` (also reported
+//! as an input, cache-read and output breakdown), and optional
 //! `denied_actions`.
 
 use std::collections::HashMap;
@@ -18,7 +19,7 @@ use crate::adapters::TranscriptSummary;
 use crate::adapters::transcript::{
     PermissionDenial, TranscriptEvent, read_jsonl, recorded_command,
 };
-use crate::core::ToolInvocation;
+use crate::core::{ToolInvocation, UsageTotals};
 use crate::sandbox::{GUARD_REASON_PREFIX, command_arg};
 
 const HOOK_DENIAL_PREFIX: &str = "Tool call denied by pre-tool hook: ";
@@ -118,6 +119,29 @@ fn parse_usage_tokens(result_record: &Value) -> Option<i64> {
     Some((input.unwrap_or(0) + output.unwrap_or(0) - cache_read).max(0))
 }
 
+/// The usage breakdown of a `result` record, behind the same gate as
+/// [`parse_usage_tokens`]. `input_tokens` is reported with the cache reads inside
+/// it, so the uncached input is the difference (clamped at zero); an absent cache
+/// figure leaves the input as reported. Antigravity reports no cache write and no
+/// cost.
+fn parse_usage_totals(result_record: &Value) -> Option<UsageTotals> {
+    let usage = result_record.get("usage")?.as_object()?;
+    let figure = |key: &str| usage.get(key).and_then(Value::as_i64);
+    let input = figure("input_tokens");
+    let output = figure("output_tokens");
+    if input.is_none() && output.is_none() {
+        return None;
+    }
+    let cache_read = figure("cache_read_tokens");
+    UsageTotals {
+        input_tokens: input.map(|input| input.saturating_sub(cache_read.unwrap_or(0)).max(0)),
+        cache_read_tokens: cache_read,
+        output_tokens: output,
+        ..Default::default()
+    }
+    .non_empty()
+}
+
 fn classify_denial_reason(err_type: Option<&str>, message: &str) -> Option<String> {
     if let Some(stripped) = message.strip_prefix(HOOK_DENIAL_PREFIX) {
         if stripped.starts_with(GUARD_REASON_PREFIX) {
@@ -178,6 +202,7 @@ pub fn parse_antigravity_events_full(jsonl_path: &Path) -> io::Result<Transcript
     let mut session_id: Option<String> = None;
     let mut result_response: Option<String> = None;
     let mut total_tokens: Option<i64> = None;
+    let mut usage: Option<UsageTotals> = None;
     let mut duration_ms: Option<i64> = None;
 
     for record in &records {
@@ -214,6 +239,7 @@ pub fn parse_antigravity_events_full(jsonl_path: &Path) -> io::Result<Transcript
                 }
                 if let Some(tokens) = parse_usage_tokens(record) {
                     total_tokens = Some(tokens);
+                    usage = parse_usage_totals(record);
                 }
                 if let Some(secs) = record.get("duration_seconds").and_then(Value::as_f64) {
                     duration_ms = Some((secs * 1000.0).round() as i64);
@@ -259,7 +285,7 @@ pub fn parse_antigravity_events_full(jsonl_path: &Path) -> io::Result<Transcript
         events,
         session_id,
         total_tokens,
-        usage: None,
+        usage,
         duration_ms,
         final_text: result_response.or(last_assistant_text),
     })
@@ -704,5 +730,39 @@ mod tests {
             denials[0].command.as_deref(),
             Some("curl https://example.com")
         );
+    }
+
+    #[test]
+    fn usage_subtracts_cache_reads_from_input() {
+        let (_dir, path) = write_events(&[json!({
+            "event": "result",
+            "response": "Done.",
+            "usage": {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 75}
+        })]);
+
+        let summary = parse_antigravity_events_full(&path).unwrap();
+        assert_eq!(
+            summary.usage,
+            Some(UsageTotals {
+                input_tokens: Some(25),
+                cache_read_tokens: Some(75),
+                output_tokens: Some(20),
+                ..Default::default()
+            })
+        );
+        assert_eq!(summary.total_tokens, Some(45));
+    }
+
+    #[test]
+    fn usage_is_none_when_input_and_output_are_both_absent() {
+        let (_dir, path) = write_events(&[json!({
+            "event": "result",
+            "response": "Done.",
+            "usage": {"cache_read_tokens": 75}
+        })]);
+
+        let summary = parse_antigravity_events_full(&path).unwrap();
+        assert_eq!(summary.usage, None);
+        assert_eq!(summary.total_tokens, None);
     }
 }
