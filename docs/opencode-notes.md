@@ -37,7 +37,9 @@ rules (a regex + length cap) — is the descriptor file `harnesses/opencode.toml
   tool args nest under `state.input` and timestamps are numbers, not RFC 3339 strings. The
   native `skill` tool (input `{name}`) is a deterministic skill-invocation event, so
   `surfaces_skill_invocation = true` with `skill_tool = "skill"` / `skill_arg = "name"` and the
-  `__skill_invoked` meta-check grades from the transcript. `[tools]` declares the verified tool
+  `__skill_invoked` meta-check grades from the transcript. A `bash` `cat` or `read` of the staged
+  `SKILL.md` is credited as well (`via: staged_read`); the result string carries no error flag, so a
+  failed read counts the same. `[tools]` declares the verified tool
   ids (`bash` = the shell tool id; `edit`/`write` take `filePath`; `apply_patch` takes
   `patchText` — the shared boundary policy reads all three spellings).
 - **Dispatch recipes + model flag:** the `[dispatch]` templates run `opencode run --dir

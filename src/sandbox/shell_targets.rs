@@ -8,7 +8,7 @@ use super::policy::{BashClassification, OUTPUT_REDIRECTION_REASON, is_under_any,
 
 mod skill_access;
 
-pub(crate) use skill_access::command_reads_literal_path;
+pub(crate) use skill_access::{command_reads_literal_path, command_reads_staged_path};
 
 /// Every literal word of a shell command — the spellings a path comparison can
 /// resolve.

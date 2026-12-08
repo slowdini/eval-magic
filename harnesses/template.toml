@@ -99,6 +99,9 @@ label = "{label}"
 ## authored tool pattern grades the same here as on any other harness). Declare only this
 ## harness's own names — cross-listing another harness's spellings is neither needed nor wanted.
 ## Shell names also let the `first_write` and `last_write` ordering checks recognize shell writes.
+## When the descriptor also declares a deterministic skill signature (see [transcript] below), the
+## shell and read names pick the tool calls scanned for a best-effort read of the staged SKILL.md,
+## so that check needs no field of its own.
 ## Required alongside [transcript] — a parser with an empty write/shell vocabulary audits
 ## nothing. Roles must be disjoint: one name in two roles double-classifies invocations.
 ## VERIFY: capture a real transcript and copy the tool names from its events.

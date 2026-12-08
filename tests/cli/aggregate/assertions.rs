@@ -161,6 +161,125 @@ fn aggregate_rolls_up_substantive_assertions_by_eval_and_condition() {
     );
 }
 
+/// Four `with_skill` runs whose `__skill_invoked` checks ended as `outcomes`
+/// (`passed`, `via`), beside four `without_skill` runs.
+fn write_invocation_runs(iteration_dir: &std::path::Path, outcomes: [(bool, Option<&str>); 4]) {
+    for (index, (passed, via)) in outcomes.into_iter().enumerate() {
+        let run_dir =
+            layout::cell_dir(iteration_dir, "e1", "with_skill").join(format!("run-{}", index + 1));
+        let mut meta = json!({
+            "id": "__skill_invoked",
+            "passed": passed,
+            "evidence": "from the transcript",
+            "grader": "transcript_check"
+        });
+        if let Some(via) = via {
+            meta["via"] = json!(via);
+        }
+        write_grading_json_in(
+            &run_dir,
+            json!({
+                "assertion_results": [],
+                "summary": {"passed": 1, "failed": 0, "total": 1, "pass_rate": 1.0},
+                "meta_results": [meta],
+                "meta_summary": {
+                    "passed": u32::from(passed),
+                    "failed": u32::from(!passed),
+                    "total": 1,
+                    "skill_invoked": passed
+                }
+            }),
+        );
+        write_timing_in(&run_dir, json!({"total_tokens": 1000, "duration_ms": 100}));
+        let baseline_dir = layout::cell_dir(iteration_dir, "e1", "without_skill")
+            .join(format!("run-{}", index + 1));
+        write_grading_in(&baseline_dir, 1.0);
+        write_timing_in(
+            &baseline_dir,
+            json!({"total_tokens": 1000, "duration_ms": 100}),
+        );
+    }
+}
+
+fn validity_warnings(benchmark: &serde_json::Value) -> Vec<&str> {
+    benchmark["validity_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|warning| warning.as_str().unwrap())
+        .collect()
+}
+
+/// A run credited only by a staged `SKILL.md` read counts toward the rate,
+/// is counted apart as `skill_read_only_n`, and the warning says how many.
+#[test]
+fn aggregate_counts_staged_reads_in_the_rate_and_names_them_in_the_warning() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    write_invocation_runs(
+        &iteration_dir,
+        [
+            (true, Some("signature")),
+            (true, Some("signature")),
+            (true, Some("staged_read")),
+            (false, None),
+        ],
+    );
+
+    agg_cmd(&cwd, &skill_dir).assert().success();
+
+    let benchmark = read_benchmark(&iteration_dir);
+    let with_skill = &benchmark["run_summary"]["with_skill"];
+    assert_eq!(with_skill["skill_invocation_n"], json!(4));
+    assert_eq!(with_skill["skill_invocation_rate"], json!(0.75));
+    assert_eq!(with_skill["skill_read_only_n"], json!(1));
+    assert!(
+        benchmark["run_summary"]["without_skill"]
+            .get("skill_read_only_n")
+            .is_none(),
+        "a condition without the skill has no read-only count: {benchmark}"
+    );
+    assert!(
+        validity_warnings(&benchmark).contains(
+            &"condition 'with_skill' had skill loaded but invocation rate 75% (4 runs checked; 1 counted from a staged SKILL.md read, not a host-reported invocation) — substantive results may not reflect skill effectiveness."
+        ),
+        "{:?}",
+        benchmark["validity_warnings"]
+    );
+}
+
+/// With no read-credited run the warning keeps its original wording.
+#[test]
+fn aggregate_warning_is_unchanged_when_no_read_was_counted() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    write_invocation_runs(
+        &iteration_dir,
+        [
+            (true, Some("signature")),
+            (true, Some("signature")),
+            (true, Some("signature")),
+            (false, None),
+        ],
+    );
+
+    agg_cmd(&cwd, &skill_dir).assert().success();
+
+    let benchmark = read_benchmark(&iteration_dir);
+    let with_skill = &benchmark["run_summary"]["with_skill"];
+    assert_eq!(with_skill["skill_invocation_rate"], json!(0.75));
+    assert_eq!(with_skill["skill_read_only_n"], json!(0));
+    assert!(
+        validity_warnings(&benchmark).contains(
+            &"condition 'with_skill' had skill loaded but invocation rate 75% (4 runs checked) — substantive results may not reflect skill effectiveness."
+        ),
+        "{:?}",
+        benchmark["validity_warnings"]
+    );
+}
+
 #[test]
 fn aggregate_surfaces_sampled_votes_and_pass_power_k_by_condition() {
     let (_tmp, root) = canonical_root();

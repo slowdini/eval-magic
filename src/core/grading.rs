@@ -52,6 +52,19 @@ pub struct AssertionResult {
     pub unverifiable: Option<CheckUnverifiable>,
 }
 
+/// How a code-checked skill-invocation result found the skill in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillUseVia {
+    /// The harness's declared deterministic signal matched: a skill-tool call,
+    /// or an exact-path read the descriptor names.
+    Signature,
+    /// No declared signal matched, but a best-effort scan found a read of the
+    /// staged `SKILL.md`. Weaker than [`SkillUseVia::Signature`]: it shows the
+    /// file was opened, not that a host reported the skill as invoked.
+    StagedRead,
+}
+
 /// A framework-injected binary result. Multi-skill invocation checks name the
 /// treatment member; scalar artifacts omit the field and retain their legacy
 /// shape.
@@ -61,6 +74,10 @@ pub struct MetaResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_name: Option<String>,
     pub passed: bool,
+    /// How a code-checked check found the skill in use. Absent on a failing
+    /// result and on a behavioral-influence fallback result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<SkillUseVia>,
     pub evidence: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f64>,
@@ -895,6 +912,7 @@ mod tests {
             id: "skill-invoked".to_string(),
             skill_name: None,
             passed: false,
+            via: None,
             evidence: "no transcript".to_string(),
             confidence: None,
             grader: None,
@@ -917,5 +935,28 @@ mod tests {
         assert_eq!(binary("a", false, None).unverifiable(), None);
         assert_eq!(sampled("b", 1, 2, None).unverifiable(), None);
         assert_eq!(rubric_result("c", 0, 2, &[Some(1)]).unverifiable(), None);
+    }
+
+    #[test]
+    fn a_via_label_round_trips_on_a_meta_result_and_is_absent_when_unset() {
+        let meta = MetaResult {
+            id: "__skill_invoked".to_string(),
+            skill_name: None,
+            passed: true,
+            via: Some(SkillUseVia::StagedRead),
+            evidence: "read".to_string(),
+            confidence: Some(1.0),
+            grader: Some(Grader::TranscriptCheck),
+            unverifiable: None,
+        };
+        let value = serde_json::to_value(&meta).unwrap();
+        assert_eq!(value["via"], serde_json::json!("staged_read"));
+        assert_eq!(serde_json::from_value::<MetaResult>(value).unwrap(), meta);
+        let signature = serde_json::to_value(SkillUseVia::Signature).unwrap();
+        assert_eq!(signature, serde_json::json!("signature"));
+
+        let unlabelled = MetaResult { via: None, ..meta };
+        let value = serde_json::to_value(&unlabelled).unwrap();
+        assert!(value.get("via").is_none(), "{value}");
     }
 }

@@ -337,6 +337,11 @@
         "total_tokens": { "$ref": "#/definitions/stats" },
         "skill_invocation_n": { "type": "integer" },
         "skill_invocation_rate": { "type": ["number", "null"] },
+        "skill_read_only_n": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Runs counted in skill_invocation_rate only because a staged SKILL.md read was found, with no host-reported invocation. Present when the condition had the skill loaded."
+        },
         "skill_invocations": {
           "type": "object",
           "description": "Per-treatment-member invocation counts and rates for multi-skill evals.",

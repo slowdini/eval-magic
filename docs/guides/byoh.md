@@ -121,7 +121,10 @@ every other harness: names sharing a role are portable spellings of one another,
 another harness's is neither needed nor wanted. A tool left out of every role matches by its
 native name alone. Declaring a `shell` tool whose arguments carry the command in `command` or
 `CommandLine` also lets the `first_write` and `last_write` ordering checks recognize writes made
-through that tool. See `eval-magic docs judging` and `eval-magic docs assertions`.
+through that tool. When the descriptor also declares a deterministic skill signature, the `shell`
+and `read` roles pick the tool calls scanned for a best-effort read of the staged `SKILL.md`, so
+that check needs no field of its own. See `eval-magic docs judging` and
+`eval-magic docs assertions`.
 
 Prove both requirements before a real eval:
 

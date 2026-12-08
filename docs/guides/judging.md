@@ -206,6 +206,34 @@ The compatibility field
 `benchmark.json` file retains the suite rate and adds per-skill counts and rates. A scalar treatment
 keeps the `__skill_invoked.json` filename and artifact shape.
 
+An agent can open its skill with `cat` instead of calling the harness's skill tool, so a descriptor
+that declares a deterministic signature also gets a best-effort read check. It runs only when the
+declared signal did not match, and it credits the run when:
+
+- a shell call runs `cat`, `head`, `tail`, `sed`, `less`, `more`, `bat`, `nl`, `tac`, `awk`, `grep`
+  or `rg` as the command of any one segment of a `;`, `&&`, `||` or `|` chain, or of a
+  `bash -lc "..."` script, and names the member's staged `SKILL.md`. The name may be the absolute
+  path, a relative path such as `.claude/skills/<slug>/SKILL.md` (a leading `./` is ignored), or a
+  glob that matches it, such as `.claude/skills/*mr-review/SKILL.md`; or
+- a read tool's path argument is that exact staged path.
+
+The call must be one the descriptor's `[tools]` table lists under `shell` or `read`, and it must
+have recorded a result. Nothing else counts. `ls`, `stat`, `test`, `echo`, `wc` and `git ls-files`
+touch the path without reading it. A bare `SKILL.md`, a path with `..`, an expansion such as `$HOME`
+or `~`, an output-redirect target, a read of a sibling such as `references/*.md`, and another
+member's staged path are ignored. Claude Code and OpenCode transcripts carry no exit code or error
+flag for a shell call, so a failed read cannot be told from a successful one there. Codex records an
+exit code, and a read counts only when it is 0.
+
+Each code-checked result that found the skill in use records how in `grading.json` under
+`meta_results[].via`. `signature` means the declared signal matched and wins when both exist;
+`staged_read` means only the read check found it, which is weaker evidence than a host-reported
+invocation. A failed result and a behavioral-influence fallback result carry no `via`. A read-credited
+run counts toward `skill_invocation_rate`, and `skill_read_only_n` beside it in `benchmark.json`
+counts how many runs rest on a read alone. When the rate is below 1 the validity warning gains
+`; N counted from a staged SKILL.md read, not a host-reported invocation` once `skill_read_only_n`
+is above 0.
+
 Each sample is a separate judge task and response, but every sample for a run receives the exact
 same bounded `judge-evidence.md`. The agent is not rerun, and eval-magic does not rebuild or expand
 the evidence between samples. This measures agreement among repeated judgments of one execution;

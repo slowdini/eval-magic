@@ -127,7 +127,9 @@ a successful `item.completed` `command_execution` whose `command` contained the 
 `[transcript.skill_access]` table therefore names `command_execution`, its command and exit-code
 arguments, and the accepted read-command basenames. `__skill_invoked` passes locally only when one
 of those commands exits zero with the task's exact staged path. A live source, another treatment
-member's path, dynamic or partial path text, and response wording do not count.
+member's path, dynamic or partial path text, and response wording do not count. That exact-path
+check is the `signature` form and stays strict. Separately, a relative path, a glob, or a read inside
+a compound command is credited as `staged_read` when its `exit_code` is 0.
 
 Codex token totals use its blended workload metric:
 

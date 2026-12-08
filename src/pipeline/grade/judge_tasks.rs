@@ -19,7 +19,7 @@ use crate::adapters::SkillEvidenceSignature;
 use crate::core::fs::{artifact_path, write_json};
 use crate::core::layout;
 use crate::core::{
-    Assertion, AssertionRubricJudge, ConditionSkill, RunRecord, SKILL_INVOKED_META_ID,
+    Assertion, AssertionRubricJudge, ConditionSkill, RunRecord, SKILL_INVOKED_META_ID, SkillUseVia,
 };
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::io::now_iso8601;
@@ -34,7 +34,9 @@ use super::stale_verdicts;
 mod skill_evidence;
 
 pub use skill_evidence::check_skill_invoked_from_transcript;
-use skill_evidence::{check_skill_evidence_from_transcript, skill_invoked_rubric};
+use skill_evidence::{
+    SkillUse, skill_invoked_rubric, skill_use_from_transcript, staged_read_evidence,
+};
 
 /// One judge task. `dispatch_prompt` carries the full prompt in memory but is
 /// stripped from the serialized `judge-tasks.json` (the orchestrator reads it
@@ -277,6 +279,12 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
             arg: "skill".to_string(),
         }),
     };
+    // Which tool names are shell commands and which are file reads, for the
+    // best-effort staged `SKILL.md` read scan that backs the signature.
+    let read_vocabulary = match ctx.conditions.harness {
+        Some(harness) => crate::adapters::adapter_for(harness).tool_vocabulary(),
+        None => crate::adapters::all_tool_vocabulary().clone(),
+    };
     let default_judge_model = ctx.conditions.judge_model.clone();
 
     let tasks_path = ctx.iteration_dir.join("judge-tasks.json");
@@ -440,56 +448,70 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                             let signature = skill_signature
                                 .as_ref()
                                 .expect("target availability requires a signature");
-                            let invoked = check_skill_evidence_from_transcript(
+                            let found = skill_use_from_transcript(
                                 &run_record.tool_invocations,
                                 treatment.staged_skill_slug.as_deref(),
                                 staged_path,
                                 signature,
+                                &read_vocabulary,
                             );
-                            let evidence = match signature {
-                                SkillEvidenceSignature::Invocation { .. } if invoked => {
-                                    if *multi_skill {
+                            let invoked = found.is_some();
+                            let no_read_note = if staged_path.is_some() {
+                                " No best-effort read of the staged SKILL.md was found either."
+                            } else {
+                                ""
+                            };
+                            let read_credit = found
+                                .as_ref()
+                                .filter(|used| used.via == SkillUseVia::StagedRead);
+                            let evidence = if let Some(used) = read_credit {
+                                staged_read_evidence(&treatment.name, used)
+                            } else {
+                                match signature {
+                                    SkillEvidenceSignature::Invocation { .. } if invoked => {
+                                        if *multi_skill {
+                                            format!(
+                                                "Skill '{}' invocation verified from transcript.",
+                                                treatment.name
+                                            )
+                                        } else {
+                                            "Skill invocation verified from transcript.".to_string()
+                                        }
+                                    }
+                                    SkillEvidenceSignature::Invocation { .. } if *multi_skill => {
                                         format!(
-                                            "Skill '{}' invocation verified from transcript.",
+                                            "No invocation of skill '{}' found in transcript across {} transcript invocation(s).{no_read_note}",
+                                            treatment.name,
+                                            run_record.tool_invocations.len()
+                                        )
+                                    }
+                                    SkillEvidenceSignature::Invocation { .. } => format!(
+                                        "No skill invocation found in transcript across {} transcript invocation(s).{no_read_note}",
+                                        run_record.tool_invocations.len()
+                                    ),
+                                    SkillEvidenceSignature::StagedPathAccess { .. } if invoked => {
+                                        format!(
+                                            "Skill '{}' access verified from a successful transcript command reading its exact staged SKILL.md path.",
                                             treatment.name
                                         )
-                                    } else {
-                                        "Skill invocation verified from transcript.".to_string()
                                     }
-                                }
-                                SkillEvidenceSignature::Invocation { .. } if *multi_skill => {
-                                    format!(
-                                        "No invocation of skill '{}' found in transcript across {} transcript invocation(s).",
+                                    SkillEvidenceSignature::StagedPathAccess { .. } => format!(
+                                        "No deterministic access to skill '{}': no successful transcript command read its exact staged SKILL.md path across {} transcript invocation(s).{no_read_note}",
                                         treatment.name,
                                         run_record.tool_invocations.len()
-                                    )
+                                    ),
+                                    SkillEvidenceSignature::StagedFileRead { .. } if invoked => {
+                                        format!(
+                                            "Skill '{}' access verified from a successful transcript read of its exact staged SKILL.md path.",
+                                            treatment.name
+                                        )
+                                    }
+                                    SkillEvidenceSignature::StagedFileRead { .. } => format!(
+                                        "No deterministic access to skill '{}': no successful transcript read of its exact staged SKILL.md path across {} transcript invocation(s).{no_read_note}",
+                                        treatment.name,
+                                        run_record.tool_invocations.len()
+                                    ),
                                 }
-                                SkillEvidenceSignature::Invocation { .. } => format!(
-                                    "No skill invocation found in transcript across {} transcript invocation(s).",
-                                    run_record.tool_invocations.len()
-                                ),
-                                SkillEvidenceSignature::StagedPathAccess { .. } if invoked => {
-                                    format!(
-                                        "Skill '{}' access verified from a successful transcript command reading its exact staged SKILL.md path.",
-                                        treatment.name
-                                    )
-                                }
-                                SkillEvidenceSignature::StagedPathAccess { .. } => format!(
-                                    "No deterministic access to skill '{}': no successful transcript command read its exact staged SKILL.md path across {} transcript invocation(s).",
-                                    treatment.name,
-                                    run_record.tool_invocations.len()
-                                ),
-                                SkillEvidenceSignature::StagedFileRead { .. } if invoked => {
-                                    format!(
-                                        "Skill '{}' access verified from a successful transcript read of its exact staged SKILL.md path.",
-                                        treatment.name
-                                    )
-                                }
-                                SkillEvidenceSignature::StagedFileRead { .. } => format!(
-                                    "No deterministic access to skill '{}': no successful transcript read of its exact staged SKILL.md path across {} transcript invocation(s).",
-                                    treatment.name,
-                                    run_record.tool_invocations.len()
-                                ),
                             };
                             let mut response = json!({
                                 "passed": invoked,
@@ -497,6 +519,12 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                                 "confidence": 1.0,
                                 "grader": "transcript_check",
                             });
+                            if let Some(SkillUse { via, .. }) = &found {
+                                response
+                                    .as_object_mut()
+                                    .expect("object")
+                                    .insert("via".to_string(), json!(via));
+                            }
                             if *multi_skill {
                                 response
                                     .as_object_mut()
@@ -571,6 +599,7 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
 
 #[cfg(test)]
 mod tests {
+    use super::skill_evidence::check_skill_evidence_from_transcript;
     use super::*;
     use crate::core::ToolInvocation;
     use serde_json::json;

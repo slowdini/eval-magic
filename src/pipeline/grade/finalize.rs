@@ -19,7 +19,7 @@ use crate::core::layout;
 use crate::core::{
     Assertion, AssertionResult, GradedAssertionResult, Grader, GradingResult, GradingSummary,
     JudgeSampleResult, JudgeVotes, MetaResult, MetaSummary, RunRecord, SKILL_INVOKED_META_ID,
-    SampledAssertionResult, ScoreSummary, ToolInvocation, TranscriptExpectation,
+    SampledAssertionResult, ScoreSummary, SkillUseVia, ToolInvocation, TranscriptExpectation,
 };
 use crate::pipeline::DiffScopeRecord;
 use crate::pipeline::error::PipelineError;
@@ -66,6 +66,10 @@ struct JudgeResponse {
     confidence: Option<f64>,
     #[serde(default)]
     grader: Option<Grader>,
+    /// How a code-checked skill-invocation result found the skill in use;
+    /// absent from every other verdict.
+    #[serde(default)]
+    via: Option<SkillUseVia>,
 }
 
 /// Fold runner checks and judge responses into a `grading.json` per
@@ -355,6 +359,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 id: SKILL_INVOKED_META_ID.to_string(),
                                 skill_name: (*multi_skill).then(|| skill_name.clone()),
                                 passed,
+                                via: response.via,
                                 evidence: response.evidence.unwrap_or_default(),
                                 confidence: Some(response.confidence.unwrap_or(0.0)),
                                 grader: Some(response.grader.unwrap_or(Grader::LlmJudge)),
@@ -379,6 +384,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 id: SKILL_INVOKED_META_ID.to_string(),
                                 skill_name: (*multi_skill).then(|| skill_name.clone()),
                                 passed: false,
+                                via: None,
                                 evidence: format!(
                                     "meta judge response missing at {}",
                                     response_path.display()
