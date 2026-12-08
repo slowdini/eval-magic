@@ -2,7 +2,8 @@
 
 use super::{adapter_from, empty_env};
 use crate::adapters::harness::HarnessAdapter;
-use crate::core::DispatchRole;
+use crate::adapters::registry::adapter_for;
+use crate::core::{DispatchRole, Harness};
 use std::collections::BTreeMap;
 
 #[test]
@@ -98,4 +99,47 @@ act_args = " --act"
     }
     assert!(command.starts_with("(\nunset "), "{command}");
     assert!(command.contains("export FOO=1"), "{command}");
+}
+
+/// The flags that narrow a judge or responder session to one prompt-file read and one file write:
+/// built-in tools `Read` and `Write` only, no skills, no MCP tools.
+const LEAN_FLAGS: [&str; 3] = [
+    "--tools=Read,Write",
+    "--disable-slash-commands",
+    "--strict-mcp-config",
+];
+
+#[test]
+fn claude_code_judge_and_responder_commands_are_lean() {
+    let adapter = adapter_for(Harness::resolve("claude-code").unwrap());
+    let env = BTreeMap::from([(
+        "ENABLE_CLAUDEAI_MCP_SERVERS".to_string(),
+        "false".to_string(),
+    )]);
+    for role in [DispatchRole::Judge, DispatchRole::Responder] {
+        let command = adapter
+            .cli_exec_command_for_role(role, Some("opus"), &env)
+            .expect("claude-code declares a command for every role");
+        for expected in LEAN_FLAGS.into_iter().chain([
+            " --permission-mode bypassPermissions",
+            " --model opus",
+            "<outputs_dir>/claude-events.jsonl",
+            "export ENABLE_CLAUDEAI_MCP_SERVERS=false",
+        ]) {
+            assert!(
+                command.contains(expected),
+                "{role:?} lacks {expected}: {command}"
+            );
+        }
+        assert!(!command.contains("{guard_args}"), "{role:?}: {command}");
+    }
+    let agent = adapter
+        .cli_exec_command_for_role(DispatchRole::Agent, Some("opus"), &env)
+        .expect("claude-code declares an agent command");
+    for flag in LEAN_FLAGS {
+        assert!(
+            !agent.contains(flag),
+            "the eval agent must keep {flag} off: {agent}"
+        );
+    }
 }

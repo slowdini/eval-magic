@@ -169,9 +169,27 @@ pub fn set_dispatch_exec_template(cwd: &Path, template: &str) {
 
 /// Swap one field of the frozen descriptor's `[dispatch]` table in `dispatch.json`.
 pub fn set_dispatch_field(cwd: &Path, field: &str, value: &str) {
+    edit_dispatch_table(cwd, |table| {
+        table.insert(field.to_string(), json!(value));
+    });
+}
+
+/// Drop one field of the frozen descriptor's `[dispatch]` table in `dispatch.json`, so a
+/// role falls back to `exec_template` even when the built-in descriptor declares its own.
+pub fn remove_dispatch_field(cwd: &Path, field: &str) {
+    edit_dispatch_table(cwd, |table| {
+        table.remove(field);
+    });
+}
+
+fn edit_dispatch_table(cwd: &Path, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) {
     let path = iteration_dir(cwd).join("dispatch.json");
     let mut dispatch = read_json(&path);
-    dispatch["harness_descriptor"]["dispatch"][field] = json!(value);
+    edit(
+        dispatch["harness_descriptor"]["dispatch"]
+            .as_object_mut()
+            .unwrap(),
+    );
     fs::write(
         &path,
         format!("{}\n", serde_json::to_string_pretty(&dispatch).unwrap()),

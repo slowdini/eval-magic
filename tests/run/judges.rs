@@ -542,6 +542,11 @@ fn assert_judge_dispatch_disables_connectors(field: &str) {
         ]),
     );
     set_descriptor_template(&cwd, field, &template);
+    if field == "exec_template" {
+        // claude-code declares its own judge command, so the fallback to
+        // `exec_template` needs that one out of the way.
+        remove_dispatch_field(&cwd, "judge_exec_template");
+    }
 
     skill_eval()
         .current_dir(&cwd)

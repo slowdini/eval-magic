@@ -390,7 +390,8 @@ read-only: it may inspect a source path named by a truncation marker, but it mus
 the evidence, or the task environment. Its only write is the requested verdict file.
 
 `dispatch --judges` runs each judge through the harness's `judge_exec_template` when it declares
-one, and through `exec_template` otherwise. See `eval-magic docs byoh`.
+one, and through `exec_template` otherwise. The `claude-code` built-in declares one: a judge there
+has only the `Read` and `Write` tools and no skills or MCP tools. See `eval-magic docs byoh`.
 
 When a marker omits material needed by the rubric, inspect the named source before deciding. The
 artifact paths are valid in the grading iteration. After promotion and teardown reclaim that
