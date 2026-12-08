@@ -93,6 +93,7 @@ fn every_visible_command_and_harness_subcommand_renders_help() {
         "teardown-guard --help",
         "ingest --help",
         "compare --help",
+        "calibrate --help",
         "finalize --help",
         "record-runs --help",
         "detect-stray-writes --help",

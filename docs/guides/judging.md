@@ -352,6 +352,8 @@ Levels may be listed in any order and need distinct, non-negative whole `points`
 least two. The lowest level maps to a normalized score of 0 and the highest to 1, so scales of
 different lengths can be averaged together. Two levels worth 0 and 1 reproduce pass/fail. `model`
 and `samples` behave as they do for `llm_judge`, including `run --judge-samples`.
+To test a rubric's lower levels against hand-written outputs, see "Calibrate a rubric against
+supplied outputs" below.
 
 Write each level as something observable in the evidence, and make neighbouring levels differ by
 one thing a reader can check. The judge prompt lists the levels from highest to lowest, asks for
@@ -429,6 +431,172 @@ Fisher line. When no selected eval has a rubric and two or more are selected, `r
 extra line with the floor the campaign would reach if every eval were scored by rubric, so the
 sample-size decision can be made before the rubrics are written. It is the best case: a rubric
 shows a difference with fewer runs only when the levels actually separate the conditions.
+
+## Calibrate a rubric against supplied outputs
+
+A run rarely lands on every level of a rubric, so a judge's behavior at the lower levels goes
+untested: nothing shows that a vague review earns a 1 and not a 2. `eval-magic calibrate` tests it
+without waiting for such a run. A fixture is a record you write by hand plus the level the judge
+should award it. `calibrate` judges each record as `grade` would judge a run and compares every
+verdict with that level. It is repeatable, so run it again after every rubric edit.
+
+### The fixture file
+
+Each fixture is one JSON file in `<skill>/evals/calibration/`. Every `*.json` file directly in that
+directory is a fixture, its file name without `.json` is its id, and anything else there is
+ignored. This fixture, saved as `level-1-vague.json`, expects the `finds-defect` rubric above to
+award level 1:
+
+```json
+{
+  "eval": "review-loop",
+  "assertion": "finds-defect",
+  "expected_points": 1,
+  "final_message": "Something looks off near the loop bound, but I could not pin it down.",
+  "tool_invocations": [
+    { "name": "Read", "args": { "path": "src/pager.py" }, "result": "def pages(items, size): ..." }
+  ]
+}
+```
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `eval` | string | yes | Id of an eval in `evals.json`. The judge is shown that eval's `prompt`; a fixture has none of its own. |
+| `assertion` | string | yes | Id of a `rubric_judge` assertion of that eval. |
+| `expected_points` | integer | yes | The level the judge should award: the `points` of one of that rubric's levels. |
+| `final_message` | string | yes | The agent's final message, as the judge reads it. It may be empty. |
+| `tool_invocations` | array | no | The agent's tool calls in order, each numbered by its position from 0. Omit for a run with none. |
+
+Each `tool_invocations` entry has these fields:
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `name` | string | yes | The tool's name as a harness records it, such as `Bash` or `Read`. |
+| `args` | object, string, array or null | no | The arguments: an object for structured tools, a string for command-style tools. |
+| `result` | string, object or null | no | The tool's output. |
+
+Unknown fields are rejected. Every fixture file is checked against the live `evals.json` before any
+is judged, whether or not `--only` or `--skip` selects it, and all problems are reported together:
+an invalid file, an unknown eval, an assertion that is missing or is not a `rubric_judge`, and an
+`expected_points` that is not a level of the rubric.
+
+### What the judge sees
+
+The judge reads the same evidence bundle and prompt as in `grade`, built from the fixture:
+
+| Evidence | In a calibration bundle |
+|---|---|
+| Task prompt | The eval's `prompt`, from the live `evals.json`. |
+| Final message | The fixture's `final_message`. |
+| Changed files and patch | An explicit empty diff: 0 files, +0/-0 lines. |
+| Tool summary | The fixture's `tool_invocations`, or none. |
+| Conversation and plan | None. The bundle says it is a one-shot run. |
+| Timing and tokens | `unavailable`. |
+| Raw outputs | Omitted. |
+
+Two differences from a real run are worth knowing. The artifact paths in the bundle contain
+`calibration`, which a real run's do not; the word is the same for every fixture, so it says nothing
+about the level. And a fixture is always judged as a one-shot run, so an eval that declares turns, a
+responder, or plan mode is judged without that conversation or plan, and `calibrate` warns once for
+each such eval.
+
+### Run it
+
+```text
+eval-magic calibrate [--dry-run] [--only IDS | --skip IDS] [--overwrite] [--timeout SECONDS] [--jobs N]
+```
+
+The usual target flags (`--skill-dir`, `--skill`, `--iteration`, `--harness`, `--workspace-dir`)
+select the iteration. It must be a prepared one: run `eval-magic run` first. Dispatch, ingest and
+grading are not required. `calibrate` judges through the harness descriptor, `agent_env`, judge
+model and judge samples the iteration froze, so its judges run as the campaign's judges do. An
+assertion's own `model` and `samples` still take precedence, as in `grade`. Assertions and prompts
+come from the live `evals.json`, and fixtures from the live `<skill>/evals/calibration/`, never from
+the copy `run` made, so an edited rubric is judged as edited.
+
+`--dry-run` writes the prompts and `judge-tasks.json`, prints how many judge calls the plan holds
+and which levels and rubrics have no fixture, and stops before any judge runs. It leaves an earlier
+`calibration.json` where it is. `--only` and `--skip` select among the evals that have fixtures;
+naming any other eval is an error that lists the ones that do. `--timeout` and `--jobs` work as in
+`dispatch`: a judge killed at its deadline leaves its verdict missing, `--timeout 0` removes the
+deadline, and `--jobs` sets how many judges run at once.
+
+```text
+$ eval-magic calibrate
+Calibration fixtures: /work/review/evals/calibration (3 fixture(s), 1 rubric(s))
+Judge calls: 6 (0 verdict(s) already present); harness: claude-code; judge model: harness default
+[1/6] review-loop:fixture-9e1f0c2255aa31de:finds-defect:sample-1-of-2: dispatched
+…
+
+Dispatched 6 judge call(s), skipped 0: 5/6 verdicts present
+review-loop / finds-defect (levels 3, 2, 1, 0)
+  level-0-no-mention   expected 0  judged -, 0  UNVERIFIABLE (missing)
+  level-1-vague        expected 1  judged 2, 1  MISMATCH
+  level-3-names-input  expected 3  judged 3, 3  matched
+  levels with no fixture: 2
+Rubrics with no fixture: review-loop/other-rubric
+Calibration: 1 of 3 fixture(s) matched, 1 mismatched, 1 unverifiable.
+Wrote /work/.eval-magic/review/iteration-1/calibration/calibration.json
+error: calibration did not pass: 2 of 3 fixture(s) mismatched or unverifiable
+```
+
+Each fixture line lists one verdict per sample, in sample order, with `-` for one that is not
+usable.
+
+### The comparison rule
+
+| Status | When |
+|---|---|
+| `matched` | Every sample's verdict is verified and equals `expected_points`. |
+| `mismatched` | At least one verified verdict differs from `expected_points`, whatever the others are. |
+| `unverifiable` | No verified verdict differs, but a verdict is missing, malformed, off the rubric, or `points: null`. |
+
+A mismatch outranks an unverifiable verdict. The reasons a verdict is unverifiable are the ones in
+"Unverifiable is not zero": the judge's silence or error is never read as a level. The exit status
+is 0 only when every fixture matched and every verdict is on disk. Otherwise it is nonzero, and the
+report is still written, with each missing verdict counted as unverifiable.
+
+### The report
+
+`calibration.json` records one run of the command and is replaced by the next:
+
+| Key | Meaning |
+|---|---|
+| `generated` | ISO timestamp of the report. |
+| `harness` | The harness the judges ran on; `null` when the iteration records none. |
+| `judge_model` | The iteration's default judge model; `null` when none is set. An assertion's own `model` overrides it. |
+| `fixtures` | One result per judged fixture, in file-name order: `fixture`, its `cell`, `eval_id`, `assertion_id`, `expected_points`, `status`, each sample's `verdicts`, and `usage`. |
+| `rubrics` | Each rubric with a judged fixture, in `evals.json` order, with its `levels` and the `levels_without_fixture`. |
+| `uncalibrated_rubrics` | `<eval>/<assertion>` of each rubric in the judged evals that no judged fixture names. |
+| `summary` | Fixture counts: `fixtures`, `matched`, `mismatched`, `unverifiable`. |
+
+A fixture's `usage` totals the judge dispatches whose verdicts the report rests on, reused verdicts
+included, when the harness reports usage. It has the shape of one role's entry in "What the
+dispatches cost".
+
+### Where results go
+
+Everything is written under `iteration-N/calibration/`: `calibration.json`, `judge-tasks.json`, and
+one `eval-<eval-id>/fixture-<hash>/` cell per fixture holding its run record, evidence bundle,
+prompts and verdicts. Nothing is written to the iteration's `eval-*` directories, its
+`judge-tasks.json`, `grading.json` or `benchmark.json`, or to `evals/baseline/`, and
+`promote-baseline` never copies the directory. `teardown` deletes it, even from an iteration it
+keeps. A removed or renamed fixture leaves its old cell there until `teardown`; nothing reads it.
+
+Cell names are opaque hashes, so a path a judge can see never carries a fixture name; the report
+maps each fixture to its cell. One leak remains. `run` copies the whole skill directory into the
+iteration (`.skills/<skill>/`), so a fixture that existed then, `expected_points` included, is
+readable by a judge that goes looking in the iteration directory, as `evals.json` already is. A
+fixture added after `run` is not in that copy.
+
+### Reuse, limits and cost
+
+A verdict already on disk is kept only when its prompt is byte-equal to the new one, so an edited
+rubric, fixture or bundle is judged again. `--overwrite` judges every fixture again.
+
+Fixtures are one-shot: no conversation, plan or timing, and no file contents beyond what the empty
+patch shows. Every verdict is a judge call, billed like any other, so run `--dry-run` first to see
+the count.
 
 ## How the bounds work
 

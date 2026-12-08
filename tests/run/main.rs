@@ -13,6 +13,7 @@ mod agent_env;
 mod antigravity;
 mod baseline_commit;
 mod byoh;
+mod calibrate;
 mod claude_cli;
 mod cline;
 mod cline_permission_denials;

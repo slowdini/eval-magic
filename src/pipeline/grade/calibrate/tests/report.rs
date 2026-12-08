@@ -183,7 +183,7 @@ fn a_null_points_verdict_is_unverifiable_not_a_mismatch() {
 }
 
 #[test]
-fn report_carries_the_plan_warnings_and_the_verdict_warnings() {
+fn report_warns_about_each_unusable_verdict_and_repeats_no_plan_warning() {
     let env = Env::new();
     let mut multi = eval_json("multi", vec![rubric("r", &[1, 0])]);
     multi["turns"] = json!([{"prompt": "go on", "deliver_when": "always"}]);
@@ -192,12 +192,11 @@ fn report_carries_the_plan_warnings_and_the_verdict_warnings() {
 
     let report = report_calibration(&plan, meta()).unwrap();
 
+    let is_plan_warning = |warning: &String| warning.contains("is multi-turn or plan-mode");
+    assert!(plan.warnings.iter().any(is_plan_warning), "{plan:?}");
     assert!(
-        report
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("is multi-turn or plan-mode")),
-        "{:?}",
+        !report.warnings.iter().any(is_plan_warning),
+        "the caller already printed the plan's warnings: {:?}",
         report.warnings
     );
     assert!(

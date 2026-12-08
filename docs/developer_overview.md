@@ -30,7 +30,9 @@ focused internal notes instead of duplicating their details.
 5. `eval-magic grade` evaluates runner-owned assertions, writes one bounded `judge-evidence.md`
    per recorded run, and emits one or more tasks for assertions that require an LLM. Every sample
    inlines the exact same bundle for its run. `eval-magic dispatch --judges` runs those judge tasks
-   through the selected harness.
+   through the selected harness. `eval-magic calibrate` is the one command that judges supplied
+   records instead of recorded runs; its results never enter an iteration's grading
+   (`src/pipeline/grade/calibrate.rs`).
 6. `eval-magic finalize` checks that required work is complete and writes the final per-run and
    benchmark artifacts. `eval-magic aggregate` combines campaigns when a larger comparison is
    needed.

@@ -134,15 +134,68 @@ pub fn command_dispatch_judges(
     let dispatch_path = iteration_dir.join("dispatch.json");
     let envelope = DispatchEnvelope::load(&dispatch_path)?;
     check_plan_selection(&envelope, only, skip)?;
-    // Both fail once, here, rather than identically inside every worker.
-    posix_shell().map_err(|message| anyhow::anyhow!("{message}"))?;
-    envelope.adapter(&dispatch_path)?;
 
     let selected: Vec<&JudgeTask> = file
         .tasks
         .iter()
         .filter(|task| selects_eval(&task.eval_id, only, skip))
         .collect();
+    run_judge_batch(
+        iteration_dir,
+        &dispatch_path,
+        &envelope,
+        selected,
+        overwrite,
+        timeout,
+        jobs,
+    )
+}
+
+/// Dispatch the judge tasks a calibration plan wrote to `tasks_path`, through the
+/// harness the iteration in `iteration_dir` was prepared with.
+///
+/// Plan selection is not checked: the plan holds only the fixtures `--only` /
+/// `--skip` kept, and an iteration prepared with `--only` would otherwise reject
+/// evals outside its own plan. Every task is selected and none is overwritten,
+/// because the plan already removed each verdict whose prompt changed.
+pub fn dispatch_calibration_judges(
+    iteration_dir: &Path,
+    tasks_path: &Path,
+    timeout: Option<Duration>,
+    jobs: usize,
+) -> anyhow::Result<JudgeSummary> {
+    let raw = std::fs::read_to_string(tasks_path)
+        .with_context(|| format!("failed to read {}", tasks_path.display()))?;
+    let file: JudgeTasksFile = serde_json::from_str(&raw)
+        .with_context(|| format!("failed to parse {}", tasks_path.display()))?;
+    let dispatch_path = iteration_dir.join("dispatch.json");
+    let envelope = DispatchEnvelope::load(&dispatch_path)?;
+    run_judge_batch(
+        iteration_dir,
+        &dispatch_path,
+        &envelope,
+        file.tasks.iter().collect(),
+        false,
+        timeout,
+        jobs,
+    )
+}
+
+/// Dispatch the `selected` tasks that lack a verdict (every one, with
+/// `overwrite`) and count what is on disk afterwards.
+fn run_judge_batch(
+    iteration_dir: &Path,
+    dispatch_path: &Path,
+    envelope: &DispatchEnvelope,
+    selected: Vec<&JudgeTask>,
+    overwrite: bool,
+    timeout: Option<Duration>,
+    jobs: usize,
+) -> anyhow::Result<JudgeSummary> {
+    // Both fail once, here, rather than identically inside every worker.
+    posix_shell().map_err(|message| anyhow::anyhow!("{message}"))?;
+    envelope.adapter(dispatch_path)?;
+
     let pending: Vec<&JudgeTask> = selected
         .iter()
         .copied()
@@ -156,7 +209,7 @@ pub fn command_dispatch_judges(
 
     let reports = run_pool(jobs, pending.len(), |slot| {
         let task = pending[slot];
-        let adapter = envelope.adapter(&dispatch_path)?;
+        let adapter = envelope.adapter(dispatch_path)?;
         Ok(JudgeReport {
             description: task.description(),
             result: dispatch_judge(&adapter, task, iteration_dir, &envelope.agent_env, timeout),

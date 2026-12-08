@@ -349,7 +349,8 @@ The lowest and highest `points` become 0 and 1 when scores are normalized, so tw
 1 reproduce pass or fail. Editing any level's `points` or `criteria` marks earlier verdicts stale.
 `validate` rejects duplicate point values, a single level, and blank criteria. A `rubric_judge`
 takes no `weight`: its score is its own endpoint. See `eval-magic docs judging` for how scores are
-reported.
+reported. To test a rubric's lower levels against hand-written outputs, see `eval-magic calibrate` and
+"Calibrate a rubric against supplied outputs" in `eval-magic docs judging`.
 
 ## `command_check`
 

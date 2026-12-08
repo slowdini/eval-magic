@@ -40,6 +40,11 @@ EXAMPLES:
   # Pair both conditions for exploratory review before writing assertions
   eval-magic compare --iteration 1 --eval implement-feature
 
+  # Check a rubric's lower levels against hand-written outputs
+  eval-magic calibrate --dry-run
+  eval-magic calibrate
+  # Fixtures live in <skill>/evals/calibration/. See: eval-magic docs judging
+
   # Select a built-in harness; `run --help` documents models and environment options
   eval-magic run --harness codex
 
