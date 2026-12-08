@@ -102,6 +102,7 @@ impl Env {
             only: None,
             skip: None,
             overwrite: false,
+            dry_run: false,
         }
     }
 
@@ -184,6 +185,7 @@ fn sampled_evals(criteria_of_one: &str) -> EvalsConfig {
     evals_with(vec![eval_json("second-eval", vec![sampled])])
 }
 
+mod patch_fixtures;
 mod plan;
 mod report;
 mod reuse_and_selection;

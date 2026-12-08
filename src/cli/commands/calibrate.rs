@@ -62,6 +62,7 @@ pub(crate) fn run_calibrate(args: CalibrateArgs) -> anyhow::Result<()> {
         only: only.as_deref(),
         skip: skip.as_deref(),
         overwrite: args.common.overwrite,
+        dry_run: args.dry_run,
     })?;
 
     let harness = conditions.harness.map(Harness::name);

@@ -881,8 +881,13 @@ fn git_checked(
 }
 
 mod other_diffs;
+mod patch_record;
+
+pub use patch_record::diff_scope_from_patch;
 
 #[cfg(test)]
 mod other_diff_tests;
+#[cfg(test)]
+mod patch_record_tests;
 #[cfg(test)]
 mod tests;

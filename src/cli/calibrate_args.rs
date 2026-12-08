@@ -8,13 +8,13 @@ pub(super) const ABOUT: &str = "Check a rubric's lower levels against hand-writt
 
 pub(super) const LONG_ABOUT: &str = "Check a rubric's lower levels against hand-written outputs.
 
-Judge a supplied record against the level you expect for it, so a rubric's lower levels can be tested without waiting for a real run to land on them. Each fixture is a JSON file in `<skill>/evals/calibration/` naming an eval, one of its `rubric_judge` assertions, the points the judge should award, and the final message (optionally the tool calls) to judge. `calibrate` builds the judge prompt `grade` would build for a run with that record, dispatches it through the harness, judge model and sample count the iteration was prepared with, and compares every verdict with the expected points.
+Judge a supplied record against the level you expect for it, so a rubric's lower levels can be tested without waiting for a real run to land on them. Each fixture is a JSON file in `<skill>/evals/calibration/` naming an eval, one of its `rubric_judge` assertions, the points the judge should award, and the final message (optionally the tool calls and a patch file) to judge. `calibrate` builds the judge prompt `grade` would build for a run with that record, dispatches it through the harness, judge model and sample count the iteration was prepared with, and compares every verdict with the expected points.
 
 Requires a prepared iteration: run `eval-magic run` first; `--iteration` defaults to the latest. Dispatch, ingest and grading are not required. Assertions and the task prompt are read from the live `evals.json`, so an edited rubric is judged as edited.
 
 A fixture matches when every sample's verdict is verified and equals the expected points. It mismatches when any verified verdict differs, and is unverifiable otherwise: a missing, malformed or off-rubric verdict, or a judge that answered `points: null`. The command prints one line per fixture, the levels of each rubric that no fixture covers, and the rubrics with no fixture at all, and exits nonzero unless every fixture matched. A verdict already on disk is reused when its prompt is unchanged; `--overwrite` rejudges every fixture. `--only` and `--skip` select among the evals that have fixtures. `--mode` is accepted and ignored.
 
-`--dry-run` writes the prompts and `judge-tasks.json`, prints the plan, and stops before any judge runs. Every verdict is a judge call and is billed like one.
+`--dry-run` writes the prompts and `judge-tasks.json`, prints the plan, and stops before any judge runs. It removes no verdict that is still valid, also with `--overwrite`. Every verdict is a judge call and is billed like one.
 
 Results live only in `iteration-N/calibration/`; `calibration.json` is the report. Nothing is written to the iteration's `eval-*` directories, `judge-tasks.json`, `grading.json` or `benchmark.json`, and `promote-baseline` never copies it. `teardown` deletes it. Fixtures are one-shot: no conversation, no plan, no timing, and no file contents beyond what `diff.patch` shows. See `eval-magic docs judging` for the fixture format and the comparison rule.";
 
@@ -25,7 +25,8 @@ pub(crate) struct CalibrateArgs {
     #[command(flatten)]
     pub common: CommonArgs,
     /// Write the judge prompts and `judge-tasks.json` under `iteration-N/calibration/`, print the
-    /// plan, and stop before any judge runs. A previous `calibration.json` is left in place.
+    /// plan, and stop before any judge runs. A previous `calibration.json` is left in place, and so
+    /// is every verdict that is still valid, also with `--overwrite`.
     #[arg(long)]
     pub dry_run: bool,
     /// Kill a judge call that runs longer than this many seconds and count its verdict as

@@ -55,6 +55,46 @@ fn an_unchanged_prompt_keeps_a_verdict_and_an_edited_rubric_or_overwrite_discard
 }
 
 #[test]
+fn a_dry_run_discards_no_verdict_whose_prompt_is_unchanged() {
+    let env = Env::new();
+    env.write("kept", fixture("second-eval", "tidy", 1, "x"));
+    let evals = sampled_evals("Tidy.");
+    leave_attempts(planned(&env.plan(&evals), "kept"));
+
+    // A dry run alone reuses, as a real run does.
+    let mut inputs = env.inputs(&evals);
+    inputs.dry_run = true;
+    let dry = plan_calibration(&inputs).unwrap();
+    assert_eq!(dry.reused_verdicts, dry.task_count);
+    assert_eq!(attempts_left(planned(&dry, "kept")), 4);
+
+    // With `overwrite` it still discards nothing, and reports no verdict as reused, so the plan
+    // counts every judge call a real `--overwrite` run would make.
+    inputs.overwrite = true;
+    let dry_overwrite = plan_calibration(&inputs).unwrap();
+    assert_eq!(dry_overwrite.reused_verdicts, 0);
+    assert_eq!(dry_overwrite.task_count, 2);
+    assert_eq!(attempts_left(planned(&dry_overwrite, "kept")), 4);
+
+    // A verdict for a changed prompt goes in every case: its new prompt is written beside it,
+    // and a stale verdict there would be reused by the next run.
+    let edited = sampled_evals("Tidy, and nothing else.");
+    let mut inputs = env.inputs(&edited);
+    inputs.dry_run = true;
+    let dry_edited = plan_calibration(&inputs).unwrap();
+    assert_eq!(dry_edited.reused_verdicts, 0);
+    assert_eq!(attempts_left(planned(&dry_edited, "kept")), 0);
+
+    // Without a dry run, `overwrite` discards a verdict that is still valid.
+    leave_attempts(planned(&dry_edited, "kept"));
+    let mut inputs = env.inputs(&edited);
+    inputs.overwrite = true;
+    let overwritten = plan_calibration(&inputs).unwrap();
+    assert_eq!(overwritten.reused_verdicts, 0);
+    assert_eq!(attempts_left(planned(&overwritten, "kept")), 0);
+}
+
+#[test]
 fn an_empty_verdict_file_is_not_reused() {
     let env = Env::new();
     env.write("empty", fixture("second-eval", "tidy", 1, "x"));

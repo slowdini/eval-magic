@@ -30,7 +30,7 @@ pub use detect_stray_writes::{
 };
 pub use diff_scope::{
     ContentOmission, DiffKind, DiffRecord, DiffScopeMetrics, DiffScopeRecord, DiffScopeSummary,
-    FinalContent, PatchRecord, measure_iteration_diff_scopes,
+    FinalContent, PatchRecord, diff_scope_from_patch, measure_iteration_diff_scopes,
 };
 pub use error::PipelineError;
 pub use grade::{

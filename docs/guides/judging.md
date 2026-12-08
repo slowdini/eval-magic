@@ -469,6 +469,7 @@ award level 1:
 | `expected_points` | integer | yes | The level the judge should award: the `points` of one of that rubric's levels. |
 | `final_message` | string | yes | The agent's final message, as the judge reads it. It may be empty. |
 | `tool_invocations` | array | no | The agent's tool calls in order, each numbered by its position from 0. Omit for a run with none. |
+| `patch_file` | string | no | A unified diff of what the agent changed, as a path relative to the directory that holds the fixture. Without it the judge sees an empty diff. See "A fixture with a patch". |
 
 Each `tool_invocations` entry has these fields:
 
@@ -480,8 +481,30 @@ Each `tool_invocations` entry has these fields:
 
 Unknown fields are rejected. Every fixture file is checked against the live `evals.json` before any
 is judged, whether or not `--only` or `--skip` selects it, and all problems are reported together:
-an invalid file, an unknown eval, an assertion that is missing or is not a `rubric_judge`, and an
-`expected_points` that is not a level of the rubric.
+an invalid file, an unknown eval, an assertion that is missing or is not a `rubric_judge`, an
+`expected_points` that is not a level of the rubric, and a `patch_file` that cannot be used.
+
+#### A fixture with a patch
+
+A rubric that grades a code change needs a diff to judge. This fixture, with its patch saved as
+`level-1-partial-fix.patch` beside it in `evals/calibration/`, expects level 1 of a `fix-quality`
+rubric:
+
+```json
+{
+  "eval": "review-loop",
+  "assertion": "fix-quality",
+  "expected_points": 1,
+  "final_message": "Fixed the bound.",
+  "patch_file": "level-1-partial-fix.patch"
+}
+```
+
+The patch is a unified diff in the form `git diff` prints, read as UTF-8 text. It is read and never
+applied. A subdirectory works (`patches/level-1-partial-fix.patch`); an absolute path, a `..`
+component, a path that is not an existing file and text that is not UTF-8 are each reported as a
+fixture problem. An empty file is an empty diff. A `.patch` file is not a fixture and is read only
+when a fixture names it.
 
 ### What the judge sees
 
@@ -491,11 +514,16 @@ The judge reads the same evidence bundle and prompt as in `grade`, built from th
 |---|---|
 | Task prompt | The eval's `prompt`, from the live `evals.json`. |
 | Final message | The fixture's `final_message`. |
-| Changed files and patch | An explicit empty diff: 0 files, +0/-0 lines. |
+| Changed files and patch | The file list, counts and patch of `patch_file`, with the counts read from the patch's own headers. Without `patch_file`, an explicit empty diff: 0 files, +0/-0 lines. |
 | Tool summary | The fixture's `tool_invocations`, or none. |
 | Conversation and plan | None. The bundle says it is a one-shot run. |
 | Timing and tokens | `unavailable`. |
 | Raw outputs | Omitted. |
+
+The patch's files keep the patch's order. `hunks` is the number of `@@` headers the patch holds, so
+at the usual three lines of context it can be lower than the zero-context count a real run
+reports. A patch over 1 MiB is cut at the cap a real run's patch is cut at and flagged as truncated,
+and the counts still cover all of it.
 
 Two differences from a real run are worth knowing. The artifact paths in the bundle contain
 `calibration`, which a real run's do not; the word is the same for every fixture, so it says nothing
@@ -519,7 +547,9 @@ the copy `run` made, so an edited rubric is judged as edited.
 
 `--dry-run` writes the prompts and `judge-tasks.json`, prints how many judge calls the plan holds
 and which levels and rubrics have no fixture, and stops before any judge runs. It leaves an earlier
-`calibration.json` where it is. `--only` and `--skip` select among the evals that have fixtures;
+`calibration.json` where it is, and removes no verdict that is still valid, also with `--overwrite`
+(the plan then counts the judge calls a real `--overwrite` run would make). `--only` and `--skip`
+select among the evals that have fixtures;
 naming any other eval is an error that lists the ones that do. `--timeout` and `--jobs` work as in
 `dispatch`: a judge killed at its deadline leaves its verdict missing, `--timeout 0` removes the
 deadline, and `--jobs` sets how many judges run at once.
@@ -595,11 +625,11 @@ fixture added after `run` is not in that copy.
 ### Reuse, limits and cost
 
 A verdict already on disk is kept only when its prompt is byte-equal to the new one, so an edited
-rubric, fixture or bundle is judged again. `--overwrite` judges every fixture again.
+rubric, fixture, patch or bundle is judged again. `--overwrite` judges every fixture again.
 
-Fixtures are one-shot: no conversation, plan or timing, and no file contents beyond what the empty
-patch shows. Every verdict is a judge call, billed like any other, so run `--dry-run` first to see
-the count.
+Fixtures are one-shot: no conversation, plan or timing. A patch shows hunks, not whole files, and
+the final contents of modified files that a real run's bundle can carry are not supplied. Every
+verdict is a judge call, billed like any other, so run `--dry-run` first to see the count.
 
 ## How the bounds work
 
