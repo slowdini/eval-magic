@@ -1,11 +1,11 @@
 //! Runner-driven judge dispatch: the `--judges` half of `eval-magic dispatch`.
 //!
-//! A judge task is a one-shot dispatch like any other, so it reuses the
-//! harness's `exec_template` with its placeholders bound differently — the
-//! iteration directory instead of a private task env, the judge prompt instead
-//! of the task prompt, and a per-task capture directory derived from the
-//! response path. A harness therefore needs no judge-specific template: what
-//! makes a judge a judge is the prompt `grade` wrote, not the command line.
+//! A judge task is a one-shot dispatch like any other: the harness's
+//! `judge_exec_template`, or its `exec_template` when none is declared, with the
+//! placeholders bound differently — the iteration directory instead of a private
+//! task env, the judge prompt instead of the task prompt, and a per-task capture
+//! directory derived from the response path. What makes a judge a judge is the
+//! prompt `grade` wrote, not the command line.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use crate::adapters::harness::HarnessAdapter;
 use crate::cli::run::conversation::render_dispatch_command;
 use crate::cli::run::drive::{DispatchEnvelope, check_plan_selection};
 use crate::cli::run::eval_selection::selects_eval;
-use crate::core::{ShellOutcome, posix_shell, run_in_posix_shell};
+use crate::core::{DispatchRole, ShellOutcome, posix_shell, run_in_posix_shell};
 
 use super::{Describe, run_pool};
 
@@ -182,7 +182,7 @@ pub fn command_dispatch_judges(
     Ok(summary)
 }
 
-/// Run one judge task through the harness's exec template.
+/// Run one judge task through the harness's judge command.
 fn dispatch_judge(
     adapter: &DescriptorAdapter,
     task: &JudgeTask,
@@ -194,7 +194,7 @@ fn dispatch_judge(
     // task env, and the hook-trust bypass exists only for eval-agent dispatches
     // whose cwd actually contains the vetted guard hook.
     let template = adapter
-        .cli_exec_command(false, task.model.as_deref(), agent_env)
+        .cli_exec_command_for_role(DispatchRole::Judge, task.model.as_deref(), agent_env)
         .ok_or_else(|| "harness declares no dispatch exec command".to_string())?;
 
     let capture_dir = task.capture_dir();

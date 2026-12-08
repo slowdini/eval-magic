@@ -142,8 +142,9 @@ you pass `--overwrite`.
 The responder needs no per-harness support and no descriptor field. It reads
 `TranscriptSummary::final_text`, which every harness's parser already
 normalizes, replies through the existing `{prompt_arg}` slot, and runs its own
-consultations through the same `[dispatch].exec_template` a judge uses. Any
-harness that can resume a session can run a responder eval.
+consultations through `[dispatch].responder_exec_template` when the harness
+declares one, else `[dispatch].exec_template`. Any harness that can resume a
+session can run a responder eval.
 
 Nothing is read from a harness-native question tool, and nothing needs to be: a
 dispatch runs headless with stdin detached, so a tool that asks the user has no

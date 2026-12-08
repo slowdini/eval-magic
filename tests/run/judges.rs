@@ -461,14 +461,7 @@ fn stub_judge_template(cwd: &Path, template: &str) {
 
 /// Swap one template in the frozen descriptor `dispatch.json` carries.
 fn set_descriptor_template(cwd: &Path, field: &str, template: &str) {
-    let dispatch_path = iteration_dir(cwd).join("dispatch.json");
-    let mut dispatch = read_json(&dispatch_path);
-    dispatch["harness_descriptor"]["dispatch"][field] = serde_json::json!(template);
-    fs::write(
-        &dispatch_path,
-        format!("{}\n", serde_json::to_string_pretty(&dispatch).unwrap()),
-    )
-    .unwrap();
+    set_dispatch_field(cwd, field, template);
 }
 
 /// A judge runs with the same dispatch environment an agent gets, so the
@@ -476,6 +469,19 @@ fn set_descriptor_template(cwd: &Path, field: &str, template: &str) {
 /// written directly: ingest would otherwise need a full eval dispatch first.
 #[test]
 fn claude_code_judge_dispatch_disables_claudeai_connectors() {
+    assert_judge_dispatch_disables_connectors("exec_template");
+}
+
+/// A role template is wrapped like the agent command, so it keeps the dispatch
+/// environment too.
+#[test]
+fn a_judge_template_carries_the_dispatch_environment() {
+    assert_judge_dispatch_disables_connectors("judge_exec_template");
+}
+
+/// Dispatch one judge task through a stub declared in descriptor field `field`
+/// and assert the process saw `ENABLE_CLAUDEAI_MCP_SERVERS=false`.
+fn assert_judge_dispatch_disables_connectors(field: &str) {
     let tmp = tempfile::TempDir::new().unwrap();
     let (skill_dir, cwd) = setup(tmp.path(), JUDGED_EVALS);
     skill_eval()
@@ -516,10 +522,11 @@ fn claude_code_judge_dispatch_disables_claudeai_connectors() {
     // writes a verdict so the batch completes.
     let record = tmp.path().join("judge-claudeai-env.txt");
     let verdict = r#"{\"passed\":true,\"evidence\":\"stub verdict\",\"confidence\":0.8}"#;
-    // The trailing `: {mode_args}` keeps the slot claude-code's [plan_mode]
-    // requires; the `:` builtin ignores the words it expands to.
+    // The trailing `: {mode_args} ...` keeps the slot claude-code's [plan_mode]
+    // requires and names the three paths a role template must reference; the
+    // `:` builtin ignores the words it expands to.
     let template = format!(
-        "{} && {} && : {{mode_args}}",
+        "{} && {} && : {{mode_args}} <eval-root> <dispatch_prompt_path> <outputs_dir>",
         fixture(&[
             "--echo-env",
             "ENABLE_CLAUDEAI_MCP_SERVERS",
@@ -534,7 +541,7 @@ fn claude_code_judge_dispatch_disables_claudeai_connectors() {
             response.to_str().unwrap(),
         ]),
     );
-    set_descriptor_template(&cwd, "exec_template", &template);
+    set_descriptor_template(&cwd, field, &template);
 
     skill_eval()
         .current_dir(&cwd)
@@ -552,6 +559,102 @@ fn claude_code_judge_dispatch_disables_claudeai_connectors() {
         .success();
 
     assert_eq!(fs::read_to_string(&record).unwrap(), "false");
+}
+
+/// The verdict a judge stub writes, escaped for a `__fixture --text "..."` argument.
+const STUB_VERDICT: &str = r#"{\"passed\":true,\"evidence\":\"stub verdict\",\"confidence\":0.8}"#;
+
+/// A command that appends `marker` to `record` (one line per run) and then writes a
+/// verdict to the judge's `<outputs_dir>.json`. The trailing `:` names the other two
+/// paths a role template must reference; the builtin ignores the words it expands to.
+fn marking_judge_command(marker: &str, record: &Path) -> String {
+    format!(
+        "{} && {} && : <eval-root> <dispatch_prompt_path>",
+        fixture(&[
+            "--text",
+            marker,
+            "--newline",
+            "--append",
+            record.to_str().unwrap()
+        ]),
+        fixture(&["--text", STUB_VERDICT, "--write", "<outputs_dir>.json"]),
+    )
+}
+
+/// The marker lines every judge process appended to `record`.
+fn recorded_markers(record: &Path) -> Vec<String> {
+    fs::read_to_string(record)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// A harness that declares `judge_exec_template` runs judges through it, while the
+/// eval agents keep running `exec_template`.
+#[test]
+fn a_judge_uses_the_judge_template_while_agents_keep_exec_template() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), JUDGED_EVALS);
+    prepare_and_dispatch(tmp.path(), &skill_dir, &cwd);
+
+    let record = tmp.path().join("judge-markers.txt");
+    // The agent template records a different marker and writes no verdict, so a
+    // judge that ran it would leave its verdict missing.
+    set_dispatch_field(
+        &cwd,
+        "exec_template",
+        &fixture(&[
+            "--text",
+            "agent-template",
+            "--newline",
+            "--append",
+            record.to_str().unwrap(),
+        ]),
+    );
+    set_dispatch_field(
+        &cwd,
+        "judge_exec_template",
+        &marking_judge_command("judge-template", &record),
+    );
+
+    dispatch_judges(&cwd, &skill_dir, &[])
+        .success()
+        .stdout(contains("verdicts present"));
+
+    let tasks = read_json(&iteration_dir(&cwd).join("judge-tasks.json"));
+    let judge_tasks = tasks["tasks"].as_array().unwrap().len();
+    assert!(judge_tasks > 0, "the fixture has judge tasks");
+    assert_eq!(
+        recorded_markers(&record),
+        vec!["judge-template"; judge_tasks],
+        "every judge ran the judge template and nothing ran the agent template"
+    );
+}
+
+/// A harness with no `judge_exec_template` runs judges through `exec_template`.
+#[test]
+fn a_judge_falls_back_to_exec_template_without_a_judge_template() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), JUDGED_EVALS);
+    prepare_and_dispatch(tmp.path(), &skill_dir, &cwd);
+
+    let record = tmp.path().join("judge-markers.txt");
+    set_dispatch_field(
+        &cwd,
+        "exec_template",
+        &marking_judge_command("agent-template", &record),
+    );
+
+    dispatch_judges(&cwd, &skill_dir, &[]).success();
+
+    let tasks = read_json(&iteration_dir(&cwd).join("judge-tasks.json"));
+    let judge_tasks = tasks["tasks"].as_array().unwrap().len();
+    assert_eq!(
+        recorded_markers(&record),
+        vec!["agent-template"; judge_tasks],
+        "every judge fell back to the exec template"
+    );
 }
 
 /// A judge runs from the iteration directory, outside every guarded task env,

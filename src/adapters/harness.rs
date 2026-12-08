@@ -22,7 +22,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::core::{AvailableSkill, HarnessRunCapabilities, SessionMode, ToolInvocation};
+use crate::core::{
+    AvailableSkill, DispatchRole, HarnessRunCapabilities, SessionMode, ToolInvocation,
+};
 use crate::sandbox::GuardMarker;
 
 use super::descriptor::PlanFileSection;
@@ -506,6 +508,18 @@ pub trait HarnessAdapter {
         _agent_env: &BTreeMap<String, String>,
     ) -> Option<String> {
         None
+    }
+
+    /// Render the one-shot CLI command for `role`, with the guard off and act-mode arguments. A
+    /// harness may declare a command per role; the default has none, so every role runs
+    /// [`Self::cli_exec_command`] unguarded. Angle-bracket paths remain for the caller.
+    fn cli_exec_command_for_role(
+        &self,
+        _role: DispatchRole,
+        agent_model: Option<&str>,
+        agent_env: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        self.cli_exec_command(false, agent_model, agent_env)
     }
 
     /// **Enhancement: native plan mode.** Whether the descriptor declares

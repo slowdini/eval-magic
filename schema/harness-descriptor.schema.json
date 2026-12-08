@@ -387,7 +387,7 @@
       "properties": {
         "env": {
           "type": "object",
-          "description": "Environment defaults applied only to eval-agent dispatches. Later descriptor layers merge by key and run --agent-env overrides them.",
+          "description": "Environment defaults applied to eval-agent, responder, and judge dispatches. Later descriptor layers merge by key and run --agent-env overrides them.",
           "propertyNames": {
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
           },
@@ -408,6 +408,14 @@
         "exec_template": {
           "type": "string",
           "description": "Copy/pasteable single-dispatch command; <eval-root>-style angle placeholders are prose for the human."
+        },
+        "judge_exec_template": {
+          "type": "string",
+          "description": "Optional command for judge dispatches (eval-magic dispatch --judges), used instead of exec_template. Same slots ({model_arg}, {mode_args}); must reference <eval-root>, <dispatch_prompt_path> and <outputs_dir> and must not reference {guard_args}. Requires exec_template. Absent: judges run exec_template."
+        },
+        "responder_exec_template": {
+          "type": "string",
+          "description": "Optional command for responder consultations, used instead of exec_template. Same rules as judge_exec_template. Absent: consultations run exec_template."
         },
         "manifest_template": {
           "type": "string",
