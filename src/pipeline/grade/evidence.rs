@@ -43,10 +43,13 @@ pub struct EvidenceBundleRef {
     pub byte_limit: usize,
     /// A capped part (the prompt, final message, plan, changed-file list, a
     /// conversation event or the conversation) was shortened to its own limit,
-    /// or the captured source patch carries its own truncation marker.
+    /// the captured source patch carries its own truncation marker, or a
+    /// modified file's final text was left out at capture for exceeding the
+    /// per-file or per-run limit. A modified file that is not text does not set it.
     pub fields_truncated: bool,
-    /// A part that shares the bundle's remaining space (the patches, the tool
-    /// invocation summary) was shortened or omitted to fit.
+    /// A part that shares the bundle's remaining space (the patches, the final
+    /// contents of modified files, the tool invocation summary) was shortened or
+    /// omitted to fit.
     pub bundle_cap_reached: bool,
 }
 

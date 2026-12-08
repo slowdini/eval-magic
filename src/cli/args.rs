@@ -577,7 +577,8 @@ pub(crate) enum Commands {
     /// records fail with their source path and line number. It measures the
     /// finished environment against the `eval-magic/baseline` ref it was marked
     /// with, writing always-on files/lines/hunks totals and, per diff, the
-    /// changed-file list to `diff-scope.json` and the environment's diff to
+    /// changed-file list (each modified file with its final text, within size
+    /// limits) to `diff-scope.json` and the environment's diff to
     /// `diff.patch`, with one more patch beside it for each worktree or branch the
     /// agent moved, grades
     /// `transcript_check` assertions (tool patterns match native names plus the
@@ -697,7 +698,8 @@ pub(crate) enum Commands {
     /// Grade run records (runner checks + LLM-judge task emission).
     ///
     /// Captures always-on final-environment files/lines/hunks totals plus, per
-    /// diff, the changed-file list in `diff-scope.json`, writes the environment's
+    /// diff, the changed-file list in `diff-scope.json` (each modified file with
+    /// its final text, within size limits), writes the environment's
     /// diff to `diff.patch` beside it (truncated with a marker past its size cap)
     /// and one more patch for each worktree or branch the agent moved, which
     /// `diff_scope` counts with the environment's,
@@ -730,7 +732,8 @@ pub(crate) enum Commands {
     /// results execute again. Completed diff-scope results are reused. Before
     /// emitting tasks, writes one `judge-evidence.md` beside
     /// every recorded run. This 98,304-byte bounded bundle combines task context,
-    /// completion state, diff evidence, conversation, tool summary, and source
+    /// completion state, diff evidence (the patches and the final text of the
+    /// modified files), conversation, tool summary, and source
     /// paths; its exact bytes are inlined into each run's LLM-judge prompts. Tool
     /// arguments and results appear whole unless the bundle runs short of space;
     /// the order in which they are shortened is in `eval-magic docs judging`. The
