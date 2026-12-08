@@ -282,8 +282,10 @@ fn accepts_a_usage_table_beside_a_tokens_table() {
 
 #[test]
 fn rejects_an_unknown_figure_in_the_usage_table() {
-    let descriptor = with_usage_table("input_tokens = \"in\"\ncache_read = \"x\"\n");
-    assert!(load_descriptor(&descriptor, "test.toml").is_err());
+    let err = err_of(&with_usage_table(
+        "input_tokens = \"in\"\ncache_read = \"x\"\n",
+    ));
+    assert!(err.contains("cache_read"), "{err}");
 }
 
 #[test]

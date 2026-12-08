@@ -148,10 +148,10 @@ The `result` event's usage becomes the `usage` breakdown in `timing.json`: `usag
 `usage.output_tokens`, plus `cost_usd`, the sum of `costUSD` over the entries of
 `model_usage_since_last_result`. That key and `usage.*` are per invocation, whereas `total_cost_usd`
 and `modelUsage` are cumulative over a resumed session, so the parser never reads the cumulative
-pair: summing it across rounds would count earlier rounds again. In Claude Code CLI 2.1.337, all
-185 `result` events in one set of captures carried both, and on a resumed second turn
-`total_cost_usd` (0.3955826) equalled the first turn's 0.238788 plus the second turn's per-invocation
-0.156795. A CLI without `model_usage_since_last_result` leaves `cost_usd` absent. Each entry's
+pair: summing it across rounds would count earlier rounds again. In captures taken with Claude Code
+CLI 2.1.337, `model_usage_since_last_result` and `total_cost_usd` were present on every `result`
+event, and on a resumed second turn `total_cost_usd` (0.3955826) equalled the first turn's 0.238788
+plus the second turn's per-invocation 0.156795. A CLI without `model_usage_since_last_result` leaves `cost_usd` absent. Each entry's
 `costBasis` is `"list"`: the figure is the list API price, not a subscription bill. Re-verify this
 mapping when the CLI is upgraded.
 

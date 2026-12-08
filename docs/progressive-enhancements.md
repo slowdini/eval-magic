@@ -209,8 +209,9 @@ exit-code argument, and declared read-command basenames); a direct read-tool ope
 either `parser` or the summary outputs under
 `extract`; validation rejects both, neither, and a surface-only extract. The `extract` sub-table is
 the declarative tier: equality `where` filters, final and ordered assistant-text picks, a session-id
-pick, flat tool-item mapping, token sum/subtract reduction, a usage breakdown, duration rule, and the auxiliary
-session-surface mapping represented in the descriptor schema and visible in resolved descriptors.
+pick, flat tool-item mapping, token sum/subtract reduction, a usage breakdown, duration rule, and
+the auxiliary session-surface mapping represented in the descriptor schema and visible in resolved
+descriptors.
 *Capability:* `transcript.parser` names the code that stitches a non-flat stream
 (`antigravity-stream-json`, `claude-stream-json`, `cline-json`, `codex-items`, `opencode-events`) — a harness emitting compatible
 captures reuses one with zero code. The built-in Codex descriptor uses declarative summary
