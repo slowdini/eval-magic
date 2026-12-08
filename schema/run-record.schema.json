@@ -72,7 +72,7 @@
           "ordinal": {
             "type": "integer",
             "minimum": 0,
-            "description": "0-indexed position in the run. Used by must_precede checks."
+            "description": "0-indexed position in the run. Used by must_precede and must_follow checks."
           }
         }
       }
