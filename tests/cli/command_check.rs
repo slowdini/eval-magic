@@ -236,7 +236,7 @@ fn write_weighted_iteration(cwd: &Path) -> PathBuf {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "without_skill", "skill_path": null}],
+            "conditions": [{"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null}],
             "timestamp": "2026-12-08T00:00:00.000Z",
             "harness": "claude-code"
         }))

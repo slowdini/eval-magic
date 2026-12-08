@@ -354,7 +354,7 @@ pub fn aggregate(
                     grading.summary.total() == 0 && !grading.assertion_results.is_empty();
                 if !no_endpoint {
                     bucket.pass_rates.push(grading.summary.pass_rate());
-                    cases.record(&eval_id, cond, grading.summary.pass_rate());
+                    cases.record(eval_id, cond, grading.summary.pass_rate());
                     let vote_proportion = grading
                         .summary
                         .vote_proportion()
