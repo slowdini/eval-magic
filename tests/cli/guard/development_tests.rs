@@ -97,6 +97,7 @@ fn guard_reads_commands_inside_groups_substitutions_and_login_shell_wrappers() {
         "(echo hi > /etc/x)",
         "(git push origin x)",
         "echo $(git push origin x)",
+        "bash -lc \"git push origin x\"",
     ] {
         run(command).stdout(contains(r#""permissionDecision":"deny""#));
     }

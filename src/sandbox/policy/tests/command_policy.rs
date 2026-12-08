@@ -346,3 +346,62 @@ fn the_command_policy_judges_each_command_of_a_group_or_substitution() {
         assert_eq!(verdict(command, &policy), None, "{command}");
     }
 }
+
+/// `bash -lc` and `sh -ec` are the usual spellings of `bash -c` an agent
+/// reaches for, so the wrapper must be unwrapped for any short-flag cluster
+/// that contains `c`, on every shell the sandbox recognizes.
+#[test]
+fn shell_wrappers_are_unwrapped_for_a_flag_cluster_containing_c() {
+    let policy = crate::core::GuardPolicyConfig::default();
+    for command in [
+        "bash -c \"git push origin x\"",
+        "bash -lc \"git push origin x\"",
+        "sh -ec \"git push origin x\"",
+        "zsh -lic \"git push origin x\"",
+        "dash -c \"git push origin x\"",
+        "ksh -c \"git push origin x\"",
+        "bash --norc -c \"git push origin x\"",
+        "env FOO=1 bash -lc \"git push origin x\"",
+        "bash -lc \"(git push origin x)\"",
+    ] {
+        assert_eq!(
+            verdict(command, &policy).map(|denial| denial.reason),
+            Some(GIT_REMOTE),
+            "{command}",
+        );
+    }
+    for command in [
+        "bash -lc \"git status\"",
+        "bash script.sh",
+        "bash -l script.sh",
+        "bash -x script.sh",
+        "bash --rcfile x script.sh",
+        "bash",
+    ] {
+        assert_eq!(verdict(command, &policy), None, "{command}");
+    }
+
+    let policy = crate::core::GuardPolicyConfig {
+        allow_commands: vec!["npm test".to_string()],
+        ..crate::core::GuardPolicyConfig::default()
+    };
+    assert_eq!(
+        verdict("bash -lc \"npm install left-pad\"", &policy).map(|denial| denial.reason),
+        Some(POLICY),
+    );
+    assert_eq!(verdict("bash -lc \"npm test\"", &policy), None);
+}
+
+/// What the scanner still cannot see. Each line is a documented limit in
+/// `eval-magic docs guard`: if one starts denying, update that sentence too.
+#[test]
+fn documented_scanner_limits_stay_unclassified() {
+    let policy = crate::core::GuardPolicyConfig::default();
+    for command in [
+        "echo \"$(git push origin x)\"",
+        "echo `git push origin x`",
+        "bash -o pipefail -c \"git push origin x\"",
+    ] {
+        assert_eq!(verdict(command, &policy), None, "{command}");
+    }
+}

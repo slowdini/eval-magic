@@ -93,7 +93,10 @@ pub(crate) struct RunArgs {
     /// operations are blocked; `--no-guard` opts out of those blocks, though task
     /// repositories still begin with no remotes. Literal relative redirect and `tee`
     /// targets resolve from the tool invocation cwd; dynamic, malformed, or outside
-    /// targets are blocked. Every denial appends metadata
+    /// targets are blocked. Commands inside an unquoted `( ... )` group or
+    /// `$( ... )` substitution, and the script of a `sh`, `bash`, `dash`, `ksh`, or
+    /// `zsh` run with `-c` or a flag cluster such as `-lc`, are checked as commands
+    /// of their own. Every denial appends metadata
     /// to the task's `.eval-magic-outputs/guard-denials.jsonl`: the tool, the
     /// reason, the resolved targets, the input keys, and, for shell-tool
     /// denials only, the command text capped at 300 bytes (never a patch body
