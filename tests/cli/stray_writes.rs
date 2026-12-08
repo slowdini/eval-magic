@@ -1,6 +1,7 @@
 //! The `detect-stray-writes` subcommand.
 
 use crate::helpers::{resolved, skill_eval};
+use eval_magic::core::layout;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use std::fs;
@@ -30,7 +31,7 @@ fn detect_stray_writes_reports_live_source_reads() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-e1").join("old_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "e1", "old_skill");
     fs::create_dir_all(&cond_dir).unwrap();
 
     fs::write(
@@ -122,7 +123,7 @@ fn detect_stray_writes_flags_unverifiable_when_nothing_was_inspected() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-e1").join("old_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "e1", "old_skill");
     fs::create_dir_all(&cond_dir).unwrap();
 
     fs::write(
@@ -197,7 +198,7 @@ fn detect_stray_writes_skips_write_classification_without_dispatch_eval_root() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-e1").join("old_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "e1", "old_skill");
     fs::create_dir_all(&cond_dir).unwrap();
 
     fs::write(
@@ -291,7 +292,7 @@ fn detect_stray_writes_uses_eval_root_boundary_from_dispatch() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-e1").join("old_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "e1", "old_skill");
     fs::create_dir_all(&cond_dir).unwrap();
 
     let eval_root = iteration_dir.join("env-g1-old_skill").join("eval-e1");
@@ -405,7 +406,7 @@ fn detect_stray_writes_scans_nested_run_dirs_and_reports_run_index() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-e1").join("old_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "e1", "old_skill");
     fs::create_dir_all(&iteration_dir).unwrap();
 
     fs::write(

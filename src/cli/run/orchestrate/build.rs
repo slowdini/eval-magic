@@ -214,10 +214,7 @@ pub(super) fn write_dispatch(
                     .iter()
                     .find(|e| &e.id == eval_id)
                     .expect("group eval ids are drawn from selected_evals");
-                let cond_dir = r
-                    .iteration_dir
-                    .join(format!("eval-{}", ev.id))
-                    .join(cond_name);
+                let cond_dir = layout::cell_dir(&r.iteration_dir, &ev.id, cond_name);
                 let codebase_record = Some(r.codebase_for(std::slice::from_ref(&ev.id))?.record());
                 let runs = ev.runs.unwrap_or(opts.runs);
 

@@ -1,4 +1,5 @@
 use super::*;
+use eval_magic::core::layout;
 
 #[test]
 fn without_exact_path_evidence_fails_locally_despite_final_message_wording() {
@@ -41,7 +42,8 @@ fn without_exact_path_evidence_fails_locally_despite_final_message_wording() {
         .success();
 
     let response = read_json(
-        &iteration_dir(&cwd).join("eval-e1/with_skill/judge-responses/__skill_invoked.json"),
+        &layout::cell_dir(&iteration_dir(&cwd), "e1", "with_skill")
+            .join("judge-responses/__skill_invoked.json"),
     );
     assert_eq!(response["passed"], false, "{response}");
     assert_eq!(response["confidence"], 1.0, "{response}");

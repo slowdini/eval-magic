@@ -1,4 +1,5 @@
 use super::*;
+use eval_magic::core::layout;
 
 #[test]
 fn codex_exact_path_access_grades_each_treatment_member_without_meta_judges() {
@@ -54,7 +55,7 @@ fn codex_exact_path_access_grades_each_treatment_member_without_meta_judges() {
         "Codex exact-path evidence is graded locally"
     );
 
-    let responses = iteration.join("eval-e1/with_skill/judge-responses");
+    let responses = layout::cell_dir(&iteration, "e1", "with_skill").join("judge-responses");
     let first = read_json(&responses.join("__skill_invoked__skill-1.json"));
     let second = read_json(&responses.join("__skill_invoked__skill-2.json"));
     assert_eq!(

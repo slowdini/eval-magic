@@ -71,11 +71,11 @@ fn copies_benchmark_and_per_run_gradings_into_baseline() {
         r#"{"delta":{"pass_rate":0.5}}"#,
     );
     write(
-        &f.iteration_dir.join("eval-e1/with_skill/grading.json"),
+        &layout::cell_dir(&f.iteration_dir, "e1", "with_skill").join("grading.json"),
         r#"{"summary":{"pass_rate":1}}"#,
     );
     write(
-        &f.iteration_dir.join("eval-e1/without_skill/grading.json"),
+        &layout::cell_dir(&f.iteration_dir, "e1", "without_skill").join("grading.json"),
         r#"{"summary":{"pass_rate":0}}"#,
     );
 
@@ -98,6 +98,52 @@ fn copies_benchmark_and_per_run_gradings_into_baseline() {
     assert!(provenance.contains("Judge model | unspecified"));
     assert!(provenance.contains("Responder model | unspecified"));
     assert!(provenance.contains("per-assertion pass or sampled-vote counts"));
+}
+
+/// Cells are located through the recorded conditions: a directory name under an
+/// eval directory says nothing about which condition it holds.
+#[test]
+fn promote_requires_conditions_json_and_writes_nothing() {
+    let f = fixture(1);
+    write(&f.iteration_dir.join("benchmark.json"), "{}");
+    write(
+        &layout::cell_dir(&f.iteration_dir, "e1", "with_skill").join("grading.json"),
+        r#"{"summary":{"pass_rate":1}}"#,
+    );
+
+    let error = promote_baseline(&opts(&f, 1)).unwrap_err().to_string();
+
+    assert_eq!(
+        error,
+        "missing conditions.json in iteration-1 — cannot tell which condition each cell belongs \
+         to; rebuild the iteration"
+    );
+    assert!(!f.skill_subdir.join("evals/baseline/grading").exists());
+}
+
+#[test]
+fn promote_names_baseline_files_by_the_recorded_conditions() {
+    let f = fixture(1);
+    write(&f.iteration_dir.join("conditions.json"), CONDITIONS);
+    write(&f.iteration_dir.join("benchmark.json"), "{}");
+    for condition in ["with_skill", "without_skill"] {
+        write(
+            &layout::cell_dir(&f.iteration_dir, "e1", condition).join("grading.json"),
+            r#"{"summary":{"pass_rate":1}}"#,
+        );
+    }
+    // A directory no recorded condition names is not a cell.
+    write(
+        &layout::cell_dir(&f.iteration_dir, "e1", "stray").join("grading.json"),
+        r#"{"summary":{"pass_rate":0}}"#,
+    );
+
+    let res = promote_baseline(&opts(&f, 1)).unwrap();
+
+    assert_eq!(res.gradings_copied, 2);
+    let mut copied = sorted_entry_names(&res.baseline_dir.join("grading"));
+    copied.sort();
+    assert_eq!(copied, ["e1__with_skill.json", "e1__without_skill.json"]);
 }
 
 /// The workspace defaults to the eval home outside the skill's repository, so
@@ -125,6 +171,7 @@ fn provenance_places_the_workspace_in_the_eval_home() {
 #[test]
 fn captures_per_run_gradings_for_multi_run_cells() {
     let f = fixture(4);
+    write(&f.iteration_dir.join("conditions.json"), CONDITIONS);
     write(
         &f.iteration_dir.join("benchmark.json"),
         r#"{"delta":{"pass_rate":0.5}}"#,
@@ -133,15 +180,15 @@ fn captures_per_run_gradings_for_multi_run_cells() {
     for cond in ["with_skill", "without_skill"] {
         for k in 1..=3 {
             write(
-                &f.iteration_dir
-                    .join(format!("eval-e1/{cond}/run-{k}/grading.json")),
+                &layout::cell_dir(&f.iteration_dir, "e1", cond)
+                    .join(format!("run-{k}/grading.json")),
                 r#"{"summary":{"pass_rate":1}}"#,
             );
         }
     }
     // eval-e2: runs=1 → flat legacy layout.
     write(
-        &f.iteration_dir.join("eval-e2/with_skill/grading.json"),
+        &layout::cell_dir(&f.iteration_dir, "e2", "with_skill").join("grading.json"),
         r#"{"summary":{"pass_rate":0}}"#,
     );
 
@@ -170,17 +217,18 @@ fn captures_per_run_gradings_for_multi_run_cells() {
 #[test]
 fn reports_missing_gradings_for_incomplete_run_cells() {
     let f = fixture(5);
+    write(&f.iteration_dir.join("conditions.json"), CONDITIONS);
     write(
         &f.iteration_dir.join("benchmark.json"),
         r#"{"delta":{"pass_rate":0}}"#,
     );
     // run-1 graded; run-2 dispatched but never graded (incomplete iteration).
     write(
-        &f.iteration_dir
-            .join("eval-e1/with_skill/run-1/grading.json"),
+        &layout::cell_dir(&f.iteration_dir, "e1", "with_skill").join("run-1/grading.json"),
         r#"{"summary":{"pass_rate":1}}"#,
     );
-    fs::create_dir_all(f.iteration_dir.join("eval-e1/with_skill/run-2")).unwrap();
+    fs::create_dir_all(layout::cell_dir(&f.iteration_dir, "e1", "with_skill").join("run-2"))
+        .unwrap();
 
     let res = promote_baseline(&opts(&f, 5)).unwrap();
 
@@ -191,6 +239,7 @@ fn reports_missing_gradings_for_incomplete_run_cells() {
 #[test]
 fn drops_promoted_marker_into_iteration_dir() {
     let f = fixture(3);
+    write(&f.iteration_dir.join("conditions.json"), CONDITIONS);
     write(
         &f.iteration_dir.join("benchmark.json"),
         r#"{"delta":{"pass_rate":0}}"#,
@@ -598,6 +647,7 @@ fn promote_flags_override_manifest_values() {
 #[test]
 fn writes_notes_stub_when_absent() {
     let f = fixture(2);
+    write(&f.iteration_dir.join("conditions.json"), CONDITIONS);
     write(
         &f.iteration_dir.join("benchmark.json"),
         r#"{"delta":{"pass_rate":0}}"#,
@@ -614,6 +664,7 @@ fn writes_notes_stub_when_absent() {
 #[test]
 fn retains_existing_notes_untouched() {
     let f = fixture(3);
+    write(&f.iteration_dir.join("conditions.json"), CONDITIONS);
     write(
         &f.iteration_dir.join("benchmark.json"),
         r#"{"delta":{"pass_rate":0}}"#,

@@ -1,6 +1,7 @@
 //! Paired evidence reports for assertion-free exploration.
 
 use crate::helpers::skill_eval;
+use eval_magic::core::layout;
 use predicates::str::contains;
 use serde_json::json;
 use std::fs;
@@ -65,19 +66,13 @@ impl Fixture {
     }
 
     fn write_evidence(&self, condition: &str, body: &str) {
-        let dir = self
-            .iteration_dir
-            .join("eval-implement-feature")
-            .join(condition);
+        let dir = layout::cell_dir(&self.iteration_dir, "implement-feature", condition);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("judge-evidence.md"), body).unwrap();
     }
 
     fn write_run_evidence(&self, condition: &str, run: u32, body: &str) {
-        let dir = self
-            .iteration_dir
-            .join("eval-implement-feature")
-            .join(condition)
+        let dir = layout::cell_dir(&self.iteration_dir, "implement-feature", condition)
             .join(format!("run-{run}"));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("judge-evidence.md"), body).unwrap();

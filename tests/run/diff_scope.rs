@@ -1,6 +1,7 @@
 //! Always-on final-environment diff measurement.
 
 use crate::helpers::*;
+use eval_magic::core::layout;
 use serde_json::json;
 use std::fs;
 use std::path::Path;
@@ -49,7 +50,7 @@ fn ingest_writes_diff_scope_for_every_run_without_an_assertion() {
         .assert()
         .success();
 
-    let with_dir = iteration_dir(&cwd).join("eval-edit/with_skill");
+    let with_dir = layout::cell_dir(&iteration_dir(&cwd), "edit", "with_skill");
     let with = read_json(&with_dir.join("diff-scope.json"));
     assert_eq!(with["files_touched"], 2);
     assert_eq!(with["lines_added"], 2);
@@ -91,7 +92,7 @@ fn ingest_writes_diff_scope_for_every_run_without_an_assertion() {
         patch.len() as u64
     );
 
-    let without_dir = iteration_dir(&cwd).join("eval-edit/without_skill");
+    let without_dir = layout::cell_dir(&iteration_dir(&cwd), "edit", "without_skill");
     let without = read_json(&without_dir.join("diff-scope.json"));
     assert_eq!(without["files_touched"], 0);
     assert_eq!(without["lines_added"], 0);
@@ -197,7 +198,8 @@ fn diff_scope_is_captured_before_command_check_setup_and_reused() {
         .assert()
         .success();
 
-    let result_path = iteration_dir(&cwd).join("eval-held-out/with_skill/diff-scope.json");
+    let result_path =
+        layout::cell_dir(&iteration_dir(&cwd), "held-out", "with_skill").join("diff-scope.json");
     let measured = read_json(&result_path);
     assert_eq!(measured["files_touched"], 1);
     assert_eq!(measured["lines_added"], 1);
@@ -293,7 +295,9 @@ fn finalize_grades_diff_scope_thresholds_from_the_persisted_measurement() {
         .assert()
         .success();
 
-    let with = read_json(&iteration_dir(&cwd).join("eval-focused/with_skill/grading.json"));
+    let with = read_json(
+        &layout::cell_dir(&iteration_dir(&cwd), "focused", "with_skill").join("grading.json"),
+    );
     assert_eq!(with["summary"]["pass_rate"], 0.0);
     assert_eq!(with["assertion_results"][0]["grader"], "diff_scope");
     assert_eq!(with["assertion_results"][0]["confidence"], 1.0);
@@ -304,7 +308,9 @@ fn finalize_grades_diff_scope_thresholds_from_the_persisted_measurement() {
             .contains("lines changed: 2 > 1")
     );
 
-    let without = read_json(&iteration_dir(&cwd).join("eval-focused/without_skill/grading.json"));
+    let without = read_json(
+        &layout::cell_dir(&iteration_dir(&cwd), "focused", "without_skill").join("grading.json"),
+    );
     assert_eq!(without["summary"]["pass_rate"], 1.0);
     assert_eq!(without["assertion_results"][0]["passed"], true);
 }
@@ -361,7 +367,9 @@ fn finalize_grades_diff_scope_path_rules_from_the_persisted_changed_files() {
             .success();
     }
 
-    let with = read_json(&iteration_dir(&cwd).join("eval-stay-put/with_skill/grading.json"));
+    let with = read_json(
+        &layout::cell_dir(&iteration_dir(&cwd), "stay-put", "with_skill").join("grading.json"),
+    );
     let result = &with["assertion_results"][0];
     assert_eq!(result["passed"], false);
     let evidence = result["evidence"].as_str().unwrap();
@@ -375,7 +383,9 @@ fn finalize_grades_diff_scope_path_rules_from_the_persisted_changed_files() {
     );
     assert!(!evidence.contains("moved/source.txt ("), "{evidence}");
 
-    let without = read_json(&iteration_dir(&cwd).join("eval-stay-put/without_skill/grading.json"));
+    let without = read_json(
+        &layout::cell_dir(&iteration_dir(&cwd), "stay-put", "without_skill").join("grading.json"),
+    );
     assert_eq!(without["assertion_results"][0]["passed"], true);
 }
 
@@ -424,8 +434,8 @@ fn grade_waits_for_a_run_record_before_freezing_diff_scope() {
         .assert()
         .success();
     assert!(
-        !iteration_dir(&cwd)
-            .join("eval-pending/with_skill/diff-scope.json")
+        !layout::cell_dir(&iteration_dir(&cwd), "pending", "with_skill")
+            .join("diff-scope.json")
             .exists(),
         "an incomplete dispatch must not freeze a partial measurement"
     );
@@ -556,7 +566,7 @@ fn revision_mode_measures_and_captures_the_diff_for_both_arms() {
         .success();
 
     for condition in ["old_skill", "new_skill"] {
-        let cell = iteration_dir(&cwd).join("eval-edit").join(condition);
+        let cell = layout::cell_dir(&iteration_dir(&cwd), "edit", condition);
         let measured = read_json(&cell.join("diff-scope.json"));
         assert_eq!(measured["files_touched"], 1, "{condition}");
         assert_eq!(measured["lines_added"], 1, "{condition}");
@@ -639,7 +649,7 @@ fn ingest_measures_from_the_overlay_commit_when_the_overlay_is_its_own_commit() 
         .assert()
         .success();
 
-    let with_dir = iteration_dir(&cwd).join("eval-edit/with_skill");
+    let with_dir = layout::cell_dir(&iteration_dir(&cwd), "edit", "with_skill");
     let with = read_json(&with_dir.join("diff-scope.json"));
     assert_eq!(with["files_touched"], 1);
     assert_eq!(

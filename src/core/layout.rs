@@ -53,6 +53,17 @@ pub fn env_dir(
     envs_dir(iteration_dir).join(name)
 }
 
+/// The cell directory of one (eval, condition): `<iteration>/eval-<eval_id>/<condition>`.
+///
+/// `eval_id` is the bare id (`e1`), not the directory name (`eval-e1`). A multi-run cell holds
+/// `run-<k>/` subdirectories below it (see `pipeline::slots::run_slots`). Build a cell directory
+/// here and nowhere else, so a change to how cells are named is a change to this function.
+pub fn cell_dir(iteration_dir: &Path, eval_id: &str, condition: &str) -> PathBuf {
+    iteration_dir
+        .join(format!("eval-{eval_id}"))
+        .join(condition)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +146,14 @@ mod tests {
         assert_eq!(
             env_dir(iteration, "g2", "without_skill", Some(3)),
             iteration.join(format!("env-g2-{key}-run-3"))
+        );
+    }
+
+    #[test]
+    fn cell_dir_is_the_eval_dir_joined_with_the_condition() {
+        assert_eq!(
+            cell_dir(Path::new("/ws/mr-review/iteration-1"), "e1", "with_skill"),
+            Path::new("/ws/mr-review/iteration-1/eval-e1/with_skill")
         );
     }
 }

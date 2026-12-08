@@ -28,6 +28,7 @@ use self::assertions::AssertionRollup;
 use self::rubric::{RubricRollup, RubricTest, RubricUnverifiable};
 use crate::adapters::skill_shadow::PluginShadowArtifact;
 use crate::core::fs::write_json;
+use crate::core::layout;
 use crate::core::{
     CodebaseUse, ConditionsRecord, ConversationEvent, ConversationRecord, GradingResult, Mode,
     ResponderEnding, ResponderStopCause, SessionMode, SkillSource, TimingRecord, TimingSource,
@@ -285,8 +286,9 @@ pub fn aggregate(
     let mut plans_never_implemented: HashMap<String, usize> = HashMap::new();
 
     for eval_dir in &eval_dirs {
+        let eval_id = eval_dir.strip_prefix("eval-").unwrap_or(eval_dir);
         for cond in &condition_names {
-            let cond_dir = iteration_dir.join(eval_dir).join(cond);
+            let cond_dir = layout::cell_dir(iteration_dir, eval_id, cond);
             for slot in run_slots(&cond_dir) {
                 let grading_path = slot.dir.join("grading.json");
                 let timing_path = slot.dir.join("timing.json");
@@ -301,10 +303,7 @@ pub fn aggregate(
                         .get_mut(cond)
                         .expect("condition diff-scope bucket")
                         .push(DiffScopeRun {
-                            eval_id: eval_dir
-                                .strip_prefix("eval-")
-                                .unwrap_or(eval_dir)
-                                .to_string(),
+                            eval_id: eval_id.to_string(),
                             run_index: slot.run_index,
                             metrics,
                         });
@@ -334,15 +333,11 @@ pub fn aggregate(
                 }
                 let grading: GradingResult =
                     serde_json::from_str(&fs::read_to_string(&grading_path)?)?;
-                let eval_id = eval_dir
-                    .strip_prefix("eval-")
-                    .unwrap_or(eval_dir)
-                    .to_string();
-                assertion_counts.record(&eval_id, cond, &grading.assertion_results)?;
+                assertion_counts.record(eval_id, cond, &grading.assertion_results)?;
                 let bucket = by_condition.get_mut(cond).expect("condition bucket");
                 bucket.graded_runs += 1;
                 if let Some(score) = &grading.score_summary {
-                    rubric.record(&eval_id, cond, score);
+                    rubric.record(eval_id, cond, score);
                 }
                 // A run whose only assertions are rubrics has no pass/fail
                 // endpoint; recording its empty pass rate as 0 would invent one.

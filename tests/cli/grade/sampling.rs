@@ -1,6 +1,7 @@
 //! Multi-sample judge-task emission and finalization.
 
 use super::*;
+use eval_magic::core::layout;
 
 #[test]
 fn sampled_judge_paths_reject_colliding_authored_assertion_ids() {
@@ -23,7 +24,7 @@ fn sampled_judge_paths_reject_colliding_authored_assertion_ids() {
 
     let cwd = root.join("work");
     let iteration_dir = cwd.join(".eval-magic/mr-review/iteration-1");
-    let cell = iteration_dir.join("eval-sampled/with_skill");
+    let cell = layout::cell_dir(&iteration_dir, "sampled", "with_skill");
     fs::create_dir_all(&cell).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),
@@ -77,7 +78,7 @@ fn grade_emits_resolved_judge_samples_with_unique_paths_and_shared_evidence() {
 
     let cwd = root.join("work");
     let iteration_dir = cwd.join(".eval-magic/mr-review/iteration-1");
-    let cell = iteration_dir.join("eval-sampled/with_skill");
+    let cell = layout::cell_dir(&iteration_dir, "sampled", "with_skill");
     fs::create_dir_all(&cell).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),
@@ -191,7 +192,7 @@ fn finalize_keeps_each_sample_and_counts_a_missing_response_as_one_fail_vote() {
 
     let cwd = root.join("work");
     let iteration_dir = cwd.join(".eval-magic/mr-review/iteration-1");
-    let cell = iteration_dir.join("eval-sampled/without_skill");
+    let cell = layout::cell_dir(&iteration_dir, "sampled", "without_skill");
     fs::create_dir_all(&cell).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),

@@ -2,6 +2,7 @@
 //! skill remains the eval owner and workspace namespace.
 
 use crate::helpers::*;
+use eval_magic::core::layout;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -225,7 +226,8 @@ fn a_one_member_list_still_uses_list_artifacts_and_indexed_skill_evidence_files(
         "Codex skill access is graded locally"
     );
     let evidence = read_json(
-        &iteration.join("eval-e1/with_skill/judge-responses/__skill_invoked__skill-1.json"),
+        &layout::cell_dir(&iteration, "e1", "with_skill")
+            .join("judge-responses/__skill_invoked__skill-1.json"),
     );
     assert_eq!(evidence["passed"], false);
     assert_eq!(evidence["grader"], "transcript_check");
@@ -429,7 +431,7 @@ fn deterministic_grading_reports_each_skill_and_suite_invocation_is_any_member()
     };
     grade(false);
 
-    let responses = iteration.join("eval-e1/with_skill/judge-responses");
+    let responses = layout::cell_dir(&iteration, "e1", "with_skill").join("judge-responses");
     assert_eq!(
         read_json(&responses.join("__skill_invoked__skill-1.json"))["passed"],
         false
@@ -440,7 +442,7 @@ fn deterministic_grading_reports_each_skill_and_suite_invocation_is_any_member()
     );
     grade(true);
 
-    let grading = read_json(&iteration.join("eval-e1/with_skill/grading.json"));
+    let grading = read_json(&layout::cell_dir(&iteration, "e1", "with_skill").join("grading.json"));
     assert_eq!(grading["meta_results"].as_array().unwrap().len(), 2);
     assert_eq!(grading["meta_results"][0]["skill_name"], "mr-review");
     assert_eq!(grading["meta_results"][1]["skill_name"], "supporting-skill");

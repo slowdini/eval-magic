@@ -51,8 +51,8 @@ preconditions, handoffs, and recovery commands.
 - `src/source/` resolves a declared source — a git URL and ref, or a local directory — to a commit,
   and materializes it as a tree. It knows nothing about what is being sourced, so both the codebase
   a task environment is built from and the skills under test resolve through it.
-- `src/core/layout.rs` owns every on-disk name derived from a skill, an iteration and a condition;
-  build such names there and nowhere else.
+- `src/core/layout.rs` owns every on-disk name derived from a skill, an iteration and a condition,
+  task-environment and cell directories included; build such names there and nowhere else.
 - `schema/` contains the JSON schemas for user input and generated artifacts.
 - `harnesses/` contains built-in descriptors, descriptor scaffolding, and embedded harness assets.
 - `guard-profiles/` contains packaged command-policy defaults discovered and embedded by `build.rs`.
