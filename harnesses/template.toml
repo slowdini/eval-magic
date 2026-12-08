@@ -242,10 +242,12 @@ label = "{label}"
 ## and how dispatch prompts phrase skill availability.
 ## slug_template must keep all four placeholders — {prefix}{iteration}-{condition}__{skill_name}
 ## — cleanup prefix-scans and per-cell uniqueness rely on them, and the rendered slug must
-## satisfy the stage-name rules declared below. If the harness enforces naming rules a format
-## string cannot express (sanitization, truncation), use the named capability instead:
-## slug_capability = "opencode" (OpenCode's sanitizing slug rules; mutually exclusive with
-## slug_template — declare one or the other, never both).
+## satisfy the stage-name rules declared below. {condition} is replaced by the condition's
+## opaque key (nine characters: "c" and eight lowercase hex digits, for example c9b2e7d41),
+## never by the condition's name, so a naming rule only has to accept that shape. If the
+## harness enforces naming rules a format string cannot express (sanitization, truncation),
+## use the named capability instead: slug_capability = "opencode" (OpenCode's sanitizing
+## slug rules; mutually exclusive with slug_template — declare one or the other, never both).
 ## VERIFY: stage a skill by hand and confirm which name the harness actually discovers;
 ## rewrites_frontmatter_name / advertises_staged_slug_name pin what you observed.
 # [staging]

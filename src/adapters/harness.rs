@@ -227,7 +227,8 @@ pub trait HarnessAdapter {
     /// slug. The default underscore form is fine for any harness without
     /// naming rules; a harness with constrained skill names (e.g. OpenCode)
     /// overrides it. `prefix` must be preserved so cleanup prefix-scans still
-    /// find the staged dir.
+    /// find the staged dir. `condition` is the label to embed; the runner passes
+    /// the condition's blind key.
     fn staged_slug(
         &self,
         prefix: &str,

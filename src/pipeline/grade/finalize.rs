@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 use crate::adapters::{adapter_for, all_tool_vocabulary};
 use crate::core::fs::write_json;
+use crate::core::layout;
 use crate::core::{
     Assertion, AssertionResult, GradedAssertionResult, Grader, GradingResult, GradingSummary,
     JudgeSampleResult, JudgeVotes, MetaResult, MetaSummary, RunRecord, SKILL_INVOKED_META_ID,
@@ -103,7 +104,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
         let has_assertions = !assertions.is_empty();
 
         for (cond, condition_skills, multi_skill) in &conds {
-            let cond_dir = ctx.iteration_dir.join(format!("eval-{}", ev.id)).join(cond);
+            let cond_dir = layout::cell_dir(ctx.iteration_dir, &ev.id, cond);
             if !cond_dir.exists() {
                 continue;
             }

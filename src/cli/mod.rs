@@ -288,14 +288,15 @@ pub(crate) fn iteration_dir(ctx: &RunContext, iteration: Option<u32>) -> anyhow:
     Ok(dir)
 }
 
-/// The env directories a run staged under `iteration_dir`: one
-/// `env-<group>-<condition>/` per `(group, condition)`. A best-effort directory
+/// The env directories a run staged for the iteration at `iteration_dir`: one
+/// `env-<group>-<key>[-run-<k>]/` per task, under the iteration's scope in the
+/// workspace's envs directory (`core::layout::envs_dir`). A best-effort directory
 /// scan (returns empty when the dir can't be read), used by `teardown`/`finalize`
 /// to walk every env's write guard. Preferred over reading `dispatch.json` because
 /// it has no parse-failure mode, needs no path re-basing (recorded env dirs can be
-/// relative), and the only `env-*` children of an iteration dir are the staged envs.
+/// relative), and the only `env-*` children of the scope directory are the staged envs.
 pub(crate) fn staged_env_roots(iteration_dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(iteration_dir) else {
+    let Ok(entries) = std::fs::read_dir(crate::core::layout::envs_dir(iteration_dir)) else {
         return Vec::new();
     };
     entries
@@ -327,6 +328,28 @@ mod tests {
         )
         .unwrap();
         subdir
+    }
+
+    /// Environments live under the iteration's scope in the workspace's `.envs`
+    /// directory, not among the iteration's own children.
+    #[test]
+    fn staged_env_roots_lists_the_envs_under_the_iterations_scope() {
+        let tmp = TempDir::new().unwrap();
+        let iter = tmp.path().join("mr-review").join("iteration-2");
+        let envs = crate::core::layout::envs_dir(&iter);
+        fs::create_dir_all(&iter).unwrap();
+        fs::create_dir_all(envs.join("env-g1-c1")).unwrap();
+        fs::create_dir_all(envs.join("env-g1-c2-run-2")).unwrap();
+        fs::write(envs.join("env-file"), "not a directory").unwrap();
+        fs::create_dir_all(iter.join("env-g9-c3")).unwrap();
+
+        let mut roots = staged_env_roots(&iter);
+        roots.sort();
+
+        assert_eq!(
+            roots,
+            vec![envs.join("env-g1-c1"), envs.join("env-g1-c2-run-2")]
+        );
     }
 
     /// The selector must be copy-pasteable *and* behavior-preserving (#294):

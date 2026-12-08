@@ -371,10 +371,13 @@ fn stage_for(
         return Ok(None);
     };
     let content = fs::read_to_string(path)?;
+    // The slug is a directory name inside the environment, where the agent can list it. It
+    // carries the condition's blind key so it never names the arm.
+    let key = crate::core::layout::blind_key(&r.iteration_dir, cond_name);
     let slug = stage_skill_for_harness(&StageSkillOpts {
         content: &content,
         iteration: r.iteration,
-        condition: cond_name,
+        condition: &key,
         skill_name,
         repo_root: root,
         assets_dir: Path::new(path).parent(),

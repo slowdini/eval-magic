@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::core::ConditionsRecord;
 use crate::core::fs::artifact_path;
+use crate::core::layout;
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::slots::run_slots;
 
@@ -45,7 +46,7 @@ pub fn compare(
     }
 
     let (eval_dir, available) = find_eval_dir(iteration_dir, eval_id)?;
-    let Some(eval_dir) = eval_dir else {
+    if eval_dir.is_none() {
         return Err(PipelineError::Message(format!(
             "eval '{eval_id}' is not present in iteration-{iteration}; available evals: {}",
             if available.is_empty() {
@@ -54,16 +55,17 @@ pub fn compare(
                 available.join(", ")
             }
         )));
-    };
+    }
 
     let mut arms = Vec::with_capacity(2);
     for condition in &conditions.conditions {
-        let Some(condition_dir) = find_child_dir(&eval_dir, &condition.name)? else {
+        let condition_dir = layout::cell_dir(iteration_dir, eval_id, &condition.name);
+        if !condition_dir.is_dir() {
             return Err(PipelineError::Message(format!(
                 "cannot compare eval '{eval_id}': condition '{}' is missing; dispatch and ingest both conditions before comparing",
                 condition.name
             )));
-        };
+        }
         let mut runs = Vec::new();
         for slot in run_slots(&condition_dir) {
             let evidence_path = slot.dir.join("judge-evidence.md");
@@ -159,16 +161,6 @@ fn find_eval_dir(
     }
     available.sort();
     Ok((found, available))
-}
-
-fn find_child_dir(parent: &Path, name: &str) -> Result<Option<PathBuf>, PipelineError> {
-    for entry in fs::read_dir(parent)? {
-        let entry = entry?;
-        if entry.path().is_dir() && entry.file_name().to_string_lossy() == name {
-            return Ok(Some(entry.path()));
-        }
-    }
-    Ok(None)
 }
 
 fn format_run_index(index: Option<u32>) -> String {

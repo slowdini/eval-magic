@@ -189,10 +189,9 @@ fn claude_cli_guard_installs_project_hook() {
         without_env.join(".claude/settings.local.json").exists(),
         "the without_skill env is guarded too"
     );
+    let slug = cli_staged_slug(&cwd, "claude-code", "with_skill", "mr-review");
     assert!(
-        !without_env
-            .join(".claude/skills/slow-powers-eval-1-with_skill__mr-review")
-            .exists(),
+        !without_env.join(".claude/skills").join(&slug).exists(),
         "the control arm's env contains no staged skill slug"
     );
 }

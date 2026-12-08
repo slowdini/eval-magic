@@ -1,4 +1,5 @@
 use super::*;
+use eval_magic::core::layout;
 use serde_json::json;
 
 fn write_grading_json_in(run_dir: &std::path::Path, grading: serde_json::Value) {
@@ -99,10 +100,8 @@ fn aggregate_rolls_up_substantive_assertions_by_eval_and_condition() {
             .filter(|result| result["passed"] == true)
             .count();
         let total = assertion_results.as_array().unwrap().len();
-        let run_dir = iteration_dir
-            .join("eval-e1")
-            .join(condition)
-            .join(format!("run-{run_index}"));
+        let run_dir =
+            layout::cell_dir(&iteration_dir, "e1", condition).join(format!("run-{run_index}"));
         write_grading_json_in(
             &run_dir,
             json!({
@@ -174,10 +173,8 @@ fn aggregate_surfaces_sampled_votes_and_pass_power_k_by_condition() {
         ("without_skill", 1, 2),
         ("without_skill", 2, 2),
     ] {
-        let run_dir = iteration_dir
-            .join("eval-e1")
-            .join(condition)
-            .join(format!("run-{run_index}"));
+        let run_dir =
+            layout::cell_dir(&iteration_dir, "e1", condition).join(format!("run-{run_index}"));
         write_grading_json_in(&run_dir, sampled_grading(passed, 4));
         write_timing_in(&run_dir, json!({"total_tokens": 1000, "duration_ms": 100}));
     }
@@ -273,9 +270,7 @@ fn aggregate_reports_rubric_scores_unverifiable_counts_and_a_stratified_rank_tes
     ];
     for (eval_id, condition, points) in runs {
         for (offset, points) in points.into_iter().enumerate() {
-            let run_dir = iteration_dir
-                .join(format!("eval-{eval_id}"))
-                .join(condition)
+            let run_dir = layout::cell_dir(&iteration_dir, eval_id, condition)
                 .join(format!("run-{}", offset + 1));
             write_grading_json_in(&run_dir, rubric_grading(points));
             write_timing_in(&run_dir, json!({"total_tokens": 1000, "duration_ms": 100}));
@@ -355,7 +350,7 @@ fn aggregate_without_rubrics_omits_every_rubric_field() {
     let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
     new_skill_conditions(&iteration_dir, &skill_md);
     for condition in ["with_skill", "without_skill"] {
-        let run_dir = iteration_dir.join("eval-e1").join(condition);
+        let run_dir = layout::cell_dir(&iteration_dir, "e1", condition);
         write_grading_json_in(&run_dir, sampled_grading(1, 2));
     }
     agg_cmd(&cwd, &skill_dir).assert().success();
@@ -381,10 +376,7 @@ fn write_timed_run(
     run: u32,
     grading: serde_json::Value,
 ) {
-    let run_dir = iteration_dir
-        .join("eval-e1")
-        .join(condition)
-        .join(format!("run-{run}"));
+    let run_dir = layout::cell_dir(iteration_dir, "e1", condition).join(format!("run-{run}"));
     write_grading_json_in(&run_dir, grading);
     write_timing_in(&run_dir, json!({"total_tokens": 1000, "duration_ms": 100}));
 }
@@ -418,7 +410,7 @@ fn aggregate_warns_on_incomplete_timing_in_a_rubric_only_campaign() {
     new_skill_conditions(&iteration_dir, &skill_md);
     write_timed_run(&iteration_dir, "with_skill", 1, rubric_grading(Some(2)));
     write_grading_json_in(
-        &iteration_dir.join("eval-e1/without_skill/run-1"),
+        &layout::cell_dir(&iteration_dir, "e1", "without_skill").join("run-1"),
         rubric_grading(Some(0)),
     );
 

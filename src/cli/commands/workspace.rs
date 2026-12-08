@@ -11,6 +11,7 @@ use crate::cli::{
 };
 use crate::core::SkillNames;
 use crate::core::fs::artifact_path;
+use crate::core::layout;
 use crate::sandbox;
 use crate::workspace;
 
@@ -180,8 +181,18 @@ pub(crate) fn run_teardown(args: CommonArgs) -> anyhow::Result<()> {
             .map(|k| format!("     - {} ({})", k.iteration, k.reason))
             .collect::<Vec<_>>()
             .join("\n");
+        // A kept iteration's task environments live outside its directory.
+        let envs = ws
+            .kept_iterations
+            .iter()
+            .map(|k| {
+                let iteration = ctx.workspace_root.join(&ctx.skill_name).join(&k.iteration);
+                format!("{}/", artifact_path(&layout::envs_dir(&iteration)))
+            })
+            .collect::<Vec<_>>()
+            .join(" and ");
         eprintln!(
-            "⚠ Kept {} workspace iteration(s) with results not yet committed:\n{lines}\n   Commit them, e.g.:\n     eval-magic promote-baseline{target_args} --iteration <N>\n   or delete {}/ manually to discard.",
+            "⚠ Kept {} workspace iteration(s) with results not yet committed:\n{lines}\n   Commit them, e.g.:\n     eval-magic promote-baseline{target_args} --iteration <N>\n   or delete {}/ manually to discard, together with the environments in {envs}.",
             ws.kept_iterations.len(),
             artifact_path(&ctx.workspace_root.join(&ctx.skill_name))
         );

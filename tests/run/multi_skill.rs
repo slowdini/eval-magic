@@ -2,6 +2,7 @@
 //! skill remains the eval owner and workspace namespace.
 
 use crate::helpers::*;
+use eval_magic::core::layout;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -54,9 +55,9 @@ fn mode_a_stages_the_treatment_set_only_in_the_treatment_arm() {
     assert_eq!(
         env_staged_entries(&cwd),
         [
-            "ambient-skill",
-            "slow-powers-eval-1-with_skill__mr-review",
-            "slow-powers-eval-1-with_skill__supporting-skill",
+            "ambient-skill".to_string(),
+            cli_staged_slug(&cwd, "claude-code", "with_skill", "mr-review"),
+            cli_staged_slug(&cwd, "claude-code", "with_skill", "supporting-skill"),
         ]
     );
     assert_eq!(
@@ -106,7 +107,10 @@ fn conditions_and_dispatch_record_the_ordered_treatment_roster() {
         );
         assert!(condition_skill.get("staged_skill_path").is_none());
         let staged_path = task_skill["staged_skill_path"].as_str().unwrap();
-        assert!(staged_path.contains("/env-g1-with_skill/.claude/skills/"));
+        assert!(staged_path.contains(&format!(
+            "/{}/.claude/skills/",
+            cli_env_name(&cwd, "g1", "with_skill")
+        )));
         assert!(staged_path.ends_with("/SKILL.md"));
     }
     assert_eq!(dispatch["tasks"][1]["skills"], json!([]));
@@ -222,7 +226,8 @@ fn a_one_member_list_still_uses_list_artifacts_and_indexed_skill_evidence_files(
         "Codex skill access is graded locally"
     );
     let evidence = read_json(
-        &iteration.join("eval-e1/with_skill/judge-responses/__skill_invoked__skill-1.json"),
+        &layout::cell_dir(&iteration, "e1", "with_skill")
+            .join("judge-responses/__skill_invoked__skill-1.json"),
     );
     assert_eq!(evidence["passed"], false);
     assert_eq!(evidence["grader"], "transcript_check");
@@ -342,14 +347,11 @@ fn mode_b_snapshots_and_stages_every_treatment_member() {
     );
     let old_root = cli_env_dir(&cwd, "g1", "old_skill").join(".claude/skills");
     let new_root = cli_env_dir(&cwd, "g1", "new_skill").join(".claude/skills");
-    assert!(
-        read_str(&old_root.join("slow-powers-eval-1-old_skill__supporting-skill/SKILL.md"))
-            .contains("supporting-skill body")
-    );
-    assert!(
-        read_str(&new_root.join("slow-powers-eval-1-new_skill__supporting-skill/SKILL.md"))
-            .contains("NEW SUPPORT")
-    );
+    let old_slug = cli_staged_slug(&cwd, "claude-code", "old_skill", "supporting-skill");
+    let new_slug = cli_staged_slug(&cwd, "claude-code", "new_skill", "supporting-skill");
+    assert_ne!(old_slug, new_slug, "each arm's slug carries its own key");
+    assert!(read_str(&old_root.join(&old_slug).join("SKILL.md")).contains("supporting-skill body"));
+    assert!(read_str(&new_root.join(&new_slug).join("SKILL.md")).contains("NEW SUPPORT"));
 }
 
 #[test]
@@ -426,7 +428,7 @@ fn deterministic_grading_reports_each_skill_and_suite_invocation_is_any_member()
     };
     grade(false);
 
-    let responses = iteration.join("eval-e1/with_skill/judge-responses");
+    let responses = layout::cell_dir(&iteration, "e1", "with_skill").join("judge-responses");
     assert_eq!(
         read_json(&responses.join("__skill_invoked__skill-1.json"))["passed"],
         false
@@ -437,7 +439,7 @@ fn deterministic_grading_reports_each_skill_and_suite_invocation_is_any_member()
     );
     grade(true);
 
-    let grading = read_json(&iteration.join("eval-e1/with_skill/grading.json"));
+    let grading = read_json(&layout::cell_dir(&iteration, "e1", "with_skill").join("grading.json"));
     assert_eq!(grading["meta_results"].as_array().unwrap().len(), 2);
     assert_eq!(grading["meta_results"][0]["skill_name"], "mr-review");
     assert_eq!(grading["meta_results"][1]["skill_name"], "supporting-skill");

@@ -70,9 +70,11 @@ fn codex_stages_repo_local_skills_under_agents() {
 
     // Codex rides Cli dispatch → per-(group, condition) envs. The skill stages into
     // the with_skill env; the control arm's env carries the siblings but NOT the SUT.
-    let slug = "slow-powers-eval-1-with_skill__mr-review";
+    let slug = cli_staged_slug(&cwd, "codex", "with_skill", "mr-review");
     let codex_skills = cli_env_dir(&cwd, "g1", "with_skill").join(".agents/skills");
-    assert!(read_str(&codex_skills.join(slug).join("SKILL.md")).contains(&format!("name: {slug}")));
+    assert!(
+        read_str(&codex_skills.join(&slug).join("SKILL.md")).contains(&format!("name: {slug}"))
+    );
     assert_eq!(
         read_str(&codex_skills.join("release-notes/helper.md")),
         "helper guidance"
@@ -82,7 +84,7 @@ fn codex_stages_repo_local_skills_under_agents() {
 
     // The gap fix: the control arm's env never contains the skill-under-test.
     let without_skills = cli_env_dir(&cwd, "g1", "without_skill").join(".agents/skills");
-    assert!(!without_skills.join(slug).exists());
+    assert!(!without_skills.join(&slug).exists());
     assert!(without_skills.join("release-notes/SKILL.md").exists());
 
     let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
@@ -95,7 +97,7 @@ fn codex_stages_repo_local_skills_under_agents() {
     assert_eq!(
         task["staged_skill_path"],
         serde_json::json!(wire_path(&resolved(
-            &codex_skills.join(slug).join("SKILL.md")
+            &codex_skills.join(&slug).join("SKILL.md")
         )))
     );
     let prompt = read_str(Path::new(task["dispatch_prompt_path"].as_str().unwrap()));

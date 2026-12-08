@@ -94,17 +94,49 @@ pub fn iteration_dir(cwd: &Path) -> PathBuf {
 }
 
 /// A per-`(group, condition)` env dir — the cwd each `claude -p`/`codex exec`
-/// subprocess runs from: `iteration-N/env-<group>-<condition>/`. Each holds only
-/// that condition's skill (or none, for the control arm) and its eval's overlays.
-/// Staging, overlays, and the guard marker all land under here, below
-/// `iteration_dir`; `RUNBOOK.md` lives above it in `iteration_dir`.
+/// subprocess runs from. Its name carries the condition's opaque blind key, not the
+/// condition name, and the library builds it. Each holds only that condition's skill
+/// (or none, for the control arm) and its eval's overlays. Staging, overlays, and the
+/// guard marker all land under here, in the workspace's `.envs/<scope>/` directory;
+/// `RUNBOOK.md` lives in `iteration_dir`, which does not contain it.
 pub fn cli_env_dir(cwd: &Path, group: &str, condition: &str) -> PathBuf {
-    iteration_dir(cwd).join(format!("env-{group}-{condition}"))
+    eval_magic::core::layout::env_dir(&iteration_dir(cwd), group, condition, None)
+}
+
+/// `cli_env_dir` for run `run` (1-based) of a multi-run task.
+pub fn cli_env_dir_for_run(cwd: &Path, group: &str, condition: &str, run: u32) -> PathBuf {
+    eval_magic::core::layout::env_dir(&iteration_dir(cwd), group, condition, Some(run))
+}
+
+/// The last path component of `cli_env_dir`.
+pub fn cli_env_name(cwd: &Path, group: &str, condition: &str) -> String {
+    cli_env_dir(cwd, group, condition)
+        .file_name()
+        .expect("an env dir has a name")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Prefix of every generated staged-skill slug (mirrors `STAGED_SKILL_PREFIX` in the library,
+/// which this crate cannot reach: `cli::run` is private).
+pub const STAGED_SLUG_PREFIX: &str = "slow-powers-eval-";
+
+/// The identifier the runner stages `skill` under for `condition` in `iteration-1` on `harness`
+/// (`claude-code`, `codex`, `cline`, `opencode` or `antigravity`), for example
+/// `slow-powers-eval-1-c9b2e7d41__mr-review`. It calls the library, so the harness's slug
+/// template and the condition's blind key are followed, not copied.
+pub fn cli_staged_slug(cwd: &Path, harness: &str, condition: &str, skill: &str) -> String {
+    let harness = eval_magic::core::Harness::resolve(harness).unwrap();
+    eval_magic::adapters::adapter_for(harness).staged_slug(
+        STAGED_SLUG_PREFIX,
+        1,
+        &eval_magic::core::layout::blind_key(&iteration_dir(cwd), condition),
+        skill,
+    )
 }
 
 /// Staged skill names under the default single-group `with_skill` env's harness
-/// skills dir (`env-g1-with_skill/.claude/skills`), excluding the staging
-/// manifest, sorted.
+/// skills dir, excluding the staging manifest, sorted.
 pub fn env_staged_entries(cwd: &Path) -> Vec<String> {
     staged_entries(&cli_env_dir(cwd, "g1", "with_skill").join(".claude/skills"))
 }
@@ -250,6 +282,50 @@ pub fn walk_paths(root: &Path) -> Vec<PathBuf> {
         }
         found.push(path);
     }
+    found
+}
+
+/// Every file under `root` whose relative path or contents contain one of `needles`,
+/// as `"<relative path>: <needle>"`, sorted. Walks with `fs::read_dir`, never follows a
+/// symlink (use `symlink_metadata`), and skips every directory named `objects` that is a
+/// direct child of a directory named `.git`. Reads files with `fs::read` and matches on
+/// `String::from_utf8_lossy`. Never shells out to `grep`.
+///
+/// A leak can hide in any file, dotfiles and `.git/` included, and a shell `grep` may skip
+/// dot-directories.
+pub fn files_naming(root: &Path, needles: &[&str]) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, needles: &[&str], found: &mut Vec<String>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata.is_dir() {
+                let is_git_objects = path.file_name().is_some_and(|name| name == "objects")
+                    && dir.file_name().is_some_and(|name| name == ".git");
+                if !is_git_objects {
+                    walk(root, &path, needles, found);
+                }
+            } else if metadata.is_file() {
+                let relative = wire_path(path.strip_prefix(root).unwrap());
+                let contents = fs::read(&path)
+                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                    .unwrap_or_default();
+                for needle in needles {
+                    if relative.contains(needle) || contents.contains(needle) {
+                        found.push(format!("{relative}: {needle}"));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+    walk(root, root, needles, &mut found);
+    found.sort();
     found
 }
 

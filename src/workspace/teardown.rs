@@ -7,6 +7,8 @@
 use std::fs;
 use std::path::Path;
 
+use crate::core::layout;
+
 /// Marker `promote-baseline` drops into an iteration dir once that iteration's
 /// durable results (benchmark + gradings) are committed under the skill's
 /// `evals/baseline/`. Teardown treats its presence as "safe to delete".
@@ -45,10 +47,12 @@ const UNCOMMITTED_REASON: &str = "uncommitted results — not promoted to evals/
 /// End-of-run cleanup of a skill's `.eval-magic/<skill>/` subtree.
 ///
 /// Per iteration: promoted (marker present) → removed; unpromoted but holding
-/// captured results → kept and reported; unpromoted scaffolding → removed. Per
-/// snapshot: ref-sourced → removed; working-tree or legacy → kept. Empty parents
-/// (`snapshots/`, the skill dir, the workspace root) are pruned, but a non-empty
-/// one — e.g. another skill's artifacts — is never touched.
+/// captured results → kept and reported; unpromoted scaffolding → removed. A
+/// removed iteration takes its task environments with it; a kept one keeps them.
+/// Per snapshot: ref-sourced → removed; working-tree or legacy → kept. Empty
+/// parents (`snapshots/`, the skill dir, the workspace's `.envs/`, the workspace
+/// root) are pruned, but a non-empty one — e.g. another skill's artifacts — is
+/// never touched.
 pub fn cleanup_workspace(workspace_root: &Path, skill_name: &str) -> WorkspaceCleanupSummary {
     let mut summary = WorkspaceCleanupSummary::default();
 
@@ -66,7 +70,7 @@ pub fn cleanup_workspace(workspace_root: &Path, skill_name: &str) -> WorkspaceCl
             continue;
         }
         if iter_dir.join(PROMOTED_MARKER).exists() {
-            let _ = fs::remove_dir_all(&iter_dir);
+            remove_iteration(&iter_dir);
             summary.removed_iterations.push(name);
         } else if iteration_has_results(&iter_dir) {
             summary.kept_iterations.push(KeptIteration {
@@ -74,10 +78,13 @@ pub fn cleanup_workspace(workspace_root: &Path, skill_name: &str) -> WorkspaceCl
                 reason: UNCOMMITTED_REASON.to_string(),
             });
         } else {
-            let _ = fs::remove_dir_all(&iter_dir);
+            remove_iteration(&iter_dir);
             summary.removed_iterations.push(name);
         }
     }
+    // The envs directory is shared by every skill in the workspace; it goes only
+    // once the last iteration's environments are gone.
+    prune_if_empty(&workspace_root.join(layout::ENVS_DIR_NAME));
 
     let snapshots_dir = skill_dir.join("snapshots");
     if snapshots_dir.exists() {
@@ -101,6 +108,13 @@ pub fn cleanup_workspace(workspace_root: &Path, skill_name: &str) -> WorkspaceCl
     prune_if_empty(workspace_root);
 
     summary
+}
+
+/// Remove an iteration directory together with its task environments, which live
+/// outside it (see `core::layout::envs_dir`).
+fn remove_iteration(iter_dir: &Path) {
+    let _ = fs::remove_dir_all(layout::envs_dir(iter_dir));
+    let _ = fs::remove_dir_all(iter_dir);
 }
 
 /// Directory entry names, sorted, so summary vectors are deterministic
@@ -272,6 +286,92 @@ mod tests {
         assert!(summary.workspace_removed);
         assert!(!ws.join("mr-review").exists());
         assert!(!ws.exists());
+    }
+
+    /// Create `<envs_dir>/env-g1-c1/marker.txt` for the iteration at `iter`.
+    fn make_environment(iter: &Path) -> PathBuf {
+        let env = crate::core::layout::envs_dir(iter).join("env-g1-c1");
+        write(&env.join("marker.txt"), "agent workspace\n");
+        env
+    }
+
+    #[test]
+    fn removing_an_iteration_removes_its_environments_and_prunes_the_envs_dir() {
+        let tmp = TempDir::new().unwrap();
+        let ws = tmp.path().join(".eval-magic");
+        fs::create_dir_all(&ws).unwrap();
+        let iter = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-1",
+            IterOpts {
+                promoted: true,
+                benchmark: true,
+                ..Default::default()
+            },
+        );
+        let env = make_environment(&iter);
+
+        cleanup_workspace(&ws, "mr-review");
+
+        assert!(!env.exists());
+        assert!(!ws.join(".envs").exists());
+        assert!(!ws.exists());
+    }
+
+    #[test]
+    fn a_kept_iteration_keeps_its_environments() {
+        let tmp = TempDir::new().unwrap();
+        let ws = tmp.path().join(".eval-magic");
+        fs::create_dir_all(&ws).unwrap();
+        let iter = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-1",
+            IterOpts {
+                benchmark: true,
+                ..Default::default()
+            },
+        );
+        let env = make_environment(&iter);
+
+        cleanup_workspace(&ws, "mr-review");
+
+        assert!(env.join("marker.txt").exists());
+    }
+
+    #[test]
+    fn another_skills_environments_survive_cleanup() {
+        let tmp = TempDir::new().unwrap();
+        let ws = tmp.path().join(".eval-magic");
+        fs::create_dir_all(&ws).unwrap();
+        let cleaned = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-1",
+            IterOpts {
+                promoted: true,
+                benchmark: true,
+                ..Default::default()
+            },
+        );
+        let other = make_iteration(
+            &ws,
+            "other-skill",
+            "iteration-1",
+            IterOpts {
+                benchmark: true,
+                ..Default::default()
+            },
+        );
+        let cleaned_env = make_environment(&cleaned);
+        let other_env = make_environment(&other);
+
+        cleanup_workspace(&ws, "mr-review");
+
+        assert!(!cleaned_env.exists());
+        assert!(other_env.join("marker.txt").exists());
+        assert!(ws.join(".envs").is_dir());
     }
 
     #[test]

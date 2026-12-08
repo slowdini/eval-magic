@@ -2,6 +2,7 @@
 //! unverifiable verdicts kept apart from a score of 0.
 
 use super::*;
+use eval_magic::core::layout;
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -31,11 +32,11 @@ fn rubric_iteration_with_judge_samples(
     );
     let cwd = root.join("work");
     let iteration_dir = cwd.join(".eval-magic/mr-review/iteration-1");
-    let cell = iteration_dir.join("eval-scored/without_skill");
+    let cell = layout::cell_dir(&iteration_dir, "scored", "without_skill");
     fs::create_dir_all(&cell).unwrap();
     let mut conditions = json!({
         "mode": "new-skill",
-        "conditions": [{"name": "without_skill", "skill_path": null}],
+        "conditions": [{"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null}],
         "timestamp": "2026-08-23T00:00:00Z",
         "harness": "codex"
     });

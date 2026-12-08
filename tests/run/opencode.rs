@@ -10,8 +10,11 @@ use std::fs;
 use std::path::Path;
 
 /// The sanitized slug the staged skill-under-test gets for `(iteration 1,
-/// with_skill, mr-review)`: underscores in the condition become hyphens.
-const OPENCODE_SLUG: &str = "slow-powers-eval-1-with-skill-mr-review";
+/// with_skill, mr-review)`: the condition's blind key, with the separators the
+/// OpenCode naming rule allows.
+fn opencode_slug(cwd: &Path) -> String {
+    cli_staged_slug(cwd, "opencode", "with_skill", "mr-review")
+}
 
 #[test]
 fn opencode_no_stage_keeps_inline_fallback() {
@@ -74,10 +77,10 @@ fn opencode_stages_repo_local_skills_under_opencode() {
 
     // OpenCode rides Cli dispatch → per-(group, condition) envs; the skill stages
     // into the with_skill env.
+    let slug = opencode_slug(&cwd);
     let opencode_skills = cli_env_dir(&cwd, "g1", "with_skill").join(".opencode/skills");
     assert!(
-        read_str(&opencode_skills.join(OPENCODE_SLUG).join("SKILL.md"))
-            .contains(&format!("name: {OPENCODE_SLUG}"))
+        read_str(&opencode_skills.join(&slug).join("SKILL.md")).contains(&format!("name: {slug}"))
     );
     assert_eq!(
         read_str(&opencode_skills.join("release-notes/helper.md")),
@@ -101,13 +104,13 @@ fn opencode_stages_repo_local_skills_under_opencode() {
     // to the slug (siblings keep their natural names).
     assert!(prompt.contains("<available_skills>"));
     assert!(prompt.contains("</available_skills>"));
-    assert!(prompt.contains(&format!("<name>{OPENCODE_SLUG}</name>")));
+    assert!(prompt.contains(&format!("<name>{slug}</name>")));
     assert!(!prompt.contains("<name>mr-review</name>"));
     assert!(prompt.contains("<description>review merge requests</description>"));
     assert!(prompt.contains("<name>release-notes</name>"));
     assert!(prompt.contains("<description>draft release notes</description>"));
     // Neutral slug-disambiguation framing for OpenCode points at the real identifier.
-    assert!(prompt.contains(&format!("identifier `{OPENCODE_SLUG}`")));
+    assert!(prompt.contains(&format!("identifier `{slug}`")));
     assert!(prompt.contains("as an OpenCode skill"));
     // Must not leak the Claude Code or Codex skill surfaces.
     assert!(!prompt.contains("The following skills are available for use with the Skill tool:"));
@@ -385,9 +388,10 @@ fn opencode_ingest_parses_events_and_code_checks_the_skill_invocation() {
     // Simulate `opencode run --format json` dispatches: a bash call, the staged
     // skill loaded through the native `skill` tool, two text parts, and a
     // step_finish token report. The transcript's last text is authoritative.
+    let slug = opencode_slug(&cwd);
     for task in dispatch_tasks(&cwd) {
         let slug_line = format!(
-            r#"{{"type":"tool_use","timestamp":3000,"sessionID":"ses_1","part":{{"id":"p3","type":"tool","tool":"skill","state":{{"status":"completed","input":{{"name":"{OPENCODE_SLUG}"}},"output":"<skill/>","title":"skill","metadata":{{}},"time":{{"start":2900,"end":3000}}}}}}}}"#
+            r#"{{"type":"tool_use","timestamp":3000,"sessionID":"ses_1","part":{{"id":"p3","type":"tool","tool":"skill","state":{{"status":"completed","input":{{"name":"{slug}"}},"output":"<skill/>","title":"skill","metadata":{{}},"time":{{"start":2900,"end":3000}}}}}}}}"#
         );
         let events = [
                 r#"{"type":"step_start","timestamp":1000,"sessionID":"ses_1","part":{"id":"p1","type":"step-start"}}"#.to_string(),
@@ -429,10 +433,7 @@ fn opencode_ingest_parses_events_and_code_checks_the_skill_invocation() {
             ["bash", "skill"],
             "{record}"
         );
-        assert_eq!(
-            invocations[1]["args"],
-            serde_json::json!({"name": OPENCODE_SLUG})
-        );
+        assert_eq!(invocations[1]["args"], serde_json::json!({"name": slug}));
         assert_eq!(
             record["final_message"], "Final.",
             "the transcript's last text is the final-message fallback: {record}"

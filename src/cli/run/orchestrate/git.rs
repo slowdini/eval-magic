@@ -238,7 +238,26 @@ fn initialize_task_repository(plan: &TaskRepository) -> Result<(), String> {
     // it adds nothing to what the agent under test sees.
     run_checked(&git, root, &["update-ref", BASELINE_REF, "HEAD"], &[])?;
 
-    verify_task_repository(root, &git)
+    verify_task_repository(root, &git)?;
+
+    // Keep this the last runner Git step of environment preparation. `git clone --local`
+    // writes `clone: from <cache path>` to the reflogs, and the cache path names the skill
+    // and the iteration; the commits above (the baseline commit, or the framework and overlay
+    // commits when the eval declares `files_commit`) add runner entries beside it. Deleting
+    // `.git/logs` clears all of them. Any runner Git command that moves HEAD or a branch after
+    // this point writes a fresh entry, so it must run before this line or delete `.git/logs`
+    // again. `core.logAllRefUpdates` is deliberately left alone: the agent's own commits keep
+    // a normal reflog.
+    remove_reflogs(root)
+}
+
+/// Remove every reflog of the task repository. A missing directory is not an error.
+fn remove_reflogs(root: &Path) -> Result<(), String> {
+    match fs::remove_dir_all(root.join(".git/logs")) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("could not remove Git reflogs: {error}")),
+    }
 }
 
 /// Commit what is staged, allowing an empty commit.

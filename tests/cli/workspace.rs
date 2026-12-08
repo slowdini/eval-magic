@@ -1,6 +1,7 @@
 //! Workspace lifecycle subcommands: `snapshot`, `promote-baseline`, `teardown`.
 
 use crate::helpers::{canonical_root, skill_eval};
+use eval_magic::core::layout;
 use predicates::str::contains;
 use std::fs;
 
@@ -31,6 +32,23 @@ fn git(args: &[&str], cwd: &std::path::Path) {
     assert!(status.success(), "git {args:?} failed");
 }
 
+/// Write the `conditions.json` a run records. `promote-baseline` locates each
+/// cell through the recorded condition names.
+fn write_conditions(iteration_dir: &std::path::Path, conditions: &[&str]) {
+    let entries: Vec<serde_json::Value> = conditions
+        .iter()
+        .map(|name| serde_json::json!({ "name": name, "blind_key": format!("k-{name}"), "skill_path": null }))
+        .collect();
+    let record = serde_json::json!({
+        "mode": "new-skill",
+        "conditions": entries,
+        "timestamp": "2026-05-27T00:00:00.000Z",
+        "harness": "claude-code",
+    });
+    fs::create_dir_all(iteration_dir).unwrap();
+    fs::write(iteration_dir.join("conditions.json"), record.to_string()).unwrap();
+}
+
 /// `promote-baseline`: copies benchmark + gradings into the committed baseline,
 /// drops the marker, and reports success with an empty stderr.
 #[test]
@@ -43,7 +61,7 @@ fn promote_baseline_copies_artifacts_and_reports() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-2");
-    let cond_dir = iteration_dir.join("eval-e1").join("with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "e1", "with_skill");
     fs::create_dir_all(&cond_dir).unwrap();
     fs::write(
         iteration_dir.join("benchmark.json"),
@@ -60,6 +78,8 @@ fn promote_baseline_copies_artifacts_and_reports() {
         "# Judge evidence bundle\n\nexact bounded evidence\n",
     )
     .unwrap();
+
+    write_conditions(&iteration_dir, &["with_skill"]);
 
     skill_eval()
         .current_dir(&cwd)
@@ -96,7 +116,7 @@ fn promote_baseline_preserves_sampled_grading_and_shared_evidence() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-2");
-    let cond_dir = iteration_dir.join("eval-e1").join("new_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "e1", "new_skill");
     fs::create_dir_all(&cond_dir).unwrap();
     fs::write(
         iteration_dir.join("benchmark.json"),
@@ -123,6 +143,8 @@ fn promote_baseline_preserves_sampled_grading_and_shared_evidence() {
         "# Judge evidence bundle\n\nshared by four samples\n",
     )
     .unwrap();
+
+    write_conditions(&iteration_dir, &["new_skill"]);
 
     skill_eval()
         .current_dir(&cwd)
@@ -165,10 +187,7 @@ fn promote_baseline_captures_multi_run_gradings() {
     .unwrap();
     // eval-e1 ran with `runs: 2` → gradings nested under run-<k>/.
     for k in 1..=2 {
-        let run_dir = iteration_dir
-            .join("eval-e1")
-            .join("with_skill")
-            .join(format!("run-{k}"));
+        let run_dir = layout::cell_dir(&iteration_dir, "e1", "with_skill").join(format!("run-{k}"));
         fs::create_dir_all(&run_dir).unwrap();
         fs::write(
             run_dir.join("grading.json"),
@@ -181,6 +200,8 @@ fn promote_baseline_captures_multi_run_gradings() {
         )
         .unwrap();
     }
+
+    write_conditions(&iteration_dir, &["with_skill"]);
 
     skill_eval()
         .current_dir(&cwd)
@@ -224,12 +245,14 @@ fn promote_baseline_warns_when_run_cells_missing_gradings() {
         r#"{"delta":{"pass_rate":0.5}}"#,
     )
     .unwrap();
-    let cell = iteration_dir.join("eval-e1").join("with_skill");
+    let cell = layout::cell_dir(&iteration_dir, "e1", "with_skill");
     let run1 = cell.join("run-1");
     fs::create_dir_all(&run1).unwrap();
     fs::write(run1.join("grading.json"), r#"{"summary":{"pass_rate":1}}"#).unwrap();
     // run-2 dispatched but never graded.
     fs::create_dir_all(cell.join("run-2")).unwrap();
+
+    write_conditions(&iteration_dir, &["with_skill"]);
 
     skill_eval()
         .current_dir(&cwd)
@@ -259,7 +282,7 @@ fn promote_baseline_removes_stale_evidence_when_legacy_bundle_is_missing() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-2");
-    let cond_dir = iteration_dir.join("eval-e1/with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "e1", "with_skill");
     fs::create_dir_all(&cond_dir).unwrap();
     fs::write(
         iteration_dir.join("benchmark.json"),
@@ -271,6 +294,8 @@ fn promote_baseline_removes_stale_evidence_when_legacy_bundle_is_missing() {
         r#"{"summary":{"pass_rate":1}}"#,
     )
     .unwrap();
+
+    write_conditions(&iteration_dir, &["with_skill"]);
 
     skill_eval()
         .current_dir(&cwd)
@@ -305,6 +330,8 @@ fn promote_baseline_writes_notes_stub_and_reports_it() {
         r#"{"delta":{"pass_rate":0}}"#,
     )
     .unwrap();
+
+    write_conditions(&iteration_dir, &["with_skill", "without_skill"]);
 
     skill_eval()
         .current_dir(&cwd)
@@ -343,6 +370,8 @@ fn promote_baseline_warns_when_prior_notes_retained() {
         r#"{"delta":{"pass_rate":0}}"#,
     )
     .unwrap();
+
+    write_conditions(&iteration_dir, &["with_skill", "without_skill"]);
 
     skill_eval()
         .current_dir(&cwd)
@@ -578,6 +607,12 @@ fn teardown_discard_hint_names_the_workspace_the_run_used() {
         .stderr(contains(format!(
             "delete {}/ manually",
             workspace.join("mr-review").display()
+        )))
+        // The kept iteration's environments live outside its directory, so the
+        // discard hint names them too.
+        .stderr(contains(format!(
+            "environments in {}/",
+            layout::envs_dir(&kept).display()
         )));
 
     assert!(kept.exists());

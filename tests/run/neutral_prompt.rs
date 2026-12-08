@@ -186,7 +186,10 @@ fn a_run_without_the_flag_keeps_the_framing_and_records_nothing() {
     );
     assert_eq!(
         env_staged_entries(&cwd),
-        ["helper-skill", "slow-powers-eval-1-with_skill__mr-review"]
+        [
+            "helper-skill".to_string(),
+            cli_staged_slug(&cwd, "claude-code", "with_skill", "mr-review"),
+        ]
     );
     let conditions = read_json(&iteration_dir(&cwd).join("conditions.json"));
     assert!(conditions.get("neutral_prompt").is_none(), "{conditions}");
