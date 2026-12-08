@@ -159,13 +159,17 @@ fn only_the_agents_own_edit_is_its_change() {
         &layout::cell_dir(&iteration_dir(&cwd), "e1", "with_skill").join("diff-scope.json"),
     );
     assert_eq!(with["files_touched"], 1, "{with}");
+    // Named fields, not the whole record: a file entry can carry more than these.
+    let files = with["diffs"][0]["files"].as_array().unwrap();
     assert_eq!(
-        with["diffs"][0]["files"],
-        json!([
-            { "path": "notes/wip.md", "status": "modified", "lines_added": 1, "lines_removed": 1 },
-        ]),
-        "src/lib.rs, declared and untouched, is not the agent's change"
+        files.len(),
+        1,
+        "src/lib.rs, declared and untouched, is not the agent's change: {with}"
     );
+    assert_eq!(files[0]["path"], "notes/wip.md", "{with}");
+    assert_eq!(files[0]["status"], "modified", "{with}");
+    assert_eq!(files[0]["lines_added"], 1, "{with}");
+    assert_eq!(files[0]["lines_removed"], 1, "{with}");
     let without = read_json(
         &layout::cell_dir(&iteration_dir(&cwd), "e1", "without_skill").join("diff-scope.json"),
     );
