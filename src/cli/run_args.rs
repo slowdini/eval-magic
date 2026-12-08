@@ -25,7 +25,19 @@ pub(crate) struct RunArgs {
     /// dispatches carry only that inventory.
     #[arg(long)]
     pub bootstrap: Option<String>,
-    /// Build the workspace but skip guard install and stop before next steps.
+    /// Print the run plan and exit, writing nothing.
+    ///
+    /// Validates the configuration and resolves the codebase, overlays and
+    /// baseline exactly as `run` does, then prints the conditions, sources,
+    /// dispatch count and statistical floor. No iteration, task environment or
+    /// artifact is created, so a dry run needs no `teardown` and repeating it
+    /// reports the same iteration number. What only a built environment can
+    /// check does not run: the plugin-shadow preflight, ignore-file detection,
+    /// task-environment setup, the codebase checkout, and each eval's
+    /// `starting_state`, `setup` and `baseline_check`. `run` spends no model
+    /// usage, so to inspect `dispatch-manifest.md`, the dispatch prompts or
+    /// `RUNBOOK.md`, run it without `--dry-run` and discard the iteration with
+    /// `eval-magic teardown`.
     #[arg(long)]
     pub dry_run: bool,
     /// Inline each condition's SKILL.md into the dispatch prompt instead of

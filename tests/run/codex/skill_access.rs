@@ -9,7 +9,7 @@ fn without_exact_path_evidence_fails_locally_despite_final_message_wording() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--harness", "codex", "--dry-run"])
+        .args(["--skill", "mr-review", "--harness", "codex", "--no-guard"])
         .assert()
         .success();
 

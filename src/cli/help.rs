@@ -31,6 +31,9 @@ EXAMPLES:
   # Reduce cost while iterating on the suite
   eval-magic run --only case-a,case-b
 
+  # Preview the plan, dispatch count and statistical floor without writing anything
+  eval-magic run --dry-run
+
   # Scaffold against the current project instead of the default example project;
   # init records the selected source in evals.json
   eval-magic init --codebase-cwd

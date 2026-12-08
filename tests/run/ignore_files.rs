@@ -28,7 +28,6 @@ fn run_against(cwd: &Path, skill_dir: &Path, extra: &[&str]) {
             "--harness",
             "claude-code",
             "--no-guard",
-            "--dry-run",
         ])
         .args(extra)
         .assert()
@@ -50,7 +49,7 @@ fn eslint_flat_config_codebase(root: &Path) -> PathBuf {
 }
 
 /// `run` against a prepared workspace, returning stderr. Builds real
-/// environments with `--no-guard` rather than leaning on `--dry-run`.
+/// environments with `--no-guard`.
 fn run_and_read_stderr(cwd: &Path, skill_dir: &Path) -> String {
     let output = skill_eval()
         .current_dir(cwd)

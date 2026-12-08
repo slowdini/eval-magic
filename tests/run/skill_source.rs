@@ -15,7 +15,7 @@ fn prepare(cwd: &Path, skill_dir: &Path, extra: &[&str]) -> std::path::PathBuf {
     cmd.current_dir(cwd)
         .args(["run", "--skill-dir"])
         .arg(skill_dir)
-        .args(["--skill", "mr-review", "--dry-run"])
+        .args(["--skill", "mr-review", "--no-guard"])
         .args(extra);
     cmd.assert().success();
     iteration_dir(cwd)
@@ -171,7 +171,7 @@ fn a_workspace_inside_the_skill_tree_is_not_copied_into_itself() {
 
     skill_eval()
         .current_dir(&skill_sub)
-        .args(["run", "--mode", "new-skill", "--dry-run"])
+        .args(["run", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -233,7 +233,7 @@ fn an_uncommitted_skill_warns_that_the_run_measures_it() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();

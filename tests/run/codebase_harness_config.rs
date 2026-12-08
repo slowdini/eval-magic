@@ -46,7 +46,6 @@ fn sourced_project_skills_and_instructions_are_preserved_by_default_for_every_ha
                 "--harness",
                 harness,
                 "--no-guard",
-                "--dry-run",
             ])
             .assert()
             .success();
@@ -134,7 +133,6 @@ fn opencode_excludes_all_project_skill_sources_under_no_stage_but_keeps_config()
             "opencode",
             "--no-stage",
             "--no-guard",
-            "--dry-run",
         ])
         .assert()
         .success();
@@ -246,14 +244,7 @@ fn generated_slug_collision_is_displaced_only_in_the_staged_arm() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args([
-            "--skill",
-            "mr-review",
-            "--mode",
-            "new-skill",
-            "--no-guard",
-            "--dry-run",
-        ])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -334,14 +325,7 @@ fn revision_mode_excludes_codebase_skill_sources_from_both_arms() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args([
-            "--skill",
-            "mr-review",
-            "--mode",
-            "revision",
-            "--no-guard",
-            "--dry-run",
-        ])
+        .args(["--skill", "mr-review", "--mode", "revision", "--no-guard"])
         .assert()
         .success();
 
@@ -424,7 +408,6 @@ exec_template = "cool-cli run --cd <eval-root> <dispatch_prompt_path> > <outputs
             "--harness",
             "cool-custom-harness",
             "--no-guard",
-            "--dry-run",
         ])
         .assert()
         .success();

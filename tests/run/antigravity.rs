@@ -47,7 +47,7 @@ fn antigravity_no_stage_keeps_inline_fallback() {
             "--harness",
             "antigravity",
             "--no-stage",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -85,7 +85,7 @@ fn antigravity_stages_skills_under_agents_with_skills_block() {
             "new-skill",
             "--harness",
             "antigravity",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();

@@ -28,7 +28,7 @@ fn a_git_codebase_arrives_in_every_env_with_history_and_no_remote() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -118,7 +118,7 @@ fn the_baseline_ref_marks_the_state_every_codebase_env_starts_from() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -156,7 +156,7 @@ fn the_baseline_respects_codebase_gitignore_but_still_tracks_runner_files() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -209,7 +209,7 @@ fn sourcing_a_codebase_ignores_the_operators_git_configuration() {
         .env("GIT_CONFIG_VALUE_0", wire_path(&origin))
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -237,7 +237,7 @@ fn the_resolved_codebase_reaches_conditions_and_every_dispatch_task() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -310,7 +310,7 @@ fn a_path_codebase_is_recorded_as_host_local_with_its_origin_for_citation() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -350,7 +350,7 @@ fn multi_run_envs_are_provisioned_from_one_cached_materialization() {
             "new-skill",
             "--runs",
             "2",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -428,7 +428,7 @@ fn a_historyless_codebase_provisions_every_env_through_the_copy_fallback() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -473,7 +473,7 @@ fn the_run_plan_names_the_codebase_and_its_resolved_commit() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success()
         .stdout(predicates::str::contains("codebase: "))

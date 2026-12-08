@@ -463,14 +463,14 @@ pub(super) fn post_build(
     // Hard guard: a PreToolUse hook blocking subagent writes/installs outside
     // the eval sandbox while dispatches run. Armed in *every* env the run
     // staged — since each subprocess loads its hook from its own cwd. The
-    // preflight resolved the guard state (no-stage and guardless-harness runs
-    // arrive with it off), so only --dry-run gates the install here.
+    // preflight resolved the guard state, so no-stage and guardless-harness runs
+    // arrive with it off.
     //
     // The marker expires, and an expired marker disarms the guard. Preparation
     // commands run between this install and dispatch, so the lifetime is extended
     // by their timeouts here; the marker is a tracked file in the baseline and
     // cannot be rewritten afterwards without showing up as an agent change.
-    if opts.guard_armed() && !opts.dry_run {
+    if opts.guard_armed() {
         let adapter = adapter_for(ctx.harness);
         let exe = std::env::current_exe()?;
         let guard_ttl = super::env_prep::guard_ttl(r, &targets);
@@ -488,9 +488,7 @@ pub(super) fn post_build(
 
     // No-stage runs can't arm the guard at all — say so in the summary, whether
     // or not --guard was passed, so the operator knows the run is unguarded.
-    if !opts.dry_run
-        && let Some(notice) = unguarded_notice(opts.no_stage)
-    {
+    if let Some(notice) = unguarded_notice(opts.no_stage) {
         eprintln!("{notice}");
     }
 

@@ -198,8 +198,8 @@ placed:
 The paths come from the selected harness descriptor — its `skills_dir` and the file its write guard
 stages — plus the framework outputs directory, so a BYOH harness gets its own paths without
 configuring anything. The block is written into **every** environment: both arms, every repetition,
-revision mode, `--no-stage`, and `--dry-run`. An entry present in one arm only would trade one
-asymmetry for another.
+revision mode, and `--no-stage`. An entry present in one arm only would trade one asymmetry for
+another.
 
 Which ignore files get the block is detected from the codebase's own tooling:
 

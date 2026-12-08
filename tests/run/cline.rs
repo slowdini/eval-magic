@@ -34,7 +34,7 @@ fn cline_no_stage_keeps_inline_fallback() {
             "--harness",
             "cline",
             "--no-stage",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -58,8 +58,8 @@ fn cline_stages_repo_local_skills_under_cline_dir() {
     )
     .unwrap();
 
-    // Every enhancement is wired for Cline now, so none of the fallback
-    // preflight warnings may fire on a dry run.
+    // Every enhancement is wired for Cline, so none of the fallback preflight
+    // warnings may fire.
     skill_eval()
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
@@ -71,7 +71,7 @@ fn cline_stages_repo_local_skills_under_cline_dir() {
             "new-skill",
             "--harness",
             "cline",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success()
@@ -206,7 +206,7 @@ fn cline_warns_when_live_global_skill_shadows_staged_skill() {
         .env("CLINE_DIR", &cline_home)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--harness", "cline", "--dry-run"])
+        .args(["--skill", "mr-review", "--harness", "cline", "--no-guard"])
         .assert()
         .success()
         .stderr(contains("Skill-shadow preflight"))

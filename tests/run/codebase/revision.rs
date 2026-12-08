@@ -29,7 +29,7 @@ fn revision_mode_provisions_both_arms_from_the_cached_codebase() {
             "revision",
             "--judge-samples",
             "3",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();

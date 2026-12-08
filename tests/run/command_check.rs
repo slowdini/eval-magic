@@ -82,7 +82,7 @@ fn auto_isolates_and_multi_run_tasks_get_distinct_hidden_envs() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -148,7 +148,7 @@ fn missing_setup_source_fails_before_staging() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .failure()
         .stderr(contains("command-check setup file not found"))
@@ -175,7 +175,7 @@ fn root_git_setup_path_is_rejected_before_staging() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .failure()
         .stderr(contains("reserved runner-owned Git metadata"))

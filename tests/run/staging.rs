@@ -57,7 +57,7 @@ fn a_run_from_inside_a_skills_repo_writes_no_workspace_into_it() {
         .env_remove("EVAL_MAGIC_WORKSPACE_DIR")
         .env("XDG_DATA_HOME", &data_home)
         .current_dir(&skill_sub)
-        .args(["run", "--mode", "new-skill", "--dry-run"])
+        .args(["run", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -100,7 +100,7 @@ fn stages_only_sut_and_writes_workspace_under_the_configured_home() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -187,7 +187,7 @@ fn run_with_skill_path_defaults_to_single_skill_mode() {
         .arg("run")
         .arg("--skill")
         .arg(&skill_sub)
-        .args(["--dry-run"])
+        .args(["--no-guard"])
         .assert()
         .success()
         .stdout(contains("Preparing mr-review iteration-1 (new-skill)"));
@@ -212,7 +212,7 @@ fn dispatch_carries_no_run_level_plan_flag_and_no_system_reminder_block() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -242,7 +242,7 @@ fn the_simulated_plan_mode_flag_is_gone() {
             "--mode",
             "new-skill",
             "--plan-mode",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure()
@@ -264,7 +264,7 @@ fn stage_name_threads_verbatim_name_and_registers_cleanup() {
             "new-skill",
             "--stage-name",
             "mr-review",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -310,7 +310,7 @@ fn dispatch_prompt_lists_only_sut_without_bootstrap() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -340,7 +340,7 @@ fn writes_each_prompt_to_file_and_drops_inline() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -362,7 +362,7 @@ fn run_with_siblings_stderr(skills: &Path, cwd: &Path) -> String {
         .current_dir(cwd)
         .args(["run", "--skill-dir"])
         .arg(skills)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success()
         .get_output()
