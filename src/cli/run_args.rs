@@ -217,7 +217,8 @@ pub(crate) struct RunArgs {
     /// entries override them by key, with the last occurrence winning. Values
     /// may be empty and may contain `=`. The resolved map is recorded in
     /// `conditions.json` and `dispatch.json`, so do not use this flag for
-    /// secrets. Runner-owned `command_check` assertions are unaffected. Unset
+    /// secrets. Runner-owned `command_check` and `mutation_check` assertions are
+    /// unaffected. Unset
     /// keys keep inheriting the operator's environment.
     #[arg(long, value_name = "KEY=VALUE")]
     pub agent_env: Vec<String>,

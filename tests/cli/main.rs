@@ -21,6 +21,7 @@ mod harness;
 mod harness_init;
 mod harness_transcript;
 mod init;
+mod mutation_check;
 mod package;
 mod permission_denials;
 mod stray_writes;

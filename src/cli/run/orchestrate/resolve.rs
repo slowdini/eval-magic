@@ -14,7 +14,7 @@ use crate::validation::validate_evals_config;
 use super::super::RunError;
 use super::super::dispatch::select_evals;
 use super::super::grouping::{GroupInput, compute_groups};
-use super::super::overlays::{overlay_file_pairs, setup_file_pairs};
+use super::super::overlays::{check_mutation_sources, overlay_file_pairs, setup_file_pairs};
 use super::super::util::{condition_names_for, make_run_nonce, next_iteration};
 use super::{Resolved, RunCodebase, RunOptions, RunSkill, skills_copy_root};
 
@@ -201,13 +201,15 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
         );
     }
 
-    // Resolve held-out setup sources before creating the iteration. The files
-    // are deliberately not copied here; command grading injects them during
-    // ingest after the agent has finished.
+    // Resolve held-out setup and mutation sources before creating the
+    // iteration. The files are deliberately not copied here; command and
+    // mutation grading read them during ingest after the agent has finished.
     for ev in &selected_evals {
         for assertion in ev.assertions.as_deref().unwrap_or(&[]) {
             if let Assertion::CommandCheck(check) = assertion {
                 setup_file_pairs(check, &ctx.skill_subdir)?;
+            } else if let Assertion::MutationCheck(check) = assertion {
+                check_mutation_sources(check, &ctx.skill_subdir)?;
             }
         }
     }

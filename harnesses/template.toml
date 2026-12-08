@@ -87,7 +87,7 @@ label = "{label}"
 ## [dispatch.env] declares non-secret defaults for the commands eval-magic spawns for eval-agent,
 ## responder, and judge dispatches. Descriptor layers merge keys; repeatable run --agent-env
 ## KEY=VALUE flags override them. Resolved values are recorded in conditions.json and
-## dispatch.json. Runner-owned command_check assertions do not receive them.
+## dispatch.json. Runner-owned command_check and mutation_check assertions do not receive them.
 ## Unset keys inherit the operator environment; eval-magic supplies no timezone default.
 # [dispatch.env]
 # TZ = "UTC"

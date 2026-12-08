@@ -14,8 +14,8 @@ pub enum CheckUnverifiable {
     /// The command could not be run: the shell reported 126 or 127, or it exited with the check's
     /// `unverifiable_exit_code`.
     CouldNotRun,
-    /// The check's own control run failed, so its verdict proves nothing. Written by
-    /// `mutation_check`; nothing in this version writes it.
+    /// The check's own control run failed, or a signal ended a run, so its verdict proves
+    /// nothing. Written by `mutation_check`.
     Inconclusive,
     /// A `transcript_check` absence check whose transcript is missing or cut short.
     EvidenceIncomplete,
@@ -303,6 +303,7 @@ pub enum Grader {
     RubricJudge,
     CommandCheck,
     DiffScope,
+    MutationCheck,
 }
 
 /// Which `evals.json` supplied the assertions a grading measured against.

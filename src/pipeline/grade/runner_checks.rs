@@ -61,6 +61,13 @@ pub(super) const COMMAND_CHECK: CheckKind = CheckKind {
     earlier_effect: "An older eval-magic version may have copied held-out setup files or executed commands in this task environment",
 };
 
+pub(super) const MUTATION_CHECK: CheckKind = CheckKind {
+    label: "mutation_check",
+    plural: "mutation checks",
+    results_dir: "mutation-checks",
+    earlier_effect: "A mutation_check may have changed files in this task environment",
+};
+
 /// An authored assertion a runner-owned grader executes.
 pub(super) trait RunnerCheck: Sized {
     const KIND: CheckKind;

@@ -2,7 +2,7 @@
 
 > **Audience:** eval authors writing the `assertions` array of an eval in `evals/evals.json`.
 
-Each eval's `assertions` array holds objects of five types. Every assertion carries an `id` and a
+Each eval's `assertions` array holds objects of six types. Every assertion carries an `id` and a
 `type`; the rest of its fields depend on the type. An unknown field fails `eval-magic validate`,
 so a misspelled optional field never passes silently.
 
@@ -13,6 +13,7 @@ so a misspelled optional field never passes silently.
 | `rubric_judge` | a judge model, one level of your rubric | a qualitative question with degrees |
 | `command_check` | the runner, running your shell command | a fact about the finished environment or the captured plan |
 | `diff_scope` | the runner, from Git | how much the run changed |
+| `mutation_check` | the runner, running your test command against a planted bug | whether the tests the agent wrote catch a known mistake |
 
 Each section below is self-contained. `id` is a string in every type; keep it unique within the
 eval. `eval-magic docs judging` covers the evidence the judge types read.
@@ -23,8 +24,8 @@ Every pass/fail result carries a weight, and a run's `pass_rate` is the weighted
 results: each result's pass (1) or fail (0) times its weight, summed, over the sum of the weights.
 With every weight at 1 this is passed over total.
 
-`transcript_check`, `llm_judge`, `command_check` and `diff_scope` accept `weight`, a number of at
-least 0 that defaults to 1. `rubric_judge` takes none: its score is its own endpoint and never
+`transcript_check`, `llm_judge`, `command_check`, `diff_scope` and `mutation_check` accept `weight`,
+a number of at least 0 that defaults to 1. `rubric_judge` takes none: its score is its own endpoint and never
 enters `pass_rate`. For an `llm_judge` with several samples, the weight applies to its vote
 proportion and its pass^k in the same weighted means.
 
@@ -64,9 +65,13 @@ endpoint.
 A runner-owned check can end without establishing a pass or a failure. Its result then carries an
 `unverifiable` field that says why:
 
-- `timed_out`: a `command_check` command outran its `timeout_seconds` and was killed.
+- `timed_out`: a `command_check` command, or a run of a `mutation_check` command, outran its
+  `timeout_seconds` and was killed.
 - `could_not_run`: a `command_check` command was not found, was not executable, or exited with its
-  `unverifiable_exit_code`.
+  `unverifiable_exit_code`; or a `mutation_check` command was not found or not executable, or one of
+  its replacements could not be applied.
+- `inconclusive`: a `mutation_check` could not give a verdict, because its reference run failed or a
+  signal ended one of its runs, so the result proves nothing.
 - `evidence_incomplete`: a `transcript_check` with `expect: "absent"` could not be graded, because
   the run's transcript is missing or cut short.
 
@@ -78,8 +83,8 @@ the counted results that have the field, omitted when there are none. `benchmark
 "unverifiable": 2 }`, and one validity warning for each condition that lost a counted result this
 way, because a condition that loses more checks than the other is not compared like for like. A
 result with `weight` 0 is not tallied in `summary` and raises no warning, since it does not touch
-`pass_rate`; its per-assertion cell still shows it. To run a `command_check` again, see Reuse and
-re-running under `command_check`.
+`pass_rate`; its per-assertion cell still shows it. To run a `command_check` or a `mutation_check`
+again, see Reuse and re-running under that type.
 
 ## `transcript_check`
 
@@ -570,4 +575,155 @@ Git does the counting against the `refs/eval-magic/baseline` ref set when the en
 built. The codebase's own `.gitignore` applies, so ignored build output does not count. Files
 under `.eval-magic-outputs` and anything under a `.git` directory never count. A rename counts as
 two files. Lines come from `git diff --numstat` with zero context, and a binary file contributes
-no lines. Scope is captured during `ingest`, before held-out `setup_files` are injected.
+no lines. Scope is captured during `ingest`, before held-out `setup_files` are injected and before
+a `mutation_check` swaps any file.
+
+## `mutation_check`
+
+Plants a known bug in the finished environment, runs your test command, and checks that it fails. It
+measures whether the tests the agent wrote notice a mistake. After the agent is done, the runner
+overwrites files in the task environment with a bad version (the mutant), runs the command, and puts
+the files back. The assertion passes when the command fails: the mutant was killed.
+
+```json
+{
+  "id": "catches-off-by-one",
+  "type": "mutation_check",
+  "command": "cargo test --quiet",
+  "mutant": { "replace": { "src/pager.rs": "mutants/off-by-one/pager.rs" } },
+  "reference": { "replace": { "src/pager.rs": "reference/pager.rs" } },
+  "timeout_seconds": 600,
+  "weight": 0.1
+}
+```
+
+When the command exits 101 with the mutant applied, `grading.json` records:
+
+```json
+{ "id": "catches-off-by-one", "passed": true,
+  "evidence": "mutant killed: the command exited 101 with the mutant applied",
+  "confidence": 1.0, "grader": "mutation_check", "weight": 0.1 }
+```
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `id` | string | yes | Names the assertion in results. It also names the result file `mutation-checks/<id>.json`, so it must be a single path component with no separators or `..`. |
+| `type` | `"mutation_check"` | yes | Selects this assertion type. |
+| `command` | string | yes | A POSIX shell command line: the project's test command. Non-empty. You write it, and the runner trusts it. |
+| `mutant` | object with one key, `replace` | yes | The files to swap in for the mutant run. See How `replace` works. |
+| `reference` | object with one key, `replace` | no | The files to swap in for a control run that comes first. Same shape as `mutant`. See The reference run. |
+| `timeout_seconds` | integer, at least 1 | no, default 1800 | Longest each command run may take, in seconds. The reference run and the mutant run are bounded separately. |
+| `weight` | number, at least 0 | no, default 1 | How much this result counts toward `pass_rate`. `0` records it without counting it. See How results count. |
+
+The assertion has no `env`, `matrix`, `setup_files` or `expect_*` fields. The command can set its
+own environment, and one mutant per assertion keeps the result binary. `weight` covers the case
+where many mutants should not outweigh a few gates.
+
+### What each outcome means
+
+The mutant run decides the result, and each way it can end is one of these:
+
+| At the mutant run | Result | `unverifiable` | Evidence |
+|-------------------|--------|----------------|----------|
+| the command exits non-zero, other than 126 or 127 | passes | none | `mutant killed: the command exited 101 with the mutant applied` |
+| the command exits 0 | fails | none | `mutant survived: the command exited 0 with the mutant applied` |
+| the command outruns `timeout_seconds` and is killed | fails | `timed_out` | `command timed out after 600s with the mutant applied` |
+| the command exits 126 or 127, the shell's codes for "not executable" and "not found" | fails | `could_not_run` | `command not found or not executable (exit 127) with the mutant applied` |
+| the command ends without an exit code, such as when a signal kills it | fails | `inconclusive` | `inconclusive: command terminated by signal 15 with the mutant applied, so its result proves nothing` |
+| a replacement does not apply, so the command does not run | fails | `could_not_run` | `mutant does not apply: src/pager.rs does not exist in the task environment` |
+
+When a `reference` is declared, its run comes first and the mutant run happens only if the reference
+passed. The reference run's timeout, exit 126 or 127, signal, and replacement failure end the
+assertion with the same markers as above, and the evidence reads `on the reference implementation`
+in place of `with the mutant applied` and `reference does not apply:` in place of `mutant does not
+apply:`. A reference run that exits non-zero for any other reason is `inconclusive`, with the
+evidence `inconclusive: the command exited 1 on the reference implementation, so its failure on the
+mutant proves nothing`.
+
+A timeout and a signal are never a kill. A killed mutant needs the command to finish and report a
+failure, because a hung or interrupted run says nothing about whether the tests noticed the bug. A
+mutant that makes the project fail to compile exits non-zero and counts as killed. Unverifiable
+results count as failed, as How results count describes.
+
+### The reference run
+
+A suite that does not build exits non-zero on every mutant, so without a control it "kills" them
+all. Declare a `reference`, the known-good version of the same files, to rule that out. The runner
+applies it, runs the command, and takes it back out before the mutant goes in. When the command
+fails on the reference, the result is `inconclusive` and the mutant never runs. The cost is that the
+command runs twice. Use a `reference` whenever the agent's work could leave the suite unable to
+build or run, which is most of the time.
+
+### How `replace` works
+
+`replace` maps each destination to a source. A destination is a path inside the task environment,
+relative to its root. A source is a path relative to the skill's `evals/` directory, and names one
+file.
+
+```json
+{ "replace": { "src/pager.rs": "mutants/off-by-one/pager.rs", "src/page.rs": "mutants/off-by-one/page.rs" } }
+```
+
+- **Several entries** are swapped in together and taken back together.
+- **A destination must already exist** in the environment as a regular file. A replacement never
+  creates a file and never writes through a symlink: a destination that is a symlink, or sits under
+  a symlinked directory that leads outside the environment, is refused.
+- **Mistakes in your files are errors.** A path that is absolute, contains `..`, or starts at the
+  root `.git` in any letter case, and a source that is missing or is not a file, fail grading with
+  an error naming the path. `validate` rejects the paths up front, and `run` fails before it stages
+  anything when a source is missing.
+- **Mistakes in the agent's work are not errors.** A destination the agent removed or turned into a
+  directory makes the result unverifiable (`could_not_run`) with evidence naming the destination,
+  and no file is touched. Every destination is checked before the first one is written.
+- **Visible files are fair game.** A destination may be a file the eval gives the agent in `files`;
+  replacing one is the point of the assertion.
+
+When the live `evals.json` has been edited since the run, the sources come from the live skill
+directory; otherwise they come from the copy the run froze.
+
+### Where it runs and what is restored
+
+The command runs through the same POSIX shell as a `command_check` command, in the same working
+directory (the task environment), with the Git routing variables cleared and `EVAL_MAGIC_OUTPUTS_DIR`
+set. There is no `env`. See Where it runs under `command_check`.
+
+The swapped files go back exactly, bytes and permissions, after each run, whether the command passed,
+failed, timed out, or the assertion ended in an error. A failure to restore stops grading with an
+error that names the environment as contaminated.
+
+Only the swapped files are restored. Whatever the command itself creates or edits stays, so have it
+write only to ignored build output such as `target/`. A `mutation_check` runs after the
+`command_check` assertions of the same task, in the same `grade`, so a `command_check` never sees a
+mutant. Because the assertion changes files in the environment, `diff_scope` cannot be captured
+once a `mutation_check` has run: build a new iteration instead.
+
+### Weighting many mutants
+
+One assertion holds one mutant. To probe several bugs, write one `mutation_check` per mutant and give
+each a `weight` that keeps the set from outweighing your gates. With two `command_check` gates at
+the default weight and nine mutants at `"weight": 0.1`, passing both gates and killing six mutants
+gives a `pass_rate` of `(2 * 1 + 6 * 0.1) / (2 * 1 + 9 * 0.1) = 2.6 / 2.9`, about 0.9.
+
+`benchmark.json` reports each assertion's `passed` and `n` per condition, so the kill ratio of a
+group of mutants is the sum of `passed` over the sum of `n` across their ids. No separate score
+type exists.
+
+### Reuse and re-running
+
+`grade` writes each result to `mutation-checks/<id>.json` beside the run record and reuses it on the
+next `grade` when all three of these match: a digest of the assertion's authored definition, a
+digest of the run's `run.json` bytes, and a digest of the content of the replacement files, the
+`reference` files first and then the `mutant` files. A reused check does not run again. Editing the
+assertion, editing a replacement file, or recording a different run makes the next `grade` execute
+it. The digest ignores `weight`, so editing only the weight reuses the stored result. A replacement
+source that is missing fails grading even when a stored result exists, and result files for ids no
+longer in `evals.json` are deleted. `eval-magic grade --overwrite` ignores every stored result and
+executes each check again.
+
+An unverifiable result is stored and reused like any other, so a command that timed out is not run
+again by the next `grade`. To retry it, run `grade --overwrite`, or edit the check: changing
+`timeout_seconds` makes the next `grade` execute it, and changing only `weight` does not.
+
+Mutation checks need task-scoped environments. Grading stops with a "fresh iteration" error when two
+dispatch tasks share one environment, so build a new iteration rather than grading such a
+directory.

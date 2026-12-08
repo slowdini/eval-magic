@@ -456,5 +456,6 @@ fn ingests_without_transcripts_while_guard_is_armed_and_aggregates() {
 }
 
 mod matrix;
+mod mutation;
 mod partial_dispatch;
 mod unverifiable;

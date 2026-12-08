@@ -321,6 +321,12 @@ pub fn measure_iteration_diff_scopes(
                 task.eval_id, task.condition
             )));
         }
+        if run_dir.join("mutation-checks").exists() {
+            return Err(PipelineError::Message(format!(
+                "cannot capture diff scope for {}/{}{run_label} after mutation checks have run; rebuild the iteration",
+                task.eval_id, task.condition
+            )));
+        }
 
         let record = measure_task_diff(Path::new(eval_root), run_dir)?;
         if !record.omitted.is_empty() {
