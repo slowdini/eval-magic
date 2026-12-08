@@ -168,7 +168,8 @@ with no project skill roots, the setting is recorded and makes no filesystem cha
 
 Generated staging slugs are collision-safe: if the codebase owns that exact directory, the
 runner backs it up, stages the evaluated copy for that arm, and restores the original during
-cleanup. An explicit `--stage-name` remains stricter and refuses to clobber an occupied directory.
+cleanup. The real names `--neutral-prompt` stages are backed up and restored the same way. An
+explicit `--stage-name` remains stricter and refuses to clobber an occupied directory.
 
 The effective `exclude_skill_sources` value is recorded with each codebase in `conditions.json`,
 every task in `dispatch.json`, every `run.json`, `benchmark.json`, and promoted `BASELINE.md`.
@@ -326,7 +327,9 @@ paths. Seeding a task-specific file into a real project is the common case:
 }
 ```
 
-An overlay file replaces a codebase file at the same path.
+An overlay file replaces a codebase file at the same path. By default the dispatch prompt lists the
+overlay paths under "Codebase overlay files:"; with `run --neutral-prompt` it does not, so name any
+file the agent needs in the eval's `prompt`.
 
 The baseline the runner commits respects the codebase's `.gitignore`, so ignored build output stays
 out of it. Overlay files and staged skills are committed regardless of what the codebase ignores —

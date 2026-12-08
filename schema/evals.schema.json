@@ -162,7 +162,7 @@
         "files": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Codebase overlay destination paths relative to the task repository. Sources use the same paths beneath the skill's evals/ directory, or beneath files_root when set. Applied after the codebase and condition skills are staged. The normalized first component may not be .git (case-insensitive) because root Git metadata is runner-owned; nested .git paths are allowed. To record the overlay as its own commit, set files_commit."
+          "description": "Codebase overlay destination paths relative to the task repository. Sources use the same paths beneath the skill's evals/ directory, or beneath files_root when set. Applied after the codebase and condition skills are staged. The normalized first component may not be .git (case-insensitive) because root Git metadata is runner-owned; nested .git paths are allowed. To record the overlay as its own commit, set files_commit. The dispatch prompt lists these paths unless the run used `--neutral-prompt`."
         },
         "plan_source": {
           "type": "string",

@@ -266,7 +266,8 @@ non-empty list:
 With a list, `--skill` selects the eval owner: the member whose `evals/` directory supplies the
 definitions and overlay files, and whose name owns the workspace and promotion destination. The
 owner must appear in the list. `--stage-name` is unavailable because one override cannot name
-several staged skills.
+several staged skills. `--neutral-prompt` does work with a list: each member is staged under its
+own name.
 
 Every treatment member is copied into the eval home before any dispatch runs, and each condition
 stages from those copies. Mode A stages all treatment members in `with_skill` and none in
@@ -314,6 +315,50 @@ The check compares resolved paths, so a symlinked route to a live directory is r
 direct one. Aliases are the ordinary case rather than an evasion: on macOS `$TMPDIR` sits under
 `/var`, itself a link to `/private/var`, so a dispatch that builds an absolute path from its own
 environment spells one directory a different way than the runner recorded it.
+
+## Neutral dispatch prompt
+
+By default the dispatch prompt tells both arms that the task is a skill evaluation, lists the
+overlay files, and tells the treatment arm which identifier its skill is staged under and where
+its `SKILL.md` is. `eval-magic run --neutral-prompt` removes that text:
+
+- the "single test case for a skill evaluation framework" opener, in both arms;
+- the `Codebase overlay files:` list, in both arms. The files are still placed in the
+  environment, so the eval's `prompt` must name any file the agent needs;
+- the `No skill is loaded.` line a skill-free arm carries when it has neither an inventory nor
+  a `--bootstrap` file;
+- the sentences that name the staged identifier and the fallback path to the staged `SKILL.md`;
+- the lines that introduce `--bootstrap` content, which stays inside `<session-start-context>`.
+
+So that the harness resolves the skill without being told an identifier, every skill under test
+is staged under its real name (for example `.claude/skills/my-skill/`) instead of the
+`slow-powers-eval-…` slug. The skill stays in the available-skills inventory, because that
+listing is the treatment. The flag works in both modes, with a multi-skill treatment, and on
+every built-in harness. It is mutually exclusive with `--stage-name`, and `conditions.json`
+records `neutral_prompt: true`.
+
+What stays: the `Task environment:` and scratch lines, the `Instructions:` block, the
+`User request:` label, and the path of the prompt file the harness is told to read. The option
+reduces what a dispatch discloses; it does not make a dispatch indistinguishable from real use.
+
+### Real names and live copies
+
+A real name can collide with a live copy of the same skill, which the slug avoided:
+
+- On Claude Code a user-scope skill of the same name takes precedence over the project skill,
+  so the staged copy can be the one that does not load. A live copy of the subject is a
+  `comparison-invalid` finding under either naming, because the control arm can load it; the real
+  name adds no further kind of finding, and `plugin-shadow.json` reports it the same way.
+- On Claude Code a transcript cannot prove a live direct copy absent from the treatment arm,
+  because the staged copy advertises the same runtime id. Exclude the live copy with the
+  remedies above, then declare it with `isolates_live_sources`.
+- A plugin copy keeps its namespaced runtime id (`<plugin>:<skill>`), so it stays verifiable.
+- A codebase that already owns `.claude/skills/<name>` has it backed up while the run stages the
+  evaluated copy and restored at teardown, as it does for a generated slug.
+
+A harness that restricts skill names (OpenCode and Antigravity: lowercase letters, digits and
+single hyphens, at most 64 characters; Cline: lowercase letters, digits, hyphens and
+underscores) fails the run with that rule rather than renaming the skill.
 
 ## The task repository is a separate boundary
 

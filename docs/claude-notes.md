@@ -170,7 +170,10 @@ Verified against 2.1.220/2.1.223:
 Staged skills live at `.claude/skills/` in each env; discovery is structural and cwd-relative, and
 envs are fully built before any dispatch runs, so there is no mid-session staging hazard. The Skill
 tool resolves the staged directory name directly: the frontmatter `name:` is **not** rewritten
-(`rewrites_frontmatter_name` is false) and the natural name is advertised.
+(`rewrites_frontmatter_name` is false) and the natural name is advertised. `run --neutral-prompt`
+stages the skill under its real directory name, which is what the Skill tool resolves and what the
+native skill listing shows, so the prompt needs no identifier sentence. The conspicuous slug is the
+default because a real name can collide with a live copy.
 
 ## Isolating from installed plugins
 
