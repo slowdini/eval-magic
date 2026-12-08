@@ -42,5 +42,6 @@ mod plan_mode;
 mod runbook;
 mod shadow_runtime_id;
 mod skill_source;
+mod staged_read;
 mod staging;
 mod statistical_floor;

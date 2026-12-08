@@ -779,9 +779,15 @@ pub(crate) enum Commands {
     /// Injects one `__skill_invoked` meta-check per treatment member. Deterministic
     /// harnesses match each member's staged slug using the invocation signature in
     /// the harness descriptor; other harnesses emit one LLM fallback task per
-    /// member. A multi-skill run satisfies the suite-level check when any member was
-    /// invoked, while `grading.json` and `benchmark.json` retain each member's result.
-    /// The meta-check does not count toward the substantive `pass_rate`.
+    /// member. Where the descriptor declares a deterministic signature, a
+    /// best-effort read of the member's staged `SKILL.md` also counts as use,
+    /// whether through the shell or a read tool, by relative path or glob, or as
+    /// one part of a compound command. The meta result then carries
+    /// `via: staged_read` instead of `via: signature`. A read shows the file was
+    /// opened, not that the command succeeded. A multi-skill run satisfies the
+    /// suite-level check when any member was invoked, while `grading.json` and
+    /// `benchmark.json` retain each member's result. The meta-check does not
+    /// count toward the substantive `pass_rate`.
     ///
     /// Assertions come from the live `evals.json`, not the copy the iteration froze:
     /// `assertions` and `skill_should_trigger` are read from `<skill>/evals/evals.json`
@@ -837,6 +843,13 @@ pub(crate) enum Commands {
     /// warning, because conditions that lose different numbers of checks are not compared
     /// like for like. See `eval-magic docs judging` and
     /// `eval-magic docs assertions`.
+    ///
+    /// For a condition with a skill loaded, `skill_invocation_n` and
+    /// `skill_invocation_rate` count the runs whose `__skill_invoked` check
+    /// passed, and `skill_read_only_n` counts those that passed only through a
+    /// staged `SKILL.md` read rather than a host-reported invocation. A rate below
+    /// 1 adds a validity warning, which names the read-only count when it is above
+    /// 0. See `eval-magic docs judging`.
     ///
     /// Read `validity_warnings` before trusting the delta. Raw `diff_scope` entries
     /// are diagnostic context rather than an optimization target: smaller is not

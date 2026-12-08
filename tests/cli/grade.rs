@@ -10,6 +10,7 @@ use std::fs;
 mod assertion_source;
 mod rubric;
 mod sampling;
+mod staged_read;
 mod transcript_ordering;
 
 /// Write `<skill_sub>/SKILL.md` and `<skill_sub>/evals/evals.json`.
@@ -921,6 +922,7 @@ fn grade_finalize_folds_responses_into_grading() {
     assert_eq!(grading["assertion_results"][0]["id"], json!("a1"));
     assert_eq!(grading["assertion_results"][0]["passed"], json!(true));
     assert_eq!(grading["meta_summary"]["skill_invoked"], json!(true));
+    assert_eq!(grading["meta_results"][0]["via"], json!("signature"));
 }
 
 /// #308: a frozen shell-role pattern must grade identically on every harness.

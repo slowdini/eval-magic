@@ -204,7 +204,8 @@ and token usage — there are no per-line timestamps. Runner-driven eval duratio
 runner's monotonic subprocess measurement; this native duration remains the fallback for historical
 completion artifacts. `system`, `rate_limit_event`, and other non-message events are skipped. The
 transcript exposes Skill-tool invocations, so the `__skill_invoked` meta-check is deterministic
-here.
+here. A `Bash` `cat` or `Read` of the staged `SKILL.md` is credited too (`via: staged_read`), though
+the `tool_result` string carries no error flag, so a failed read cannot be told from a good one.
 
 The `result` event's usage becomes the `usage` breakdown in `timing.json`: `usage.input_tokens`,
 `usage.cache_creation_input_tokens` (cache write), `usage.cache_read_input_tokens` and

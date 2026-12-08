@@ -68,6 +68,11 @@
         "id": { "type": "string" },
         "skill_name": { "type": "string", "description": "Treatment member checked; absent for scalar legacy artifacts." },
         "passed": { "type": "boolean" },
+        "via": {
+          "type": "string",
+          "enum": ["signature", "staged_read"],
+          "description": "How a code-checked skill-invocation result found the skill in use: the harness's declared deterministic signal (signature), or a best-effort read of the staged SKILL.md when no declared signal matched (staged_read, weaker evidence). Absent on failing results and on behavioral-influence fallback results."
+        },
         "evidence": { "type": "string" },
         "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "grader": {

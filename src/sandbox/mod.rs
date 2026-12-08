@@ -40,7 +40,9 @@ pub use policy::{
     classify_bash, command_arg, is_mcp_tool, is_patch_tool, is_shell_tool, is_under, is_under_any,
     is_under_through_links, is_worktree_tool, is_write_tool, mcp_tool_allowed, path_arg,
 };
-pub(crate) use shell_targets::{command_reads_literal_path, literal_words};
+pub(crate) use shell_targets::{
+    command_reads_literal_path, command_reads_staged_path, literal_words,
+};
 pub use shell_writes::{ShellWrite, shell_writes};
 
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -182,6 +182,13 @@ portable: grading identifies a native tool name's role from the run's own descri
 the pattern against every spelling `all_tool_vocabulary()` declares for that role, so one authored
 assertion measures the same behavior on every harness (#308).
 
+Where the descriptor declares a deterministic skill signature, `__skill_invoked` also credits a
+best-effort read of the staged `SKILL.md` (`via: staged_read`) when the declared signal did not
+match. The run's own `[tools]` shell and read roles pick the calls scanned, and a read is judged on
+its command or path alone: the Claude Code and OpenCode transcript parsers drop the tool result's
+error flag, so a failed `cat` there credits the same as a successful one. Codex's exact-path form
+stays strict and reports `via: signature`.
+
 **Sub-capability: permission-denied tool results.** A refused tool call can be reported in the
 event stream or a paired harness capture while the overall dispatch still exits 0. On its own that
 is easy to miss: the run grades normally and may degrade to static reasoning. A named denial reader

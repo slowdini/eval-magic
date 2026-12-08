@@ -39,7 +39,8 @@ use crate::core::fs::write_json;
 use crate::core::layout;
 use crate::core::{
     CodebaseUse, ConditionsRecord, ConversationEvent, ConversationRecord, GradingResult, Mode,
-    ResponderEnding, ResponderStopCause, SessionMode, SkillSource, TimingRecord, TimingSource,
+    ResponderEnding, ResponderStopCause, SessionMode, SkillSource, SkillUseVia, TimingRecord,
+    TimingSource,
 };
 use crate::pipeline::DiffScopeMetrics;
 use crate::pipeline::error::PipelineError;
@@ -116,6 +117,10 @@ struct ConditionSummary {
     /// Present (possibly `null`) only when the skill was loaded.
     #[serde(skip_serializing_if = "Option::is_none")]
     skill_invocation_rate: Option<Option<f64>>,
+    /// Runs counted in `skill_invocation_rate` only because a staged
+    /// `SKILL.md` read was found. Present exactly when `skill_invocation_n` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skill_read_only_n: Option<usize>,
     /// Per-treatment-member invocation rollup. Present only for multi-skill
     /// artifacts; the suite-level fields above retain their established shape.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -215,6 +220,8 @@ struct Bucket {
     durations: Vec<f64>,
     tokens: Vec<f64>,
     skill_invoked: Vec<bool>,
+    /// Runs whose invocation check passed only through a staged `SKILL.md` read.
+    skill_read_only: usize,
     skill_invoked_by_skill: HashMap<String, Vec<bool>>,
     had_skill_loaded: bool,
     /// Usage of every run slot, graded or not.
@@ -395,6 +402,14 @@ pub fn aggregate(
                     bucket.skill_invoked.push(invoked);
                 }
                 if let Some(results) = &grading.meta_results {
+                    let passed_via = |via| {
+                        results
+                            .iter()
+                            .any(|result| result.passed && result.via == Some(via))
+                    };
+                    if passed_via(SkillUseVia::StagedRead) && !passed_via(SkillUseVia::Signature) {
+                        bucket.skill_read_only += 1;
+                    }
                     for result in results {
                         if let Some(skill_name) = &result.skill_name {
                             bucket
@@ -456,6 +471,7 @@ pub fn aggregate(
             total_tokens: stats(&bucket.tokens, 0),
             skill_invocation_n,
             skill_invocation_rate,
+            skill_read_only_n: bucket.had_skill_loaded.then_some(bucket.skill_read_only),
             skill_invocations: (!bucket.skill_invoked_by_skill.is_empty()).then(|| {
                 bucket
                     .skill_invoked_by_skill
@@ -536,9 +552,16 @@ pub fn aggregate(
             && rate < 1.0
         {
             let n = summaries[cond].skill_invocation_n.unwrap_or(0);
+            let read_clause = match summaries[cond].skill_read_only_n {
+                Some(read_only) if read_only > 0 => format!(
+                    "; {read_only} counted from a staged SKILL.md read, not a host-reported \
+                     invocation"
+                ),
+                _ => String::new(),
+            };
             validity_warnings.push(format!(
                 "condition '{cond}' had skill loaded but invocation rate {:.0}% ({n} runs \
-                 checked) — substantive results may not reflect skill effectiveness.",
+                 checked{read_clause}) — substantive results may not reflect skill effectiveness.",
                 rate * 100.0
             ));
         }
