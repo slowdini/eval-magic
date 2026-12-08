@@ -202,7 +202,7 @@
         "skill_should_trigger": {
           "type": "boolean",
           "default": true,
-          "description": "Whether the skill-under-test is expected to fire on this eval. Defaults to true. Set false for negative evals where correct behavior is NOT invoking the skill (e.g. an over-trigger guard); such evals are excluded from the skill-invocation rate and its validity warning."
+          "description": "Whether the skill-under-test is expected to fire on this eval. Defaults to true. Set false for negative evals where correct behavior is NOT invoking the skill (e.g. an over-trigger guard): the treatment run is checked for non-invocation (__skill_not_invoked) and reported as skill_non_invocation in benchmark.json, outside the skill-invocation rate and its validity warning."
         },
         "assertions": {
           "type": "array",

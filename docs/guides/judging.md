@@ -182,6 +182,50 @@ command-check setup files are injected or a mutation check swaps a file, and kee
 that boundary prevents a judge from confusing runner-owned mutations with agent work. Mechanical assertion results remain runner-owned and are
 merged during `finalize`.
 
+## Negative evals
+
+An eval with `"skill_should_trigger": false` is a negative eval: correct behavior is to leave the
+skill alone, as in an over-trigger guard. Instead of `__skill_invoked`, each treatment member gets a
+`__skill_not_invoked` check, written by `grade` from the transcript to
+`judge-responses/__skill_not_invoked.json` (`__skill_not_invoked__skill-N.json` for a multi-skill
+treatment, with the member's `skill_name`). Every member must stay unused for the run to pass. The
+check uses the same evidence as `__skill_invoked`, including the best-effort staged `SKILL.md` read
+described under "Sample an LLM judge", and it never emits a judge task: a judge can estimate that a
+skill influenced a response, but it cannot prove the skill was never used. The control arm stages no
+skill and is not measured.
+
+A member's result is one of three outcomes:
+
+- **Passed** (`passed: true`): the transcript is complete and shows no use of the skill.
+- **Used** (`passed: false`, with `via`): the skill was found in use. `via: signature` is the
+  harness's declared signal, and `via: staged_read` is the read check, which is weaker evidence. A
+  use is conclusive even when the transcript is incomplete, so it fails the run either way.
+- **Unverifiable** (`passed: false`, `unverifiable: "evidence_incomplete"`): no use was seen, but the
+  evidence cannot show absence. A missing result never counts as a pass.
+
+A run is unverifiable when its transcript is incomplete by the rule that governs a `transcript_check`
+with `expect: "absent"` (see `eval-magic docs assertions`): no `run.json`, no conversation record, a
+timed-out conversation, or a delivered round with no recorded assistant message or tool call. It is
+also unverifiable when it has no deterministic skill signal to look for: the harness descriptor sets
+`surfaces_skill_invocation = false`, the run used `--no-stage`, or the run record has no staged slug
+or path for the member. `grade` names each such member on stderr. `finalize` records a missing
+response as unverifiable too, so an iteration graded without `grade` first does not pass by omission.
+
+`grading.json` records the result under `meta_results` with id `__skill_not_invoked`.
+`meta_summary.skill_invoked` states what was observed, as for any run: `true` when a member was used,
+`false` when every member was confirmed unused, and `null` when that is undetermined. A used or
+unverifiable member is counted in `meta_summary.failed`, and `meta_summary.unverifiable` counts the
+unverifiable ones.
+
+`benchmark.json` reports negative runs apart from the invocation rate, which they stay out of. Each
+condition with the skill loaded and at least one graded negative run gets
+`skill_non_invocation: { n, rate, unverifiable }`. `n` counts runs whose outcome was determined
+(unused or used), `rate` is the share of those that did not use the skill (`null` when `n` is 0),
+and `unverifiable` counts the runs that could not be checked, which `n` and `rate` leave out. A run
+that used the skill is a false trigger, reported by `finalize` on stderr and in `rate`, not as a
+validity warning. Unverifiable runs do add a validity warning, because a rate that silently drops
+them can read better than the evidence supports.
+
 ## Sample an LLM judge
 
 An authored `llm_judge` assertion can request several independent verdicts for the same run:

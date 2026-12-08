@@ -8,6 +8,7 @@ use predicates::str::contains;
 use std::fs;
 
 mod assertion_source;
+mod negative_invocation;
 mod rubric;
 mod sampling;
 mod staged_read;
@@ -115,7 +116,9 @@ fn grade_codex_staged_run_uses_llm_meta_check_with_skill_content() {
     ));
 }
 
-/// `grade` (emit): evals marked `skill_should_trigger: false` get no meta-check.
+/// `grade` (emit): evals marked `skill_should_trigger: false` get no judged
+/// skill-invocation meta-check. Their treatment cell gets a code-checked
+/// non-invocation result instead, and never a judge task.
 #[test]
 fn grade_omits_meta_check_for_negative_evals() {
     use serde_json::json;
@@ -177,7 +180,11 @@ fn grade_omits_meta_check_for_negative_evals() {
         }
     }
 
-    grade_cmd(&cwd, &skill_dir, None).assert().success();
+    let output = grade_cmd(&cwd, &skill_dir, None)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
 
     let tasks: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(iteration_dir.join("judge-tasks.json")).unwrap())
@@ -190,6 +197,8 @@ fn grade_omits_meta_check_for_negative_evals() {
         .map(|t| t["eval_id"].as_str().unwrap())
         .collect();
     assert_eq!(meta_eval_ids, vec!["pos-eval"]);
+
+    negative_invocation::assert_unverifiable_without_a_signal(&iteration_dir, &output.stderr);
 }
 
 /// `grade` (emit) names `finalize` as the step after the judges, not

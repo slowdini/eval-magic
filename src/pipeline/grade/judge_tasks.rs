@@ -4,7 +4,9 @@
 //! `(eval, condition)` it builds judge prompts for `llm_judge` (pass/fail) and
 //! `rubric_judge` (point-level) assertions and a
 //! skill invocation/access meta-check (code-checked from the transcript when
-//! possible, else emitted as a behavioral-influence judge task), writing
+//! possible, else emitted as a behavioral-influence judge task; an eval marked
+//! `skill_should_trigger: false` gets a code-checked non-invocation check instead
+//! and never a judge task), writing
 //! `judge-tasks.json` plus the per-assertion prompt files. `transcript_check`
 //! assertions are not dispatched here — they are graded directly in `finalize`.
 
@@ -19,7 +21,8 @@ use crate::adapters::SkillEvidenceSignature;
 use crate::core::fs::{artifact_path, write_json};
 use crate::core::layout;
 use crate::core::{
-    Assertion, AssertionRubricJudge, ConditionSkill, RunRecord, SKILL_INVOKED_META_ID, SkillUseVia,
+    Assertion, AssertionRubricJudge, ConditionSkill, RunRecord, SKILL_INVOKED_META_ID,
+    SKILL_NOT_INVOKED_META_ID, SkillUseVia,
 };
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::io::now_iso8601;
@@ -31,8 +34,10 @@ use super::evidence::{EvidenceBundleRef, JUDGE_PROMPT_BYTE_LIMIT, build_evidence
 use super::judge_sample_count;
 use super::stale_verdicts;
 
+mod non_invocation;
 mod skill_evidence;
 
+use non_invocation::{NonInvocationMember, non_invocation_outcome};
 pub use skill_evidence::check_skill_invoked_from_transcript;
 use skill_evidence::{
     SkillUse, skill_invoked_rubric, skill_use_from_transcript, staged_read_evidence,
@@ -108,11 +113,14 @@ pub(super) fn judge_response_stem(assertion_id: &str, sample_index: Option<u32>)
     )
 }
 
-pub(super) fn meta_response_stem(index: usize, multi_skill: bool) -> String {
+/// Response/prompt filename stem for a skill meta-check (`meta_id` is
+/// `SKILL_INVOKED_META_ID` or `SKILL_NOT_INVOKED_META_ID`): the id, plus `__skill-N` for
+/// the Nth member of a multi-skill treatment.
+pub(super) fn meta_response_stem(meta_id: &str, index: usize, multi_skill: bool) -> String {
     if multi_skill {
-        format!("{SKILL_INVOKED_META_ID}__skill-{}", index + 1)
+        format!("{meta_id}__skill-{}", index + 1)
     } else {
-        SKILL_INVOKED_META_ID.to_string()
+        meta_id.to_string()
     }
 }
 
@@ -414,11 +422,19 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                     }
                 }
 
-                // Skill-invocation meta-check. Negative evals (skill_should_trigger:
-                // false) expect non-invocation, so they carry no meta-check.
-                if !condition_skills.is_empty() && ev.skill_should_trigger != Some(false) {
+                // Skill meta-check. A positive eval asserts the skill was used
+                // (`__skill_invoked`); a negative one (skill_should_trigger: false)
+                // asserts it was not (`__skill_not_invoked`). Only the former can fall
+                // back to a judge task: absence is never judged, only code-checked.
+                if !condition_skills.is_empty() {
+                    let negative = ev.skill_should_trigger == Some(false);
                     for (index, treatment) in condition_skills.iter().enumerate() {
-                        let stem = meta_response_stem(index, *multi_skill);
+                        let meta_id = if negative {
+                            SKILL_NOT_INVOKED_META_ID
+                        } else {
+                            SKILL_INVOKED_META_ID
+                        };
+                        let stem = meta_response_stem(meta_id, index, *multi_skill);
                         let response_path = judge_responses_dir.join(format!("{stem}.json"));
                         let staged_path = if *multi_skill {
                             run_record.skills.as_deref().and_then(|skills| {
@@ -447,6 +463,33 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                                         staged_path.is_some()
                                     }
                                 });
+                        if negative {
+                            let outcome = non_invocation_outcome(
+                                &run_record,
+                                &NonInvocationMember {
+                                    name: &treatment.name,
+                                    staged_slug: treatment.staged_skill_slug.as_deref(),
+                                    staged_path,
+                                    target_available: deterministic_target_available,
+                                    multi_skill: *multi_skill,
+                                },
+                                skill_signature.as_ref(),
+                                &read_vocabulary,
+                            );
+                            write_json(&response_path, &outcome.response)?;
+                            summary.meta_code_checked += 1;
+                            if let Some(reason) = outcome.unverifiable_reason {
+                                let run = slot
+                                    .run_index
+                                    .map(|k| format!("/run-{k}"))
+                                    .unwrap_or_default();
+                                summary.warnings.push(format!(
+                                    "{}/{cond}{run}: non-invocation of skill '{}' could not be checked: {reason}",
+                                    ev.id, treatment.name
+                                ));
+                            }
+                            continue;
+                        }
                         if deterministic_target_available {
                             let signature = skill_signature
                                 .as_ref()

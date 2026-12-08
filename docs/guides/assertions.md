@@ -73,7 +73,9 @@ A runner-owned check can end without establishing a pass or a failure. Its resul
 - `inconclusive`: a `mutation_check` could not give a verdict, because its reference run failed or a
   signal ended one of its runs, so the result proves nothing.
 - `evidence_incomplete`: a `transcript_check` with `expect: "absent"` could not be graded, because
-  the run's transcript is missing or cut short.
+  the run's transcript is missing or cut short. The `__skill_not_invoked` check of a
+  `skill_should_trigger: false` eval carries it for the same reason, and also when the run has no
+  deterministic skill signal (see `eval-magic docs judging`).
 
 An unverifiable result has `passed: false` and counts as failed, by its weight like any other
 failed result. The cause is often the agent's own work, such as a loop that never ends or code that

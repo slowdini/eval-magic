@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 
+mod negative_invocation;
 mod skill_evidence;
 
 fn add_skill(skill_dir: &Path, name: &str) {

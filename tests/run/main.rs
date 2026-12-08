@@ -35,6 +35,7 @@ mod ignore_files;
 mod judges;
 mod lifecycle;
 mod multi_skill;
+mod negative_invocation;
 mod neutral_prompt;
 mod opencode;
 mod opencode_permission_denials;

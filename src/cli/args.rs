@@ -801,6 +801,15 @@ pub(crate) enum Commands {
     /// `benchmark.json` retain each member's result. The meta-check does not
     /// count toward the substantive `pass_rate`.
     ///
+    /// For an eval with `skill_should_trigger: false`, `grade` writes a
+    /// `__skill_not_invoked` result per treatment member from the transcript instead,
+    /// and emits no judge task for it. `passed` means the transcript is complete and
+    /// shows no use of the skill. A skill found in use fails with `via`, even when
+    /// the transcript is incomplete. A missing or incomplete transcript (`timed_out`,
+    /// no conversation record, a round with no events) or a harness with no
+    /// deterministic signal is `unverifiable`, never a pass. `finalize` prints a
+    /// line for each case. See `eval-magic docs judging`.
+    ///
     /// Assertions come from the live `evals.json`, not the copy the iteration froze:
     /// `assertions` and `skill_should_trigger` are read from `<skill>/evals/evals.json`
     /// per eval id, while everything the run was defined by — prompt, files, turns,
@@ -863,6 +872,14 @@ pub(crate) enum Commands {
     /// staged `SKILL.md` read rather than a host-reported invocation. A rate below
     /// 1 adds a validity warning, which names the read-only count when it is above
     /// 0. See `eval-magic docs judging`.
+    ///
+    /// Runs of a `skill_should_trigger: false` eval stay out of those fields and
+    /// are reported as `skill_non_invocation` instead: `n` is the runs whose
+    /// outcome was determined (skill unused or used), `rate` the share that did
+    /// not use the skill (`null` when `n` is 0), and `unverifiable` the runs that
+    /// could not be checked, which `n` and `rate` leave out. Unverifiable runs add
+    /// a validity warning; a run that used the skill does not. See
+    /// `eval-magic docs judging`.
     ///
     /// Read `validity_warnings` before trusting the delta. Raw `diff_scope` entries
     /// are diagnostic context rather than an optimization target: smaller is not
