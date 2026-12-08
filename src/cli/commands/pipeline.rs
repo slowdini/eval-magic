@@ -169,6 +169,9 @@ pub(crate) fn run_record_runs(args: CommonArgs) -> anyhow::Result<()> {
     if let Some(warning) = result.permission_denial_warning() {
         eprintln!("{warning}");
     }
+    if let Some(warning) = result.mcp_server_warning() {
+        eprintln!("{warning}");
+    }
     Ok(())
 }
 

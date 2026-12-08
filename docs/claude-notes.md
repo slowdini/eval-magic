@@ -164,6 +164,21 @@ Verified against 2.1.220/2.1.223:
   `subtype == "init"`, not `type == "system"` alone — `parse_claude_stream_json_full`'s `session_id`
   scan matches only on the latter and happens to be safe because both events carry the same id.
 - Resumed turns (`--resume`) emit their own full `init` event, so per-turn evidence exists.
+- `init.mcp_servers` is an array of `{name, status, source?}`. `status` is one of `pending`,
+  `connected`, `failed`, `needs-auth` or `disabled`; the SDK documents `name` and `status`, and
+  `source` (`claudeai`, `plugin`) is observed. `init` is written before account connectors attach:
+  130 of 162 saved captures (claude 2.1.293 and 2.1.337) listed no servers at all, although servers
+  appeared later in the stream.
+- `{"type":"system","subtype":"commands_changed","commands":[...]}` re-emits the full slash-command
+  list whenever it changes. It was observed in 2.1.337 and is not in the SDK documentation. MCP
+  prompts appear as `mcp__<server>__<prompt>`, where `<server>` is the normalized server name:
+  characters outside `A-Za-z0-9_-` become `_`, and for claude.ai names repeated underscores collapse
+  and the ends are trimmed (`claude.ai langfuse (2)` becomes `claude_ai_langfuse_2`). Only servers
+  that expose prompts appear, so this is a lower bound.
+- `parse_claude_mcp_servers` reads both events. `TranscriptSection::parse_session_surface` overlays
+  its result onto the declarative surface, because the declarative mapping has no field for MCP
+  servers. `parse_claude_session_surface` deliberately does not return them, so the differential
+  test keeps comparing skills and plugins only.
 
 ## Skill discovery & staging
 

@@ -570,6 +570,55 @@ mod tests {
     }
 
     #[test]
+    fn validates_session_surface_mcp_servers_and_rejects_unexpected_content() {
+        let report = json!({
+            "generated": "2026-12-05T00:00:00.000Z",
+            "iteration": 1,
+            "tasks_with_evidence": 1,
+            "tasks_without_evidence": 0,
+            "tasks": [{
+                "eval_id": "e1",
+                "condition": "with_skill",
+                "rounds": [{
+                    "round": 1,
+                    "surface": {
+                        "advertised_skills": [],
+                        "loaded_plugins": [],
+                        "mcp_servers": [
+                            {"name": "a", "status": "connected", "source": "plugin",
+                             "evidence": "init"},
+                            {"name": "b", "evidence": "commands_changed"}
+                        ],
+                    },
+                }],
+            }],
+        });
+        let validate = |report: &Value| {
+            validate_against_schema::<Value>(
+                SchemaName::SessionSurface,
+                report,
+                "session-surface.json",
+            )
+        };
+        validate(&report).unwrap();
+
+        let mut guessed = report.clone();
+        guessed["tasks"][0]["rounds"][0]["surface"]["mcp_servers"][0]["evidence"] = json!("guess");
+        assert!(validate(&guessed).is_err(), "unknown evidence kind");
+
+        let mut extra = report.clone();
+        extra["tasks"][0]["rounds"][0]["surface"]["mcp_servers"][0]["transport"] = json!("stdio");
+        assert!(validate(&extra).is_err(), "unexpected key");
+
+        let mut unproven = report;
+        unproven["tasks"][0]["rounds"][0]["surface"]["mcp_servers"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("evidence");
+        assert!(validate(&unproven).is_err(), "missing evidence");
+    }
+
+    #[test]
     fn tool_invocation_ordinal_must_be_an_integer() {
         let mut data = valid_run_record();
         data["tool_invocations"] = json!([{ "name": "Bash", "ordinal": "zero" }]);

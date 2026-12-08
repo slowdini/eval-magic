@@ -490,6 +490,86 @@ fn run_mode_flag_is_rejected() {
 }
 
 #[test]
+fn claude_ingest_flags_a_dispatch_that_had_mcp_servers() {
+    // Account connectors attach after the init event, so the only sign of one is
+    // a later `commands_changed` event listing its prompts.
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--harness", "claude-code"])
+        .assert()
+        .success();
+
+    let tasks = read_json(&iteration_dir(&cwd).join("dispatch.json"))["tasks"]
+        .as_array()
+        .expect("dispatch.json carries tasks[]")
+        .clone();
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    for task in &tasks {
+        let commands_changed = if task["condition"].as_str() == Some("with_skill") {
+            concat!(
+                r#"{"type":"system","subtype":"commands_changed","commands":[{"name":"mcp","builtin":true},"#,
+                r#"{"name":"mcp__claude_ai_Notion__make-this-a-notion-page","description":"x"}]}"#,
+                "\n",
+            )
+        } else {
+            ""
+        };
+        write_task_transcript(
+            &cwd,
+            task,
+            "claude-events.jsonl",
+            &format!(
+                concat!(
+                    r#"{{"type":"system","subtype":"hook_started"}}"#,
+                    "\n",
+                    r#"{{"type":"system","subtype":"init","session_id":"s1","skills":[],"plugins":[]}}"#,
+                    "\n",
+                    "{commands_changed}",
+                    r#"{{"type":"result","subtype":"success","is_error":false,"result":"done","duration_ms":5,"usage":{{"input_tokens":1,"output_tokens":1}}}}"#,
+                    "\n",
+                ),
+                commands_changed = commands_changed
+            ),
+        );
+    }
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["record-runs", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--workspace-dir"])
+        .arg(cwd.join(".eval-magic"))
+        .args(["--harness", "claude-code", "--iteration", "1"])
+        .assert()
+        .success()
+        .stderr(contains("had MCP servers attached"))
+        .stderr(contains("claude_ai_Notion"));
+
+    let report = read_json(&iteration_dir(&cwd).join("session-surface.json"));
+    let surface_of = |condition: &str| {
+        report["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["condition"] == condition)
+            .unwrap()["rounds"][0]["surface"]
+            .clone()
+    };
+    assert_eq!(
+        surface_of("with_skill")["mcp_servers"],
+        serde_json::json!([{"name": "claude_ai_Notion", "evidence": "commands_changed"}])
+    );
+    assert!(
+        surface_of("without_skill").get("mcp_servers").is_none(),
+        "{report}"
+    );
+}
+
+#[test]
 fn claude_ingest_reports_permission_denied_tool_calls() {
     // #180: a refused tool call still appears in the transcript and the dispatch
     // still exits 0, so without this report a run that degraded to static

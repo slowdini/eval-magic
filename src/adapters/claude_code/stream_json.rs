@@ -12,6 +12,7 @@
 //! ignored (they don't deserialize into an assistant/user record, so the shared
 //! extractor skips them).
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
@@ -22,8 +23,8 @@ use crate::core::ToolInvocation;
 use crate::sandbox::{GUARD_REASON_PREFIX, command_arg};
 
 use crate::adapters::transcript::{
-    LoadedPlugin, PermissionDenial, SessionSurface, TranscriptEvent, TranscriptSummary, read_jsonl,
-    recorded_command,
+    LoadedPlugin, McpEvidence, McpServer, PermissionDenial, SessionSurface, TranscriptEvent,
+    TranscriptSummary, read_jsonl, recorded_command,
 };
 
 use super::transcript::{
@@ -177,6 +178,7 @@ pub fn parse_claude_session_surface(path: &Path) -> io::Result<Option<SessionSur
         loaded_plugins: plugins
             .map(|plugins| plugins.iter().filter_map(loaded_plugin).collect())
             .unwrap_or_default(),
+        mcp_servers: Vec::new(),
     }))
 }
 
@@ -202,6 +204,97 @@ fn loaded_plugin(value: &Value) -> Option<LoadedPlugin> {
             .and_then(Value::as_str)
             .map(str::to_string),
     })
+}
+
+/// The MCP servers a capture showed, from two `system` events.
+///
+/// - The last `init` event with an `mcp_servers` array: each entry with a string
+///   `name` becomes an [`McpEvidence::Init`] server carrying the reported
+///   `status` and `source`.
+/// - Every `commands_changed` event: a `mcp__<id>__<prompt>` command names the
+///   server `<id>`. Each event is a full command list rather than a delta, so
+///   the ids are unioned across events. Their [`McpEvidence::CommandsChanged`]
+///   entries carry no status or source.
+///
+/// A server both events showed is listed once, as `init`; the two spell the name
+/// differently (`claude.ai Notion` against `claude_ai_Notion`), so they are matched
+/// by [`loose_key`]. `init` servers come first in stream order, then the
+/// commands-derived ids in ascending order.
+///
+/// The result is a lower bound. The `init` event is written before account
+/// connectors attach, and `commands_changed` shows only servers that expose
+/// prompts, so an empty result never means that no server loaded.
+pub fn parse_claude_mcp_servers(path: &Path) -> io::Result<Vec<McpServer>> {
+    let values = read_jsonl::<Value>(path)?;
+
+    let mut servers: Vec<McpServer> = values
+        .iter()
+        .rev()
+        .filter(|value| is_system_event(value, "init"))
+        .find_map(|init| init.get("mcp_servers").and_then(Value::as_array))
+        .map(|entries| entries.iter().filter_map(init_mcp_server).collect())
+        .unwrap_or_default();
+
+    let init_keys: Vec<String> = servers
+        .iter()
+        .map(|server| loose_key(&server.name))
+        .collect();
+    let prompt_servers: BTreeSet<&str> = values
+        .iter()
+        .filter(|value| is_system_event(value, "commands_changed"))
+        .filter_map(|value| value.get("commands").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|command| command.get("name").and_then(Value::as_str))
+        .filter_map(mcp_prompt_server)
+        .collect();
+    servers.extend(
+        prompt_servers
+            .into_iter()
+            .filter(|id| !init_keys.contains(&loose_key(id)))
+            .map(|id| McpServer {
+                name: id.to_string(),
+                status: None,
+                source: None,
+                evidence: McpEvidence::CommandsChanged,
+            }),
+    );
+    Ok(servers)
+}
+
+fn is_system_event(value: &Value, subtype: &str) -> bool {
+    value.get("type").and_then(Value::as_str) == Some("system")
+        && value.get("subtype").and_then(Value::as_str) == Some(subtype)
+}
+
+/// One `init.mcp_servers` entry. `name` is required; `status` and `source` pass
+/// through verbatim when they are strings.
+fn init_mcp_server(value: &Value) -> Option<McpServer> {
+    let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
+    Some(McpServer {
+        name: text("name")?,
+        status: text("status"),
+        source: text("source"),
+        evidence: McpEvidence::Init,
+    })
+}
+
+/// The server id of an MCP prompt command named `mcp__<id>__<prompt>`. Anything
+/// else is `None`, including the built-in `/mcp` command and a name with no
+/// second `__` or an empty id.
+fn mcp_prompt_server(command_name: &str) -> Option<&str> {
+    let (id, _prompt) = command_name.strip_prefix("mcp__")?.split_once("__")?;
+    (!id.is_empty()).then_some(id)
+}
+
+/// The name reduced to its lowercase ASCII alphanumerics. Claude normalizes a
+/// server name into the `<id>` of its prompt commands by rules that differ per
+/// source (`claude.ai langfuse (2)` becomes `claude_ai_langfuse_2`), so a plain
+/// character replacement does not reproduce them; comparing these keys does.
+fn loose_key(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 /// Claude Code wraps a PreToolUse hook's output as
@@ -268,6 +361,7 @@ pub fn parse_claude_permission_denials(path: &Path) -> io::Result<Vec<Permission
 
 #[cfg(test)]
 mod tests {
+    use crate::adapters::{McpEvidence, McpServer};
     use serde_json::{Value, json};
     use std::fs;
     use std::path::Path;
@@ -776,5 +870,158 @@ mod tests {
         );
 
         assert_eq!(super::parse_claude_session_surface(&path).unwrap(), None);
+    }
+
+    fn init_with_mcp_servers() -> Value {
+        json!({"type": "system", "subtype": "init", "session_id": "s1", "skills": [], "plugins": [],
+               "mcp_servers": [
+                   {"name": "claude.ai Notion", "status": "connected", "source": "claudeai"},
+                   {"name": "plugin:context7:context7", "status": "connected", "source": "plugin"},
+                   {"name": "claude.ai PostHog", "status": "needs-auth", "source": "claudeai"},
+                   {"name": "claude.ai langfuse (2)", "status": "pending", "source": "claudeai"}]})
+    }
+
+    fn commands_changed_with_mcp_prompts() -> Value {
+        json!({"type": "system", "subtype": "commands_changed", "uuid": "u1",
+               "session_id": "s1", "written_at": "2026-12-05T00:00:00.000Z",
+               "commands": [
+                   {"name": "mcp", "description": "Manage MCP servers", "argumentHint": "", "builtin": true},
+                   {"name": "mcp__claude_ai_Notion__make-this-a-notion-page", "description": "x", "argumentHint": ""},
+                   {"name": "mcp__claude_ai_langfuse_2__summarize", "description": "x", "argumentHint": ""},
+                   {"name": "mcp__claude_ai_Figma__create_design_system_rules", "description": "x", "argumentHint": ""}]})
+    }
+
+    fn init_server(name: &str, status: &str, source: &str) -> McpServer {
+        McpServer {
+            name: name.to_string(),
+            status: Some(status.to_string()),
+            source: Some(source.to_string()),
+            evidence: McpEvidence::Init,
+        }
+    }
+
+    fn prompt_server(name: &str) -> McpServer {
+        McpServer {
+            name: name.to_string(),
+            status: None,
+            source: None,
+            evidence: McpEvidence::CommandsChanged,
+        }
+    }
+
+    fn mcp_servers_of(lines: &[Value]) -> Vec<McpServer> {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(&path, lines);
+        super::parse_claude_mcp_servers(&path).unwrap()
+    }
+
+    #[test]
+    fn mcp_servers_come_from_the_init_event_with_status_and_source() {
+        assert_eq!(
+            mcp_servers_of(&[init_with_mcp_servers()]),
+            [
+                init_server("claude.ai Notion", "connected", "claudeai"),
+                init_server("plugin:context7:context7", "connected", "plugin"),
+                init_server("claude.ai PostHog", "needs-auth", "claudeai"),
+                init_server("claude.ai langfuse (2)", "pending", "claudeai"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_init_roster_plus_commands_changed_prompts_yields_commands_derived_servers() {
+        let init = json!({"type": "system", "subtype": "init", "skills": [], "plugins": [],
+                          "mcp_servers": []});
+        assert_eq!(
+            mcp_servers_of(&[init, commands_changed_with_mcp_prompts()]),
+            [
+                prompt_server("claude_ai_Figma"),
+                prompt_server("claude_ai_Notion"),
+                prompt_server("claude_ai_langfuse_2"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_server_seen_in_both_events_is_listed_once_as_init() {
+        assert_eq!(
+            mcp_servers_of(&[init_with_mcp_servers(), commands_changed_with_mcp_prompts()]),
+            [
+                init_server("claude.ai Notion", "connected", "claudeai"),
+                init_server("plugin:context7:context7", "connected", "plugin"),
+                init_server("claude.ai PostHog", "needs-auth", "claudeai"),
+                init_server("claude.ai langfuse (2)", "pending", "claudeai"),
+                prompt_server("claude_ai_Figma"),
+            ]
+        );
+    }
+
+    #[test]
+    fn commands_from_every_commands_changed_event_are_unioned() {
+        let first = json!({"type": "system", "subtype": "commands_changed",
+                           "commands": [{"name": "mcp__alpha__one"}]});
+        let second = json!({"type": "system", "subtype": "commands_changed",
+                            "commands": [{"name": "mcp__beta__one"}, {"name": "mcp__alpha__two"}]});
+        assert_eq!(
+            mcp_servers_of(&[first, second]),
+            [prompt_server("alpha"), prompt_server("beta")]
+        );
+    }
+
+    #[test]
+    fn commands_that_are_not_mcp_prompts_are_ignored() {
+        let commands = json!({"type": "system", "subtype": "commands_changed", "commands": [
+            {"name": "mcp"},
+            {"name": "mcp__solo"},
+            {"name": "mcp____p"},
+            {"name": "compact"},
+            {"description": "no name at all"},
+            {"name": 7},
+        ]});
+        assert_eq!(mcp_servers_of(&[commands]), []);
+    }
+
+    #[test]
+    fn a_capture_with_no_mcp_evidence_yields_no_servers() {
+        assert_eq!(
+            mcp_servers_of(&[json!({"type": "result", "result": "ok"})]),
+            []
+        );
+        let init_without_the_key = json!({"type": "system", "subtype": "init", "skills": [],
+                                          "plugins": []});
+        assert_eq!(mcp_servers_of(&[init_without_the_key]), []);
+    }
+
+    #[test]
+    fn the_last_init_with_an_mcp_array_wins_and_nameless_entries_are_skipped() {
+        let early = json!({"type": "system", "subtype": "init",
+                           "mcp_servers": [{"name": "early", "status": "connected"}]});
+        let late = json!({"type": "system", "subtype": "init",
+                          "mcp_servers": [{"status": "connected"}, {"name": 3},
+                                          {"name": "late", "status": "failed"}]});
+        let without_roster = json!({"type": "system", "subtype": "init", "skills": []});
+        assert_eq!(
+            mcp_servers_of(&[early, late, without_roster]),
+            [McpServer {
+                name: "late".to_string(),
+                status: Some("failed".to_string()),
+                source: None,
+                evidence: McpEvidence::Init,
+            }]
+        );
+    }
+
+    #[test]
+    fn the_loose_key_drops_case_and_every_non_alphanumeric_character() {
+        assert_eq!(
+            super::loose_key("claude.ai langfuse (2)"),
+            super::loose_key("claude_ai_langfuse_2")
+        );
+        assert_eq!(super::loose_key("claude.ai Notion"), "claudeainotion");
+        assert_ne!(
+            super::loose_key("claude.ai Notion"),
+            super::loose_key("claude.ai Figma")
+        );
     }
 }
