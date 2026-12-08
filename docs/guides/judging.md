@@ -158,7 +158,8 @@ what it changed:
   patch, the manifest lists every patch, and the patches share the space the rest of the bundle
   leaves, so a small patch is kept whole while a large one is cut
 - the conversation transcript, including markers showing where tools were invoked
-- a tool invocation summary with bounded arguments and results
+- a tool invocation summary: every argument and result in full while the bundle has room, shortened
+  by the rule under "How the bounds work" when it does not
 
 The bundle and the judge prompt that inlines it do not state the condition or the resolved skill
 source, although artifact paths in the manifest still contain the condition name.
@@ -349,32 +350,68 @@ shows a difference with fewer runs only when the levels actually separate the co
 ## How the bounds work
 
 Each evidence bundle is at most 98,304 bytes (96 KiB). The complete judge prompt, including its
-rubric and framing, is at most 131,072 bytes (128 KiB). Within the bundle, eval-magic reserves:
+rubric and framing, is at most 131,072 bytes (128 KiB). Within the bundle, eval-magic caps these
+parts at fixed sizes:
 
 - 8 KiB for the task prompt
 - 12 KiB for the final message
+- 8 KiB for the approved plan
 - 8 KiB for the changed-file list
 - 16 KiB for the conversation, with at most 4 KiB per event
-- 8 KiB for the tool summary, with at most 512 bytes for each argument and result
 
-The patches receive the remaining bundle space, so short contextual sections leave more room for
-the implementation itself. When the run has several diffs, that space is divided by max-min
-fairness: a patch smaller than an equal share keeps everything, and the larger ones split what is
-left. Oversized sections retain both their beginning and end at valid UTF-8
-boundaries and carry an `[eval-magic] ... omitted` marker naming the full source. Markdown fences
-are chosen so evidence containing its own fences cannot escape the section that holds it.
+The shared space is what the bundle has left after those parts and its fixed text (headings, the
+manifest, the run identity). The patches (all diffs together) and the tool invocation summary
+share it by max-min fairness: a part smaller than an equal share keeps everything, and the space
+it does not use goes to the other. A huge patch cannot flatten the tool log, and a huge tool log
+cannot hide the patch. When the run has several diffs, the patches divide their share the same
+way: a patch smaller than an equal share keeps everything, and the larger ones split what is left.
+
+Oversized parts retain both their beginning and end at valid UTF-8 boundaries and carry an
+`[eval-magic] ... omitted` marker naming the full source. Markdown fences are chosen so evidence
+containing its own fences cannot escape the section that holds it.
+
+The tool invocation summary shows every argument and result in full while it fits its share. When
+it does not, it is shortened in this order, each step used only when the one before did not fit
+and each as little as the space requires:
+
+1. Results longer than a common ceiling, which is as high as fits and never below 256 bytes. A
+   common ceiling shortens the longest results first.
+2. With results at that 256-byte ceiling, arguments longer than a common ceiling, never below
+   1,024 bytes.
+3. With both at their ceilings, whole invocations from the middle. The same number of leading and
+   trailing invocations stay, and one line replaces the rest.
+
+A shortened result or argument keeps its beginning and its end. Between them it carries a marker
+that names where the whole text is, and the marker does not count toward the ceiling:
+
+```text
+[eval-magic] 4480 bytes omitted from the middle; full text: run.json, tool_invocations ordinal 7, result
+```
+
+`run.json` is the complete run record the artifact manifest lists, `ordinal` is the invocation's
+own, and the last word is `args` or `result`.
+
+A shortened summary names what was done on the line after its invocation counts:
+`Shortened to fit the bundle: results over 1832 bytes.` The line lists only the steps that applied,
+in the order above: `results over N bytes`, `arguments over N bytes`, `invocations A-B omitted`.
+Invocations are dropped only after results and arguments are at their 256-byte and 1,024-byte
+ceilings, and a line where they were reads
+`[eval-magic] invocations 41-118 omitted (78 of 160); full text: run.json, tool_invocations`.
+Because the markers come on top of the ceilings, a run with many large results can lose
+invocations from the middle even when every result is cut to 256 bytes.
 
 The bundle header reports two separate flags, and `judge-tasks.json` records the same pair as
 `fields_truncated` and `bundle_cap_reached` beside the actual byte count and limit of each evidence
 bundle, plus the actual and maximum judge-prompt sizes:
 
-- `Fields truncated` is true when at least one individual field was shortened to its own limit: the
-  prompt, final message, plan, changed-file list, a conversation event, or a tool argument or
-  result. It also covers a captured patch that carries its own capture-time truncation marker.
-- `Bundle cap reached` is true when the bundle as a whole hit its 98,304-byte cap and a patch
-  excerpt was cut to fit the space left. A bundle can shorten many fields and still be far under
-  the cap, so `Fields truncated: true` with `Bundle cap reached: false` means no content was
-  dropped because of total size.
+- `Fields truncated` is true when a capped part was shortened to its own limit: the prompt, final
+  message, plan, changed-file list, a conversation event, or the conversation. It also covers a
+  captured patch that carries its own capture-time truncation marker. Shortened tool arguments and
+  results do not set it.
+- `Bundle cap reached` is true when a part that shares the bundle's remaining space (the patches
+  or the tool invocation summary) was shortened or omitted to fit under the 98,304-byte cap. A
+  bundle can shorten many fields and still be far under the cap, so `Fields truncated: true` with
+  `Bundle cap reached: false` means no content was dropped because of total size.
 
 Either flag directs the judge to the truncation marker's named source, as above.
 
