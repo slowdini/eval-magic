@@ -104,8 +104,8 @@
         "path": { "type": "string", "description": "Absolute grading-iteration path to judge-evidence.md." },
         "bytes": { "type": "integer", "minimum": 0, "description": "Actual UTF-8 byte length of the persisted bundle." },
         "byte_limit": { "type": "integer", "const": 98304 },
-        "fields_truncated": { "type": "boolean", "description": "True when a capped part (the prompt, final message, plan, changed-file list, a conversation event, or the conversation) was shortened to its own limit, or the captured source patch carries its own truncation marker. Shortened tool arguments and results do not set it." },
-        "bundle_cap_reached": { "type": "boolean", "description": "True when a part that shares the bundle's remaining space (the patches, the tool invocation summary) was shortened or omitted to fit under the byte limit." }
+        "fields_truncated": { "type": "boolean", "description": "True when a capped part (the prompt, final message, plan, changed-file list, a conversation event, or the conversation) was shortened to its own limit, or the captured source patch carries its own truncation marker, or a modified file's final text was left out at capture for exceeding the per-file or per-run limit. Shortened tool arguments and results do not set it, and neither does a modified file that is not text." },
+        "bundle_cap_reached": { "type": "boolean", "description": "True when a part that shares the bundle's remaining space (the patches, the final contents of modified files, the tool invocation summary) was shortened or omitted to fit under the byte limit." }
       }
     }
   }

@@ -10,12 +10,17 @@ use serde::Serialize;
 
 use crate::core::fs::artifact_path;
 use crate::core::{ConversationEvent, RunRecord, TimingRecord};
-use crate::pipeline::diff_scope::{DiffKind, DiffRecord, DiffScopeRecord};
+use crate::pipeline::diff_scope::{
+    ContentOmission, DiffKind, DiffRecord, DiffScopeRecord, FinalContent,
+};
 use crate::pipeline::error::PipelineError;
 use crate::validation::{SchemaName, validate_against_schema};
 
 use bounds::{Rendered, bounded_excerpt, bounded_fenced};
-use budget::{PatchInput, ToolLog, max_min_shares, patch_demand, render_patches};
+use budget::{
+    FinalFile, PatchInput, ToolLog, final_files_demand, max_min_shares, patch_demand,
+    render_final_files, render_patches,
+};
 
 /// Maximum size of the persisted evidence bundle embedded in judge prompts.
 pub const EVIDENCE_BUNDLE_BYTE_LIMIT: usize = 98_304;
@@ -38,10 +43,13 @@ pub struct EvidenceBundleRef {
     pub byte_limit: usize,
     /// A capped part (the prompt, final message, plan, changed-file list, a
     /// conversation event or the conversation) was shortened to its own limit,
-    /// or the captured source patch carries its own truncation marker.
+    /// the captured source patch carries its own truncation marker, or a
+    /// modified file's final text was left out at capture for exceeding the
+    /// per-file or per-run limit. A modified file that is not text does not set it.
     pub fields_truncated: bool,
-    /// A part that shares the bundle's remaining space (the patches, the tool
-    /// invocation summary) was shortened or omitted to fit.
+    /// A part that shares the bundle's remaining space (the patches, the final
+    /// contents of modified files, the tool invocation summary) was shortened or
+    /// omitted to fit.
     pub bundle_cap_reached: bool,
 }
 
@@ -54,7 +62,11 @@ pub struct EvidenceBundle {
 struct DiffEvidence {
     summary: Rendered,
     patches: Vec<PatchInput>,
+    /// The modified files whose final text the diff records carry.
+    final_files: Vec<FinalFile>,
     source_truncated: bool,
+    /// A modified file's text was left out at capture for exceeding a limit.
+    capture_capped: bool,
 }
 
 /// Render the bounded evidence persisted for one recorded run.
@@ -207,31 +219,53 @@ pub fn build_evidence_bundle(
         String::new(),
     ]);
     let prefix = sections.join("\n");
-    // The bundle ends with the conversation, the tool summary and a newline; the
-    // trailing newline is the one byte added to `fixed_bytes`.
+    // The bundle ends with the final file contents (when there are any), the
+    // conversation, the tool summary and a newline. The separator before the
+    // contents and the trailing newline are fixed bytes.
+    let files_separator = if diff.final_files.is_empty() { 0 } else { 2 };
     let between = format!("\n\n{}\n\n", conversation.content);
-    let fixed_bytes = prefix.len().saturating_add(between.len()).saturating_add(1);
+    let fixed_bytes = prefix
+        .len()
+        .saturating_add(files_separator)
+        .saturating_add(between.len())
+        .saturating_add(1);
     if fixed_bytes >= EVIDENCE_BUNDLE_BYTE_LIMIT {
         return Err(PipelineError::Message(format!(
             "judge evidence metadata and capped sections require {fixed_bytes} bytes, exceeding the {EVIDENCE_BUNDLE_BYTE_LIMIT}-byte bundle limit"
         )));
     }
-    // The patches and the tool summary are the parts sized by what the rest of the
-    // bundle leaves. Each keeps everything up to an equal share, and the space one
-    // does not use goes to the other.
+    // The patches, the final file contents and the tool summary are the parts
+    // sized by what the rest of the bundle leaves. Each keeps everything up to
+    // an equal share, and the space one does not use goes to the others.
     let shared = EVIDENCE_BUNDLE_BYTE_LIMIT - fixed_bytes;
-    let shares = max_min_shares(shared, &[patch_demand(&diff.patches), tool_log.full_len()]);
+    let shares = max_min_shares(
+        shared,
+        &[
+            patch_demand(&diff.patches),
+            final_files_demand(&diff.final_files),
+            tool_log.full_len(),
+        ],
+    );
     let patch = render_patches(&diff.patches, shares[0]);
-    let tools = tool_log.render_within(shares[1]);
-    let bundle_cap_reached = patch.truncated || tools.truncated;
+    let files = render_final_files(&diff.final_files, shares[1]);
+    let tools = tool_log.render_within(shares[2]);
+    let bundle_cap_reached =
+        patch.truncated || files.as_ref().is_some_and(|files| files.truncated) || tools.truncated;
     // Every other part is shortened against its own limit.
     let fields_truncated = prompt.truncated
         || final_message.truncated
         || plan.as_ref().is_some_and(|plan| plan.truncated)
         || diff.summary.truncated
         || diff.source_truncated
+        || diff.capture_capped
         || conversation.truncated;
-    let reserved_content = format!("{prefix}{}{between}{}\n", patch.content, tools.content);
+    let files_part = files
+        .map(|files| format!("\n\n{}", files.content))
+        .unwrap_or_default();
+    let reserved_content = format!(
+        "{prefix}{}{files_part}{between}{}\n",
+        patch.content, tools.content
+    );
     let base_bytes = reserved_content.len() - accounting_reserve.len();
     // The byte count changes its own decimal width. Iterate until the rendered
     // header and the complete file length agree (at this cap, at most twice).
@@ -370,7 +404,9 @@ fn render_diff(
                 text: PATCH_UNAVAILABLE.to_string(),
                 source: artifact_path(&patch_paths[0]),
             }],
+            final_files: Vec::new(),
             source_truncated: false,
+            capture_capped: false,
         });
     };
     let several = record.diffs.len() > 1;
@@ -438,14 +474,44 @@ fn render_diff(
             source: artifact_path(patch_path),
         });
     }
+    let (final_files, capture_capped) = final_files(record);
     Ok(DiffEvidence {
         summary: Rendered {
             content: lines.join("\n"),
             truncated: files.truncated,
         },
         patches,
+        final_files,
         source_truncated,
+        capture_capped,
     })
+}
+
+/// The final text each modified file's diff record carries, in diff order, and whether any
+/// file's text was left out at capture for exceeding a limit (an unreadable file does not count).
+fn final_files(record: &DiffScopeRecord) -> (Vec<FinalFile>, bool) {
+    let mut files = Vec::new();
+    let mut capped = false;
+    for diff in &record.diffs {
+        for file in &diff.files {
+            match &file.final_content {
+                Some(FinalContent::Text { bytes, text }) => files.push(FinalFile {
+                    heading: match diff.source_label() {
+                        Some(label) => format!("{} ({label})", file.path),
+                        None => file.path.clone(),
+                    },
+                    bytes: *bytes,
+                    text: text.clone(),
+                }),
+                Some(FinalContent::Omitted { omitted, .. }) => {
+                    capped |=
+                        matches!(omitted, ContentOmission::TooLarge | ContentOmission::RunCap);
+                }
+                None => {}
+            }
+        }
+    }
+    (files, capped)
 }
 
 /// The approved plan of a plan-mode run: how it was presented and approved,
@@ -577,7 +643,7 @@ mod tests {
 
     use super::*;
 
-    fn realistic_record() -> RunRecord {
+    pub(super) fn realistic_record() -> RunRecord {
         serde_json::from_value(json!({
             "eval_id": "add-cache",
             "condition": "with_skill",
@@ -626,7 +692,7 @@ mod tests {
         .unwrap()
     }
 
-    fn file_json(path: &str, status: &str, added: u64, removed: u64) -> Value {
+    pub(super) fn file_json(path: &str, status: &str, added: u64, removed: u64) -> Value {
         json!({
             "path": path, "status": status,
             "lines_added": added, "lines_removed": removed
@@ -634,7 +700,7 @@ mod tests {
     }
 
     /// One entry of `diffs`, with the counters of its files and placeholder ids.
-    fn diff_json(
+    pub(super) fn diff_json(
         kind: &str,
         name: &str,
         branch: Option<&str>,
@@ -662,7 +728,7 @@ mod tests {
     }
 
     /// A `diff-scope.json` whose totals are the sums over `diffs`.
-    fn diff_scope_json(diffs: Vec<Value>) -> Value {
+    pub(super) fn diff_scope_json(diffs: Vec<Value>) -> Value {
         let total =
             |key: &str| -> u64 { diffs.iter().map(|diff| diff[key].as_u64().unwrap()).sum() };
         json!({
@@ -674,7 +740,7 @@ mod tests {
         })
     }
 
-    fn write_diff_scope(run_dir: &Path, diff_scope: &Value) {
+    pub(super) fn write_diff_scope(run_dir: &Path, diff_scope: &Value) {
         fs::write(
             run_dir.join("diff-scope.json"),
             serde_json::to_string(diff_scope).unwrap(),
@@ -1352,7 +1418,7 @@ mod tests {
         )
     }
 
-    fn bundle_with(record: &RunRecord, run_dir: &Path) -> EvidenceBundle {
+    pub(super) fn bundle_with(record: &RunRecord, run_dir: &Path) -> EvidenceBundle {
         build_evidence_bundle(
             record,
             &run_dir.join("run.json"),
@@ -1530,3 +1596,7 @@ mod tests {
         assert!(bundle.content.contains("Bundle cap reached: true"));
     }
 }
+
+#[cfg(test)]
+#[path = "evidence/file_contents_tests.rs"]
+mod file_contents_tests;

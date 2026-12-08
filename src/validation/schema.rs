@@ -27,6 +27,7 @@ pub enum SchemaName {
     Benchmark,
     JudgeTasks,
     CommandCheck,
+    MutationCheck,
     DiffScope,
     HarnessDescriptor,
     Conversation,
@@ -37,7 +38,7 @@ pub enum SchemaName {
 
 impl SchemaName {
     /// Every schema, for building the validator cache.
-    const ALL: [SchemaName; 15] = [
+    const ALL: &[SchemaName] = &[
         SchemaName::RunRecord,
         SchemaName::Evals,
         SchemaName::Grading,
@@ -47,6 +48,7 @@ impl SchemaName {
         SchemaName::Benchmark,
         SchemaName::JudgeTasks,
         SchemaName::CommandCheck,
+        SchemaName::MutationCheck,
         SchemaName::DiffScope,
         SchemaName::HarnessDescriptor,
         SchemaName::Conversation,
@@ -68,6 +70,7 @@ impl SchemaName {
             SchemaName::Benchmark => "benchmark",
             SchemaName::JudgeTasks => "judge-tasks",
             SchemaName::CommandCheck => "command-check",
+            SchemaName::MutationCheck => "mutation-check",
             SchemaName::DiffScope => "diff-scope",
             SchemaName::HarnessDescriptor => "harness-descriptor",
             SchemaName::Conversation => "conversation",
@@ -94,6 +97,9 @@ impl SchemaName {
             SchemaName::JudgeTasks => include_str!("../../schema/judge-tasks.schema.json"),
             SchemaName::CommandCheck => {
                 include_str!("../../schema/command-check.schema.json")
+            }
+            SchemaName::MutationCheck => {
+                include_str!("../../schema/mutation-check.schema.json")
             }
             SchemaName::DiffScope => include_str!("../../schema/diff-scope.schema.json"),
             SchemaName::HarnessDescriptor => {
@@ -173,6 +179,7 @@ mod tests {
     use serde_json::{Value, json};
 
     mod benchmark;
+    mod mutation_check;
     mod non_invocation;
     mod unverifiable;
 
@@ -621,6 +628,45 @@ mod tests {
         let mut blank_omitted = record;
         blank_omitted["omitted"] = json!([""]);
         assert!(check(&blank_omitted).is_err());
+    }
+
+    #[test]
+    fn validates_final_content_variants() {
+        let id = "a".repeat(40);
+        let with_content = |content: Value| {
+            json!({
+                "files_touched": 1, "lines_added": 1, "lines_removed": 1, "hunks": 1,
+                "diffs": [{
+                    "kind": "environment", "name": ".", "base": id, "head": id, "tree": id,
+                    "files_touched": 1, "lines_added": 1, "lines_removed": 1, "hunks": 1,
+                    "files": [{
+                        "path": "a.rs", "status": "modified", "lines_added": 1,
+                        "lines_removed": 1, "final_content": content
+                    }],
+                    "patch": { "path": "diff.patch", "bytes": 0, "truncated": false }
+                }]
+            })
+        };
+        let accepted = |content: Value| {
+            validate_against_schema::<Value>(
+                SchemaName::DiffScope,
+                &with_content(content),
+                "diff-scope.json",
+            )
+            .is_ok()
+        };
+
+        assert!(accepted(json!({ "bytes": 6, "text": "after\n" })));
+        assert!(accepted(json!({ "bytes": 20_000, "omitted": "too_large" })));
+        assert!(!accepted(json!({ "bytes": 1, "omitted": "huge" })));
+        assert!(!accepted(
+            json!({ "bytes": 1, "text": "a", "omitted": "not_text" })
+        ));
+        assert!(
+            !accepted(json!({ "text": "a" })),
+            "the blob size is required"
+        );
+        assert!(!accepted(json!({ "bytes": 1, "text": "a", "extra": true })));
     }
 
     #[test]

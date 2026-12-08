@@ -318,7 +318,8 @@
         { "$ref": "#/definitions/llmJudge" },
         { "$ref": "#/definitions/rubricJudge" },
         { "$ref": "#/definitions/commandCheck" },
-        { "$ref": "#/definitions/diffScope" }
+        { "$ref": "#/definitions/diffScope" },
+        { "$ref": "#/definitions/mutationCheck" }
       ]
     },
     "transcriptCheck": {
@@ -550,6 +551,54 @@
           "minimum": 0,
           "default": 1,
           "description": "How much this result counts toward the run's pass_rate, as a weighted mean. 0 records the result in grading.json without counting it; it then changes no pass_rate, passed, failed or total. rubric_judge takes no weight. See `eval-magic docs assertions`."
+        }
+      }
+    },
+    "mutationCheck": {
+      "type": "object",
+      "required": ["id", "type", "command", "mutant"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "const": "mutation_check" },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Trusted eval-author POSIX shell command run by the runner with `sh -c` in the task environment, usually the project's test command. It runs once on the reference (when declared) and once on the mutant. The assertion passes when the command fails with the mutant applied."
+        },
+        "mutant": {
+          "allOf": [{ "$ref": "#/definitions/mutationChange" }],
+          "description": "The bug: swapped into the task environment for the mutant run and removed afterward. The assertion passes when the command then fails (the mutant is killed)."
+        },
+        "reference": {
+          "allOf": [{ "$ref": "#/definitions/mutationChange" }],
+          "description": "Optional known-good version, run first as a control. When the command fails on it, the result is unverifiable (inconclusive) and the mutant is not run. Without it, a test suite that does not build kills every mutant."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1800,
+          "description": "Longest each command run may take, in seconds: the reference run and the mutant run are bounded separately. A run that outruns it is killed with everything it started, and the result is unverifiable (timed_out). Defaults to 1800."
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "How much this result counts toward the run's pass_rate, as a weighted mean. 0 records the result in grading.json without counting it; it then changes no pass_rate, passed, failed or total. rubric_judge takes no weight. See `eval-magic docs assertions`."
+        }
+      }
+    },
+    "mutationChange": {
+      "type": "object",
+      "required": ["replace"],
+      "additionalProperties": false,
+      "properties": {
+        "replace": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "type": "string", "minLength": 1 },
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "description": "Files to overwrite in the task environment. Each key is a destination path relative to the environment root and must name an existing regular file there; each value is the source, a path relative to the skill's evals/ directory. Neither may be absolute or contain `..`, and neither may start at the root .git. A destination missing from the environment makes the result unverifiable (could_not_run)."
         }
       }
     }

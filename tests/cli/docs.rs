@@ -291,6 +291,8 @@ fn docs_judging_keeps_bundle_bounds_truncation_and_retention_contract() {
         .stdout(contains("final_message"))
         .stdout(contains("conversation transcript"))
         .stdout(contains("tool invocation summary"))
+        .stdout(contains("Final contents of modified files"))
+        .stdout(contains("omitted for bundle space"))
         .stdout(contains("Shortened to fit the bundle"))
         .stdout(contains("shared space"))
         .stdout(contains("truncated"))

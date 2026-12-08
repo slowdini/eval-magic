@@ -337,6 +337,12 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
                 s.check_unverifiable
             );
         }
+        if s.mutation_unverifiable > 0 {
+            println!(
+                "{} mutation_check unverifiable (timed out, could not run, or inconclusive), counted as failed in pass_rate and tallied separately.",
+                s.mutation_unverifiable
+            );
+        }
         if s.meta_failures > 0 {
             eprintln!(
                 "\n⚠ {} run(s) failed the skill-invocation meta-check. Substantive results for those runs may be unreliable.",
@@ -380,6 +386,20 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
             );
         }
         for w in &commands.warnings {
+            eprintln!("⚠ {w}");
+        }
+        let mutations = pipeline::grade_mutation_checks(&dir, &instrument, common.overwrite)?;
+        if mutations.executed + mutations.reused + mutations.skipped_incomplete > 0 {
+            println!(
+                "Mutation checks: {} executed, {} reused, {} failed, {} unverifiable, {} skipped (missing run.json)",
+                mutations.executed,
+                mutations.reused,
+                mutations.failed,
+                mutations.unverifiable,
+                mutations.skipped_incomplete
+            );
+        }
+        for w in &mutations.warnings {
             eprintln!("⚠ {w}");
         }
         let s = pipeline::emit_judge_tasks(&gctx)?;

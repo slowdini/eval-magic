@@ -25,7 +25,8 @@ command for the selected harness — hand-maintained docs never carry command re
 environment defaults are harness-independent: `[dispatch.env]` layers merge by key and repeatable
 `run --agent-env KEY=VALUE` entries override them. The resolved map is recorded in
 `conditions.json` / `dispatch.json` and applied by the runner when it spawns each eval-agent,
-responder, or judge command; runner-owned `command_check` subprocesses do not receive it.
+responder, or judge command; runner-owned `command_check` and `mutation_check` subprocesses do not
+receive it.
 
 ## The baseline contract
 
@@ -39,8 +40,8 @@ A harness qualifies at baseline when its descriptor provides:
    prompt instead of staged for native discovery.
 
 That baseline already yields a working eval: `llm_judge` assertions grade soft behavior,
-runner-owned `command_check` assertions can inject held-out files and execute deterministically,
-runner-owned final-environment metrics land in `diff-scope.json` with the environment's diff in
+runner-owned `command_check` and `mutation_check` assertions can inject held-out files or swap
+planted bugs in and execute deterministically, runner-owned final-environment metrics land in `diff-scope.json` with the environment's diff in
 `diff.patch`, `diff_scope` assertions gate files/lines deterministically, and the
 `detect-stray-writes` post-pass (folded into `ingest`) audits
 writes that leave the private task environment. `dispatch` records monotonic eval-agent subprocess
@@ -109,7 +110,8 @@ one `git add`, and diffs the two trees — so creations, modifications, and dele
 one pass, and an untracked creation is not missed. Raw `files_touched`, `lines_added`,
 `lines_removed`, and zero-context `hunks` go to `diff-scope.json` as totals plus one entry per diff,
 each with its own changed-file list and patch; the environment's patch is `diff.patch`, beside it,
-capped and marked when a diff exceeds the cap.
+capped and marked when a diff exceeds the cap. A modified file in that list also carries its final
+text (`final_content`), bounded per file and per run, so the judge evidence can show the file whole.
 `benchmark.json` preserves the metrics per run even without a `diff_scope` assertion. An assertion
 may gate `max_files_touched`, `max_lines_changed` (added plus removed), and the paths changed
 (`allowed_paths`, `forbidden_paths`), alone or together.
@@ -133,8 +135,9 @@ two touched files, one created and one deleted, which is what the metric has alw
 file counts as one touched file with no countable lines.
 
 This is deliberately a secondary signal: a smaller diff can be focused, but it can also be
-incomplete. Pair a scope gate with a correctness assertion. The patch is the evidence that closes
-that gap — it is what a judge reads to answer whether the work was any good.
+incomplete. Pair a scope gate with a correctness assertion. The patch, with the final text of each
+modified file, is the evidence that closes that gap — it is what a judge reads to answer whether
+the work was any good.
 
 `command_check` is intentionally not a harness enhancement. `run` detects the assertion before
 dispatch so it can validate held-out sources before building. After diff-scope capture, `ingest`
@@ -155,6 +158,11 @@ signals, tool vocabulary, or model flag, so it behaves the same for built-ins an
 harnesses. It also does not use harness tools: an armed agent write guard can remain installed while
 the runner executes the command. `finalize` converts the schema-gated intermediate result into an
 ordinary grading result, leaving aggregation harness-agnostic.
+
+`mutation_check` is likewise not a harness enhancement. It runs after the command checks of a task,
+swaps files in and out of the environment, restores them, and needs no parser signal or tool
+vocabulary. Like `command_check`, it executes a trusted command bounded by `timeout_seconds`, and a
+timeout or a command that could not run is an unverifiable result that counts as failed.
 
 ## The enhancements
 

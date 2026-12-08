@@ -52,7 +52,30 @@
               "path": { "type": "string", "description": "Path relative to the diff's own root, spelled with forward slashes as Git spells it." },
               "status": { "type": "string", "enum": ["added", "modified", "deleted"] },
               "lines_added": { "type": "integer", "minimum": 0 },
-              "lines_removed": { "type": "integer", "minimum": 0 }
+              "lines_removed": { "type": "integer", "minimum": 0 },
+              "final_content": {
+                "description": "The final text of a modified regular file, captured with the diff because the environment may be gone when a judge reads the evidence, and held-out setup files are injected into it first. Present only for modified files whose new mode is 100644 or 100755; added, deleted, symlinked and gitlink entries have none (an added file's text is in the patch). Limits: 16 KiB per file; 64 files and 96 KiB of text per run, spent in diff order.",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["bytes", "text"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "bytes": { "type": "integer", "minimum": 0, "description": "Size of the file's blob." },
+                      "text": { "type": "string", "description": "The file's text: valid UTF-8 without a NUL byte." }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["bytes", "omitted"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "bytes": { "type": "integer", "minimum": 0, "description": "Size of the file's blob." },
+                      "omitted": { "type": "string", "enum": ["too_large", "not_text", "run_cap"], "description": "too_large: over 16 KiB. not_text: not valid UTF-8, or has a NUL byte. run_cap: the run had already kept 64 files or 96 KiB, so the file was not examined." }
+                    }
+                  }
+                ]
+              }
             }
           }
         },

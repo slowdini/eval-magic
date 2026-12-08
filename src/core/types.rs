@@ -34,6 +34,7 @@ pub enum Assertion {
     RubricJudge(AssertionRubricJudge),
     CommandCheck(AssertionCommandCheck),
     DiffScope(AssertionDiffScope),
+    MutationCheck(AssertionMutationCheck),
 }
 
 impl Assertion {
@@ -46,6 +47,7 @@ impl Assertion {
             Self::RubricJudge(_) => None,
             Self::CommandCheck(assertion) => assertion.weight,
             Self::DiffScope(assertion) => assertion.weight,
+            Self::MutationCheck(assertion) => assertion.weight,
         }
     }
 }
@@ -184,6 +186,33 @@ pub struct AssertionCommandCheck {
 /// The longest a runner-owned check command may run when it sets no `timeout_seconds`, in
 /// seconds. Matches the default of `dispatch --timeout`.
 pub const DEFAULT_CHECK_TIMEOUT_SECONDS: u64 = 1800;
+
+/// A deliberate bug or known-good version that a `mutation_check` swaps into the task environment
+/// before it runs its command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum MutationChange {
+    /// Overwrite files in the environment with files from the skill's `evals/` directory:
+    /// destination (relative to the environment root) to source (relative to `evals/`).
+    Replace { replace: BTreeMap<String, String> },
+}
+
+/// A runner-owned assertion that plants a bug and expects the project's tests to notice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssertionMutationCheck {
+    pub id: String,
+    pub command: String,
+    pub mutant: MutationChange,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<MutationChange>,
+    /// Longest each command run may take, in seconds. Absent means 1800.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+    /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
+    /// without counting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+}
 
 /// A deterministic threshold over the diff scope of the final task environment
 /// and of any worktree or branch the run moved.
@@ -1787,3 +1816,7 @@ mod tests {
 #[cfg(test)]
 #[path = "types/artifact_tests.rs"]
 mod artifact_tests;
+
+#[cfg(test)]
+#[path = "types/mutation_check_tests.rs"]
+mod mutation_check_tests;
