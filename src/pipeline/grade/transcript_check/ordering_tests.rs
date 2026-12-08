@@ -1,10 +1,11 @@
 //! `must_precede: first_write`: what counts as the write that bounds a check, and
 //! how the grading evidence names it.
 
+use super::ordering::write_targets;
 use super::tests::{check, inv};
 use super::*;
 use crate::adapters::ToolVocabulary;
-use crate::core::ConversationStatus;
+use crate::core::{ConversationStatus, MustPrecede};
 use serde_json::json;
 
 const HEREDOC_WRITE: &str = "cat > src/a.rs <<EOF\nx\nEOF";
