@@ -403,3 +403,114 @@ fn git_metadata_setup_file_is_rejected_at_grade_time_before_anything_is_written(
     assert!(error.contains(".git/config"), "{error}");
     assert!(!eval_root.join(".git").exists());
 }
+
+/// An eval that authors no `command_check` is not this grader's concern, so a suite without one
+/// grades without a dispatch file.
+#[test]
+fn a_suite_without_command_checks_needs_no_dispatch_json() {
+    let root = tempfile::TempDir::new().unwrap();
+    let config: EvalsConfig = serde_json::from_value(json!({
+        "skill_name": "demo",
+        "evals": [{ "id": "e1", "prompt": "p", "expected_output": "o" }]
+    }))
+    .unwrap();
+
+    let summary = grade_command_checks(
+        root.path(),
+        &GradingInstrument::frozen(config, root.path()),
+        false,
+    )
+    .unwrap();
+
+    assert_eq!(summary, CommandCheckSummary::default());
+}
+
+#[test]
+fn a_missing_dispatch_json_is_an_error_naming_the_file() {
+    let root = tempfile::TempDir::new().unwrap();
+
+    let error = grade_command_checks(
+        root.path(),
+        &GradingInstrument::frozen(evals(&exit_command(0)), root.path()),
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(error.contains("could not read"), "{error}");
+    assert!(error.contains("dispatch.json"), "{error}");
+    assert!(error.contains("for command_check grading"), "{error}");
+}
+
+#[test]
+fn a_task_without_an_eval_root_is_rejected_with_fresh_iteration_guidance() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let run_record = iteration_dir.join("eval-e1/with_skill/run.json");
+    fs::create_dir_all(run_record.parent().unwrap()).unwrap();
+    fs::write(&run_record, "{}").unwrap();
+    fs::write(
+        iteration_dir.join("dispatch.json"),
+        serde_json::to_vec(&json!({ "tasks": [{
+            "eval_id": "e1",
+            "condition": "with_skill",
+            "outputs_dir": iteration_dir.join("outputs"),
+            "run_record_path": run_record
+        }] }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let error = grade_command_checks(
+        &iteration_dir,
+        &GradingInstrument::frozen(evals(&exit_command(0)), &skill_dir),
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(error.contains("does not record an eval_root"), "{error}");
+    assert!(
+        error.contains("command checks require task-scoped environments"),
+        "{error}"
+    );
+    assert!(error.contains("fresh iteration"), "{error}");
+}
+
+/// The id names the result file, so it is vetted before any path derived from it is read. With the
+/// results directory present, `../escape` resolves to the stray `escape.json` beside it; a check
+/// that read that file first would fail on its schema instead of on the path-safety rule.
+#[test]
+fn an_assertion_id_that_is_not_one_path_component_is_rejected() {
+    let root = tempfile::TempDir::new().unwrap();
+    let (skill_dir, iteration_dir, eval_root) = setup_env(root.path());
+    let run_dir = iteration_dir.join("eval-e1/with_skill");
+    let results_dir = run_dir.join("command-checks");
+    fs::create_dir_all(&results_dir).unwrap();
+    fs::write(run_dir.join("escape.json"), "{}").unwrap();
+    let config = evals_with(&exit_command(0), json!({ "id": "../escape" }));
+
+    let error = grade_command_checks(
+        &iteration_dir,
+        &GradingInstrument::frozen(config, &skill_dir),
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(
+        error.contains("command_check assertion id must be one path-safe component: ../escape"),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read_dir(&results_dir).unwrap().count(),
+        0,
+        "nothing was executed or persisted"
+    );
+    assert_eq!(
+        fs::read_to_string(run_dir.join("escape.json")).unwrap(),
+        "{}"
+    );
+    assert!(!eval_root.join("holdout").exists(), "nothing was injected");
+}
