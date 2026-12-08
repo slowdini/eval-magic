@@ -162,6 +162,15 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                     validate_environment_value(source, &ev.id, &check.id, "matrix", name, value)?;
                 }
             }
+            if check.unverifiable_exit_code == Some(check.expect_exit_code) {
+                return Err(ValidationError::InvalidConfig {
+                    path: source.to_string(),
+                    message: format!(
+                        "eval '{}', command_check '{}': unverifiable_exit_code {} equals expect_exit_code; a command cannot both succeed and be unable to run",
+                        ev.id, check.id, check.expect_exit_code
+                    ),
+                });
+            }
             for setup in check.setup_files.as_deref().unwrap_or(&[]) {
                 let setup_path = normalize_relative(setup).map_err(|()| {
                     ValidationError::InvalidConfig {
@@ -1137,6 +1146,77 @@ mod tests {
         assert_eq!(
             check.matrix.as_ref().unwrap()["TZ"],
             ["UTC", "America/Los_Angeles"]
+        );
+    }
+
+    #[test]
+    fn accepts_command_check_timeout_and_unverifiable_exit_code() {
+        let mut config = base();
+        config["evals"][0]["assertions"] = json!([{
+            "id": "suite-green",
+            "type": "command_check",
+            "command": "npm test --silent",
+            "timeout_seconds": 600,
+            "unverifiable_exit_code": 125
+        }]);
+
+        let parsed = validate_evals_config(&config, "evals.json").unwrap();
+        let Assertion::CommandCheck(check) = &parsed.evals[0].assertions.as_ref().unwrap()[0]
+        else {
+            panic!("expected command_check");
+        };
+        assert_eq!(check.timeout_seconds, Some(600));
+        assert_eq!(check.unverifiable_exit_code, Some(125));
+    }
+
+    #[test]
+    fn rejects_a_command_check_timeout_of_zero() {
+        let mut config = base();
+        let assertion = |timeout: u32| {
+            json!([{
+                "id": "c",
+                "type": "command_check",
+                "command": "cargo test",
+                "timeout_seconds": timeout
+            }])
+        };
+        // The same assertion with a positive timeout is valid, so the zero is the cause.
+        config["evals"][0]["assertions"] = assertion(1);
+        validate_evals_config(&config, "evals.json").unwrap();
+
+        config["evals"][0]["assertions"] = assertion(0);
+        let error = validate_evals_config(&config, "evals.json")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("timeout_seconds"), "error was: {error}");
+    }
+
+    #[test]
+    fn rejects_an_unverifiable_exit_code_equal_to_the_expected_exit_code() {
+        let mut config = base();
+        let assertion = |unverifiable_exit_code: u32| {
+            json!([{
+                "id": "gate",
+                "type": "command_check",
+                "command": "run-gate",
+                "expect_exit_code": 125,
+                "unverifiable_exit_code": unverifiable_exit_code
+            }])
+        };
+        // A different declared code is valid, so the equality is the cause.
+        config["evals"][0]["assertions"] = assertion(126);
+        validate_evals_config(&config, "evals.json").unwrap();
+
+        config["evals"][0]["assertions"] = assertion(125);
+        let error = validate_evals_config(&config, "evals.json")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "eval 'e1', command_check 'gate': unverifiable_exit_code 125 equals \
+                 expect_exit_code; a command cannot both succeed and be unable to run"
+            ),
+            "error was: {error}"
         );
     }
 

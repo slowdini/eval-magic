@@ -517,7 +517,11 @@ pub(crate) enum Commands {
     /// environment overrides and running every environment matrix cell. Each
     /// command sees `EVAL_MAGIC_OUTPUTS_DIR`, the run's outputs directory, where
     /// a plan-mode run leaves `plan.md`. Every assertion field is documented in
-    /// `eval-magic docs assertions`. A task
+    /// `eval-magic docs assertions`. A command is bounded by `timeout_seconds`
+    /// (default 1800); a timeout, or a command that could not run (exit 126 or 127, or
+    /// its `unverifiable_exit_code`), is an unverifiable result that counts as failed and
+    /// is tallied separately, and the `Command checks:` line gains `N unverifiable` when
+    /// there are any. A task
     /// is eligible only after its runner-owned `run.json` exists, so a partial
     /// ingest leaves incomplete task environments untouched. A cached result is
     /// reused only when its authored definition, run-record and setup-file content digests match;
@@ -549,6 +553,10 @@ pub(crate) enum Commands {
     /// records the result without counting it), so `pass_rate` is the weighted
     /// mean while `passed`/`failed`/`total` stay plain counts. See
     /// `eval-magic docs assertions`.
+    /// An unverifiable `command_check` result (timed out, or could not run) is a failed
+    /// result in `grading.json` with an `unverifiable` field; it is tallied in
+    /// `summary.unverifiable`, kept out of the "substantive assertion(s) graded" count, and
+    /// reported on its own line.
     /// Each run's per-diff changed-file lists and its `diff.patch` (the
     /// environment's diff) stay beside the run rather than being rolled up. If a live
     /// guard remains armed — the cwd guard, or any per-task Cli env guard — prints
@@ -624,7 +632,11 @@ pub(crate) enum Commands {
     /// in its task environment, applying fixed environment overrides and running
     /// every environment matrix cell. Each command sees `EVAL_MAGIC_OUTPUTS_DIR`,
     /// the run's outputs directory, where a plan-mode run leaves `plan.md`. Every
-    /// assertion field is documented in `eval-magic docs assertions`. Tasks without `run.json` are skipped before
+    /// assertion field is documented in `eval-magic docs assertions`. A command is
+    /// bounded by `timeout_seconds` (default 1800); a timeout, or a command that could
+    /// not run (exit 126 or 127, or its `unverifiable_exit_code`), is an unverifiable
+    /// result that counts as failed and is tallied separately, and the `Command
+    /// checks:` line gains `N unverifiable` when there are any. Tasks without `run.json` are skipped before
     /// setup injection or command execution. A command result is reused only when
     /// its authored definition, run-record and setup-file content digests match; legacy or stale
     /// results execute again. Completed diff-scope results are reused. Before
@@ -713,7 +725,12 @@ pub(crate) enum Commands {
     /// scored pass/fail assertion, whether its assertions are all rubrics or all
     /// weight 0, adds no `pass_rate` sample. `benchmark.json` also reports each
     /// case's own `pass_rate` per condition under `cases`, from the same
-    /// per-run samples. See `eval-magic docs judging` and
+    /// per-run samples. A result with an `unverifiable` marker (a timed-out or
+    /// could-not-run `command_check`, or an absence `transcript_check` on an incomplete
+    /// transcript) still counts as failed; its per-assertion cell gains an
+    /// `unverifiable` count, and each condition that lost a counted check gets a validity
+    /// warning, because conditions that lose different numbers of checks are not compared
+    /// like for like. See `eval-magic docs judging` and
     /// `eval-magic docs assertions`.
     ///
     /// Read `validity_warnings` before trusting the delta. Raw `diff_scope` entries

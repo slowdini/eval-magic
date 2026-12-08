@@ -413,7 +413,7 @@
         "command": {
           "type": "string",
           "minLength": 1,
-          "description": "Trusted eval-author POSIX shell command executed by the runner with `sh -c` in the task environment after agent dispatch."
+          "description": "Trusted eval-author POSIX shell command executed by the runner with `sh -c` in the task environment after agent dispatch. The shell is the one `dispatch` uses, so EVAL_MAGIC_SH selects it."
         },
         "env": {
           "type": "object",
@@ -454,6 +454,18 @@
         "expect_stdout": {
           "type": "string",
           "description": "Optional regex matched against the command's complete stdout."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1800,
+          "description": "Longest the command may run, in seconds, per run: each matrix cell is bounded separately. A command that outruns it is killed with everything it started, and the check is unverifiable (timed_out). Defaults to 1800."
+        },
+        "unverifiable_exit_code": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "An exit code meaning the command could not run, for a script that checks its own dependencies (for example `command -v cargo || exit 125`). The check is then unverifiable (could_not_run) instead of failed. Must differ from expect_exit_code. Exit 126 and 127 are always treated this way unless expect_exit_code names them."
         },
         "weight": {
           "type": "number",

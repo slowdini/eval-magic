@@ -241,3 +241,23 @@ fn presence_checks_never_report_unverifiable_absence() {
     );
     assert_eq!(absence_unverifiable(&check(Some("x")), None), None);
 }
+
+#[test]
+fn an_unverifiable_absence_result_carries_the_typed_marker() {
+    let result = unverifiable_absence("x", "reason");
+    assert!(!result.passed);
+    assert_eq!(
+        result.unverifiable,
+        Some(crate::core::CheckUnverifiable::EvidenceIncomplete)
+    );
+    assert!(
+        result.evidence.starts_with("unverifiable:"),
+        "{}",
+        result.evidence
+    );
+}
+
+#[test]
+fn an_ordinary_failed_check_carries_no_marker() {
+    assert_eq!(fail("x", "it failed".to_string()).unverifiable, None);
+}

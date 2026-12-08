@@ -169,6 +169,7 @@ mod tests {
     use serde_json::{Value, json};
 
     mod benchmark;
+    mod unverifiable;
 
     /// The canonical valid run-record the cases below mutate.
     fn valid_run_record() -> Value {

@@ -79,3 +79,21 @@ fn a_case_cell_requires_pass_rate_stats() {
         "pass_rate needs mean, stddev and n"
     );
 }
+
+#[test]
+fn assertion_counts_accept_an_unverifiable_tally_and_reject_zero() {
+    let with_tally = |unverifiable: i64| {
+        let mut benchmark = benchmark_with_assertion_count(0, 2);
+        benchmark["assertions"]["case-a"]["behavior"]["with_skill"]["unverifiable"] =
+            json!(unverifiable);
+        benchmark
+    };
+    assert!(
+        validates(&with_tally(2)),
+        "a cell may say how many of its results were unverifiable"
+    );
+    assert!(
+        !validates(&with_tally(0)),
+        "the tally is omitted when nothing is unverifiable"
+    );
+}

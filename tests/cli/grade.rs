@@ -1112,6 +1112,10 @@ fn finalize_fails_an_absent_check_that_finds_its_evidence() {
         result["evidence"].as_str().unwrap().contains("ordinal 0"),
         "{result}"
     );
+    assert!(
+        result.get("unverifiable").is_none(),
+        "a failure the evidence proves is an ordinary failure: {result}"
+    );
 }
 
 #[test]
@@ -1121,6 +1125,11 @@ fn finalize_reports_an_absent_check_on_a_timed_out_run_as_unverifiable() {
     assert_eq!(result["passed"], serde_json::json!(false), "{result}");
     assert!(
         result["evidence"].as_str().unwrap().contains("timed out"),
+        "{result}"
+    );
+    assert_eq!(
+        result["unverifiable"],
+        serde_json::json!("evidence_incomplete"),
         "{result}"
     );
     assert!(

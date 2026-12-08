@@ -18,6 +18,11 @@
     "id": { "type": "string" },
     "passed": { "type": "boolean" },
     "evidence": { "type": "string" },
+    "unverifiable": {
+      "type": "string",
+      "enum": ["timed_out", "could_not_run"],
+      "description": "Set when the command established neither a pass nor a failure: it timed out, or it could not be run. passed is false."
+    },
     "expected_exit_code": {
       "type": "integer",
       "minimum": -2147483648,
@@ -75,6 +80,11 @@
           },
           "passed": { "type": "boolean" },
           "evidence": { "type": "string" },
+          "unverifiable": {
+            "type": "string",
+            "enum": ["timed_out", "could_not_run"],
+            "description": "Set when this cell's command established neither a pass nor a failure: it timed out, or it could not be run. passed is false."
+          },
           "actual_exit_code": {
             "type": ["integer", "null"],
             "minimum": -2147483648,
@@ -88,8 +98,12 @@
             "type": "string",
             "description": "Lossy UTF-8 stderr diagnostic, truncated to at most 2 KiB."
           }
-        }
+        },
+        "if": { "required": ["unverifiable"] },
+        "then": { "properties": { "passed": { "const": false } } }
       }
     }
-  }
+  },
+  "if": { "required": ["unverifiable"] },
+  "then": { "properties": { "passed": { "const": false } } }
 }

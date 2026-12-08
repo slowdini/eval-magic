@@ -18,8 +18,9 @@ use serde_json::Value;
 
 use crate::adapters::{EMPTY_TOOL_VOCABULARY, ToolRole, ToolVocabulary};
 use crate::core::{
-    AssertionResult, AssertionTranscriptCheck, ConversationEvent, ConversationRecord,
-    ConversationStatus, Grader, MustPrecede, RunRecord, ToolInvocation, TranscriptExpectation,
+    AssertionResult, AssertionTranscriptCheck, CheckUnverifiable, ConversationEvent,
+    ConversationRecord, ConversationStatus, Grader, MustPrecede, RunRecord, ToolInvocation,
+    TranscriptExpectation,
 };
 use crate::sandbox::policy::apply_patch_paths;
 use crate::sandbox::{command_arg, path_arg, shell_writes};
@@ -108,6 +109,7 @@ fn fail(id: &str, evidence: String) -> AssertionResult {
         confidence: Some(1.0),
         grader: Some(Grader::TranscriptCheck),
         weight: None,
+        unverifiable: None,
     }
 }
 
@@ -160,13 +162,17 @@ pub fn absence_unverifiable(
 }
 
 /// The failed result recorded for an `expect: absent` check that the run's
-/// evidence cannot answer. It never passes; `finalize` counts it as
-/// unverifiable rather than graded.
+/// evidence cannot answer. It never passes and carries the typed
+/// `evidence_incomplete` marker; `finalize` counts it as unverifiable rather
+/// than graded.
 pub fn unverifiable_absence(id: &str, reason: &str) -> AssertionResult {
-    fail(
-        id,
-        format!("unverifiable: cannot confirm absence — {reason}"),
-    )
+    AssertionResult {
+        unverifiable: Some(CheckUnverifiable::EvidenceIncomplete),
+        ..fail(
+            id,
+            format!("unverifiable: cannot confirm absence — {reason}"),
+        )
+    }
 }
 
 fn is_absence(assertion: &AssertionTranscriptCheck) -> bool {
@@ -366,6 +372,7 @@ fn grade_absence(
             confidence: Some(1.0),
             grader: Some(Grader::TranscriptCheck),
             weight: None,
+            unverifiable: None,
         },
     }
 }
@@ -428,6 +435,7 @@ fn result_for(
         confidence: Some(1.0),
         grader: Some(Grader::TranscriptCheck),
         weight: None,
+        unverifiable: None,
     }
 }
 

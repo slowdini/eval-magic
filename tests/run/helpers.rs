@@ -119,7 +119,7 @@ pub fn wire_path(path: &Path) -> String {
 
 /// A `__fixture` invocation as a `command_check` command line.
 ///
-/// The grader hands the string to `sh -c`. Double-quoting the program path and
+/// The grader hands the string to the POSIX shell's `-c`. Double-quoting the program path and
 /// arguments preserves spaces and literal fixture values.
 pub fn fixture(args: &[&str]) -> String {
     let mut command = format!("\"{}\" __fixture", env!("CARGO_BIN_EXE_eval-magic"));

@@ -12,6 +12,8 @@ enum AssertionCount {
     Binary {
         passed: u32,
         n: u32,
+        /// How many of the `n` results carry an `unverifiable` marker, whatever their weight.
+        unverifiable: u32,
     },
     Sampled {
         passed: u32,
@@ -58,14 +60,25 @@ impl AssertionRollup {
                 .entry(condition.to_string());
             match result {
                 GradedAssertionResult::Binary(result) => {
-                    let count =
-                        condition_counts.or_insert(AssertionCount::Binary { passed: 0, n: 0 });
-                    let AssertionCount::Binary { passed, n } = count else {
+                    let count = condition_counts.or_insert(AssertionCount::Binary {
+                        passed: 0,
+                        n: 0,
+                        unverifiable: 0,
+                    });
+                    let AssertionCount::Binary {
+                        passed,
+                        n,
+                        unverifiable,
+                    } = count
+                    else {
                         return Err(inconsistent_shape(eval_id, result.id.as_str(), condition));
                     };
                     *n += 1;
                     if result.passed {
                         *passed += 1;
+                    }
+                    if result.unverifiable.is_some() {
+                        *unverifiable += 1;
                     }
                 }
                 GradedAssertionResult::Scored(scored) => {
@@ -205,7 +218,17 @@ impl AssertionCount {
     fn to_value(&self) -> Value {
         match self {
             Self::Scored(cell) => cell.to_value(),
-            Self::Binary { passed, n } => json!({ "passed": passed, "n": n }),
+            Self::Binary {
+                passed,
+                n,
+                unverifiable,
+            } => {
+                let mut cell = json!({ "passed": passed, "n": n });
+                if *unverifiable > 0 {
+                    cell["unverifiable"] = json!(unverifiable);
+                }
+                cell
+            }
             Self::Sampled {
                 passed,
                 total,
@@ -284,6 +307,7 @@ mod tests {
             confidence: None,
             grader: None,
             weight: None,
+            unverifiable: None,
         });
         let mut rollup = AssertionRollup::default();
         rollup.record("e1", "with_skill", &[pass_fail]).unwrap();
