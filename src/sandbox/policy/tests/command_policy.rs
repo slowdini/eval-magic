@@ -89,7 +89,7 @@ fn recognized_development_mutations_require_an_allowance() {
         "npm install",
         "pip install -r requirements.txt",
         "cargo build",
-        "npx next dev",
+        "yarn next dev",
         "python -m pytest",
     ] {
         assert_eq!(

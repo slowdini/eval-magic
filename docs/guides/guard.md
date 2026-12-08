@@ -138,11 +138,15 @@ The packaged profiles are:
 - `language/javascript` is detected from `package.json`. It allows npm install, CI, test, build,
   dev, start, lint, and typecheck commands, plus corresponding pnpm, Yarn, and Bun install, add,
   test, build, dev, start, lint, and typecheck commands. It also allows `run <script>` for any
-  script name, `exec`, and the listing commands (`npm ls`, `pnpm ls`, `yarn list`, `bun pm ls`).
-  The profile does not read `package.json` to check that a script exists.
+  script name, `exec`, the listing commands (`npm ls`, `pnpm ls`, `yarn list`, `bun pm ls`), and the
+  read-only `npm view` and `npm pkg get`. The profile does not read `package.json` to check that a
+  script exists: a script body is shell the agent can edit, so a name check adds no containment, and
+  the policy is frozen before the run starts.
 - `framework/nextjs` is detected when `package.json` declares a `next` dependency. It allows npm,
-  pnpm, Yarn, and Bun dev, build, and start scripts, plus direct `next` invocations through `npx`,
-  `pnpm exec`, `yarn`, and `bunx`.
+  pnpm, Yarn, and Bun dev, build, and start scripts, plus direct `next` invocations through
+  `pnpm exec` and `yarn`. It does not restrict `npx` or `bunx`: a profile row for a tool denies every
+  other use of that tool, and no packaged profile has one for them, so only the containment checks
+  apply to them.
 - `language/python` is detected from `pyproject.toml`, `setup.py`, or a
   `requirements*.txt` file. It allows pip installs, Python module invocations for pip, build,
   pytest, and unittest, and direct `pytest`.
