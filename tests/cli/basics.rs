@@ -135,7 +135,17 @@ fn init_help_documents_extended_eval_authoring() {
         .stdout(contains("files_root"))
         .stdout(contains("overlay sources"))
         .stdout(contains("per-eval `runs`"))
+        .stdout(contains("files_commit"))
         .stdout(contains("eval-magic validate"));
+}
+
+#[test]
+fn run_help_mentions_files_commit() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("files_commit"));
 }
 
 #[test]

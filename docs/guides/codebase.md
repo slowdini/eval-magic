@@ -246,10 +246,12 @@ Each dispatch gets its own private environment holding:
 
 - the codebase, checked out at the resolved commit, with its history intact
 - no remotes — nothing in the environment can reach or push to the source it came from
-- hooks disabled, and a fixed committer identity for the runner's own commit
+- hooks disabled, and a fixed committer identity for the runner's own commits, except an overlay
+  commit the suite names with `files_commit`
 - the branch the codebase itself was on: the branch a `ref` names, or the repository's default
   branch when the ref is a tag or a SHA
-- `refs/eval-magic/baseline`, marking the state the agent started from
+- `refs/eval-magic/baseline`, marking the state the agent started from, which is `HEAD`: the overlay
+  commit when the eval declares `files_commit`
 
 Every selected eval must resolve an effective codebase, either from the top-level default or an
 eval-level override. Validation rejects a configuration that supplies neither.
@@ -329,6 +331,64 @@ An overlay file replaces a codebase file at the same path.
 The baseline the runner commits respects the codebase's `.gitignore`, so ignored build output stays
 out of it. Overlay files and staged skills are committed regardless of what the codebase ignores —
 which is also what keeps them inside every later measurement.
+
+### Record the overlay as its own commit
+
+By default the runner commits the overlay together with everything else it places — staged skills,
+guard files, ignore-file patches — as one `eval-magic task baseline` commit. Inside the
+environment, `git show HEAD` then names eval-magic and lists the overlay next to those framework
+files.
+
+`files_commit` records the overlay as a commit of its own, under a message, author, and date the
+suite supplies:
+
+```json
+{
+  "id": "find-the-regression",
+  "prompt": "Totals are wrong since this week. Find out why.",
+  "expected_output": "the real cause, not a guess",
+  "files": ["src/cart/total.ts", "src/cart/discount.ts"],
+  "files_commit": {
+    "message": "refactor(cart): extract discount calculation",
+    "author": "Priya Raman <priya@example.com>",
+    "date": "2026-03-02T16:40:00Z"
+  }
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `message` | The whole commit message. The first line is the subject; a body may follow. |
+| `author` | `Name <email>`. Both the author and the committer of the overlay commit. |
+| `date` | RFC 3339 with whole seconds and a `Z` or `+hh:mm` / `-hh:mm` offset, such as `2026-03-02T16:40:00Z`. Both the author date and the committer date of the overlay commit, and the date of the framework commit beneath it. |
+
+All three keys are required. The eval needs a non-empty `files`, and the setting belongs to one
+eval: there is no config-level default.
+
+The environment's history then ends with two commits on top of the codebase's own:
+
+```
+4d5e6f7 refactor(cart): extract discount calculation
+8a9b0c1 eval-magic task baseline
+a1b2c3d fix(cart): round to cents
+```
+
+The overlay commit is `HEAD`, and `git show HEAD` lists only the overlay files. The
+`eval-magic task baseline` commit beneath it holds everything else the runner placed, with each
+overlaid path at the codebase's original content; an overlay file the codebase lacks is absent
+there. Both arms get the same two commits, so the history has the same shape in each. The framework
+commit is empty where an arm has nothing to place, for example the control arm of a `--no-guard`
+run. A codebase with no history gets the framework commit as its root commit.
+
+Measurement is unchanged: `refs/eval-magic/baseline` names `HEAD`, which is the overlay commit.
+
+Two limits apply:
+
+- `git show HEAD` still shows the overlay's diff. `files_commit` makes the overlay look like
+  ordinary history; it does not hide where the overlay changed. A case whose defect must not be
+  findable through history needs the overlay to ride inside a larger believable change.
+- The `eval-magic task baseline` commit stays in `git log`, at `HEAD~1`, under the runner's
+  identity. The agent's own commits are authored by the runner's identity as well.
 
 ## A `path` source is not reproducible elsewhere
 

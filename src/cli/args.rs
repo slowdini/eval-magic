@@ -392,7 +392,10 @@ pub(crate) enum Commands {
     /// summary and obtain confirmation before spending model usage.
     ///
     /// Git is required. Every task environment is an independent, clean
-    /// repository with a deterministic baseline commit and no remotes. A source
+    /// repository with a deterministic baseline commit and no remotes. An eval
+    /// that declares `files_commit` has its `files` overlay committed
+    /// separately, under the author, date and message the suite supplies; see
+    /// `eval-magic docs codebase`. A source
     /// with no Git history of its own is initialized on branch work; a Git
     /// codebase keeps its own branch, or the repository's default branch when
     /// its ref is a tag or commit. The runner owns its root `.git`; task outputs
@@ -714,7 +717,9 @@ pub(crate) enum Commands {
     /// session in the harness's plan mode and `plan_source` hands it a plan
     /// written beforehand (see `eval-magic docs conversations`),
     /// `files_root` resolves overlay sources
-    /// applied at the codebase root, and a per-eval `runs` value overrides
+    /// applied at the codebase root, `files_commit` records that overlay as its
+    /// own commit under an author, date and message you supply (see
+    /// `eval-magic docs codebase`), and a per-eval `runs` value overrides
     /// `run --runs`. Add
     /// assertions after the first iteration, then check the file with
     /// `eval-magic validate`.
