@@ -443,7 +443,8 @@ pub(crate) enum Commands {
     /// summary and obtain confirmation before spending model usage.
     ///
     /// Git is required. Every task environment is an independent, clean
-    /// repository with a deterministic baseline commit and no remotes. Each is
+    /// repository with a deterministic baseline commit and no remotes (clean
+    /// unless a declared preparation command left files behind). Each is
     /// created under `<workspace>/.envs/`, named by an opaque key, so its path
     /// does not name the skill or the arm; `dispatch.json` lists them. An eval
     /// that declares `files_commit` has its `files` overlay committed
@@ -475,6 +476,17 @@ pub(crate) enum Commands {
     /// to name those files yourself, or to `[]` to opt out. Where a detected
     /// tool's ignore file is missing and may not be created (ESLint's
     /// `.eslintignore`), `run` warns instead and names the remedies. See
+    /// `eval-magic docs codebase`.
+    ///
+    /// An eval, or the config as a default, can declare a `baseline_check`: a
+    /// shell command `run` executes once in each task environment after the
+    /// baseline commit and before dispatch. It runs from the environment root,
+    /// outside the write guard, with your own environment plus
+    /// `EVAL_MAGIC_EVALS_DIR`, bounded by `timeout_seconds` (default 600). A
+    /// failing check only warns, including when the two arms disagree;
+    /// `env-prep.json` records each exit code and the full output is kept under
+    /// `env-prep/`. Files a command leaves behind are part of the start state,
+    /// so the baseline ref is moved to a snapshot of them. See
     /// `eval-magic docs codebase`.
     Run(RunArgs),
     /// Run every task in a prepared iteration through its harness CLI.
@@ -847,8 +859,10 @@ pub(crate) enum Commands {
     /// `files_root` resolves overlay sources
     /// applied at the codebase root, `files_commit` records that overlay as its
     /// own commit under an author, date and message you supply (see
-    /// `eval-magic docs codebase`), and a per-eval `runs` value overrides
-    /// `run --runs`. Add
+    /// `eval-magic docs codebase`), `baseline_check` is a command run once in
+    /// each environment before dispatch, to learn whether the project's own
+    /// check is already red (see `eval-magic docs codebase`), and a per-eval
+    /// `runs` value overrides `run --runs`. Add
     /// assertions after the first iteration, then check the file with
     /// `eval-magic validate`.
     Init(InitArgs),

@@ -175,6 +175,7 @@ mod tests {
             plan_mode: PlanMode::Off,
             plan_source: None,
             files_commit: None,
+            baseline_check: None,
         }
     }
 

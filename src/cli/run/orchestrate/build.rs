@@ -440,7 +440,8 @@ pub(super) fn write_dispatch(
 
 /// Post-build side effects: arm the write guard (auto-armed when the harness
 /// declares one; `--no-guard` opts out), initialize each private task Git
-/// repository, and run the harness's shadow preflight.
+/// repository, run the environment preparation commands the suite declared, and
+/// run the harness's shadow preflight.
 pub(super) fn post_build(
     ctx: &RunContext,
     opts: &RunOptions,
@@ -464,15 +465,21 @@ pub(super) fn post_build(
     // staged — since each subprocess loads its hook from its own cwd. The
     // preflight resolved the guard state (no-stage and guardless-harness runs
     // arrive with it off), so only --dry-run gates the install here.
+    //
+    // The marker expires, and an expired marker disarms the guard. Preparation
+    // commands run between this install and dispatch, so the lifetime is extended
+    // by their timeouts here; the marker is a tracked file in the baseline and
+    // cannot be rewritten afterwards without showing up as an agent change.
     if opts.guard_armed() && !opts.dry_run {
         let adapter = adapter_for(ctx.harness);
         let exe = std::env::current_exe()?;
+        let guard_ttl = super::env_prep::guard_ttl(r, &targets);
         for target in &targets {
             let policy = staged
                 .guard_policies
                 .get(&target.root)
                 .expect("every staged task environment has a guard policy");
-            adapter.install_guard(&target.root, &exe, None, policy)?;
+            adapter.install_guard(&target.root, &exe, guard_ttl, policy)?;
         }
         if let Some(msg) = adapter.guard_armed_message() {
             println!("{msg}");
@@ -508,8 +515,15 @@ pub(super) fn post_build(
     //
     // This is also where the diff baseline is captured: the `eval-magic/baseline`
     // ref written here marks the state every later measurement is the difference
-    // from. Nothing below writes into an environment, so the ref stays exact.
+    // from. The preparation phase below may move it once per environment, to a
+    // snapshot of what a declared command left behind; nothing after that writes
+    // into an environment, so the ref stays exact.
     super::git::initialize_task_repositories(ctx, r)?;
+
+    let prep = super::env_prep::prepare_environments(ctx, r, &targets)?;
+    for warning in &prep.warnings {
+        eprintln!("⚠ {warning}");
+    }
 
     super::shadow_preflight::run(ctx, opts, r, staged, &targets)?;
     Ok(())

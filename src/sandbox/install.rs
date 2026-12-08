@@ -36,7 +36,7 @@ pub(crate) const GUARD_DENIALS_LOG: &str = "guard-denials.jsonl";
 
 /// Default lifetime of an armed guard. Bounds how long a crashed run's hook can
 /// linger before it is treated as expired (see `super::decide`).
-const GUARD_TTL: Duration = Duration::from_secs(6 * 60 * 60); // 6h
+pub(crate) const GUARD_TTL: Duration = Duration::from_secs(6 * 60 * 60); // 6h
 
 /// Restoration record written beside the marker. The field names are the
 /// on-disk manifest format — keep them stable so older manifests stay readable.

@@ -30,6 +30,9 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
     if let Some(policy) = &validated.guard {
         validate_guard_policy(policy, source, "guard")?;
     }
+    if let Some(check) = &validated.baseline_check {
+        validate_env_command(check, source, "baseline_check")?;
+    }
 
     let mut seen = HashSet::new();
     for (index, ev) in validated.evals.iter().enumerate() {
@@ -44,6 +47,9 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
             validate_guard_policy(policy, source, &format!("eval '{}', guard", ev.id))?;
         }
         validate_files_commit(ev, source)?;
+        if let Some(check) = &ev.baseline_check {
+            validate_env_command(check, source, &format!("eval '{}', baseline_check", ev.id))?;
+        }
 
         for (turn_index, turn) in ev.turns.as_deref().unwrap_or(&[]).iter().enumerate() {
             if turn.prompt.trim().is_empty() {
@@ -332,6 +338,22 @@ fn validate_files_commit(ev: &Eval, source: &str) -> Result<(), ValidationError>
         return Err(invalid(format!(
             "eval '{id}': files_commit.date {date:?} must be an RFC 3339 timestamp with whole seconds and a Z or +hh:mm offset, such as 2026-03-02T16:40:00Z"
         )));
+    }
+    Ok(())
+}
+
+/// The schema requires a non-empty command; a command of only whitespace
+/// would pass it and then run nothing, so say so here.
+fn validate_env_command(
+    command: &crate::core::EnvCommand,
+    source: &str,
+    label: &str,
+) -> Result<(), ValidationError> {
+    if command.command.trim().is_empty() {
+        return Err(ValidationError::InvalidConfig {
+            path: source.to_string(),
+            message: format!("{label}: command must contain non-whitespace text"),
+        });
     }
     Ok(())
 }
@@ -1683,6 +1705,9 @@ mod tests {
 
 #[cfg(test)]
 mod codebase_tests;
+
+#[cfg(test)]
+mod env_command_tests;
 
 #[cfg(test)]
 mod multi_skill_tests;

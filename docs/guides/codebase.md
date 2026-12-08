@@ -221,7 +221,8 @@ from it, and prints one warning that says so. A legacy `.eslintrc` project fixes
 reads no ignore file, so there is nothing to write: add the framework paths to the config's
 `ignores` (an overlay of the config file does it), or declare `"ignore_files": []` to accept the
 gap and silence the warning. Without one of those, `eslint .` lints the staged skill's `.ts` and
-`.js` files in the treatment arm only.
+`.js` files in the treatment arm only; a `baseline_check` that runs the project's lint reports that
+failure before dispatch (see "Prepare the environment before the agent starts").
 
 Name the ignore files yourself when the project's are somewhere detection will not look, or when
 you want none at all:
@@ -249,6 +250,126 @@ Unlike `exclude_skill_sources`, no artifact records this: the written file is co
 environment's baseline, so `git show refs/eval-magic/baseline:.prettierignore` inside any task
 environment is the evidence, per arm and per run. `run` also prints the files it wrote.
 
+## Prepare the environment before the agent starts
+
+`run` can execute a shell command once in each task environment before the agent starts. The
+command a suite declares is a `baseline_check`.
+
+### Check the project with `baseline_check`
+
+A project whose lint, type check, or test step is already red hands the agent a failure it did not
+cause, and the arm that stages a skill can start red when the other arm does not. `baseline_check`
+is the project's own check, run before dispatch, so that failure shows up as a warning instead of
+as a result.
+
+```json
+{
+  "skill_name": "slow-powers",
+  "codebase": { "url": "https://github.com/slowdini/example-project", "ref": "v1.4.0" },
+  "baseline_check": { "command": "npm run lint && npm run typecheck", "timeout_seconds": 600 },
+  "evals": [
+    { "id": "fix-lint", "prompt": "...", "expected_output": "..." },
+    { "id": "no-typecheck", "prompt": "...", "expected_output": "...",
+      "baseline_check": { "command": "npm run lint" } }
+  ]
+}
+```
+
+Declared at the top level, the check is the default for every eval. Declared on an eval, it replaces
+that default completely. An eval cannot switch an inherited default off; give it a different
+command. `command` is POSIX shell text, run with `sh -c`, and as trusted as a `command_check`
+command. `timeout_seconds` is an integer of at least 1 and defaults to 600. At the deadline the
+command and its child processes are killed, and the check counts as failed.
+
+**When it runs.** After the baseline commit and the ignore files are written, before dispatch, one
+environment at a time. Every environment of an eval that declares a check runs it: both arms and
+every repetition, so `--runs 10` runs it 20 times.
+
+**Where it runs.** From the environment root, outside the write guard. The guard governs the
+agent's tool calls from dispatch on, and `run`'s own processes are not tool calls. The command gets
+your environment, your `HOME`, your Git configuration, and your network, plus one variable:
+`EVAL_MAGIC_EVALS_DIR`, the absolute path of the skill's `evals/` directory, for files kept beside
+the suite. Guard profile detection runs before the command does, so a marker file the command
+generates is not seen; declare `guard.profiles` when the profile depends on one.
+
+**What a failure does.** It warns, and the run continues. A non-zero exit, a timeout, a signal, or a
+shell that could not be started is recorded in `env-prep.json` and printed once per failing
+`(eval, condition)`:
+
+```
+⚠ baseline_check `npm run lint && npm run typecheck` failed in eval 'fix-lint', with_skill: exit code 1. The environment does not pass the project's own check before the agent starts. Output: /…/iteration-3/env-prep/fix-lint-with_skill-baseline-check.log
+```
+
+When a cell has several runs, the warning says how many failed: `with_skill (2 of 3 runs)`.
+
+When the check passed in every run of one condition and failed in every run of the other, a second
+warning follows:
+
+```
+⚠ baseline_check `npm run lint && npm run typecheck` passes in eval 'fix-lint', without_skill but fails in with_skill: something that exists in only one arm (for example the staged skill) is visible to the project's own tooling, so only the with_skill arm starts red and the comparison is biased. See `eval-magic docs codebase`.
+```
+
+That one means the staged skill reached a tool that was not told to ignore it; see "Framework files
+stay out of the project's own tooling" above. A mix of passing and failing runs inside one condition
+is flakiness, so it earns only the failure warning. Declare a check that should pass. The warning
+means the agent starts on a red project, so a check that is red on purpose only adds noise; leave it
+undeclared.
+
+**What it leaves behind is the start state.** Files a command writes, such as a `node_modules/`
+directory or generated code, are part of what the agent finds, so they must not count as the agent's
+change. After the command, `run` points `refs/eval-magic/baseline` at the working tree as the agent
+will find it:
+
+- The command left the tree as `HEAD` has it: nothing moves, and the ref names `HEAD`, as it does
+  for an eval with no check.
+- The command created or changed files: the ref moves to a snapshot commit, `eval-magic start
+  state`, whose only parent is `HEAD`. It carries the runner's identity and `HEAD`'s date. `HEAD`,
+  the branch, and the index do not move, so `git log` shows no extra commit and `git status` lists the
+  files as untracked or modified. `git log --all` lists the snapshot.
+- The command committed its changes: the ref moves to `HEAD`, and no snapshot is made.
+
+Files the codebase's `.gitignore` or `.git/info/exclude` ignore are in neither the snapshot nor the
+measurement, as build output never counts toward a run's touched files. A project that does not
+ignore `node_modules/` snapshots all of it after `npm ci`, so ignore it before relying on a check
+that installs.
+
+Git settings the command changes are put back: the committer identity, signing, and the empty hooks
+directory are rewritten after it exits, because a project's `prepare` script can point
+`core.hooksPath` at the project's own hooks. The reflog is removed afterwards, because a command
+such as `git checkout -b` writes to it.
+
+**The record.** `env-prep.json` in the iteration directory has one entry per environment that ran a
+command, and each full output is kept under `env-prep/`:
+
+```json
+{
+  "generated": "2026-12-08T10:15:00.000Z",
+  "iteration": 3,
+  "envs": [
+    {
+      "eval_id": "fix-lint",
+      "condition": "with_skill",
+      "run_index": 2,
+      "baseline_check": {
+        "command": "npm run lint",
+        "timeout_seconds": 600,
+        "exit_code": 1,
+        "timed_out": false,
+        "passed": false,
+        "duration_ms": 9120,
+        "log": "env-prep/fix-lint-with_skill-run-2-baseline-check.log"
+      }
+    }
+  ]
+}
+```
+
+`run_index` is present only for a cell with several runs. `exit_code` is `null` for a timeout, a
+signal, or a command that could not be started; the last also carries an `error` string. `passed`
+means exit code 0 without a timeout. The log holds `--- stdout ---` and `--- stderr ---` sections,
+each cut to its last 262144 bytes under a notice when the output was longer. The record exists only
+when a command ran, and a rebuild with `--iteration` deletes a stale one.
+
 ## What the environment contains
 
 Each dispatch gets its own private environment holding:
@@ -259,8 +380,9 @@ Each dispatch gets its own private environment holding:
   commit the suite names with `files_commit`
 - the branch the codebase itself was on: the branch a `ref` names, or the repository's default
   branch when the ref is a tag or a SHA
-- `refs/eval-magic/baseline`, marking the state the agent started from, which is `HEAD`: the overlay
-  commit when the eval declares `files_commit`
+- `refs/eval-magic/baseline`, marking the state the agent started from, which is `HEAD`, the overlay
+  commit when the eval declares `files_commit`, unless a declared preparation command changed the
+  tree; then it is a snapshot commit of the tree as the agent finds it
 - an empty reflog: `git reflog` shows only what the agent does, and nothing about where the
   checkout came from
 
@@ -269,8 +391,9 @@ eval-level override. Validation rejects a configuration that supplies neither.
 
 ## The baseline ref is what the run is measured against
 
-Nothing writes into an environment after that ref is written, so it names exactly what the agent
-started from — and everything the agent did is the difference from it.
+Nothing writes into an environment after that ref is last moved, which happens at most once per
+environment, at the end of preparation. So it names exactly what the agent started from — and
+everything the agent did is the difference from it.
 
 During `ingest`, Git measures that difference. Each run gets:
 
@@ -438,7 +561,10 @@ there. Both arms get the same two commits, so the history has the same shape in 
 commit is empty where an arm has nothing to place, for example the control arm of a `--no-guard`
 run. A codebase with no history gets the framework commit as its root commit.
 
-Measurement is unchanged: `refs/eval-magic/baseline` names `HEAD`, which is the overlay commit.
+Measurement is unchanged: `refs/eval-magic/baseline` names `HEAD`, which is the overlay commit,
+unless a preparation command changed the tree (see "Prepare the environment before the agent
+starts"). The snapshot commit is reachable only through that ref, so `git show HEAD` still lists
+the overlay alone.
 
 Two limits apply:
 
@@ -476,7 +602,10 @@ git status --porcelain
 ```
 
 `git remote -v` and `git status --porcelain` are both empty, and the two revisions match: the
-baseline ref names exactly what the agent started from.
+baseline ref names exactly what the agent started from. That holds for an eval that declares no
+`baseline_check`, or whose check left the tree as it found it. When a check left files behind,
+`git status --porcelain` lists them, and the baseline ref is the `eval-magic start state` commit on
+top of `HEAD` rather than `HEAD` itself.
 
 After a dispatch and `ingest`, read what the run produced:
 
