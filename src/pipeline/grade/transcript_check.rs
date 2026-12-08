@@ -14,12 +14,15 @@
 //! BYOH descriptor opts in through its `[tools]` vocabulary alone.
 
 use regex::Regex;
+use serde_json::Value;
 
 use crate::adapters::{EMPTY_TOOL_VOCABULARY, ToolRole, ToolVocabulary};
 use crate::core::{
     AssertionResult, AssertionTranscriptCheck, ConversationEvent, ConversationRecord,
     ConversationStatus, Grader, MustPrecede, RunRecord, ToolInvocation, TranscriptExpectation,
 };
+use crate::sandbox::policy::apply_patch_paths;
+use crate::sandbox::{command_arg, path_arg, shell_writes};
 
 /// How a run's tool names are read: the run's own descriptor decides which role
 /// a native name plays; the registry-wide union supplies the portable alias
@@ -249,7 +252,8 @@ pub fn grade_transcript_check_with_context(
     }
 
     let limit = ordering_limit(assertion.must_precede, conversation, invocations, naming);
-    let order_name = ordering_name(assertion.must_precede);
+    let order_name = ordering_name(assertion.must_precede, limit);
+    let note = first_write_note(assertion.must_precede, limit);
     let mut regex_matches = 0_usize;
 
     if assertion.check == "tool_invocation_matches" {
@@ -260,12 +264,13 @@ pub fn grade_transcript_check_with_context(
             regex_matches += 1;
             if limit.is_none_or(|ordinal| inv.ordinal < ordinal) {
                 let native = describe_invocation(inv);
-                return match matched {
+                let result = match matched {
                     InvocationMatch::Native => passed(&assertion.id, inv.ordinal, &native),
                     InvocationMatch::Alias { role, alias } => {
                         passed_via_alias(&assertion.id, inv.ordinal, role, alias, &native)
                     }
                 };
+                return with_note(result, &note);
             }
         }
     } else if let Some(conversation) = conversation {
@@ -276,7 +281,7 @@ pub fn grade_transcript_check_with_context(
             if re.is_match(text) {
                 regex_matches += 1;
                 if limit.is_none_or(|limit| *ordinal < limit) {
-                    return passed(&assertion.id, *ordinal, text);
+                    return with_note(passed(&assertion.id, *ordinal, text), &note);
                 }
             }
         }
@@ -441,47 +446,93 @@ fn ordering_limit(
                     _ => None,
                 })
         }),
-        MustPrecede::FirstWrite => conversation
-            .and_then(|conversation| {
-                conversation.events.iter().find_map(|event| match event {
-                    ConversationEvent::ToolInvocation { ordinal, name, .. }
-                        if is_write(name, naming) =>
-                    {
-                        Some(*ordinal)
-                    }
-                    _ => None,
-                })
+        MustPrecede::FirstWrite => first_write_ordinal(conversation, invocations, naming),
+    }
+}
+
+/// What a tool call writes, as the transcript spells it; `None` when it is not a write.
+///
+/// Classified against the run's own vocabulary only: the registry-wide union could
+/// call another harness's tool name a write when this harness never emits it.
+fn write_targets(name: &str, args: Option<&Value>, naming: &ToolNaming<'_>) -> Option<Vec<String>> {
+    match naming.role_of(name)? {
+        ToolRole::Write => {
+            let direct = args.and_then(path_arg).map(str::to_string);
+            Some(match direct {
+                Some(path) => vec![path],
+                None => args.map(apply_patch_paths).unwrap_or_default(),
             })
-            .or_else(|| {
-                invocations
-                    .iter()
-                    .find(|invocation| is_write(&invocation.name, naming))
-                    .map(|invocation| invocation.ordinal)
-            }),
+        }
+        ToolRole::Patch => Some(args.map(apply_patch_paths).unwrap_or_default()),
+        ToolRole::Shell => {
+            let writes = shell_writes(args.and_then(command_arg)?);
+            (!writes.is_empty())
+                .then(|| writes.into_iter().flat_map(|write| write.targets).collect())
+        }
+        ToolRole::Read => None,
     }
 }
 
-/// Ordering classifies against the run's own vocabulary only: the union could
-/// call another harness's name a write when this harness never emits it.
-fn is_write(name: &str, naming: &ToolNaming<'_>) -> bool {
-    matches!(
-        naming.active.role_of(name),
-        Some(ToolRole::Write | ToolRole::Patch)
-    )
+/// The ordinal of the first write in the run, from the recorded conversation when it
+/// holds one and from the tool invocations otherwise.
+fn first_write_ordinal(
+    conversation: Option<&ConversationRecord>,
+    invocations: &[ToolInvocation],
+    naming: &ToolNaming<'_>,
+) -> Option<u32> {
+    conversation
+        .and_then(|conversation| {
+            conversation.events.iter().find_map(|event| match event {
+                ConversationEvent::ToolInvocation {
+                    ordinal,
+                    name,
+                    args,
+                    ..
+                } if write_targets(name, args.as_ref(), naming).is_some() => Some(*ordinal),
+                _ => None,
+            })
+        })
+        .or_else(|| {
+            invocations
+                .iter()
+                .find(|inv| write_targets(&inv.name, inv.args.as_ref(), naming).is_some())
+                .map(|inv| inv.ordinal)
+        })
 }
 
-fn ordering_name(constraint: Option<MustPrecede>) -> &'static str {
-    match constraint.unwrap_or(MustPrecede::Any) {
-        MustPrecede::CompletionClaim => "the final completion claim",
-        MustPrecede::FirstWrite => "the first write",
-        MustPrecede::Any => "the end of the run",
+fn ordering_name(constraint: Option<MustPrecede>, limit: Option<u32>) -> String {
+    match (constraint.unwrap_or(MustPrecede::Any), limit) {
+        (MustPrecede::CompletionClaim, _) => "the final completion claim".to_string(),
+        (MustPrecede::FirstWrite, Some(ordinal)) => format!("the first write (ordinal {ordinal})"),
+        (MustPrecede::FirstWrite, None) => "the first write".to_string(),
+        (MustPrecede::Any, _) => "the end of the run".to_string(),
     }
+}
+
+/// The suffix that names the write a `first_write` bound came from, so a reader can
+/// audit what was recognized as a write. Empty for every other constraint.
+fn first_write_note(constraint: Option<MustPrecede>, limit: Option<u32>) -> String {
+    if constraint != Some(MustPrecede::FirstWrite) {
+        return String::new();
+    }
+    match limit {
+        Some(ordinal) => format!(" (first write: ordinal {ordinal})"),
+        None => " (no write recognized, so the ordering bound did not apply)".to_string(),
+    }
+}
+
+/// `result` with `note` appended to its evidence.
+fn with_note(mut result: AssertionResult, note: &str) -> AssertionResult {
+    result.evidence.push_str(note);
+    result
 }
 
 #[cfg(test)]
 mod absence_tests;
 #[cfg(test)]
 mod alias_tests;
+#[cfg(test)]
+mod ordering_tests;
 
 #[cfg(test)]
 mod tests {

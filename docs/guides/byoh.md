@@ -92,7 +92,9 @@ invocations, and what makes a frozen `transcript_check` tool pattern grade the s
 every other harness: names sharing a role are portable spellings of one another, so
 `shell = ["cool_exec"]` is the whole opt-in. Spell only this harness's own names — cross-listing
 another harness's is neither needed nor wanted. A tool left out of every role matches by its
-native name alone. See `eval-magic docs judging`.
+native name alone. Declaring a `shell` tool whose arguments carry the command in `command` or
+`CommandLine` also lets `must_precede: "first_write"` recognize writes made through that tool. See
+`eval-magic docs judging` and `eval-magic docs assertions`.
 
 Prove both requirements before a real eval:
 

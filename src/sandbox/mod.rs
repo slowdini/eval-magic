@@ -26,6 +26,7 @@ pub mod install;
 mod mutation_targets;
 pub mod policy;
 mod shell_targets;
+mod shell_writes;
 
 pub(crate) use decide::marker_is_armed;
 pub use decide::{GUARD_REASON_PREFIX, GuardDecision, GuardMarker, decide};
@@ -40,6 +41,7 @@ pub use policy::{
     is_under_through_links, is_write_tool, path_arg,
 };
 pub(crate) use shell_targets::{command_reads_literal_path, literal_words};
+pub use shell_writes::{ShellWrite, shell_writes};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

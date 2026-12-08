@@ -603,7 +603,9 @@ pub(crate) enum Commands {
     /// and evaluates `transcript_check` assertions directly: regex against
     /// tool invocations or, for scripted evals, assistant messages across rounds.
     /// Checks can require a match before the final completion claim or before the
-    /// first write/patch tool call. Tool patterns are harness-portable: a miss on
+    /// first write — a write or patch tool call, or a shell command that writes a
+    /// file in a recognized form (redirect, `tee`, `sed -i`, `touch`, `mkdir`, `rm`,
+    /// `cp`, `mv`, `install`). Tool patterns are harness-portable: a miss on
     /// the native tool name is retried against the other spellings the harness
     /// descriptors declare for that tool's role (write/patch/shell/read), and the
     /// evidence names the alias that matched. See `eval-magic docs judging`. A `diff_scope` assertion gates the captured file count
