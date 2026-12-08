@@ -53,6 +53,18 @@ fn keeps_the_files_commit_contract() {
         .stdout(contains("the same two commits"));
 }
 
+/// A reader of `diff-scope.json` has to learn that each entry is one diff and
+/// how to reproduce an entry's patch from the ids it records.
+#[test]
+fn keeps_the_per_diff_artifact_contract() {
+    skill_eval()
+        .args(["docs", "codebase"])
+        .assert()
+        .success()
+        .stdout(contains("one entry per diff"))
+        .stdout(contains("git diff <base> <tree>"));
+}
+
 /// A codebase's own linters must not be able to see the framework's staged
 /// files, and an author has to be able to find both the detected set and the
 /// override without reading the source.

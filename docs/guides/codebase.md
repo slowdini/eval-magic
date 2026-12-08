@@ -263,12 +263,15 @@ started from — and everything the agent did is the difference from it.
 
 During `ingest`, Git measures that difference. Each run gets:
 
-- `diff-scope.json` — `files_touched`, `lines_added`, `lines_removed`, and `hunks`, plus the list of
-  changed files with a status of `added`, `modified`, or `deleted`
-- `diff.patch` — the diff itself, which is the evidence a judge reads to answer whether the work was
-  any good. It always exists; for a run that changed nothing it is empty. A diff past the capture
-  cap is cut at a line boundary and carries a marker saying so, and `patch.truncated` in
-  `diff-scope.json` records it.
+- `diff-scope.json` — the four counters `files_touched`, `lines_added`, `lines_removed`, and
+  `hunks`, and `diffs`, with one entry per diff. Each entry has a `kind`, a `name`, the `base`,
+  `head`, and `tree` it was measured between, its own counters, its changed `files` with a status of
+  `added`, `modified`, or `deleted`, and its `patch`. The top-level counters are the sums over
+  `diffs`. The environment's entry is always first.
+- `diff.patch` — the environment's diff, which is the evidence a judge reads to answer whether the
+  work was any good. It always exists; for a run that changed nothing it is empty. A diff past the
+  capture cap is cut at a line boundary and carries a marker saying so, and `patch.truncated` on
+  the entry in `diff-scope.json` records it.
 - `judge-evidence.md` — the bounded grading input that combines this diff with the task, completion
   state, conversation, and tool summary. See `eval-magic docs judging` for its limits, trust
   boundary, and retained-baseline behavior.
@@ -421,13 +424,17 @@ baseline ref names exactly what the agent started from.
 After a dispatch and `ingest`, read what the run produced:
 
 ```sh
-jq '{files_touched, lines_added, lines_removed, hunks, files, patch}' diff-scope.json
+jq '{files_touched, lines_added, lines_removed, hunks, diffs}' diff-scope.json
 head -50 diff.patch
 sed -n '1,240p' judge-evidence.md
 ```
 
 The same difference, spelled by Git itself, is `git diff refs/eval-magic/baseline` inside the
-environment.
+environment. Each entry of `diffs` records the commits and tree it was measured between, so
+`git diff <base> <tree>` inside the environment, with the ids from the entry, reproduces that
+entry's patch. Add `--no-renames` when the run renamed files, because the measurement counts a
+rename as two touched files. When `patch.truncated` is true, the recorded patch stops at the
+capture cap and the command prints the rest.
 
 The resolved commit and effective skill-source policy appear in `conditions.json`, each `run.json`,
 `benchmark.json`, and the `BASELINE.md` written by `promote-baseline` — alongside the skill the run

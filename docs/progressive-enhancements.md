@@ -38,7 +38,7 @@ A harness qualifies at baseline when its descriptor provides:
 
 That baseline already yields a working eval: `llm_judge` assertions grade soft behavior,
 runner-owned `command_check` assertions can inject held-out files and execute deterministically,
-runner-owned final-environment metrics land in `diff-scope.json` with the diff itself in
+runner-owned final-environment metrics land in `diff-scope.json` with the environment's diff in
 `diff.patch`, `diff_scope` assertions gate files/lines deterministically, and the
 `detect-stray-writes` post-pass (folded into `ingest`) audits
 writes that leave the private task environment. `dispatch` records monotonic eval-agent subprocess
@@ -103,8 +103,9 @@ During `ingest`, before any held-out setup is injected, Git measures the final e
 that ref. The runner seeds a scratch index from the baseline, brings it up to the working tree with
 one `git add`, and diffs the two trees — so creations, modifications, and deletions all fall out of
 one pass, and an untracked creation is not missed. Raw `files_touched`, `lines_added`,
-`lines_removed`, and zero-context `hunks` go to `diff-scope.json`, alongside the changed-file list;
-the diff itself goes to `diff.patch` beside it, capped and marked when a diff exceeds the cap.
+`lines_removed`, and zero-context `hunks` go to `diff-scope.json` as totals plus one entry per diff,
+each with its own changed-file list and patch; the environment's patch is `diff.patch`, beside it,
+capped and marked when a diff exceeds the cap.
 `benchmark.json` preserves the metrics per run even without a `diff_scope` assertion. An assertion
 may gate `max_files_touched`, `max_lines_changed` (added plus removed), and the paths changed
 (`allowed_paths`, `forbidden_paths`), alone or together.
