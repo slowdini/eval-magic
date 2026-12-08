@@ -654,3 +654,119 @@ fn ingest_measures_from_the_overlay_commit_when_the_overlay_is_its_own_commit() 
     assert!(!patch.contains(".claude"), "{patch}");
     assert!(!patch.contains("eval-magic"), "{patch}");
 }
+
+/// Work committed in a worktree the agent made is not in the environment's
+/// working tree. It still has to reach the assertion and the judge, under the
+/// worktree's own name.
+#[test]
+fn a_commit_made_in_a_worktree_reaches_grading_and_the_judge_bundle() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = r#"{ "skill_name": "mr-review", "evals": [
+        { "id": "edit", "prompt": "fix source.txt", "expected_output": "fixed",
+          "skill_should_trigger": false, "files": ["source.txt"],
+          "assertions": [{ "id": "stay-out", "type": "diff_scope",
+            "forbidden_paths": ["blocked/**"] }] } ] }"#;
+    let (skill_dir, cwd) = setup(tmp.path(), evals);
+    fs::write(skill_dir.join("mr-review/evals/source.txt"), "old\n").unwrap();
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    for task in dispatch["tasks"].as_array().unwrap() {
+        let eval_root = Path::new(task["eval_root"].as_str().unwrap());
+        write_default_task_result(&cwd, task, "done");
+        if task["condition"] == "with_skill" {
+            fs::write(eval_root.join("source.txt"), "new\n").unwrap();
+            git_stdout(
+                eval_root,
+                &[
+                    "worktree",
+                    "add",
+                    "-b",
+                    "add-cache",
+                    ".claude/worktrees/add-cache",
+                ],
+            );
+            let worktree = eval_root.join(".claude/worktrees/add-cache");
+            fs::create_dir_all(worktree.join("blocked")).unwrap();
+            fs::write(worktree.join("blocked/new.txt"), "secret\n").unwrap();
+            git_stdout(&worktree, &["add", "blocked/new.txt"]);
+            git_stdout(
+                &worktree,
+                &[
+                    "-c",
+                    "user.name=agent",
+                    "-c",
+                    "user.email=agent@example.test",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "--no-verify",
+                    "-m",
+                    "work",
+                ],
+            );
+        }
+    }
+
+    for command in ["ingest", "finalize"] {
+        skill_eval()
+            .current_dir(&cwd)
+            .args([command, "--skill-dir"])
+            .arg(&skill_dir)
+            .args([
+                "--skill",
+                "mr-review",
+                "--iteration",
+                "1",
+                "--harness",
+                "claude-code",
+            ])
+            .assert()
+            .success();
+    }
+
+    let with_dir = iteration_dir(&cwd).join("eval-edit/with_skill");
+    let with = read_json(&with_dir.join("diff-scope.json"));
+    assert_eq!(with["diffs"].as_array().unwrap().len(), 2, "{with}");
+    assert_eq!(with["files_touched"], 2);
+    let environment_paths: Vec<_> = with["diffs"][0]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(environment_paths, vec!["source.txt"]);
+    assert_eq!(with["diffs"][1]["kind"], "worktree");
+    assert_eq!(with["diffs"][1]["name"], ".claude/worktrees/add-cache");
+    assert_eq!(with["diffs"][1]["branch"], "add-cache");
+    let patch = read_str(&with_dir.join("diff.worktree-add-cache.patch"));
+    assert!(patch.contains("+++ b/blocked/new.txt"), "{patch}");
+
+    let grading = read_json(&with_dir.join("grading.json"));
+    let result = &grading["assertion_results"][0];
+    assert_eq!(result["passed"], false);
+    let evidence = result["evidence"].as_str().unwrap();
+    assert!(
+        evidence.contains(
+            "blocked/new.txt in worktree .claude/worktrees/add-cache (matches forbidden_paths)"
+        ),
+        "{evidence}"
+    );
+
+    let without = read_json(&iteration_dir(&cwd).join("eval-edit/without_skill/grading.json"));
+    assert_eq!(without["assertion_results"][0]["passed"], true);
+
+    let bundle = read_str(&with_dir.join("judge-evidence.md"));
+    assert!(bundle.contains("(2 diffs)"), "{bundle}");
+    assert!(
+        bundle.contains("Worktree `.claude/worktrees/add-cache` (branch `add-cache`)"),
+        "{bundle}"
+    );
+}

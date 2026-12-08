@@ -164,7 +164,8 @@ pub struct AssertionCommandCheck {
     pub weight: Option<f64>,
 }
 
-/// A deterministic threshold over the final task environment's diff scope.
+/// A deterministic threshold over the diff scope of the final task environment
+/// and of any worktree or branch the run moved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssertionDiffScope {
     pub id: String,

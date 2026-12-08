@@ -273,6 +273,10 @@ During `ingest`, Git measures that difference. Each run gets:
   work was any good. It always exists; for a run that changed nothing it is empty. A diff past the
   capture cap is cut at a line boundary and carries a marker saying so, and `patch.truncated` on
   the entry in `diff-scope.json` records it.
+- `diff.<kind>-<slug>.patch` — one more patch for each worktree or branch the agent moved, with
+  `<kind>` `worktree` or `ref` and `<slug>` taken from the worktree's directory name or the
+  branch's short name (`-2`, `-3` on a clash). Each is a standalone patch that `git apply` accepts;
+  `diff.patch` stays the environment's.
 - `judge-evidence.md` — the bounded grading input that combines this diff with the task, completion
   state, conversation, and tool summary. See `eval-magic docs judging` for its limits, trust
   boundary, and retained-baseline behavior.
@@ -290,13 +294,48 @@ What counts is what Git counts, under the same rules the baseline commit was bui
   files for the same reason, and it never reaches `diff.patch`, so a judge never reads scratch notes
   as the deliverable.
 - A nested repository's internals never count: Git tracks no path with a `.git` component.
+- A linked worktree inside the environment is not one touched file. It is left out of the
+  environment's diff, and its changes are measured as a diff of their own; so are the changes of a
+  worktree elsewhere on disk.
 - A rename counts as two touched files, one created and one deleted.
 - A binary file counts as one touched file, contributing no lines.
 
 A `diff_scope` assertion gates `max_files_touched` and `max_lines_changed` (added plus removed)
-against exactly these numbers. It can also bound where the changes land with `allowed_paths` and
-`forbidden_paths`, glob lists matched against the same changed-file list. The field reference is
-`eval-magic docs assertions`.
+against exactly these numbers, summed over every diff. It can also bound where the changes land with
+`allowed_paths` and `forbidden_paths`, glob lists matched against the changed-file list of every
+diff. The field reference is `eval-magic docs assertions`.
+
+### Work outside the environment's working tree
+
+An agent can make a linked worktree or a branch and commit there. That work is not in the
+environment's working tree, so `ingest` measures it as diffs of its own:
+
+- Every linked worktree other than the environment root whose directory still exists, wherever it
+  lives. Git runs inside the worktree, so its uncommitted changes count.
+- Every local branch, and `refs/stash`, whose tip is not reachable from the baseline commit and
+  that no live worktree has checked out. Only the latest stash is looked at.
+
+Each is measured from where it left the environment's own history, `git merge-base <tip> HEAD` run
+in the environment, or the baseline commit when there is none. Work already in that history is not
+counted again: a branch merged into the environment by fast-forward has nothing left to show, a
+branch merged by squash ends in the same tree as the environment, and a worktree or branch that
+changed nothing adds nothing. All of these are dropped, and they leave no patch file.
+
+Diffs are ordered environment first, then worktrees by path, then refs by name. A run keeps at most
+16 worktree and ref diffs. The rest are named, unmeasured, under `omitted` in `diff-scope.json`, and
+`ingest` prints a warning. A worktree is named by its path relative to the environment root, or by
+its absolute path when it lies outside the root. A ref is named by its full ref name. Paths inside
+a diff are relative to that worktree's own root.
+
+Tags, notes, remote-tracking refs, and deleted branches are never measured. The baseline keeps no
+snapshot of the refs that existed, so upstream tags that point at other branches would show as huge
+diffs, and a deleted branch leaves nothing to read. Known limits:
+
+- Work held by two lines of history that share no ancestor, such as a squash or cherry-pick
+  followed by more edits on both sides, counts under each.
+- Only the latest stash is measured; older entries are not looked at.
+- When environments fall back to a plain copy of the cache (see "One checkout per iteration"), the
+  cache's other local branch can appear as a `ref` diff when it is not an ancestor of the baseline.
 
 ## One checkout per iteration
 
@@ -438,6 +477,15 @@ environment. Each entry of `diffs` records the commits and tree it was measured 
 entry's patch. Add `--no-renames` when the run renamed files, because the measurement counts a
 rename as two touched files. When `patch.truncated` is true, the recorded patch stops at the
 capture cap and the command prints the rest.
+
+When the agent made a worktree or a branch, list every diff and its patch from the run directory,
+and the worktrees from inside the environment:
+
+```sh
+jq '.diffs[] | {kind, name, base, head, patch}' diff-scope.json
+ls diff*.patch
+git worktree list
+```
 
 The resolved commit and effective skill-source policy appear in `conditions.json`, each `run.json`,
 `benchmark.json`, and the `BASELINE.md` written by `promote-baseline` — alongside the skill the run

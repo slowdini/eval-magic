@@ -379,8 +379,10 @@ directory.
 
 ## `diff_scope`
 
-Compares the finished environment against its starting state, using Git. No command runs and no
-model is involved.
+Compares the finished environment, and any worktree or branch the run moved, against their starting
+state, using Git. No command runs and no model is involved. The counters add up over every diff, and
+the path rules are matched against the changed paths of every diff. `eval-magic docs codebase`
+states which worktrees and branches are measured and how.
 
 ```json
 {
@@ -415,8 +417,12 @@ counts under both its old and new path. `validate` rejects an empty list, an emp
 pattern, a pattern with a `..` segment, and a pattern that does not compile as a glob.
 
 When a path rule fails, the evidence names each offending path and the rule it broke, for example
-`src/main.rs (outside allowed_paths)` or `Cargo.lock (matches forbidden_paths)`. It lists the
-first ten and says how many more there were.
+`src/main.rs (outside allowed_paths)` or `Cargo.lock (matches forbidden_paths)`. A violation outside
+the environment names its source, for example
+`src/main.rs in worktree .claude/worktrees/add-cache (outside allowed_paths)`; the path is relative
+to that worktree's root. It lists the first ten and says how many more there were. When the run has
+more than one diff, the evidence also carries a `diffs:` clause, such as
+`diffs: environment 1 file, worktree .claude/worktrees/add-cache 2 files`.
 
 Git does the counting against the `refs/eval-magic/baseline` ref set when the environment was
 built. The codebase's own `.gitignore` applies, so ignored build output does not count. Files

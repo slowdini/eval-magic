@@ -560,13 +560,29 @@ mod tests {
             "a patch record without `truncated` cannot say whether it is whole"
         );
 
-        let mut detached = record;
+        let mut detached = record.clone();
         detached["diffs"][0]
             .as_object_mut()
             .unwrap()
             .remove("branch");
         let valid = check(&detached);
         assert!(valid.is_ok(), "a detached diff has no branch: {valid:?}");
+
+        let mut omitting = record.clone();
+        omitting["omitted"] = json!(["a"]);
+        let valid = check(&omitting);
+        assert!(valid.is_ok(), "{valid:?}");
+
+        let mut empty_omitted = record.clone();
+        empty_omitted["omitted"] = json!([]);
+        assert!(
+            check(&empty_omitted).is_err(),
+            "`omitted` is absent, not empty, when nothing was left out"
+        );
+
+        let mut blank_omitted = record;
+        blank_omitted["omitted"] = json!([""]);
+        assert!(check(&blank_omitted).is_err());
     }
 
     #[test]

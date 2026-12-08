@@ -377,6 +377,19 @@ fn ingest_and_grade_help_document_the_captured_diff() {
     }
 }
 
+/// The commands that capture the diff are the ones that must say it also
+/// covers the worktrees and branches a run made.
+#[test]
+fn ingest_and_grade_help_name_other_worktrees_and_branches() {
+    for command in ["ingest", "grade"] {
+        skill_eval()
+            .args([command, "--help"])
+            .assert()
+            .success()
+            .stdout(contains("worktree"));
+    }
+}
+
 #[test]
 fn finalize_and_aggregate_help_document_per_assertion_rollups() {
     for command in ["finalize", "aggregate"] {
