@@ -368,6 +368,23 @@ pub struct DispatchArgs {
     pub judges: bool,
 }
 
+/// `teardown`: the shared target flags plus `--discard`.
+#[derive(Debug, Args)]
+pub struct TeardownArgs {
+    #[command(flatten)]
+    pub common: CommonArgs,
+    /// Also delete the iteration named by `--iteration`, even though it holds
+    /// results that were never promoted.
+    ///
+    /// The deletion is permanent: nothing moves to a trash, and the results are
+    /// gone unless `promote-baseline` already copied them to `evals/baseline/`.
+    /// Requires `--iteration`, so the iteration to lose is always named, never
+    /// "the latest". Every other iteration follows the normal rules. The command
+    /// fails before deleting anything when the named iteration does not exist.
+    #[arg(long, requires = "iteration")]
+    pub discard: bool,
+}
+
 /// Every subcommand on the CLI.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Commands {
@@ -487,12 +504,17 @@ pub(crate) enum Commands {
     Snapshot(SnapshotArgs),
     /// Tear down a workspace.
     ///
-    /// Disarms the guard, removes the staged skill set, and reclaims the workspace
-    /// artifacts that are safe to delete, including an iteration's task
-    /// environments (and the shared `.envs/` directory once it is empty). An
-    /// iteration that holds unpromoted results is kept with its environments.
+    /// Disarms the guard, removes the staged skill set, and reclaims what is safe
+    /// to delete: promoted iterations, iterations that never produced a run record
+    /// or grading, and snapshots reproducible from a git ref. An iteration's task
+    /// environments go with it (and the shared `.envs/` directory once it is
+    /// empty).
+    ///
+    /// An iteration that holds results never promoted to `evals/baseline/` is kept
+    /// with its environments and listed with two ways forward: `promote-baseline`
+    /// to commit it, or `teardown --iteration <N> --discard` to throw it away.
     /// Run it at the end of a run.
-    Teardown(CommonArgs),
+    Teardown(TeardownArgs),
     /// Disarm the write guard.
     ///
     /// Removes only the write guard (e.g. mid-run, before hand-editing files the

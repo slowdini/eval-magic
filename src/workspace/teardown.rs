@@ -30,8 +30,11 @@ pub struct KeptIteration {
 /// What [`cleanup_workspace`] removed and kept.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WorkspaceCleanupSummary {
-    /// Iteration dir names removed (promoted, or pure scaffolding).
+    /// Iteration dir names removed (promoted, or pure scaffolding, or discarded).
     pub removed_iterations: Vec<String>,
+    /// Iterations removed because `--discard` named them while they held results that were
+    /// never promoted. Also listed in `removed_iterations`.
+    pub discarded_iterations: Vec<String>,
     /// Iterations kept because they hold uncommitted results, with the reason.
     pub kept_iterations: Vec<KeptIteration>,
     /// Snapshot labels removed (reproducible from a git ref).
@@ -50,11 +53,19 @@ const UNCOMMITTED_REASON: &str = "uncommitted results — not promoted to evals/
 /// Per iteration: promoted (marker present) → removed; unpromoted but holding
 /// captured results → kept and reported; unpromoted scaffolding → removed. A
 /// removed iteration takes its task environments with it; a kept one keeps them.
+/// `discard` names one iteration number whose unpromoted results are removed
+/// instead of kept, and recorded in `discarded_iterations`; every other
+/// iteration follows the rules above. A number that names no iteration changes
+/// nothing.
 /// Per snapshot: ref-sourced → removed; working-tree or legacy → kept. Empty
 /// parents (`snapshots/`, the skill dir, the workspace's `.envs/`, the workspace
 /// root) are pruned, but a non-empty one — e.g. another skill's artifacts — is
 /// never touched.
-pub fn cleanup_workspace(workspace_root: &Path, skill_name: &str) -> WorkspaceCleanupSummary {
+pub fn cleanup_workspace(
+    workspace_root: &Path,
+    skill_name: &str,
+    discard: Option<u32>,
+) -> WorkspaceCleanupSummary {
     let mut summary = WorkspaceCleanupSummary::default();
 
     let skill_dir = workspace_root.join(skill_name);
@@ -70,17 +81,20 @@ pub fn cleanup_workspace(workspace_root: &Path, skill_name: &str) -> WorkspaceCl
         if !iter_dir.is_dir() {
             continue;
         }
-        if iter_dir.join(PROMOTED_MARKER).exists() {
+        let holds_unpromoted_results =
+            !iter_dir.join(PROMOTED_MARKER).exists() && iteration_has_results(&iter_dir);
+        if !holds_unpromoted_results {
             remove_iteration(&iter_dir);
             summary.removed_iterations.push(name);
-        } else if iteration_has_results(&iter_dir) {
+        } else if is_discard_target(&name, discard) {
+            remove_iteration(&iter_dir);
+            summary.removed_iterations.push(name.clone());
+            summary.discarded_iterations.push(name);
+        } else {
             summary.kept_iterations.push(KeptIteration {
                 iteration: name,
                 reason: UNCOMMITTED_REASON.to_string(),
             });
-        } else {
-            remove_iteration(&iter_dir);
-            summary.removed_iterations.push(name);
         }
     }
     // The envs directory is shared by every skill in the workspace; it goes only
@@ -109,6 +123,11 @@ pub fn cleanup_workspace(workspace_root: &Path, skill_name: &str) -> WorkspaceCl
     prune_if_empty(workspace_root);
 
     summary
+}
+
+/// Whether the iteration directory `name` is the one `--discard` named.
+fn is_discard_target(name: &str, discard: Option<u32>) -> bool {
+    discard.is_some_and(|n| name == format!("iteration-{n}"))
 }
 
 /// Remove an iteration directory together with its task environments, which live
@@ -297,7 +316,7 @@ mod tests {
             },
         );
 
-        let summary = cleanup_workspace(&ws, "mr-review");
+        let summary = cleanup_workspace(&ws, "mr-review", None);
 
         assert!(!iter.exists());
         assert_eq!(summary.removed_iterations, vec!["iteration-1"]);
@@ -330,7 +349,7 @@ mod tests {
         );
         let env = make_environment(&iter);
 
-        cleanup_workspace(&ws, "mr-review");
+        cleanup_workspace(&ws, "mr-review", None);
 
         assert!(!env.exists());
         assert!(!ws.join(".envs").exists());
@@ -353,7 +372,7 @@ mod tests {
         );
         let env = make_environment(&iter);
 
-        cleanup_workspace(&ws, "mr-review");
+        cleanup_workspace(&ws, "mr-review", None);
 
         assert!(env.join("marker.txt").exists());
     }
@@ -385,7 +404,7 @@ mod tests {
         let cleaned_env = make_environment(&cleaned);
         let other_env = make_environment(&other);
 
-        cleanup_workspace(&ws, "mr-review");
+        cleanup_workspace(&ws, "mr-review", None);
 
         assert!(!cleaned_env.exists());
         assert!(other_env.join("marker.txt").exists());
@@ -407,7 +426,7 @@ mod tests {
             },
         );
 
-        let summary = cleanup_workspace(&ws, "mr-review");
+        let summary = cleanup_workspace(&ws, "mr-review", None);
 
         assert!(iter.exists());
         assert_eq!(summary.removed_iterations, Vec::<String>::new());
@@ -430,10 +449,133 @@ mod tests {
             },
         );
 
-        let summary = cleanup_workspace(&ws, "mr-review");
+        let summary = cleanup_workspace(&ws, "mr-review", None);
 
         assert!(iter.exists());
         assert_eq!(kept_names(&summary), vec!["iteration-1"]);
+    }
+
+    #[test]
+    fn discard_removes_the_named_iteration_that_holds_results_and_reports_it() {
+        let tmp = TempDir::new().unwrap();
+        let ws = tmp.path().join(".eval-magic");
+        fs::create_dir_all(&ws).unwrap();
+        let iter = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-1",
+            IterOpts {
+                benchmark: true,
+                ..Default::default()
+            },
+        );
+
+        let summary = cleanup_workspace(&ws, "mr-review", Some(1));
+
+        assert!(!iter.exists());
+        assert_eq!(summary.removed_iterations, vec!["iteration-1"]);
+        assert_eq!(summary.discarded_iterations, vec!["iteration-1"]);
+        assert!(summary.kept_iterations.is_empty());
+    }
+
+    #[test]
+    fn discard_leaves_other_iterations_with_results_kept() {
+        let tmp = TempDir::new().unwrap();
+        let ws = tmp.path().join(".eval-magic");
+        fs::create_dir_all(&ws).unwrap();
+        let discarded = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-1",
+            IterOpts {
+                benchmark: true,
+                ..Default::default()
+            },
+        );
+        let other = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-2",
+            IterOpts {
+                benchmark: true,
+                ..Default::default()
+            },
+        );
+
+        let summary = cleanup_workspace(&ws, "mr-review", Some(1));
+
+        assert!(!discarded.exists());
+        assert!(other.exists());
+        assert_eq!(kept_names(&summary), vec!["iteration-2"]);
+        assert_eq!(summary.discarded_iterations, vec!["iteration-1"]);
+    }
+
+    #[test]
+    fn discard_of_a_scaffolding_iteration_is_not_reported_as_discarded() {
+        let tmp = TempDir::new().unwrap();
+        let ws = tmp.path().join(".eval-magic");
+        fs::create_dir_all(&ws).unwrap();
+        let iter = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-1",
+            IterOpts {
+                scaffolding_only: true,
+                ..Default::default()
+            },
+        );
+
+        let summary = cleanup_workspace(&ws, "mr-review", Some(1));
+
+        assert!(!iter.exists());
+        assert_eq!(summary.removed_iterations, vec!["iteration-1"]);
+        assert!(summary.discarded_iterations.is_empty());
+    }
+
+    #[test]
+    fn discard_of_an_iteration_that_does_not_exist_changes_nothing() {
+        let tmp = TempDir::new().unwrap();
+        let ws = tmp.path().join(".eval-magic");
+        fs::create_dir_all(&ws).unwrap();
+        let iter = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-1",
+            IterOpts {
+                benchmark: true,
+                ..Default::default()
+            },
+        );
+
+        let summary = cleanup_workspace(&ws, "mr-review", Some(9));
+
+        assert!(iter.exists());
+        assert_eq!(kept_names(&summary), vec!["iteration-1"]);
+        assert!(summary.discarded_iterations.is_empty());
+    }
+
+    #[test]
+    fn discarding_an_iteration_also_removes_its_task_envs() {
+        let tmp = TempDir::new().unwrap();
+        let ws = tmp.path().join(".eval-magic");
+        fs::create_dir_all(&ws).unwrap();
+        let iter = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-2",
+            IterOpts {
+                benchmark: true,
+                ..Default::default()
+            },
+        );
+        let env = make_environment(&iter);
+        let scope = env.parent().unwrap().to_path_buf();
+        assert!(scope.is_dir());
+
+        cleanup_workspace(&ws, "mr-review", Some(2));
+
+        assert!(!scope.exists());
+        assert!(!ws.join(layout::ENVS_DIR_NAME).exists());
     }
 
     #[test]
@@ -451,7 +593,7 @@ mod tests {
             },
         );
 
-        let summary = cleanup_workspace(&ws, "mr-review");
+        let summary = cleanup_workspace(&ws, "mr-review", None);
 
         assert!(iter.exists());
         assert_eq!(kept_names(&summary), vec!["iteration-1"]);
@@ -472,7 +614,7 @@ mod tests {
             },
         );
 
-        let summary = cleanup_workspace(&ws, "mr-review");
+        let summary = cleanup_workspace(&ws, "mr-review", None);
 
         assert!(iter.exists());
         assert_eq!(kept_names(&summary), vec!["iteration-1"]);
@@ -493,7 +635,7 @@ mod tests {
             },
         );
 
-        let summary = cleanup_workspace(&ws, "mr-review");
+        let summary = cleanup_workspace(&ws, "mr-review", None);
 
         assert!(!iter.exists());
         assert_eq!(summary.removed_iterations, vec!["iteration-1"]);
@@ -524,7 +666,7 @@ mod tests {
             },
         );
 
-        let summary = cleanup_workspace(&ws, "mr-review");
+        let summary = cleanup_workspace(&ws, "mr-review", None);
 
         assert!(!promoted.exists());
         assert!(kept.exists());
@@ -543,7 +685,7 @@ mod tests {
         let wt_snap = make_snapshot(&ws, "mr-review", "wt", Some("working-tree"));
         let legacy_snap = make_snapshot(&ws, "mr-review", "legacy", None);
 
-        let summary = cleanup_workspace(&ws, "mr-review");
+        let summary = cleanup_workspace(&ws, "mr-review", None);
 
         assert!(!ref_snap.exists());
         assert!(wt_snap.exists());
@@ -576,7 +718,7 @@ mod tests {
             },
         );
 
-        cleanup_workspace(&ws, "mr-review");
+        cleanup_workspace(&ws, "mr-review", None);
 
         assert!(!ws.join("mr-review").exists());
         assert!(other_iter.exists());
@@ -589,7 +731,7 @@ mod tests {
         let ws = tmp.path().join(".eval-magic");
         fs::create_dir_all(&ws).unwrap();
 
-        let summary = cleanup_workspace(&ws, "never-ran");
+        let summary = cleanup_workspace(&ws, "never-ran", None);
 
         assert_eq!(summary, WorkspaceCleanupSummary::default());
     }
