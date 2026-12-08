@@ -144,8 +144,60 @@ Any other `check` value passes validation but fails at grading as an unsupported
 - `completion_claim`: a match must come before the final assistant message. A message match in a
   one-shot run therefore has to be an earlier message, not the final one. With no conversation
   record, this limit does not apply.
-- `first_write`: a match must come before the first write or patch tool call. It passes when the run
-  makes no write. Write and patch are classified with the running harness's own tool vocabulary.
+- `first_write`: a match must come before the first write. A write is a call to a write or patch
+  tool, or a shell call whose command writes a file (see "Writes:"). It passes when the run makes
+  no recognized write. Write, patch, and shell tools are classified with the running harness's own
+  tool vocabulary.
+
+Writes:
+
+A shell call counts as a write when its command writes a file in one of these forms:
+
+- an output redirect (`>`, `>>`, `&>`) to a file, including a heredoc-fed `cat > f <<'EOF'`. A
+  redirect to `/dev/null`, `/dev/stdout`, `/dev/stderr`, or `/dev/fd/N` is not a write;
+- `tee`;
+- `sed -i` or `sed --in-place`;
+- `touch`, `mkdir`, `rm`, `cp`, `mv`, or `install`.
+
+The commands are recognized behind `sudo`, `env`, `command`, `exec`, `nohup`, `nice`, `time`,
+`timeout`, and `xargs`; inside `sh -c`, `bash -c`, and `zsh -c` scripts, including `-lc` style flag
+clusters; and inside parenthesized groups and `$( … )` bodies.
+
+Package installs (`npm`, `pnpm`, `yarn`, and `bun` install and add), `pip install`, `cargo build`,
+`cargo test`, and every `git` command are not writes, so a test command never bounds itself.
+
+A write in one of these forms is not seen, so a check that depends on it can pass or fail wrongly:
+
+- an interpreter writing a file: `python -c`, `node -e`, `perl -pi -e`, `awk -i inplace`;
+- a script or tool that writes files: `./gen.sh`, `make`, `npm run format`, `cargo fmt`,
+  `prettier --write`, `eslint --fix`, `gofmt -w`;
+- `git apply`, `patch`, `git checkout -- f`, `git restore`, `git stash pop`, `curl -o`, `wget -O`,
+  `dd of=`, `ln`, and archive extraction;
+- `touch`, `mkdir`, `rm`, `cp`, `mv`, or `install` inside a `for`, `while`, or `if` body. A redirect
+  or `sed -i` in the same body is still seen.
+
+The target paths of a shell write are resolved without a task-environment root, because a run
+record does not carry one:
+
+- A relative shell path resolves against `/`, so `cat > src/lib.rs` writes `/src/lib.rs`.
+- A redirect whose target is built from a variable or command (`> "$OUT"`) is a write with no known
+  path.
+- For `touch`, `mkdir`, and `rm` with several operands, only the first operand is reported as the
+  target.
+- A write the guard blocked still counts, because the transcript records the attempt.
+
+The grading evidence of a `first_write` check names the write its bound came from, or says there was
+none. Checks with another `must_precede` value keep their evidence unchanged. For the check
+`pattern: "cargo test"`, the three outcomes read:
+
+```text
+1 match(es) for /cargo test/ occurred, but none before the first write (ordinal 0)
+matched ordinal 0: Bash {"command":"cargo test"} (first write: ordinal 1)
+matched ordinal 0: Bash {"command":"cargo test"} (no write recognized, so the ordering bound did not apply)
+```
+
+The first line is a failure: a match occurred, but only after the write at ordinal 0. The second is a
+pass bounded by a write at ordinal 1. The third is a pass in a run where no write was recognized.
 
 ## `llm_judge`
 

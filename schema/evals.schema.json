@@ -318,7 +318,7 @@
         "must_precede": {
           "type": "string",
           "enum": ["completion_claim", "first_write", "any"],
-          "description": "Where in the run the match must occur. 'completion_claim' = before the final assistant message; 'first_write' = before the first write/patch tool call (passes when no write occurs); 'any' = anywhere in the run."
+          "description": "Where in the run the match must occur. 'completion_claim' = before the final assistant message; 'first_write' = before the first write: a write or patch tool call, or a shell call whose command writes a file in a form the runner recognizes (passes when no write is recognized); 'any' = anywhere in the run."
         },
         "weight": {
           "type": "number",
