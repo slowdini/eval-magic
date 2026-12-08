@@ -9,6 +9,7 @@ use std::fs;
 use std::path::Path;
 
 mod guard_provenance;
+mod teardown;
 
 #[test]
 fn missing_git_fails_before_creating_an_iteration() {

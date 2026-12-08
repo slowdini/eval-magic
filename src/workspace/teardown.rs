@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::core::layout;
+use crate::pipeline::run_slots;
 
 /// Marker `promote-baseline` drops into an iteration dir once that iteration's
 /// durable results (benchmark + gradings) are committed under the skill's
@@ -142,7 +143,8 @@ fn prune_if_empty(dir: &Path) {
 
 /// An iteration carries "captured results" worth preserving if it reached the
 /// point of producing an aggregate (`benchmark.json`) or any per-run record or
-/// grading. Anything short of that is reproducible scaffolding.
+/// grading. A cell holds those records directly, or in `run-<k>/` slots when the
+/// task ran more than once. Anything short of that is reproducible scaffolding.
 fn iteration_has_results(iter_dir: &Path) -> bool {
     if iter_dir.join("benchmark.json").exists() {
         return true;
@@ -167,8 +169,10 @@ fn iteration_has_results(iter_dir: &Path) -> bool {
             if !cond_dir.is_dir() {
                 continue;
             }
-            if cond_dir.join("run.json").exists() || cond_dir.join("grading.json").exists() {
-                return true;
+            for slot in run_slots(&cond_dir) {
+                if slot.dir.join("run.json").exists() || slot.dir.join("grading.json").exists() {
+                    return true;
+                }
             }
         }
     }
@@ -204,6 +208,8 @@ mod tests {
         benchmark: bool,
         run_record: bool,
         grading: bool,
+        multi_run_record: bool,
+        multi_run_grading: bool,
         scaffolding_only: bool,
     }
 
@@ -228,6 +234,18 @@ mod tests {
         if opts.grading {
             write(
                 &dir.join("eval-e1/with_skill/grading.json"),
+                "{\"summary\":{\"pass_rate\":1}}\n",
+            );
+        }
+        if opts.multi_run_record {
+            write(
+                &dir.join("eval-e1/with_skill/run-1/run.json"),
+                "{\"eval_id\":\"e1\"}\n",
+            );
+        }
+        if opts.multi_run_grading {
+            write(
+                &dir.join("eval-e1/with_skill/run-2/grading.json"),
                 "{\"summary\":{\"pass_rate\":1}}\n",
             );
         }
@@ -408,6 +426,48 @@ mod tests {
             "iteration-1",
             IterOpts {
                 run_record: true,
+                ..Default::default()
+            },
+        );
+
+        let summary = cleanup_workspace(&ws, "mr-review");
+
+        assert!(iter.exists());
+        assert_eq!(kept_names(&summary), vec!["iteration-1"]);
+    }
+
+    #[test]
+    fn keeps_unpromoted_iteration_with_only_a_multi_run_record() {
+        let tmp = TempDir::new().unwrap();
+        let ws = tmp.path().join(".eval-magic");
+        fs::create_dir_all(&ws).unwrap();
+        let iter = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-1",
+            IterOpts {
+                multi_run_record: true,
+                ..Default::default()
+            },
+        );
+
+        let summary = cleanup_workspace(&ws, "mr-review");
+
+        assert!(iter.exists());
+        assert_eq!(kept_names(&summary), vec!["iteration-1"]);
+    }
+
+    #[test]
+    fn keeps_unpromoted_iteration_with_only_a_multi_run_grading() {
+        let tmp = TempDir::new().unwrap();
+        let ws = tmp.path().join(".eval-magic");
+        fs::create_dir_all(&ws).unwrap();
+        let iter = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-1",
+            IterOpts {
+                multi_run_grading: true,
                 ..Default::default()
             },
         );
