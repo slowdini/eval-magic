@@ -33,6 +33,7 @@ pub enum SchemaName {
     Conversation,
     PluginShadow,
     SessionSurface,
+    EnvPrep,
 }
 
 impl SchemaName {
@@ -53,6 +54,7 @@ impl SchemaName {
         SchemaName::Conversation,
         SchemaName::PluginShadow,
         SchemaName::SessionSurface,
+        SchemaName::EnvPrep,
     ];
 
     /// The schema's kebab-case name, as used in error messages and the on-disk
@@ -74,6 +76,7 @@ impl SchemaName {
             SchemaName::Conversation => "conversation",
             SchemaName::PluginShadow => "plugin-shadow",
             SchemaName::SessionSurface => "session-surface",
+            SchemaName::EnvPrep => "env-prep",
         }
     }
 
@@ -107,6 +110,7 @@ impl SchemaName {
             SchemaName::SessionSurface => {
                 include_str!("../../schema/session-surface.schema.json")
             }
+            SchemaName::EnvPrep => include_str!("../../schema/env-prep.schema.json"),
         }
     }
 }

@@ -45,6 +45,12 @@ struct IgnoreProfile {
     /// config no longer reads `.eslintignore` at all.
     #[serde(default)]
     create_if_missing: bool,
+    /// What to tell the operator when the tool is detected, its ignore file is
+    /// absent, and `create_if_missing` forbids creating it. Only meaningful on a
+    /// profile with `create_if_missing = false`: nothing else can hide the
+    /// staged files from that tool.
+    #[serde(default)]
+    advice_when_missing: Option<String>,
     #[serde(default)]
     markers: Vec<String>,
     #[serde(default)]
@@ -112,7 +118,8 @@ pub fn apply_framework_ignore_entries(
 ) -> io::Result<IgnoreOutcome> {
     let mut outcome = IgnoreOutcome::default();
     let block = render_block(plan.framework_paths);
-    for (relative, create_if_missing) in targets(env_root, plan)? {
+    for target in targets(env_root, plan)? {
+        let relative = target.relative.clone();
         let path = relative
             .split('/')
             .fold(env_root.to_path_buf(), |path, segment| path.join(segment));
@@ -130,7 +137,14 @@ pub fn apply_framework_ignore_entries(
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        if existing.is_none() && !create_if_missing {
+        if existing.is_none() && !target.create_if_missing {
+            if let Some(advice) = &target.advice_when_missing {
+                outcome.warnings.push(format!(
+                    "{relative} does not exist, so eval-magic could not hide {} from this \
+                     project's tooling. {advice}",
+                    plan.framework_paths.join(", ")
+                ));
+            }
             continue;
         }
         if let Some(parent) = path.parent() {
@@ -166,13 +180,30 @@ fn existing_ignore_file(env_root: &Path, path: &Path) -> io::Result<Result<Strin
     Ok(Ok(fs::read_to_string(&resolved)?))
 }
 
-/// The ignore files to write, as `(env-relative path, may create)`.
+/// One ignore file to write, with what to do when the project has none.
+struct Target {
+    /// Env-relative path of the ignore file.
+    relative: String,
+    /// Whether the file may be created when absent.
+    create_if_missing: bool,
+    /// Printed as a warning when the file is absent and may not be created.
+    advice_when_missing: Option<String>,
+}
+
+/// The ignore files to write.
 ///
 /// A declaration replaces detection entirely, and a declared path is always
 /// created: the author named it, so its absence is not a signal.
-fn targets(env_root: &Path, plan: &IgnorePlan) -> io::Result<Vec<(String, bool)>> {
+fn targets(env_root: &Path, plan: &IgnorePlan) -> io::Result<Vec<Target>> {
     if let Some(declared) = plan.declared {
-        return Ok(declared.iter().map(|path| (path.clone(), true)).collect());
+        return Ok(declared
+            .iter()
+            .map(|path| Target {
+                relative: path.clone(),
+                create_if_missing: true,
+                advice_when_missing: None,
+            })
+            .collect());
     }
     let detected = detect(
         env_root,
@@ -181,7 +212,11 @@ fn targets(env_root: &Path, plan: &IgnorePlan) -> io::Result<Vec<(String, bool)>
     Ok(PROFILES
         .iter()
         .filter(|profile| detected.iter().any(|id| id == &profile.id))
-        .map(|profile| (profile.ignore_file.clone(), profile.create_if_missing))
+        .map(|profile| Target {
+            relative: profile.ignore_file.clone(),
+            create_if_missing: profile.create_if_missing,
+            advice_when_missing: profile.advice_when_missing.clone(),
+        })
         .collect())
 }
 
@@ -289,6 +324,10 @@ mod tests {
                 "profile {id} claims {}, which another profile already owns",
                 profile.ignore_file
             );
+            assert!(
+                profile.advice_when_missing.is_none() || !profile.create_if_missing,
+                "profile {id} carries advice it can never print"
+            );
             seen.push(&profile.ignore_file);
         }
         assert!(!seen.is_empty(), "no ignore profiles were packaged");
@@ -367,6 +406,90 @@ mod tests {
         let body = fs::read_to_string(root.path().join(".eslintignore")).unwrap();
         assert!(body.starts_with("vendor\n"));
         assert!(body.contains("/.claude/skills/"));
+    }
+
+    #[test]
+    fn a_detected_flat_config_eslint_project_without_an_ignore_file_warns_and_names_both_remedies()
+    {
+        let root = tempdir().unwrap();
+        fs::write(root.path().join("eslint.config.js"), "export default [];\n").unwrap();
+        fs::write(
+            root.path().join("package.json"),
+            r#"{"devDependencies":{"eslint":"9.0.0"}}"#,
+        )
+        .unwrap();
+
+        let outcome = apply(root.path(), None);
+
+        assert!(outcome.written.is_empty(), "{:?}", outcome.written);
+        assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
+        let warning = &outcome.warnings[0];
+        assert!(
+            warning.starts_with(".eslintignore does not exist"),
+            "{warning}"
+        );
+        for needle in [
+            "ignore_files",
+            "eslint.config",
+            "\"ignores\"",
+            "eval-magic docs codebase",
+        ]
+        .into_iter()
+        .chain(FRAMEWORK)
+        {
+            assert!(warning.contains(needle), "missing {needle} in: {warning}");
+        }
+        assert!(!root.path().join(".eslintignore").exists());
+    }
+
+    #[test]
+    fn a_detected_legacy_eslintrc_project_without_an_ignore_file_warns_too() {
+        let root = tempdir().unwrap();
+        fs::write(root.path().join(".eslintrc.json"), "{}").unwrap();
+
+        let outcome = apply(root.path(), None);
+
+        assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
+        assert!(
+            outcome.warnings[0].starts_with(".eslintignore does not exist"),
+            "{}",
+            outcome.warnings[0]
+        );
+    }
+
+    #[test]
+    fn an_existing_eslint_ignore_file_gets_the_block_and_no_warning() {
+        let root = tempdir().unwrap();
+        fs::write(root.path().join(".eslintrc.json"), "{}").unwrap();
+        fs::write(root.path().join(".eslintignore"), "vendor\n").unwrap();
+
+        let outcome = apply(root.path(), None);
+
+        assert_eq!(outcome.written, [".eslintignore"]);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    }
+
+    #[test]
+    fn an_empty_declared_ignore_files_list_silences_the_eslint_advisory() {
+        let root = tempdir().unwrap();
+        fs::write(root.path().join(".eslintrc.json"), "{}").unwrap();
+
+        let outcome = apply(root.path(), Some(&[]));
+
+        assert!(outcome.written.is_empty(), "{:?}", outcome.written);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    }
+
+    #[test]
+    fn a_declared_eslintignore_is_created_and_does_not_warn() {
+        let root = tempdir().unwrap();
+        fs::write(root.path().join(".eslintrc.json"), "{}").unwrap();
+        let declared = [".eslintignore".to_string()];
+
+        let outcome = apply(root.path(), Some(&declared));
+
+        assert_eq!(outcome.written, [".eslintignore"]);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
     }
 
     #[test]

@@ -572,7 +572,7 @@ more than one diff, the evidence also carries a `diffs:` clause, such as
 `diffs: environment 1 file, worktree .claude/worktrees/add-cache 2 files`.
 
 Git does the counting against the `refs/eval-magic/baseline` ref set when the environment was
-built. The codebase's own `.gitignore` applies, so ignored build output does not count. Files
+prepared. The codebase's own `.gitignore` applies, so ignored build output does not count. Files
 under `.eval-magic-outputs` and anything under a `.git` directory never count. A rename counts as
 two files. Lines come from `git diff --numstat` with zero context, and a binary file contributes
 no lines. Scope is captured during `ingest`, before held-out `setup_files` are injected and before

@@ -92,9 +92,26 @@ fn keeps_the_framework_ignore_contract_and_its_override() {
         .stdout(contains("ignore_files"))
         .stdout(contains(".prettierignore"))
         .stdout(contains(".eslintignore"))
+        .stdout(contains("flat config"))
+        .stdout(contains("`eslint .` lints the staged skill's"))
         .stdout(contains(">>> eval-magic framework files >>>"))
         .stdout(contains("both arms"))
         .stdout(contains("replaces detection"))
         .stdout(contains("`.gitignore` is never a target"))
         .stdout(contains("refs/eval-magic/baseline:.prettierignore"));
+}
+
+/// An author who wants the project's own check run before the agent starts has to learn the
+/// field, where it runs, what it leaves behind, and where the evidence goes.
+#[test]
+fn keeps_the_environment_preparation_contract() {
+    skill_eval()
+        .args(["docs", "codebase"])
+        .assert()
+        .success()
+        .stdout(contains("baseline_check"))
+        .stdout(contains("env-prep.json"))
+        .stdout(contains("EVAL_MAGIC_EVALS_DIR"))
+        .stdout(contains("outside the write guard"))
+        .stdout(contains("eval-magic start state"));
 }

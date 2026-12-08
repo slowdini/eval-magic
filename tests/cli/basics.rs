@@ -136,6 +136,7 @@ fn init_help_documents_extended_eval_authoring() {
         .stdout(contains("overlay sources"))
         .stdout(contains("per-eval `runs`"))
         .stdout(contains("files_commit"))
+        .stdout(contains("baseline_check"))
         .stdout(contains("eval-magic validate"));
 }
 
@@ -146,6 +147,29 @@ fn run_help_mentions_files_commit() {
         .assert()
         .success()
         .stdout(contains("files_commit"));
+}
+
+/// `run` warns about a detected ESLint project with no ignore file; the help
+/// has to say so. One token, because clap wraps lines.
+#[test]
+fn run_help_names_the_eslint_advisory() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains(".eslintignore"));
+}
+
+/// `run` executes a declared `baseline_check` before dispatch; the help names the field and the
+/// record it leaves, as single tokens because clap wraps lines.
+#[test]
+fn run_help_describes_baseline_check() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("baseline_check"))
+        .stdout(contains("env-prep.json"));
 }
 
 #[test]
