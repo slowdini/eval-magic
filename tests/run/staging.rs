@@ -107,7 +107,12 @@ fn stages_only_sut_and_writes_workspace_under_the_configured_home() {
     assert!(iteration_dir(&cwd).join("dispatch.json").exists());
     assert_eq!(
         env_staged_entries(&cwd),
-        vec!["slow-powers-eval-1-with_skill__mr-review"]
+        vec![cli_staged_slug(
+            &cwd,
+            "claude-code",
+            "with_skill",
+            "mr-review"
+        )]
     );
 }
 
@@ -133,7 +138,12 @@ fn run_from_skill_dir_defaults_to_new_skill_without_staging_siblings() {
     );
     assert_eq!(
         env_staged_entries(&skill_sub),
-        vec!["slow-powers-eval-1-with_skill__mr-review"]
+        vec![cli_staged_slug(
+            &skill_sub,
+            "claude-code",
+            "with_skill",
+            "mr-review"
+        )]
     );
 
     // Run from inside the skill dir with no args: the auto-derived target selector
@@ -185,7 +195,12 @@ fn run_with_skill_path_defaults_to_single_skill_mode() {
     assert!(direct_iteration_dir(&cwd).join("dispatch.json").exists());
     assert_eq!(
         env_staged_entries(&cwd),
-        vec!["slow-powers-eval-1-with_skill__mr-review"]
+        vec![cli_staged_slug(
+            &cwd,
+            "claude-code",
+            "with_skill",
+            "mr-review"
+        )]
     );
 }
 

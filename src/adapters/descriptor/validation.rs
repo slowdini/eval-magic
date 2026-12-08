@@ -191,7 +191,13 @@ fn check_slug_shape(d: &HarnessDescriptor) -> Result<(), String> {
         },
         None => None,
     };
-    let sample = render_staged_slug(&d.staging, "slow-powers-eval-", 2, "with_skill", "my-skill");
+    // Render the sample the way the runner renders a real slug, with the condition's blind
+    // key, so the check judges what will be generated.
+    let sample_key = crate::core::layout::blind_key(
+        std::path::Path::new("sample-skill/iteration-2"),
+        "with_skill",
+    );
+    let sample = render_staged_slug(&d.staging, "slow-powers-eval-", 2, &sample_key, "my-skill");
     if !sample.starts_with("slow-powers-eval-") {
         return Err(format!(
             "the staged slug must preserve the prefix (cleanup prefix-scans rely on it); \

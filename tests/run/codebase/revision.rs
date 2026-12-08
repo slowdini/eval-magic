@@ -51,7 +51,7 @@ fn revision_mode_provisions_both_arms_from_the_cached_codebase() {
     );
 
     for condition in ["old_skill", "new_skill"] {
-        let env = iteration.join(format!("env-g1-{condition}"));
+        let env = cli_env_dir(&cwd, "g1", condition);
         assert_eq!(
             fs::read_to_string(env.join("src/main.rs")).unwrap(),
             "fn main() {}\n",

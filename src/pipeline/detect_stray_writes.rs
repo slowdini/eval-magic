@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::adapters::all_tool_vocabulary;
 use crate::adapters::descriptor::PlanFileSection;
 use crate::core::fs::{normalize_separators, write_json};
+use crate::core::layout;
 use crate::core::{ConditionsRecord, GuardPolicyConfig, RunRecord, ToolInvocation};
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::guard_denials::collect_guard_denials;
@@ -372,7 +373,7 @@ pub fn detect_stray_writes_report(
     for dir_name in &eval_dirs {
         let eval_id = dir_name.strip_prefix("eval-").unwrap_or(dir_name);
         for cond in &condition_names {
-            let cond_dir = iteration_dir.join(dir_name).join(cond);
+            let cond_dir = layout::cell_dir(iteration_dir, eval_id, cond);
             for slot in run_slots(&cond_dir) {
                 let run_path = slot.dir.join("run.json");
                 if !run_path.exists() {

@@ -253,6 +253,8 @@ Each dispatch gets its own private environment holding:
   branch when the ref is a tag or a SHA
 - `refs/eval-magic/baseline`, marking the state the agent started from, which is `HEAD`: the overlay
   commit when the eval declares `files_commit`
+- an empty reflog: `git reflog` shows only what the agent does, and nothing about where the
+  checkout came from
 
 Every selected eval must resolve an effective codebase, either from the top-level default or an
 eval-level override. Validation rejects a configuration that supplies neither.
@@ -342,6 +344,9 @@ diffs, and a deleted branch leaves nothing to read. Known limits:
 Every environment a run provisions — each `(eval, condition, run)` cell — is built from one cached
 checkout per distinct codebase, materialized once per iteration under `iteration-N/.codebase/`
 when the run prepares.
+The environments themselves live under `<workspace>/.envs/`, beside the iteration directory
+rather than inside it, so an environment's path names neither the skill nor the iteration; see
+`eval-magic docs isolation`.
 Environments are provisioned from that cache with `git clone --local`: Git hard-links the object
 store instead of copying it and checks out a fresh working tree, so `--runs 10` against a large
 repository costs one clone plus a working tree per environment, not a full copy of the tree and
@@ -450,10 +455,12 @@ source directory is not carried into the environment; the run warns when the sou
 
 ## Verify the result
 
-From a prepared iteration directory, inspect one environment:
+Environments are named by an opaque key, recorded as `blind_key` per condition in
+`conditions.json`, so a directory name does not say which condition it holds. `dispatch.json` lists
+each task's `eval_root`. From a prepared iteration directory, inspect one environment:
 
 ```sh
-cd env-g1-with_skill
+cd "$(jq -r '.tasks[0].eval_root' dispatch.json)"
 git log --oneline | head
 git remote -v
 git rev-parse refs/eval-magic/baseline HEAD

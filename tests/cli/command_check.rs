@@ -1,6 +1,7 @@
 //! CLI-level command-check finalize behavior.
 
 use crate::helpers::{canonical_root, skill_eval};
+use eval_magic::core::layout;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -41,13 +42,13 @@ fn finalize_folds_command_check_result_into_normal_pass_rate() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-pos-eval").join("without_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", "without_skill");
     fs::create_dir_all(cond_dir.join("command-checks")).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "without_skill", "skill_path": null}],
+            "conditions": [{"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code"
         }))
@@ -123,7 +124,7 @@ fn an_incomplete_task_with_a_cached_command_check_warns_not_to_resume() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-pos-eval").join("with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", "with_skill");
     let eval_root = iteration_dir.join("env-g1-with_skill");
     fs::create_dir_all(cond_dir.join("command-checks")).unwrap();
     fs::create_dir_all(&eval_root).unwrap();
@@ -131,7 +132,7 @@ fn an_incomplete_task_with_a_cached_command_check_warns_not_to_resume() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": null}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": null}],
             "timestamp": "2026-08-31T00:00:00.000Z",
             "harness": "claude-code"
         }))
@@ -235,7 +236,7 @@ fn write_weighted_iteration(cwd: &Path) -> PathBuf {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "without_skill", "skill_path": null}],
+            "conditions": [{"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null}],
             "timestamp": "2026-12-08T00:00:00.000Z",
             "harness": "claude-code"
         }))
@@ -378,7 +379,7 @@ fn finalize_carries_an_unverifiable_command_check_into_grading_json() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "without_skill", "skill_path": null}],
+            "conditions": [{"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null}],
             "timestamp": "2026-12-08T00:00:00.000Z",
             "harness": "claude-code"
         }))

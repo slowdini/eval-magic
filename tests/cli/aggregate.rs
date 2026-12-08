@@ -2,6 +2,7 @@
 
 use crate::helpers::{canonical_root, skill_eval};
 use assert_cmd::Command;
+use eval_magic::core::layout;
 use std::fs;
 
 mod assertions;
@@ -41,7 +42,7 @@ fn setup_agg(
 
 /// Write `eval-e1/<cond>/grading.json` with the given pass rate.
 fn write_grading(iteration_dir: &std::path::Path, cond: &str, pass_rate: f64) {
-    write_grading_in(&iteration_dir.join("eval-e1").join(cond), pass_rate);
+    write_grading_in(&layout::cell_dir(iteration_dir, "e1", cond), pass_rate);
 }
 
 /// Write `<run_dir>/grading.json` with the given pass rate.
@@ -65,10 +66,7 @@ fn write_conversation(
     conversation: serde_json::Value,
 ) {
     fs::write(
-        iteration_dir
-            .join("eval-e1")
-            .join(cond)
-            .join("conversation.json"),
+        layout::cell_dir(iteration_dir, "e1", cond).join("conversation.json"),
         serde_json::to_string(&conversation).unwrap(),
     )
     .unwrap();
@@ -76,7 +74,7 @@ fn write_conversation(
 
 /// Write `eval-e1/<cond>/timing.json` (the cond dir must already exist).
 fn write_timing(iteration_dir: &std::path::Path, cond: &str, timing: serde_json::Value) {
-    write_timing_in(&iteration_dir.join("eval-e1").join(cond), timing);
+    write_timing_in(&layout::cell_dir(iteration_dir, "e1", cond), timing);
 }
 
 /// Write `<run_dir>/timing.json` (the run dir must already exist).
@@ -127,8 +125,8 @@ fn new_skill_conditions(iteration_dir: &std::path::Path, skill_md: &str) {
         serde_json::to_string(&serde_json::json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_md},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -219,10 +217,8 @@ fn aggregate_collects_all_runs_from_nested_run_dirs() {
     new_skill_conditions(&iteration_dir, &skill_md);
     for (cond, rates) in [("with_skill", [1.0, 0.5]), ("without_skill", [0.0, 0.5])] {
         for (k, rate) in rates.iter().enumerate() {
-            let run_dir = iteration_dir
-                .join("eval-e1")
-                .join(cond)
-                .join(format!("run-{}", k + 1));
+            let run_dir =
+                layout::cell_dir(&iteration_dir, "e1", cond).join(format!("run-{}", k + 1));
             write_grading_in(&run_dir, *rate);
             write_timing_in(&run_dir, json!({"total_tokens": 1000, "duration_ms": 100}));
         }
@@ -249,10 +245,7 @@ fn aggregate_warns_on_uneven_run_counts_across_conditions() {
     let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
     new_skill_conditions(&iteration_dir, &skill_md);
     for k in [1, 2] {
-        let run_dir = iteration_dir
-            .join("eval-e1")
-            .join("with_skill")
-            .join(format!("run-{k}"));
+        let run_dir = layout::cell_dir(&iteration_dir, "e1", "with_skill").join(format!("run-{k}"));
         write_grading_in(&run_dir, 1.0);
         write_timing_in(&run_dir, json!({"total_tokens": 1000, "duration_ms": 100}));
     }
@@ -288,7 +281,7 @@ fn aggregate_names_each_missing_grading_on_stderr() {
     // `with_skill` is graded; `without_skill` has a cell directory but no
     // grading.json, so aggregate must name it rather than only tallying it.
     write_grading(&iteration_dir, "with_skill", 1.0);
-    fs::create_dir_all(iteration_dir.join("eval-e1").join("without_skill")).unwrap();
+    fs::create_dir_all(layout::cell_dir(&iteration_dir, "e1", "without_skill")).unwrap();
 
     agg_cmd(&cwd, &skill_dir)
         .assert()
@@ -401,8 +394,8 @@ fn aggregate_surfaces_live_source_reads() {
         serde_json::to_string(&json!({
             "mode": "revision",
             "conditions": [
-                {"name": "old_skill", "skill_path": skill_md},
-                {"name": "new_skill", "skill_path": skill_md},
+                {"name": "old_skill", "blind_key": "k-old_skill", "skill_path": skill_md},
+                {"name": "new_skill", "blind_key": "k-new_skill", "skill_path": skill_md},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z", "harness": "claude-code",
         }))

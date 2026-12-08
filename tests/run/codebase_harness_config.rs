@@ -228,17 +228,19 @@ fn opencode_excludes_all_project_skill_sources_under_no_stage_but_keeps_config()
 fn generated_slug_collision_is_displaced_only_in_the_staged_arm() {
     let tmp = tempfile::TempDir::new().unwrap();
     let origin = codebase_repo(tmp.path(), "origin", "main");
-    let slug = "slow-powers-eval-1-with_skill__mr-review";
-    fs::create_dir_all(origin.join(".claude/skills").join(slug)).unwrap();
+    let source = format!(r#"{{ "url": "{}", "ref": "main" }}"#, wire_path(&origin));
+    let (skill_dir, cwd) = setup(tmp.path(), &evals_with_codebase(&source));
+    fs::write(skill_dir.join("mr-review/evals/TASK.md"), "task\n").unwrap();
+    // The staged slug carries the condition's blind key, which depends on the workspace
+    // the run will use, so the colliding directory is committed once `setup` has fixed it.
+    let slug = cli_staged_slug(&cwd, "claude-code", "with_skill", "mr-review");
+    fs::create_dir_all(origin.join(".claude/skills").join(&slug)).unwrap();
     fs::write(
-        origin.join(".claude/skills").join(slug).join("SKILL.md"),
+        origin.join(".claude/skills").join(&slug).join("SKILL.md"),
         "---\nname: mr-review\ndescription: codebase collision\n---\n\nCODEBASE\n",
     )
     .unwrap();
     commit(&origin, "add exact staged-slug collision");
-    let source = format!(r#"{{ "url": "{}", "ref": "main" }}"#, wire_path(&origin));
-    let (skill_dir, cwd) = setup(tmp.path(), &evals_with_codebase(&source));
-    fs::write(skill_dir.join("mr-review/evals/TASK.md"), "task\n").unwrap();
 
     skill_eval()
         .current_dir(&cwd)
@@ -258,16 +260,21 @@ fn generated_slug_collision_is_displaced_only_in_the_staged_arm() {
     let with_root = cli_env_dir(&cwd, "g1", "with_skill");
     let without_root = cli_env_dir(&cwd, "g1", "without_skill");
     assert!(
-        fs::read_to_string(with_root.join(".claude/skills").join(slug).join("SKILL.md"))
-            .unwrap()
-            .contains("body"),
+        fs::read_to_string(
+            with_root
+                .join(".claude/skills")
+                .join(&slug)
+                .join("SKILL.md")
+        )
+        .unwrap()
+        .contains("body"),
         "the staged arm should contain the evaluated skill"
     );
     assert!(
         fs::read_to_string(
             without_root
                 .join(".claude/skills")
-                .join(slug)
+                .join(&slug)
                 .join("SKILL.md")
         )
         .unwrap()
@@ -279,7 +286,7 @@ fn generated_slug_collision_is_displaced_only_in_the_staged_arm() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|entry| entry["name"] == slug)
+        .find(|entry| entry["name"] == slug.as_str())
         .unwrap();
     assert_eq!(staged_entry["preexisting"], true);
 
@@ -339,14 +346,18 @@ fn revision_mode_excludes_codebase_skill_sources_from_both_arms() {
         .success();
 
     for condition in ["old_skill", "new_skill"] {
-        let env = iteration_dir(&cwd).join(format!("env-g1-{condition}"));
+        let env = cli_env_dir(&cwd, "g1", condition);
         assert!(
             !env.join(".claude/skills/mr-review").exists(),
             "{condition}: the codebase subject source remained discoverable"
         );
         let staged = staged_entries(&env.join(".claude/skills"));
         assert_eq!(staged.len(), 1, "{condition}: {staged:?}");
-        assert!(staged[0].contains(condition), "{condition}: {staged:?}");
+        assert_eq!(
+            staged,
+            [cli_staged_slug(&cwd, "claude-code", condition, "mr-review")],
+            "{condition}"
+        );
         assert_eq!(
             fs::read_to_string(env.join("CLAUDE.md")).unwrap(),
             "claude instructions\n"

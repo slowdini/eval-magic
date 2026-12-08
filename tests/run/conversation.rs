@@ -347,7 +347,7 @@ fi
 printf '%s\n' '{"type":"thread.started","thread_id":"session-1"}' > "$outputs/codex-events.jsonl"
 if [ "$mode" = "initial" ]; then
   case "$4" in
-    *without_skill*) message="Which locale should I use?" ;;
+    *WITHOUT_SKILL_ENV*) message="Which locale should I use?" ;;
     *) message="Which timezone should I use?" ;;
   esac
   printf '%s\n' "{\"type\":\"item.completed\",\"item\":{\"id\":\"m1\",\"type\":\"agent_message\",\"text\":\"$message\"}}" >> "$outputs/codex-events.jsonl"
@@ -357,7 +357,8 @@ else
   printf '%s\n' '{"type":"item.completed","item":{"id":"m3","type":"agent_message","text":"Updated the date handling."}}' >> "$outputs/codex-events.jsonl"
 fi
 printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":2,"output_tokens":3}}' >> "$outputs/codex-events.jsonl"
-"#,
+"#
+        .replace("WITHOUT_SKILL_ENV", &cli_env_name(&cwd, "g1", "without_skill")),
     )
     .unwrap();
 

@@ -44,7 +44,7 @@ fn single_group_emits_groups_key_and_per_condition_envs() {
         let cond = task["condition"].as_str().unwrap();
         let eval_root = task["eval_root"].as_str().expect("task carries eval_root");
         assert!(
-            eval_root.ends_with(&format!("env-g1-{cond}")),
+            eval_root.ends_with(&cli_env_name(&cwd, "g1", cond)),
             "eval_root points at the per-condition env: {eval_root}"
         );
     }
@@ -74,15 +74,10 @@ fn cli_single_group_emits_groups_and_splits_env_per_condition() {
     // the skill, the control arm's env holds none — physical condition isolation.
     let with_env = cli_env_dir(&cwd, "g1", "with_skill");
     let without_env = cli_env_dir(&cwd, "g1", "without_skill");
+    let slug = cli_staged_slug(&cwd, "claude-code", "with_skill", "mr-review");
+    assert!(with_env.join(".claude/skills").join(&slug).exists());
     assert!(
-        with_env
-            .join(".claude/skills/slow-powers-eval-1-with_skill__mr-review")
-            .exists()
-    );
-    assert!(
-        !without_env
-            .join(".claude/skills/slow-powers-eval-1-with_skill__mr-review")
-            .exists(),
+        !without_env.join(".claude/skills").join(&slug).exists(),
         "the control arm's env contains no staged skill"
     );
 
@@ -104,7 +99,7 @@ fn cli_single_group_emits_groups_and_splits_env_per_condition() {
             .expect("Cli task carries eval_root");
         let cond = task["condition"].as_str().unwrap();
         assert!(
-            eval_root.ends_with(&format!("env-g1-{cond}")),
+            eval_root.ends_with(&cli_env_name(&cwd, "g1", cond)),
             "eval_root points at the per-condition env: {eval_root}"
         );
     }
@@ -199,6 +194,6 @@ fn private_groups_use_separate_environments_for_codex() {
         e2_task["eval_root"]
             .as_str()
             .unwrap()
-            .ends_with("env-g2-with_skill")
+            .ends_with(&cli_env_name(&cwd, "g2", "with_skill"))
     );
 }

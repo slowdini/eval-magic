@@ -66,6 +66,8 @@ pub struct SiblingManifest {
 pub struct StageSkillOpts<'a> {
     pub content: &'a str,
     pub iteration: u32,
+    /// Label embedded in the generated slug. The runner passes the condition's blind key,
+    /// never the condition name (`core::layout::blind_key`).
     pub condition: &'a str,
     pub skill_name: &'a str,
     pub repo_root: &'a Path,

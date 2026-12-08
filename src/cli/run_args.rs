@@ -147,6 +147,8 @@ pub(crate) struct RunArgs {
     /// override cannot name every member. Refuses to clobber an existing dir and
     /// registers the staged name for next-run cleanup. Mutually exclusive with
     /// --neutral-prompt, which stages every skill under test under its real name.
+    /// The generated slug names the iteration, the skill and an opaque
+    /// per-condition key, never the condition.
     #[arg(long)]
     pub stage_name: Option<String>,
     /// Keep the dispatch prompt free of eval framing and of the subject skill's staged name.

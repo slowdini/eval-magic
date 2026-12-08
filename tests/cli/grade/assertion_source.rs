@@ -1,6 +1,7 @@
 //! Which `evals.json` a grading measured against, and what it says about it.
 
 use super::*;
+use eval_magic::core::layout;
 
 /// Write the copy an iteration froze at run time: `.skills/<skill>/`, holding
 /// the treatment and the eval definitions as they stood when the run started.
@@ -64,15 +65,13 @@ fn assertions_authored_after_the_run_are_what_grade_measures() {
     );
     let staged_skill_md = frozen.join("SKILL.md").to_string_lossy().into_owned();
 
-    let cond_dir = iteration_dir
-        .join("eval-implement-feature")
-        .join("with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "implement-feature", "with_skill");
     fs::create_dir_all(&cond_dir).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": staged_skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": staged_skill_md}],
             "timestamp": "2026-08-31T00:00:00.000Z",
             "harness": "claude-code",
         }))
@@ -179,13 +178,13 @@ fn a_reworded_rubric_reports_the_verdict_it_would_reuse_as_stale() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-pos-eval").join("with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", "with_skill");
     fs::create_dir_all(&cond_dir).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
             "timestamp": "2026-08-31T00:00:00.000Z",
             "harness": "claude-code",
         }))

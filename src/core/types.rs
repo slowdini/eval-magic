@@ -686,6 +686,10 @@ pub struct ConditionSkill {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConditionEntry {
     pub name: String,
+    /// Opaque key that names this condition on disk: in task-environment directory names now, and
+    /// in cell directory names later. Deterministic (`core::layout::blind_key`), not secret. This
+    /// field is the operator's map from a directory name back to the condition.
+    pub blind_key: String,
     pub skill_path: Option<String>,
     /// Optional and nullable: absent (omitted), explicit `null`, or a slug.
     #[serde(
@@ -1588,6 +1592,7 @@ mod tests {
     fn staged_skill_slug_tri_state() {
         let base = |slug| ConditionEntry {
             name: "c".into(),
+            blind_key: "c00000000".into(),
             skill_path: Some("/p".into()),
             staged_skill_slug: slug,
             skills: None,

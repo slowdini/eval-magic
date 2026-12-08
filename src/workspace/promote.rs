@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::core::fs::write_json;
+use crate::core::layout;
 use crate::core::{ConditionsRecord, Harness, run_git};
 use crate::pipeline::run_slots;
 use crate::workspace::teardown::PROMOTED_MARKER;
@@ -69,8 +70,8 @@ pub enum NotesStatus {
 }
 
 /// Copy the durable subset of `iteration-<n>` into `<skill>/evals/baseline/` and
-/// mark the iteration promoted. Errors if the iteration or its `benchmark.json`
-/// is missing.
+/// mark the iteration promoted. Errors if the iteration, its `benchmark.json`
+/// or its `conditions.json` is missing.
 pub fn promote_baseline(opts: &PromoteOptions) -> Result<PromoteResult, WorkspaceError> {
     let iteration_dir = opts
         .workspace_root
@@ -92,18 +93,28 @@ pub fn promote_baseline(opts: &PromoteOptions) -> Result<PromoteResult, Workspac
         )));
     }
 
+    // Cells are found through the recorded conditions, not by listing directory
+    // names: a directory name is not a condition name.
     let conditions_src = iteration_dir.join("conditions.json");
-    let conditions: Option<ConditionsRecord> = if conditions_src.exists() {
-        Some(serde_json::from_str(&fs::read_to_string(&conditions_src)?)?)
-    } else {
-        None
-    };
+    if !conditions_src.exists() {
+        return Err(WorkspaceError::Message(format!(
+            "missing conditions.json in iteration-{} — cannot tell which condition each cell \
+             belongs to; rebuild the iteration",
+            opts.iteration
+        )));
+    }
+    let conditions: ConditionsRecord = serde_json::from_str(&fs::read_to_string(&conditions_src)?)?;
+    let condition_names: Vec<&str> = conditions
+        .conditions
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
 
     // The baseline belongs to the skill this iteration measured, which the run
     // recorded. Deriving it from the operator's current selection instead would
     // write one skill's baseline into another whenever the two disagree — and the
     // operator can promote from anywhere, long after the run.
-    let skill_subdir = recorded_skill_subdir(conditions.as_ref())?
+    let skill_subdir = recorded_skill_subdir(Some(&conditions))?
         .unwrap_or_else(|| opts.skill_subdir.to_path_buf());
     let baseline_dir = skill_subdir.join("evals").join("baseline");
     let grading_dir = baseline_dir.join("grading");
@@ -113,13 +124,15 @@ pub fn promote_baseline(opts: &PromoteOptions) -> Result<PromoteResult, Workspac
 
     fs::copy(&benchmark_src, baseline_dir.join("benchmark.json"))?;
 
-    let (gradings_copied, missing_gradings) = copy_gradings(&iteration_dir, &grading_dir)?;
-    let (evidence_copied, missing_evidence) = copy_evidence(&iteration_dir, &evidence_dir)?;
+    let (gradings_copied, missing_gradings) =
+        copy_gradings(&iteration_dir, &condition_names, &grading_dir)?;
+    let (evidence_copied, missing_evidence) =
+        copy_evidence(&iteration_dir, &condition_names, &evidence_dir)?;
 
     let head = git_head(&skill_subdir);
     fs::write(
         baseline_dir.join("BASELINE.md"),
-        provenance(opts, conditions.as_ref(), &head),
+        provenance(opts, Some(&conditions), &head),
     )?;
 
     let notes = write_or_retain_notes(&baseline_dir, opts)?;
@@ -168,14 +181,15 @@ fn write_or_retain_notes(
     Ok(NotesStatus::StubWritten)
 }
 
-/// Copy each run's `grading.json` from every `eval-<id>/<condition>` cell into
-/// `<grading_dir>/`, returning `(copied, missing)`. A flat `runs: 1` cell lands
-/// at `<id>__<condition>.json`; a multi-run cell emits one
+/// Copy each run's `grading.json` from every `eval-<id>` cell of the recorded
+/// `conditions` into `<grading_dir>/`, returning `(copied, missing)`. A flat
+/// `runs: 1` cell lands at `<id>__<condition>.json`; a multi-run cell emits one
 /// `<id>__<condition>__r<k>.json` per `run-<k>/`. `missing` counts run slots
 /// whose `grading.json` is absent (an incomplete iteration). Entries are sorted
 /// so the copy is deterministic.
 fn copy_gradings(
     iteration_dir: &Path,
+    conditions: &[&str],
     grading_dir: &Path,
 ) -> Result<(usize, usize), WorkspaceError> {
     let mut copied = 0;
@@ -184,12 +198,8 @@ fn copy_gradings(
         let Some(eval_id) = eval_name.strip_prefix("eval-") else {
             continue;
         };
-        let eval_dir = iteration_dir.join(&eval_name);
-        if !eval_dir.is_dir() {
-            continue;
-        }
-        for cond_name in sorted_entry_names(&eval_dir) {
-            let cond_dir = eval_dir.join(&cond_name);
+        for cond_name in conditions {
+            let cond_dir = layout::cell_dir(iteration_dir, eval_id, cond_name);
             if !cond_dir.is_dir() {
                 continue;
             }
@@ -219,6 +229,7 @@ fn copy_gradings(
 /// ungraded run is already reported by `copy_gradings` and has nothing to pair.
 fn copy_evidence(
     iteration_dir: &Path,
+    conditions: &[&str],
     evidence_dir: &Path,
 ) -> Result<(usize, usize), WorkspaceError> {
     let mut copied = 0;
@@ -227,12 +238,8 @@ fn copy_evidence(
         let Some(eval_id) = eval_name.strip_prefix("eval-") else {
             continue;
         };
-        let eval_dir = iteration_dir.join(&eval_name);
-        if !eval_dir.is_dir() {
-            continue;
-        }
-        for cond_name in sorted_entry_names(&eval_dir) {
-            let cond_dir = eval_dir.join(&cond_name);
+        for cond_name in conditions {
+            let cond_dir = layout::cell_dir(iteration_dir, eval_id, cond_name);
             if !cond_dir.is_dir() {
                 continue;
             }

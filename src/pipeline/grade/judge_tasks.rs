@@ -17,6 +17,7 @@ use serde_json::json;
 
 use crate::adapters::SkillEvidenceSignature;
 use crate::core::fs::{artifact_path, write_json};
+use crate::core::layout;
 use crate::core::{
     Assertion, AssertionRubricJudge, ConditionSkill, RunRecord, SKILL_INVOKED_META_ID,
 };
@@ -290,7 +291,7 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
         let has_assertions = !assertions.is_empty();
 
         for (cond, condition_skills, multi_skill) in &conds {
-            let cond_dir = ctx.iteration_dir.join(format!("eval-{}", ev.id)).join(cond);
+            let cond_dir = layout::cell_dir(ctx.iteration_dir, &ev.id, cond);
             // `evals.json` is reloaded unfiltered, so evals that `--only`/
             // `--skip` kept out of this iteration are still listed here with no
             // directory — and `run_slots` fabricates a legacy slot for an

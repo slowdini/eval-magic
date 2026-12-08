@@ -2,6 +2,7 @@
 //! bootstrap framing, and `--only` filtering.
 
 use crate::helpers::*;
+use eval_magic::core::layout;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use std::fs;
@@ -213,6 +214,7 @@ fn teardown_preserves_iteration_with_uncommitted_results() {
         .stderr(contains("promote-baseline"));
 
     assert!(iteration_dir(&cwd).exists());
+    assert!(cli_env_dir(&cwd, "g1", "with_skill").exists());
 }
 
 #[test]
@@ -421,13 +423,13 @@ fn runs_flag_expands_dispatches_into_run_dirs() {
             "run.json not under its run dir: {}",
             task["run_record_path"]
         );
-        // Outputs live inside the env, namespaced per run so concurrent
-        // same-batch subagents can't collide; run-<k> is the leaf segment.
+        // Outputs live inside the env under a fixed leaf. Concurrent same-batch
+        // subagents can't collide because each run has its own env; the leaf
+        // names no eval, condition or run.
         let outputs_dir = task["outputs_dir"].as_str().unwrap();
         assert!(
-            outputs_dir.contains(".eval-magic-outputs/")
-                && outputs_dir.ends_with(&format!("run-{k}")),
-            "outputs not namespaced under env per run: {outputs_dir}"
+            outputs_dir.ends_with("/.eval-magic-outputs/task"),
+            "outputs not at the fixed task dir inside the per-run env: {outputs_dir}"
         );
         assert!(
             std::path::Path::new(outputs_dir).is_dir(),
@@ -444,10 +446,8 @@ fn runs_flag_expands_dispatches_into_run_dirs() {
         for cond in ["with_skill", "without_skill"] {
             for k in [1, 2] {
                 // Meta run dir (run.json / timing.json) above the env.
-                let run_dir = iteration_dir(&cwd)
-                    .join(format!("eval-{eval}"))
-                    .join(cond)
-                    .join(format!("run-{k}"));
+                let run_dir =
+                    layout::cell_dir(&iteration_dir(&cwd), eval, cond).join(format!("run-{k}"));
                 assert!(run_dir.is_dir(), "missing meta run dir {run_dir:?}");
             }
         }
@@ -480,13 +480,12 @@ fn runs_one_keeps_flat_single_run_layout() {
         assert!(!task["run_record_path"].as_str().unwrap().contains("/run-"));
     }
     // Flat single-run layout: the meta cond dir exists, with no run-1/ nesting.
-    let cond_dir = iteration_dir(&cwd).join("eval-e1").join("with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir(&cwd), "e1", "with_skill");
     assert!(cond_dir.is_dir());
     assert!(!cond_dir.join("run-1").exists());
-    // Outputs live inside the condition's env, flat (no run-1/ segment) for a
-    // single-run cell.
-    let out_dir =
-        cli_env_dir(&cwd, "g1", "with_skill").join(".eval-magic-outputs/eval-e1/with_skill");
+    // Outputs live inside the condition's env at the fixed task dir, with no
+    // run-1/ segment for a single-run cell.
+    let out_dir = cli_env_dir(&cwd, "g1", "with_skill").join(".eval-magic-outputs/task");
     assert!(out_dir.is_dir());
     assert!(!out_dir.join("run-1").exists());
 }

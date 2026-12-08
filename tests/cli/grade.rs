@@ -2,6 +2,7 @@
 
 use crate::helpers::{canonical_root, skill_eval, with_default_codebase};
 use assert_cmd::Command;
+use eval_magic::core::layout;
 use predicates::prelude::*;
 use predicates::str::contains;
 use std::fs;
@@ -61,13 +62,13 @@ fn grade_codex_staged_run_uses_llm_meta_check_with_skill_content() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-pos-eval").join("with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", "with_skill");
     fs::create_dir_all(&cond_dir).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md, "staged_skill_slug": "slow-powers-eval-1-with_skill__mr-review"}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md, "staged_skill_slug": "slow-powers-eval-1-with_skill__mr-review"}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "codex",
         }))
@@ -144,8 +145,8 @@ fn grade_omits_meta_check_for_negative_evals() {
         serde_json::to_string(&json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_md},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -155,7 +156,7 @@ fn grade_omits_meta_check_for_negative_evals() {
     .unwrap();
     for eval_id in ["pos-eval", "neg-eval"] {
         for cond in ["with_skill", "without_skill"] {
-            let cond_dir = iteration_dir.join(format!("eval-{eval_id}")).join(cond);
+            let cond_dir = layout::cell_dir(&iteration_dir, eval_id, cond);
             fs::create_dir_all(&cond_dir).unwrap();
             let skill_path = if cond == "with_skill" {
                 json!(skill_md)
@@ -220,8 +221,8 @@ fn grade_next_step_names_finalize() {
         serde_json::to_string(&json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_md},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -230,7 +231,7 @@ fn grade_next_step_names_finalize() {
     )
     .unwrap();
     for cond in ["with_skill", "without_skill"] {
-        let cond_dir = iteration_dir.join("eval-pos-eval").join(cond);
+        let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", cond);
         fs::create_dir_all(&cond_dir).unwrap();
         let skill_path = if cond == "with_skill" {
             json!(skill_md)
@@ -290,7 +291,7 @@ fn grade_warns_for_undispatched_cells_but_not_for_evals_left_out_of_the_run() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
         }))
@@ -299,7 +300,7 @@ fn grade_warns_for_undispatched_cells_but_not_for_evals_left_out_of_the_run() {
     .unwrap();
 
     // `ran-eval` was dispatched and produced a record.
-    let ran_dir = iteration_dir.join("eval-ran-eval").join("with_skill");
+    let ran_dir = layout::cell_dir(&iteration_dir, "ran-eval", "with_skill");
     fs::create_dir_all(&ran_dir).unwrap();
     fs::write(
         ran_dir.join("run.json"),
@@ -312,7 +313,12 @@ fn grade_warns_for_undispatched_cells_but_not_for_evals_left_out_of_the_run() {
     )
     .unwrap();
     // `half-ran-eval` has an env but never produced a record — a genuine gap.
-    fs::create_dir_all(iteration_dir.join("eval-half-ran-eval").join("with_skill")).unwrap();
+    fs::create_dir_all(layout::cell_dir(
+        &iteration_dir,
+        "half-ran-eval",
+        "with_skill",
+    ))
+    .unwrap();
     // `left-out-eval` has no directory at all — it was filtered out of the run.
 
     let assert = grade_cmd(&cwd, &skill_dir, None).assert().success();
@@ -359,7 +365,7 @@ fn diff_scope_names_each_unmeasurable_task_on_stderr() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
         }))
@@ -367,7 +373,7 @@ fn diff_scope_names_each_unmeasurable_task_on_stderr() {
     )
     .unwrap();
 
-    let cell = iteration_dir.join("eval-e1").join("with_skill");
+    let cell = layout::cell_dir(&iteration_dir, "e1", "with_skill");
     fs::create_dir_all(&cell).unwrap();
     let run_record_path = cell.join("run.json");
     fs::write(
@@ -439,7 +445,7 @@ fn finalize_names_each_missing_judge_response_on_stderr() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
         }))
@@ -447,7 +453,7 @@ fn finalize_names_each_missing_judge_response_on_stderr() {
     )
     .unwrap();
 
-    let cell = iteration_dir.join("eval-e1").join("with_skill");
+    let cell = layout::cell_dir(&iteration_dir, "e1", "with_skill");
     fs::create_dir_all(&cell).unwrap();
     fs::write(
         cell.join("run.json"),
@@ -511,8 +517,8 @@ fn grade_emits_and_finalizes_per_nested_run_dir() {
         serde_json::to_string(&json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_md},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -520,7 +526,7 @@ fn grade_emits_and_finalizes_per_nested_run_dir() {
         .unwrap(),
     )
     .unwrap();
-    let cond_dir = iteration_dir.join("eval-pos-eval").join("with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", "with_skill");
     for k in [1, 2] {
         let run_dir = cond_dir.join(format!("run-{k}"));
         fs::create_dir_all(&run_dir).unwrap();
@@ -615,8 +621,8 @@ fn grade_fails_fast_on_malformed_run_record() {
         serde_json::to_string(&json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_sub.join("SKILL.md").to_string_lossy()},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_sub.join("SKILL.md").to_string_lossy()},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -625,7 +631,7 @@ fn grade_fails_fast_on_malformed_run_record() {
     )
     .unwrap();
     for cond in ["with_skill", "without_skill"] {
-        let cond_dir = iteration_dir.join("eval-pos-eval").join(cond);
+        let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", cond);
         fs::create_dir_all(&cond_dir).unwrap();
         // Missing required `final_message` and `files` — must be rejected.
         fs::write(
@@ -674,8 +680,8 @@ fn grade_writes_prompt_files_and_drops_inline_prompt() {
         serde_json::to_string(&json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_md},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -684,7 +690,7 @@ fn grade_writes_prompt_files_and_drops_inline_prompt() {
     )
     .unwrap();
     for cond in ["with_skill", "without_skill"] {
-        let cond_dir = iteration_dir.join("eval-pos-eval").join(cond);
+        let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", cond);
         fs::create_dir_all(&cond_dir).unwrap();
         let skill_path = if cond == "with_skill" {
             json!(skill_md)
@@ -776,13 +782,13 @@ fn grade_finalize_folds_responses_into_grading() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-pos-eval").join("with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", "with_skill");
     fs::create_dir_all(&cond_dir).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md, "staged_skill_slug": slug}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md, "staged_skill_slug": slug}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
         }))
@@ -866,13 +872,13 @@ fn finalize_grades_a_shell_role_pattern_across_harness_tool_names() {
             .join(".eval-magic")
             .join("mr-review")
             .join("iteration-1");
-        let cond_dir = iteration_dir.join("eval-pos-eval").join("with_skill");
+        let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", "with_skill");
         fs::create_dir_all(&cond_dir).unwrap();
         fs::write(
             iteration_dir.join("conditions.json"),
             serde_json::to_string(&json!({
                 "mode": "new-skill",
-                "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+                "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
                 "timestamp": "2026-06-08T00:00:00.000Z",
                 "harness": harness,
             }))
@@ -951,13 +957,13 @@ fn finalize_grades_native_names_only_when_conditions_name_no_harness() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-pos-eval").join("with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", "with_skill");
     fs::create_dir_all(&cond_dir).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
             "timestamp": "2026-06-08T00:00:00.000Z",
         }))
         .unwrap(),

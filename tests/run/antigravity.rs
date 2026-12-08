@@ -9,9 +9,11 @@ use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Sanitized slug for `(iteration 1, with_skill, mr-review)`: underscores in the
-/// condition become hyphens via `slug_capability = "opencode"`.
-const ANTIGRAVITY_SLUG: &str = "slow-powers-eval-1-with-skill-mr-review";
+/// Sanitized slug for `(iteration 1, with_skill, mr-review)`: the condition's blind
+/// key joined with hyphens via `slug_capability = "opencode"`.
+fn antigravity_slug(cwd: &Path) -> String {
+    cli_staged_slug(cwd, "antigravity", "with_skill", "mr-review")
+}
 
 fn resolve(cwd: &Path, path: &str) -> PathBuf {
     let path = Path::new(path);
@@ -88,10 +90,10 @@ fn antigravity_stages_skills_under_agents_with_skills_block() {
         .assert()
         .success();
 
+    let slug = antigravity_slug(&cwd);
     let agents_skills = cli_env_dir(&cwd, "g1", "with_skill").join(".agents/skills");
     assert!(
-        read_str(&agents_skills.join(ANTIGRAVITY_SLUG).join("SKILL.md"))
-            .contains(&format!("name: {ANTIGRAVITY_SLUG}"))
+        read_str(&agents_skills.join(&slug).join("SKILL.md")).contains(&format!("name: {slug}"))
     );
     assert_eq!(
         read_str(&agents_skills.join("release-notes/helper.md")),
@@ -107,7 +109,7 @@ fn antigravity_stages_skills_under_agents_with_skills_block() {
     let prompt = read_str(Path::new(task["dispatch_prompt_path"].as_str().unwrap()));
     assert!(prompt.contains("<skills>"));
     assert!(prompt.contains("</skills>"));
-    assert!(prompt.contains(&format!("identifier `{ANTIGRAVITY_SLUG}`")));
+    assert!(prompt.contains(&format!("identifier `{slug}`")));
     assert!(prompt.contains("as an Antigravity skill"));
     assert!(!prompt.contains("<available_skills>"));
     assert!(!prompt.contains("## Skills"));
@@ -275,9 +277,10 @@ fn antigravity_ingest_grades_skill_read_and_permission_denials() {
         .assert()
         .success();
 
+    let slug = antigravity_slug(&cwd);
     for task in dispatch_tasks(&cwd) {
         let eval_root = task["eval_root"].as_str().unwrap();
-        let staged_skill_md = format!("{eval_root}/.agents/skills/{ANTIGRAVITY_SLUG}/SKILL.md");
+        let staged_skill_md = format!("{eval_root}/.agents/skills/{slug}/SKILL.md");
         let events = [
             json!({
                 "event": "init",
@@ -291,7 +294,7 @@ fn antigravity_ingest_grades_skill_read_and_permission_denials() {
                 "tool_info": {
                     "name": "read_file",
                     "parameters": { "Path": staged_skill_md },
-                    "output": "---\nname: slow-powers-eval-1-with-skill-mr-review\n---"
+                    "output": format!("---\nname: {slug}\n---")
                 }
             }),
             json!({

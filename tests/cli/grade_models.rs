@@ -2,6 +2,7 @@
 
 use crate::helpers::{canonical_root, skill_eval, with_default_codebase};
 use assert_cmd::Command;
+use eval_magic::core::layout;
 use std::fs;
 
 fn write_skill(skill_sub: &std::path::Path, skill_md: &str, evals: &serde_json::Value) {
@@ -56,13 +57,13 @@ fn grade_defaults_judge_tasks_to_recorded_judge_model() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-pos-eval").join("with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", "with_skill");
     fs::create_dir_all(&cond_dir).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md, "staged_skill_slug": "slow-powers-eval-1-with_skill__mr-review"}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md, "staged_skill_slug": "slow-powers-eval-1-with_skill__mr-review"}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "codex",
             "judge_model": "run-default-judge",

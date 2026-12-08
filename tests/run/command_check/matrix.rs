@@ -1,4 +1,5 @@
 use super::*;
+use eval_magic::core::layout;
 
 fn timezone_matrix_command() -> String {
     fixture(&[
@@ -74,7 +75,7 @@ fn reports_cells_and_any_failure_fails_finalized_grading() {
         .success();
 
     for condition in ["with_skill", "without_skill"] {
-        let run_dir = iteration_dir(&cwd).join("eval-timezone").join(condition);
+        let run_dir = layout::cell_dir(&iteration_dir(&cwd), "timezone", condition);
         let result = read_json(&run_dir.join("command-checks/timezone-matrix.json"));
         assert_eq!(result["passed"], false);
         assert_eq!(result["actual_exit_code"], Value::Null);
@@ -111,10 +112,7 @@ fn reports_cells_and_any_failure_fails_finalized_grading() {
 
     for condition in ["with_skill", "without_skill"] {
         let grading = read_json(
-            &iteration_dir(&cwd)
-                .join("eval-timezone")
-                .join(condition)
-                .join("grading.json"),
+            &layout::cell_dir(&iteration_dir(&cwd), "timezone", condition).join("grading.json"),
         );
         assert_eq!(grading["assertion_results"][0]["passed"], false);
         assert!(

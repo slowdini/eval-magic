@@ -69,12 +69,12 @@ fn absolutize(p: &Path) -> PathBuf {
 /// `stage_root`, so that root covers every legitimate agent write into the
 /// task. Scoping to the env — not the parent `.eval-magic/` or the host temp
 /// directory — keeps the guard boundary identical to the isolation boundary:
-/// the agent can't reach a sibling iteration or the `iteration-N/` meta tree
-/// above its cwd. eval-magic's own above-env writes (e.g. `benchmark.json`) are
-/// not gated here: they run as non-mutating `eval-magic` subprocesses the
-/// guard's Bash classifier passes. An extra root is a harness's own bookkeeping
-/// outside the env — the plan file Claude Code writes in plan mode — which a
-/// denial would distort rather than protect.
+/// the agent can't write to a sibling env or the iteration's meta tree.
+/// eval-magic's own above-env writes (e.g. `benchmark.json`) are not gated
+/// here: they run as non-mutating `eval-magic` subprocesses the guard's Bash
+/// classifier passes. An extra root is a harness's own bookkeeping outside the
+/// env — the plan file Claude Code writes in plan mode — which a denial would
+/// distort rather than protect.
 fn marker_allowed_roots(stage_root: &Path, extra_roots: &[PathBuf]) -> Vec<String> {
     std::iter::once(stage_root)
         .chain(extra_roots.iter().map(PathBuf::as_path))

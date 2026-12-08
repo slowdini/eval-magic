@@ -2,13 +2,16 @@
 //! environment directories a run stages into.
 //!
 //! A canonical run gives every `(eval, condition, run)` dispatch a private
-//! `iteration-N/env-<group>-<condition>[-run-<k>]/`. Each subprocess `cd`s into
+//! `env-<group>-<blind key>[-run-<k>]/` (named by `core::layout`), created under the
+//! workspace's `.envs/<scope>/` directory rather than inside the iteration directory, so the
+//! path names neither the skill under test nor the iteration. Each subprocess `cd`s into
 //! its own env, which holds only that condition's skill (or none) and that eval's
 //! overlay files.
 
 use std::path::{Path, PathBuf};
 
 use super::super::grouping::Group;
+use crate::core::layout;
 
 /// One environment directory to stage for a run.
 pub(super) struct EnvTarget {
@@ -30,26 +33,6 @@ pub(super) struct EnvLayoutInput<'a> {
     pub cond_b: &'static str,
     pub skill_path_a: Option<&'a str>,
     pub skill_path_b: Option<&'a str>,
-}
-
-/// The base env dir a task-scoped `(group, condition)` task runs in.
-pub(super) fn task_env_root(iteration_dir: &Path, group_id: &str, condition: &str) -> PathBuf {
-    iteration_dir.join(format!("env-{group_id}-{condition}"))
-}
-
-/// The env dir for a task-scoped run. Single-run tasks retain the historical
-/// group/condition name; multi-run tasks append `-run-<k>`.
-pub(super) fn task_env_root_for_run(
-    iteration_dir: &Path,
-    group_id: &str,
-    condition: &str,
-    run_index: Option<u32>,
-) -> PathBuf {
-    let base = task_env_root(iteration_dir, group_id, condition);
-    match run_index {
-        Some(k) => PathBuf::from(format!("{}-run-{k}", base.to_string_lossy())),
-        None => base,
-    }
 }
 
 pub(super) fn task_run_indices(group: &Group) -> Vec<Option<u32>> {
@@ -74,7 +57,7 @@ pub(super) fn env_targets(input: &EnvLayoutInput) -> Vec<EnvTarget> {
                 task_run_indices(g)
                     .into_iter()
                     .map(move |run_index| EnvTarget {
-                        root: task_env_root_for_run(input.iteration_dir, &g.id, cond, run_index),
+                        root: layout::env_dir(input.iteration_dir, &g.id, cond, run_index),
                         group_id: g.id.clone(),
                         conditions: vec![(cond, skill.clone())],
                         eval_ids: g.eval_ids.clone(),
@@ -92,6 +75,7 @@ mod tests {
     // as wire format where it is serialized, so the layout assertions below
     // compare the rendered form rather than the host's spelling.
     use crate::core::fs::artifact_path;
+    use crate::core::layout;
 
     fn groups() -> Vec<Group> {
         vec![
@@ -112,7 +96,7 @@ mod tests {
 
     #[test]
     fn one_env_per_group_condition_with_only_that_conditions_skill() {
-        let iter = Path::new("/w/iteration-1");
+        let iter = Path::new("/w/mr-review/iteration-1");
         let gs = groups();
         let targets = env_targets(&EnvLayoutInput {
             iteration_dir: iter,
@@ -124,15 +108,16 @@ mod tests {
         });
         assert_eq!(targets.len(), 4, "2 groups × 2 conditions");
         let roots: Vec<String> = targets.iter().map(|t| artifact_path(&t.root)).collect();
-        assert_eq!(
-            roots,
-            vec![
-                "/w/iteration-1/env-g1-with_skill",
-                "/w/iteration-1/env-g1-without_skill",
-                "/w/iteration-1/env-g2-with_skill",
-                "/w/iteration-1/env-g2-without_skill",
-            ]
-        );
+        let expected: Vec<String> = [
+            ("g1", "with_skill"),
+            ("g1", "without_skill"),
+            ("g2", "with_skill"),
+            ("g2", "without_skill"),
+        ]
+        .into_iter()
+        .map(|(group, cond)| artifact_path(&layout::env_dir(iter, group, cond, None)))
+        .collect();
+        assert_eq!(roots, expected);
         // The with_skill env carries the skill; the control arm's env carries none.
         let with = &targets[0];
         assert_eq!(
@@ -149,17 +134,8 @@ mod tests {
     }
 
     #[test]
-    fn task_env_root_is_suffixed_by_group_and_condition() {
-        let iter = Path::new("/w/iteration-1");
-        assert_eq!(
-            task_env_root(iter, "g2", "without_skill"),
-            Path::new("/w/iteration-1/env-g2-without_skill")
-        );
-    }
-
-    #[test]
     fn task_scoped_multi_run_group_gets_one_env_per_condition_and_run() {
-        let iter = Path::new("/w/iteration-1");
+        let iter = Path::new("/w/mr-review/iteration-1");
         let groups = vec![Group {
             id: "g1".into(),
             eval_ids: vec!["held-out".into()],
@@ -174,17 +150,21 @@ mod tests {
             skill_path_a: Some("/s/SKILL.md"),
             skill_path_b: None,
         });
+        let expected: Vec<String> = [
+            ("with_skill", 1),
+            ("with_skill", 2),
+            ("without_skill", 1),
+            ("without_skill", 2),
+        ]
+        .into_iter()
+        .map(|(cond, run)| artifact_path(&layout::env_dir(iter, "g1", cond, Some(run))))
+        .collect();
         assert_eq!(
             targets
                 .iter()
                 .map(|target| artifact_path(&target.root))
                 .collect::<Vec<_>>(),
-            vec![
-                "/w/iteration-1/env-g1-with_skill-run-1",
-                "/w/iteration-1/env-g1-with_skill-run-2",
-                "/w/iteration-1/env-g1-without_skill-run-1",
-                "/w/iteration-1/env-g1-without_skill-run-2",
-            ]
+            expected
         );
     }
 }

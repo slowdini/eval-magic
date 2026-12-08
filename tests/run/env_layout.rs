@@ -1,8 +1,9 @@
 //! Isolated-run env builder: staging redirects into the per-`(group, condition)`
-//! `env-<group>-<condition>/` dirs, overlays are applied to each codebase, and
-//! `RUNBOOK.md` lives above them in `iteration-N/`. eval-magic meta stays above the
-//! envs in `iteration-N/`.
+//! `env-<group>-<blind key>/` dirs under the workspace's `.envs/<scope>/`, and overlays
+//! are applied to each codebase. `RUNBOOK.md` and the rest of eval-magic's meta live in
+//! `iteration-N/`, which holds no environment.
 
+use crate::codebase_support::{codebase_repo, evals_with_codebase};
 use crate::helpers::*;
 use serde_json::json;
 use std::collections::HashSet;
@@ -21,11 +22,16 @@ fn stages_into_env_not_cwd() {
         .assert()
         .success();
 
-    // The staged skill lands under env-g1-with_skill/.claude/skills, not the
+    // The staged skill lands under the with_skill env's .claude/skills, not the
     // invocation cwd.
     assert_eq!(
         env_staged_entries(&cwd),
-        vec!["slow-powers-eval-1-with_skill__mr-review"]
+        vec![cli_staged_slug(
+            &cwd,
+            "claude-code",
+            "with_skill",
+            "mr-review"
+        )]
     );
     assert!(
         !cwd.join(".claude/skills").exists(),
@@ -267,6 +273,245 @@ fn every_dispatch_has_a_private_env_and_a_post_guard_baseline_ref() {
     }
 }
 
+/// The env directory is the cwd the agent sees, so its name must not spell the
+/// arm. The operator's way back from the name is `blind_key` in `conditions.json`.
+#[test]
+fn env_directories_are_named_by_the_blind_key_recorded_in_conditions_json() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+
+    let conditions = read_json(&iteration_dir(&cwd).join("conditions.json"));
+    let entries = conditions["conditions"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    let mut keys = HashSet::new();
+    for entry in entries {
+        let name = entry["name"].as_str().unwrap();
+        let key = entry["blind_key"].as_str().unwrap();
+        assert_eq!(key.len(), 9, "{key}");
+        assert!(key.starts_with('c'), "{key}");
+        assert!(
+            key[1..]
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+            "the key is lowercase hex after the prefix: {key}"
+        );
+        keys.insert(key.to_string());
+        let env = cli_env_dir(&cwd, "g1", name);
+        assert!(env.is_dir(), "{}", env.display());
+        assert_eq!(
+            env.file_name().unwrap().to_string_lossy(),
+            format!("env-g1-{key}")
+        );
+    }
+    assert_eq!(keys.len(), 2, "the two conditions get different keys");
+
+    // dispatch.json is how an operator finds an env.
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    for task in dispatch["tasks"].as_array().unwrap() {
+        let condition = task["condition"].as_str().unwrap();
+        assert_eq!(
+            fs::canonicalize(task["eval_root"].as_str().unwrap()).unwrap(),
+            fs::canonicalize(cli_env_dir(&cwd, "g1", condition)).unwrap()
+        );
+    }
+    let listed: HashSet<std::path::PathBuf> = dispatch["groups"][0]["envs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|env| fs::canonicalize(env["dir"].as_str().unwrap()).unwrap())
+        .collect();
+    let expected: HashSet<std::path::PathBuf> = ["with_skill", "without_skill"]
+        .into_iter()
+        .map(|condition| fs::canonicalize(cli_env_dir(&cwd, "g1", condition)).unwrap())
+        .collect();
+    assert_eq!(listed, expected);
+
+    // No directory name spells the arm.
+    for entry in fs::read_dir(iteration_dir(&cwd)).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(
+            name != "env-g1-with_skill" && name != "env-g1-without_skill",
+            "an env directory still carries the condition name: {name}"
+        );
+    }
+}
+
+/// A guarded run over a git-sourced codebase (default flags: no `--dry-run`, no
+/// `--no-guard`), returning the run's cwd. The guard files carry each env's path, and
+/// the git-sourced checkout carries `.git/config` and a reflog, so this is the run
+/// whose environments hold the most places a name can leak from.
+fn guarded_git_sourced_run(tmp: &Path) -> std::path::PathBuf {
+    let origin = codebase_repo(tmp, "origin", "main");
+    let source = format!(r#"{{ "url": "{}", "ref": "main" }}"#, wire_path(&origin));
+    let (skill_dir, cwd) = setup(tmp, &evals_with_codebase(&source));
+    fs::write(skill_dir.join("mr-review/evals/TASK.md"), "task\n").unwrap();
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill"])
+        .assert()
+        .success();
+    cwd
+}
+
+/// An agent's working directory is the first thing it can read: its path, the
+/// guard files that carry it, `.git/config`, the reflog. In the control arm none
+/// of them may name the skill under test, the iteration or either arm. Run
+/// guarded, because the guard files are the main carriers of the env path.
+#[test]
+fn control_env_names_neither_the_skill_nor_the_arm_nor_the_iteration() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let cwd = guarded_git_sourced_run(tmp.path());
+
+    let env = cli_env_dir(&cwd, "g1", "without_skill");
+    assert!(env.is_dir(), "{}", env.display());
+    let scope = env.parent().unwrap();
+    assert_eq!(
+        scope.parent().unwrap(),
+        cwd.join(".eval-magic").join(".envs"),
+        "environments live in the workspace's envs directory"
+    );
+    assert!(
+        scope
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("i1-"),
+        "{}",
+        scope.display()
+    );
+    assert_eq!(
+        files_naming(
+            &env,
+            &["mr-review", "iteration-", "with_skill", "without_skill"]
+        ),
+        Vec::<String>::new(),
+        "no file of the control env may name the skill, the iteration or an arm"
+    );
+}
+
+/// The treatment arm holds the skill under test by design, so `mr-review` is not a needle
+/// here: the arm and the iteration are. The staged skill's directory name used to carry
+/// the condition, and the staging manifest and the dispatch prompt repeated it.
+#[test]
+fn treatment_env_names_neither_the_arm_nor_the_iteration() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let cwd = guarded_git_sourced_run(tmp.path());
+
+    let env = cli_env_dir(&cwd, "g1", "with_skill");
+    assert!(env.is_dir(), "{}", env.display());
+    assert_eq!(
+        files_naming(&env, &["iteration-", "with_skill", "without_skill"]),
+        Vec::<String>::new(),
+        "no file of the treatment env may name the iteration or an arm"
+    );
+}
+
+/// The staged skill's directory name is a path the agent can list. It is built from the
+/// iteration, the condition's key and the skill, never the condition's name.
+#[test]
+fn staged_skill_slug_names_the_blind_key_and_never_the_condition() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+
+    let conditions = read_json(&iteration_dir(&cwd).join("conditions.json"));
+    let entries = conditions["conditions"].as_array().unwrap();
+    let entry = |name: &str| {
+        entries
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .unwrap_or_else(|| panic!("no {name} condition in {conditions}"))
+    };
+    let treatment = entry("with_skill");
+    let key = treatment["blind_key"].as_str().unwrap();
+    let slug = treatment["staged_skill_slug"].as_str().unwrap();
+    assert_eq!(slug, format!("slow-powers-eval-1-{key}__mr-review"));
+    assert!(!slug.contains("with_skill"), "{slug}");
+    assert_eq!(
+        cli_staged_slug(&cwd, "claude-code", "with_skill", "mr-review"),
+        slug
+    );
+    assert!(entry("without_skill")["staged_skill_slug"].is_null());
+    assert_eq!(env_staged_entries(&cwd), vec![slug.to_string()]);
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let task = dispatch["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["condition"] == "with_skill")
+        .unwrap();
+    let prompt = read_str(Path::new(task["dispatch_prompt_path"].as_str().unwrap()));
+    assert!(
+        prompt.contains(&format!("identifier `{slug}`")),
+        "the prompt names the staged slug: {prompt}"
+    );
+}
+
+#[test]
+fn iteration_directory_holds_meta_and_no_environments() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill"])
+        .assert()
+        .success();
+
+    for entry in fs::read_dir(iteration_dir(&cwd)).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.starts_with("env"),
+            "an environment is still inside the iteration directory: {name}"
+        );
+    }
+
+    let envs_root = fs::canonicalize(cwd.join(".eval-magic").join(".envs")).unwrap();
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let mut recorded: Vec<&str> = dispatch["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["eval_root"].as_str().unwrap())
+        .collect();
+    recorded.extend(
+        dispatch["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|group| group["envs"].as_array().unwrap())
+            .map(|env| env["dir"].as_str().unwrap()),
+    );
+    assert!(!recorded.is_empty());
+    for path in recorded {
+        assert!(
+            fs::canonicalize(path).unwrap().starts_with(&envs_root),
+            "{path} is not under {}",
+            envs_root.display()
+        );
+    }
+    for condition in ["with_skill", "without_skill"] {
+        assert!(cli_env_dir(&cwd, "g1", condition).is_dir(), "{condition}");
+    }
+}
+
 #[test]
 fn dispatch_outputs_live_under_env() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -296,7 +541,7 @@ fn dispatch_outputs_live_under_env() {
         let outputs_dir = fs::canonicalize(task["outputs_dir"].as_str().unwrap()).unwrap();
         assert!(
             outputs_dir.starts_with(&outputs_root),
-            "outputs_dir under env-g1-{cond}/.eval-magic-outputs/: {}",
+            "outputs_dir under the {cond} env's .eval-magic-outputs/: {}",
             outputs_dir.display()
         );
         // run.json / timing.json are eval-magic meta: above the env, in iteration-N/.
@@ -315,6 +560,88 @@ fn dispatch_outputs_live_under_env() {
             "run.json and timing.json share the meta run dir"
         );
     }
+}
+
+/// The agent reads its outputs path in its first message, so the path must not
+/// name the eval or the condition: the env already is that one (eval, condition).
+#[test]
+fn outputs_dir_is_a_fixed_task_path_naming_no_eval_or_condition() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let tasks = dispatch["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 2, "1 eval × 2 conditions");
+    for task in tasks {
+        let outputs_dir = task["outputs_dir"].as_str().unwrap();
+        assert!(
+            outputs_dir.ends_with("/.eval-magic-outputs/task"),
+            "outputs_dir must be the fixed per-env task dir: {outputs_dir}"
+        );
+        assert_eq!(
+            task["dispatch_prompt_path"].as_str().unwrap(),
+            format!("{outputs_dir}/dispatch-prompt.txt")
+        );
+        assert!(Path::new(outputs_dir).is_dir(), "{outputs_dir}");
+        let eval_root = Path::new(task["eval_root"].as_str().unwrap());
+        assert!(
+            !eval_root.join(".eval-magic-outputs/eval-e1").exists(),
+            "no eval-<id> segment may remain under the env's outputs dir"
+        );
+    }
+}
+
+#[test]
+fn multi_run_envs_each_get_the_same_fixed_outputs_leaf_in_their_own_env() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--mode",
+            "new-skill",
+            "--runs",
+            "2",
+            "--no-guard",
+        ])
+        .assert()
+        .success();
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let tasks = dispatch["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 4, "1 eval × 2 conditions × 2 runs");
+    for task in tasks {
+        let outputs_dir = task["outputs_dir"].as_str().unwrap();
+        assert!(
+            outputs_dir.ends_with("/.eval-magic-outputs/task"),
+            "every run's outputs_dir has the same leaf, with no run-<k>: {outputs_dir}"
+        );
+    }
+    let eval_roots: HashSet<&str> = tasks
+        .iter()
+        .map(|task| task["eval_root"].as_str().unwrap())
+        .collect();
+    let outputs_dirs: HashSet<&str> = tasks
+        .iter()
+        .map(|task| task["outputs_dir"].as_str().unwrap())
+        .collect();
+    assert_eq!(eval_roots.len(), 4, "each run owns its env");
+    assert_eq!(
+        outputs_dirs.len(),
+        4,
+        "the envs, not the leaf, keep the outputs apart"
+    );
 }
 
 #[test]
@@ -410,10 +737,15 @@ fn env_contains_only_the_staged_skill_no_repo_leakage() {
         .assert()
         .success();
 
-    // env-g1-with_skill/.claude/skills holds only the staged skill-under-test.
+    // The with_skill env's .claude/skills holds only the staged skill-under-test.
     assert_eq!(
         env_staged_entries(&cwd),
-        vec!["slow-powers-eval-1-with_skill__mr-review"]
+        vec![cli_staged_slug(
+            &cwd,
+            "claude-code",
+            "with_skill",
+            "mr-review"
+        )]
     );
     // The unrelated cwd skill is absent from the env.
     assert!(
