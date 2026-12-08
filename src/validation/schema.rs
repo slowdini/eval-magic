@@ -27,6 +27,7 @@ pub enum SchemaName {
     Benchmark,
     JudgeTasks,
     CommandCheck,
+    MutationCheck,
     DiffScope,
     HarnessDescriptor,
     Conversation,
@@ -37,7 +38,7 @@ pub enum SchemaName {
 
 impl SchemaName {
     /// Every schema, for building the validator cache.
-    const ALL: [SchemaName; 15] = [
+    const ALL: &[SchemaName] = &[
         SchemaName::RunRecord,
         SchemaName::Evals,
         SchemaName::Grading,
@@ -47,6 +48,7 @@ impl SchemaName {
         SchemaName::Benchmark,
         SchemaName::JudgeTasks,
         SchemaName::CommandCheck,
+        SchemaName::MutationCheck,
         SchemaName::DiffScope,
         SchemaName::HarnessDescriptor,
         SchemaName::Conversation,
@@ -68,6 +70,7 @@ impl SchemaName {
             SchemaName::Benchmark => "benchmark",
             SchemaName::JudgeTasks => "judge-tasks",
             SchemaName::CommandCheck => "command-check",
+            SchemaName::MutationCheck => "mutation-check",
             SchemaName::DiffScope => "diff-scope",
             SchemaName::HarnessDescriptor => "harness-descriptor",
             SchemaName::Conversation => "conversation",
@@ -94,6 +97,9 @@ impl SchemaName {
             SchemaName::JudgeTasks => include_str!("../../schema/judge-tasks.schema.json"),
             SchemaName::CommandCheck => {
                 include_str!("../../schema/command-check.schema.json")
+            }
+            SchemaName::MutationCheck => {
+                include_str!("../../schema/mutation-check.schema.json")
             }
             SchemaName::DiffScope => include_str!("../../schema/diff-scope.schema.json"),
             SchemaName::HarnessDescriptor => {
@@ -173,6 +179,7 @@ mod tests {
     use serde_json::{Value, json};
 
     mod benchmark;
+    mod mutation_check;
     mod unverifiable;
 
     /// The canonical valid run-record the cases below mutate.

@@ -1,0 +1,76 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://slow-powers.dev/schemas/mutation-check.schema.json",
+  "title": "Mutation Check Result",
+  "description": "Runner-owned result for one mutation_check assertion before finalize folds it into grading.json.",
+  "type": "object",
+  "required": [
+    "id",
+    "passed",
+    "evidence",
+    "definition_digest",
+    "run_record_digest",
+    "sources_digest"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string" },
+    "passed": {
+      "type": "boolean",
+      "description": "True only when the mutant was killed: the command failed with the mutant applied."
+    },
+    "evidence": { "type": "string" },
+    "unverifiable": {
+      "type": "string",
+      "enum": ["timed_out", "could_not_run", "inconclusive"],
+      "description": "Set when the check established neither a kill nor a survival. passed is false."
+    },
+    "reference": { "$ref": "#/definitions/stage" },
+    "mutant": { "$ref": "#/definitions/stage" },
+    "definition_digest": {
+      "type": "string",
+      "description": "Digest of the authored mutation_check this result came from, with weight left out."
+    },
+    "run_record_digest": {
+      "type": "string",
+      "description": "Digest of the exact runner-owned run.json bytes this result graded."
+    },
+    "sources_digest": {
+      "type": "string",
+      "description": "Digest of the content of the replacement files the check used, reference first. Editing one re-runs the check."
+    }
+  },
+  "allOf": [
+    {
+      "if": { "required": ["unverifiable"] },
+      "then": { "properties": { "passed": { "const": false } } }
+    },
+    {
+      "if": { "properties": { "passed": { "const": true } }, "required": ["passed"] },
+      "then": { "required": ["mutant"] }
+    }
+  ],
+  "definitions": {
+    "stage": {
+      "type": "object",
+      "required": ["exit_code", "stdout", "stderr"],
+      "additionalProperties": false,
+      "properties": {
+        "exit_code": {
+          "type": ["integer", "null"],
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "The command's exit code; null after a timeout or a signal."
+        },
+        "stdout": {
+          "type": "string",
+          "description": "Lossy UTF-8 stdout diagnostic, truncated to at most 2 KiB."
+        },
+        "stderr": {
+          "type": "string",
+          "description": "Lossy UTF-8 stderr diagnostic, truncated to at most 2 KiB."
+        }
+      }
+    }
+  }
+}

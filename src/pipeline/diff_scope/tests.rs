@@ -231,6 +231,30 @@ fn a_baselined_environment_is_measured_from_its_ref() {
     );
 }
 
+/// A mutation check swaps files in and out of the environment, so a diff
+/// captured after one has run would describe the swap, not the agent's work.
+#[test]
+fn diff_scope_capture_is_refused_once_mutation_checks_exist() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let eval_root = temp.path().join("env");
+    let iteration_dir = temp.path().join("iteration-1");
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::create_dir_all(&iteration_dir).unwrap();
+    fs::write(eval_root.join("source.txt"), "before\n").unwrap();
+    baselined_repo(&eval_root);
+    let run_dir = iteration_with_one_task(&iteration_dir, &eval_root);
+    fs::create_dir_all(run_dir.join("mutation-checks")).unwrap();
+
+    let error = measure_iteration_diff_scopes(&iteration_dir).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot capture diff scope for e1/with_skill after mutation checks have run"),
+        "{error}"
+    );
+    assert!(!run_dir.join(RESULT_FILE).exists());
+}
+
 /// A torn-down environment, or one from an iteration built before the
 /// baseline ref existed, has nothing to measure against. That is a reported
 /// gap, not a failure of the whole stage.

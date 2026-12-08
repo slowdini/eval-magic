@@ -25,7 +25,8 @@ command for the selected harness — hand-maintained docs never carry command re
 environment defaults are harness-independent: `[dispatch.env]` layers merge by key and repeatable
 `run --agent-env KEY=VALUE` entries override them. The resolved map is recorded in
 `conditions.json` / `dispatch.json` and applied by the runner when it spawns each eval-agent,
-responder, or judge command; runner-owned `command_check` subprocesses do not receive it.
+responder, or judge command; runner-owned `command_check` and `mutation_check` subprocesses do not
+receive it.
 
 ## The baseline contract
 
@@ -39,8 +40,8 @@ A harness qualifies at baseline when its descriptor provides:
    prompt instead of staged for native discovery.
 
 That baseline already yields a working eval: `llm_judge` assertions grade soft behavior,
-runner-owned `command_check` assertions can inject held-out files and execute deterministically,
-runner-owned final-environment metrics land in `diff-scope.json` with the environment's diff in
+runner-owned `command_check` and `mutation_check` assertions can inject held-out files or swap
+planted bugs in and execute deterministically, runner-owned final-environment metrics land in `diff-scope.json` with the environment's diff in
 `diff.patch`, `diff_scope` assertions gate files/lines deterministically, and the
 `detect-stray-writes` post-pass (folded into `ingest`) audits
 writes that leave the private task environment. `dispatch` records monotonic eval-agent subprocess
@@ -157,6 +158,11 @@ signals, tool vocabulary, or model flag, so it behaves the same for built-ins an
 harnesses. It also does not use harness tools: an armed agent write guard can remain installed while
 the runner executes the command. `finalize` converts the schema-gated intermediate result into an
 ordinary grading result, leaving aggregation harness-agnostic.
+
+`mutation_check` is likewise not a harness enhancement. It runs after the command checks of a task,
+swaps files in and out of the environment, restores them, and needs no parser signal or tool
+vocabulary. Like `command_check`, it executes a trusted command bounded by `timeout_seconds`, and a
+timeout or a command that could not run is an unverifiable result that counts as failed.
 
 ## The enhancements
 

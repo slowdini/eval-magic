@@ -358,9 +358,12 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                             unverifiable += 1;
                             continue;
                         }
-                        // command_check was executed by the runner before judge
-                        // task emission and is folded in during finalize.
-                        Assertion::CommandCheck(_) | Assertion::DiffScope(_) => continue,
+                        // command_check and mutation_check were executed by the
+                        // runner before judge task emission and are folded in
+                        // during finalize.
+                        Assertion::CommandCheck(_)
+                        | Assertion::DiffScope(_)
+                        | Assertion::MutationCheck(_) => continue,
                     };
                     let sample_count = judge_sample_count(samples, ctx.conditions.judge_samples);
                     for index in 1..=sample_count {

@@ -2,8 +2,8 @@
 //!
 //! For each
 //! `(eval, condition)` it grades `transcript_check` assertions directly, folds in
-//! persisted `command_check` results, deterministic `diff_scope` thresholds,
-//! the `llm_judge` responses written by the orchestrator (a missing response
+//! persisted `command_check` and `mutation_check` results, deterministic
+//! `diff_scope` thresholds, the `llm_judge` responses written by the orchestrator (a missing response
 //! fails only that verdict), and `rubric_judge` point verdicts (a missing or
 //! unusable one is unverifiable, never 0), assembles the skill-invocation meta
 //! result, and writes a schema-valid `grading.json` with binary or sampled vote
@@ -31,6 +31,7 @@ use super::command_check::CommandCheckResult;
 use super::diff_scope::grade_diff_scope;
 use super::judge_sample_count;
 use super::judge_tasks::meta_response_stem;
+use super::mutation_check::MutationCheckResult;
 use super::rubric_verdict::grade_rubric_judge;
 use super::transcript_check::{
     ToolNaming, absence_unverifiable, grade_transcript_check_with_context, unverifiable_absence,
@@ -45,6 +46,9 @@ pub struct FinalizeSummary {
     /// `command_check` results that established neither a pass nor a failure; not in
     /// `total_graded`.
     pub check_unverifiable: usize,
+    /// `mutation_check` results that established neither a pass nor a failure; not in
+    /// `total_graded`.
+    pub mutation_unverifiable: usize,
     /// `rubric_judge` assertions left with no verified verdict.
     pub rubric_unverifiable: usize,
     pub meta_failures: usize,
@@ -314,6 +318,41 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 );
                                 if unverifiable.is_some() {
                                     summary.check_unverifiable += 1;
+                                } else {
+                                    summary.total_graded += 1;
+                                }
+                            }
+                            Assertion::MutationCheck(check) => {
+                                let result_path = slot
+                                    .dir
+                                    .join("mutation-checks")
+                                    .join(format!("{}.json", check.id));
+                                if !result_path.exists() {
+                                    return Err(PipelineError::Message(format!(
+                                        "missing mutation_check result: {}. Run ingest (or grade without --finalize) before finalize.",
+                                        result_path.display()
+                                    )));
+                                }
+                                let result: MutationCheckResult = validate_against_schema(
+                                    SchemaName::MutationCheck,
+                                    &serde_json::from_str(&fs::read_to_string(&result_path)?)?,
+                                    &result_path.to_string_lossy(),
+                                )?;
+                                let unverifiable = result.unverifiable;
+                                assertion_results.push(
+                                    AssertionResult {
+                                        id: check.id.clone(),
+                                        passed: result.passed,
+                                        evidence: result.evidence,
+                                        confidence: Some(1.0),
+                                        grader: Some(Grader::MutationCheck),
+                                        weight: None,
+                                        unverifiable,
+                                    }
+                                    .into(),
+                                );
+                                if unverifiable.is_some() {
+                                    summary.mutation_unverifiable += 1;
                                 } else {
                                     summary.total_graded += 1;
                                 }

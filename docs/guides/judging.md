@@ -24,8 +24,8 @@ conditions first, then use their paired evidence to discover behavior worth meas
 3. Give the printed Markdown path to the driving agent. Ask open questions about the code,
    completion behavior, tool use, or moments of confusion in the two conditions.
 4. Turn concrete observations into `rubric_judge`, `llm_judge`, `transcript_check`,
-   `command_check`, or `diff_scope` assertions in the skill's own `evals/evals.json` — the live file, not the copy the
-   iteration froze.
+   `command_check`, `mutation_check`, or `diff_scope` assertions in the skill's own
+   `evals/evals.json` — the live file, not the copy the iteration froze.
 5. Re-run `eval-magic grade --iteration N`, or the `ingest` command that ends in it, to grade what
    you just wrote. Repeated agent runs or judge samples are what turn one observation into a
    measurement.
@@ -133,11 +133,14 @@ result, an edited check, an edited setup file, or a changed run record refreshes
 `eval-magic grade --overwrite`; that option forces even an exact match to execute again. The
 definition digest ignores `weight` and includes `timeout_seconds` and `unverifiable_exit_code`, so
 re-weighting a check reuses its result, while changing either of the other two runs it again.
+Mutation-check results work the same way: they live in `mutation-checks/` and are keyed by the
+authored definition, the exact `run.json` digest, and the content of the replacement files.
 
-A command check is eligible only after its task has a runner-owned `run.json`. Partial ingest leaves
-an incomplete task environment untouched: no held-out setup, command execution, or result write. If
-an incomplete task already carries a cached command-check result, `grade` warns that an older grader
-may have contaminated the environment. That task must not be resumed; build a fresh iteration.
+A command check or mutation check is eligible only after its task has a runner-owned `run.json`.
+Partial ingest leaves an incomplete task environment untouched: no held-out setup, file swap,
+command execution, or result write. If an incomplete task already carries a cached command-check or
+mutation-check result, `grade` warns that an older grader may have contaminated the environment.
+That task must not be resumed; build a fresh iteration.
 
 ## What the bundle contains
 
@@ -174,9 +177,9 @@ source, although artifact paths in the manifest still contain the condition name
 A one-shot run has an explicit “no conversation record” entry. Missing diff evidence is also
 explicit; it is never presented as an empty successful change.
 
-Held-out `command_check` results are not included. Diff capture happens before command-check setup
-files are injected, and keeping the bundle at that boundary prevents a judge from confusing
-runner-owned mutations with agent work. Mechanical assertion results remain runner-owned and are
+Held-out `command_check` and `mutation_check` results are not included. Diff capture happens before
+command-check setup files are injected or a mutation check swaps a file, and keeping the bundle at
+that boundary prevents a judge from confusing runner-owned mutations with agent work. Mechanical assertion results remain runner-owned and are
 merged during `finalize`.
 
 ## Sample an LLM judge
@@ -326,8 +329,8 @@ from every score and recorded as unverifiable, with the reason:
 | `off_rubric` | `points` is a number that is not one of the authored levels. |
 | `judge_unverifiable` | The judge wrote `points: null`: the evidence cannot answer the question. |
 
-`command_check` and `transcript_check` results use the same word through an `unverifiable` field
-but, unlike a rubric verdict, count as failed; see `eval-magic docs assertions`.
+`command_check`, `mutation_check` and `transcript_check` results use the same word through an
+`unverifiable` field but, unlike a rubric verdict, count as failed; see `eval-magic docs assertions`.
 
 An assertion's score in `grading.json` is the mean of its verified verdicts, under `score`, beside
 every verdict in `judge_samples`. One with no verified verdict has `points: null` and is left out of

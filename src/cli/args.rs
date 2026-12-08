@@ -135,7 +135,7 @@ pub struct CommonArgs {
     /// `run` and `dispatch` both honor it, with the same selection rules.
     #[arg(long)]
     pub skip: Option<String>,
-    /// Replace existing records and rerun completed command checks.
+    /// Replace existing records and rerun completed command and mutation checks.
     #[arg(long)]
     pub overwrite: bool,
 }
@@ -613,7 +613,11 @@ pub(crate) enum Commands {
     /// ingest leaves incomplete task environments untouched. A cached result is
     /// reused only when its authored definition, run-record and setup-file content digests match;
     /// legacy or stale results are executed again. Diff scope is captured before
-    /// held-out files are injected. Then stops at the
+    /// held-out files are injected or any mutant is swapped in. A `mutation_check`
+    /// assertion then swaps its mutant into the environment, runs its command,
+    /// restores the files, and passes when the command fails; see
+    /// `eval-magic docs assertions`. Its results are reused on the same terms as
+    /// command results; the line `Mutation checks:` reports them. Then stops at the
     /// judge hand-off, writing one bounded `judge-evidence.md` per recorded run
     /// and listing the effective sample count of judge tasks per `llm_judge` or
     /// `rubric_judge` assertion. The exact evidence bundle is shared by that run's tasks and
@@ -628,8 +632,8 @@ pub(crate) enum Commands {
     /// Finalize grading after judge responses are in.
     ///
     /// Fixed-order chain: grade `--finalize` → aggregate. Merges judge verdicts,
-    /// runner-owned `command_check` results, and deterministic `diff_scope`
-    /// files/lines thresholds into normal `grading.json` files, then writes
+    /// runner-owned `command_check` and `mutation_check` results, and deterministic
+    /// `diff_scope` files/lines thresholds into normal `grading.json` files, then writes
     /// `benchmark.json` with per-assertion rollups from observed assertion
     /// results. Binary assertions keep their `passed`/`n` rollup; sampled LLM
     /// assertions retain every verdict, pooled vote counts, vote proportion, and
@@ -640,10 +644,11 @@ pub(crate) enum Commands {
     /// records the result without counting it), so `pass_rate` is the weighted
     /// mean while `passed`/`failed`/`total` stay plain counts. See
     /// `eval-magic docs assertions`.
-    /// An unverifiable `command_check` result (timed out, or could not run) is a failed
+    /// An unverifiable `command_check` or `mutation_check` result (timed out, could not
+    /// run, or, for a mutation check, inconclusive) is a failed
     /// result in `grading.json` with an `unverifiable` field; it is tallied in
     /// `summary.unverifiable`, kept out of the "substantive assertion(s) graded" count, and
-    /// reported on its own line.
+    /// reported on its own line for each type.
     /// Each run's per-diff changed-file lists and its `diff.patch` (the
     /// environment's diff) stay beside the run rather than being rolled up, as do
     /// the patches of any worktree or branch the agent moved, which `diff_scope`
@@ -743,7 +748,11 @@ pub(crate) enum Commands {
     /// checks:` line gains `N unverifiable` when there are any. Tasks without `run.json` are skipped before
     /// setup injection or command execution. A command result is reused only when
     /// its authored definition, run-record and setup-file content digests match; legacy or stale
-    /// results execute again. Completed diff-scope results are reused. Before
+    /// results execute again. A `mutation_check` then swaps its mutant into the
+    /// environment, runs its command, restores the files, and passes when the command
+    /// fails; see `eval-magic docs assertions`. Its results are reused on the same
+    /// terms as command results; the line `Mutation checks:` reports them.
+    /// Completed diff-scope results are reused. Before
     /// emitting tasks, writes one `judge-evidence.md` beside
     /// every recorded run. This 98,304-byte bounded bundle combines task context,
     /// completion state, diff evidence (the patches and the final text of the
@@ -801,8 +810,9 @@ pub(crate) enum Commands {
     /// under `assertion_source`. An unreadable live file leaves the run-time copy in
     /// place with a warning; an invalid one stops grading. Cached judge verdicts are
     /// keyed by assertion id, so `dispatch --judges --overwrite` re-judges an edited
-    /// assertion. Command checks invalidate automatically when their definition or
-    /// run record changes; `grade --overwrite` also re-executes an exact cache match.
+    /// assertion. Command checks and mutation checks invalidate automatically when
+    /// their definition, replacement files or run record change; `grade --overwrite`
+    /// also re-executes an exact cache match.
     /// See `eval-magic docs judging`.
     Grade(GradeArgs),
     /// Aggregate before/after benchmark deltas.
@@ -840,8 +850,8 @@ pub(crate) enum Commands {
     /// weight 0, adds no `pass_rate` sample. `benchmark.json` also reports each
     /// case's own `pass_rate` per condition under `cases`, from the same
     /// per-run samples. A result with an `unverifiable` marker (a timed-out or
-    /// could-not-run `command_check`, or an absence `transcript_check` on an incomplete
-    /// transcript) still counts as failed; its per-assertion cell gains an
+    /// could-not-run `command_check`, an unverifiable `mutation_check`, or an absence
+    /// `transcript_check` on an incomplete transcript) still counts as failed; its per-assertion cell gains an
     /// `unverifiable` count, and each condition that lost a counted check gets a validity
     /// warning, because conditions that lose different numbers of checks are not compared
     /// like for like. See `eval-magic docs judging` and
