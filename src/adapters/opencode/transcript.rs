@@ -6,7 +6,9 @@
 //! `part.state.input`, and the outcome at `part.state.output` (completed) or
 //! `part.state.error` (error) — which become ordered [`ToolInvocation`]s.
 //! Token usage is summed from `step_finish` parts (`part.tokens`, cache
-//! reads excluded — matching the codex parser's accounting), the final
+//! reads excluded — matching the codex parser's accounting). The same parts
+//! also yield the usage breakdown: input, cache write, cache read and output
+//! tokens (reasoning counted as output), and the sum of `part.cost`. The final
 //! message is the last `text` part's text, and the duration is the spread of
 //! the envelope timestamps.
 
@@ -14,7 +16,7 @@ use crate::adapters::TranscriptSummary;
 use crate::adapters::transcript::{
     PermissionDenial, TranscriptEvent, read_jsonl, recorded_command,
 };
-use crate::core::ToolInvocation;
+use crate::core::{ToolInvocation, UsageTotals};
 use crate::sandbox::{GUARD_REASON_PREFIX, command_arg};
 use serde_json::Value;
 use std::io;
@@ -192,6 +194,27 @@ fn refusal_reason(error: &str) -> Option<String> {
     None
 }
 
+/// The usage one `step_finish` part reports. `output_tokens` counts reasoning
+/// tokens, which OpenCode reports separately. The cost counts even when the part
+/// carries no `tokens` object, and a reported `0.0` is a reported zero.
+fn step_finish_usage(part: Option<&Value>) -> UsageTotals {
+    let tokens = part.and_then(|part| part.get("tokens"));
+    let figure = |value: Option<&Value>| value.and_then(Value::as_i64);
+    let cache = tokens.and_then(|tokens| tokens.get("cache"));
+    let output = figure(tokens.and_then(|tokens| tokens.get("output")));
+    let reasoning = figure(tokens.and_then(|tokens| tokens.get("reasoning")));
+    UsageTotals {
+        input_tokens: figure(tokens.and_then(|tokens| tokens.get("input"))),
+        cache_write_tokens: figure(cache.and_then(|cache| cache.get("write"))),
+        cache_read_tokens: figure(cache.and_then(|cache| cache.get("read"))),
+        output_tokens: (output.is_some() || reasoning.is_some())
+            .then(|| output.unwrap_or(0).saturating_add(reasoning.unwrap_or(0))),
+        cost_usd: part
+            .and_then(|part| part.get("cost"))
+            .and_then(Value::as_f64),
+    }
+}
+
 /// Parse an OpenCode `--format json` event stream into a full
 /// [`TranscriptSummary`].
 pub fn parse_opencode_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummary> {
@@ -202,6 +225,7 @@ pub fn parse_opencode_events_full(jsonl_path: &Path) -> io::Result<TranscriptSum
     let mut timestamp_count = 0usize;
     let mut final_text: Option<String> = None;
     let mut total_tokens: Option<i64> = None;
+    let mut usage_total = UsageTotals::default();
     let session_id = records
         .iter()
         .find_map(|record| record.get("sessionID").and_then(Value::as_str))
@@ -240,6 +264,10 @@ pub fn parse_opencode_events_full(jsonl_path: &Path) -> io::Result<TranscriptSum
             let sum = get("input") + get("output") + get("reasoning");
             total_tokens = Some(total_tokens.unwrap_or(0) + sum);
         }
+
+        if rtype == Some("step_finish") {
+            usage_total.add(&step_finish_usage(record.get("part")));
+        }
     }
 
     let duration_ms = match (first_ts, last_ts) {
@@ -252,6 +280,7 @@ pub fn parse_opencode_events_full(jsonl_path: &Path) -> io::Result<TranscriptSum
         events: extract_events(&records),
         session_id,
         total_tokens,
+        usage: usage_total.non_empty(),
         duration_ms,
         final_text,
     })
@@ -264,7 +293,7 @@ mod permission_denials_tests;
 #[cfg(test)]
 mod tests {
     use super::{parse_opencode_events, parse_opencode_events_full};
-    use crate::core::ToolInvocation;
+    use crate::core::{ToolInvocation, UsageTotals};
     use serde_json::{Value, json};
     use std::fs;
     use std::path::Path;
@@ -502,5 +531,79 @@ mod tests {
             parse_opencode_events_full(&path).unwrap().total_tokens,
             Some(12)
         );
+    }
+
+    #[test]
+    fn usage_splits_the_cache_and_sums_cost_over_step_finish_events() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"type": "step_finish", "timestamp": 1_000, "sessionID": "ses_1", "part": {"id": "p1", "type": "step-finish", "reason": "tool-calls", "cost": 0.25, "tokens": {"input": 100, "output": 20, "reasoning": 5, "cache": {"read": 75, "write": 3}}}}),
+                json!({"type": "step_finish", "timestamp": 2_000, "sessionID": "ses_1", "part": {"id": "p2", "type": "step-finish", "reason": "stop", "cost": 0.5, "tokens": {"input": 40, "output": 2, "reasoning": 0, "cache": {"read": 0, "write": 0}}}}),
+            ],
+        );
+        assert_eq!(
+            parse_opencode_events_full(&path).unwrap().usage,
+            Some(UsageTotals {
+                input_tokens: Some(140),
+                cache_write_tokens: Some(3),
+                cache_read_tokens: Some(75),
+                output_tokens: Some(27),
+                cost_usd: Some(0.75),
+            })
+        );
+    }
+
+    #[test]
+    fn a_step_finish_without_tokens_still_contributes_its_cost() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"type": "step_finish", "timestamp": 1_000, "sessionID": "ses_1", "part": {"id": "p1", "type": "step-finish", "reason": "tool-calls", "cost": 0.25}}),
+                json!({"type": "step_finish", "timestamp": 2_000, "sessionID": "ses_1", "part": {"id": "p2", "type": "step-finish", "reason": "stop", "cost": 0.5, "tokens": {"input": 10, "output": 2, "reasoning": 0, "cache": {"read": 1, "write": 0}}}}),
+            ],
+        );
+        assert_eq!(
+            parse_opencode_events_full(&path).unwrap().usage,
+            Some(UsageTotals {
+                input_tokens: Some(10),
+                cache_write_tokens: Some(0),
+                cache_read_tokens: Some(1),
+                output_tokens: Some(2),
+                cost_usd: Some(0.75),
+            })
+        );
+    }
+
+    #[test]
+    fn a_reported_zero_cost_is_kept() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"type": "step_finish", "timestamp": 1_000, "sessionID": "ses_1", "part": {"id": "p1", "type": "step-finish", "reason": "stop", "cost": 0.0, "tokens": {"input": 1, "output": 1, "reasoning": 0, "cache": {"read": 0, "write": 0}}}}),
+            ],
+        );
+        let usage = parse_opencode_events_full(&path).unwrap().usage.unwrap();
+        assert_eq!(usage.cost_usd, Some(0.0));
+    }
+
+    #[test]
+    fn usage_is_none_when_no_step_finish_reports_anything() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"type": "text", "timestamp": 1_000, "sessionID": "ses_1", "part": {"id": "p1", "type": "text", "text": "Done."}}),
+                json!({"type": "step_finish", "timestamp": 2_000, "sessionID": "ses_1", "part": {"id": "p2", "type": "step-finish", "reason": "stop"}}),
+            ],
+        );
+        assert_eq!(parse_opencode_events_full(&path).unwrap().usage, None);
     }
 }

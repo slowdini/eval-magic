@@ -61,7 +61,7 @@ the descriptor references. "Probe capture" refers to the observed dispatches des
 | Parser arg flattening | `run_commands` `commands:[...]` → one `command` string (newline-joined); every other tool's `input` hoists verbatim | 3.0.53 capture: `editor` takes `path`/`new_text`, `read_files` `files:[{path}]`, `skills` `skill`, `run_commands` `commands:[...]`; the join gives the stray-writes audit and guard a classifiable `command` |
 | Parser result coercion | string (`skills`) / single `{query,result,success}` object (`editor`) / arrays of those objects (`run_commands`, `read_files`) / `{"error"}` on refusals → result text | 3.0.53 capture + guard spike (`beforeTool` block landed as `output:{"error":"<reason>"}`) |
 | Parser denial recognition | `content_end` error payloads carrying the guard `eval guard: ` prefix (verbatim) or the runtime's `Tool … is disabled by policy` / `was not approved` / `was blocked by a runtime hook` wordings | guard-spike capture for the shape; the policy wordings are the runtime's fixed strings in the 3.0.53 binary |
-| Parser summary fields | final text + token totals (cache reads subtracted, codex accounting) + `durationMs` from the terminal `run_result`; assistant messages from `content_end` text blocks (complete, ordered; `content_start` text chunks are streaming partials) | 3.0.52 + 3.0.53 probe captures |
+| Parser summary fields | final text + token totals (cache reads subtracted, codex accounting) + the `usage` breakdown (`inputTokens` minus `cacheReadTokens` clamped at 0, `cacheWriteTokens`, `cacheReadTokens`, `outputTokens`, `totalCost`, all from `run_result.usage`, not `aggregateUsage`; whether `inputTokens` already includes `cacheWriteTokens` is unverified, so `input_tokens` may overstate uncached input by the cache-write count) + `durationMs` from the terminal `run_result`; assistant messages from `content_end` text blocks (complete, ordered; `content_start` text chunks are streaming partials) | 3.0.52 + 3.0.53 probe captures |
 | `model.flag` | `-m` | `cline --help`: `-m, --model <model-id>` |
 | `guard.engine` / `plugin_file` | `cline-plugin` / `.cline/plugins/slow-powers-eval-guard/index.js` | 3.0.53 spike: project plugin *dirs* auto-load from `.cline/plugins/` in headless one-shot dispatches (a bare `index.js` needs no package.json; a loose `.js` at the plugins root is ignored) |
 | `guard.verdict_template` | `{"decision":"block","reason":"{reason}"}` | same shape as the other engines; the staged plugin parses `reason` and returns it as `{skip: true, reason}` — 3.0.53 spike: the reason reaches the stream as the `content_end` `{"error"}` payload |
@@ -131,8 +131,13 @@ the descriptor references. "Probe capture" refers to the observed dispatches des
   `skills` surfaces `skill`), results attached from the paired `content_end` (per-tool shape
   coercion, `{"error"}` payloads included), final text from `run_result.text`, ordered assistant
   messages from `content_end` text blocks, token totals from `run_result.usage` (cache reads
-  subtracted), and fallback duration from `run_result.durationMs`. Runner-driven eval duration uses
-  the runner's monotonic subprocess measurement. `transcript_check` patterns match the
+  subtracted), the `timing.json` `usage` breakdown from the same object (`inputTokens` minus
+  `cacheReadTokens`, `cacheWriteTokens`, `cacheReadTokens`, `outputTokens`, `totalCost`; the last
+  `run_result` with a `usage` object wins, and Cline has no `[conversation]`, so there are no rounds
+  to combine), and fallback duration from `run_result.durationMs`. Whether `inputTokens` already
+  includes `cacheWriteTokens` is unverified, so `input_tokens` may overstate uncached input by the
+  cache-write count. Runner-driven eval duration uses the runner's monotonic subprocess
+  measurement. `transcript_check` patterns match the
   `"<name> <compact-json-args>"` rendering of the *flattened* args (e.g. `run_commands.*"command"`).
   `run_commands`, `editor`, and the read tools also answer to every other harness's spelling of
   their role, so a pattern written as `Bash` or `Read` grades here too.

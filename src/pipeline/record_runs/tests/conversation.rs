@@ -93,6 +93,11 @@ fn assembles_multi_turn_run_using_codex_tokens_and_runner_duration() {
     assert_eq!(timing["duration_ms"], 123);
     assert_eq!(timing["token_source"], "transcript");
     assert_eq!(timing["duration_source"], "runner");
+    // Codex reports cumulative usage on a resumed turn: the last round's, not doubled.
+    assert_eq!(
+        timing["usage"],
+        json!({"input_tokens": 20, "cache_read_tokens": 80, "output_tokens": 20})
+    );
 }
 
 /// A one-shot task has no `turns` and no responder, yet ingest still rebuilds a
@@ -254,6 +259,68 @@ fn assembles_multi_turn_run_by_summing_independent_claude_round_timing() {
     assert_eq!(timing["duration_ms"], 60_000);
     assert_eq!(timing["token_source"], "transcript");
     assert_eq!(timing["duration_source"], "transcript");
+    assert_eq!(
+        timing["usage"],
+        json!({
+            "input_tokens": 200,
+            "cache_write_tokens": 0,
+            "cache_read_tokens": 10,
+            "output_tokens": 40
+        })
+    );
+}
+
+#[test]
+fn sums_claude_round_costs_across_resumed_rounds() {
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "clarify",
+            condition: "with_skill",
+        }],
+    );
+    let conversation_path = iter
+        .join("eval-clarify")
+        .join("with_skill")
+        .join("conversation.json");
+    fs::write(
+        &conversation_path,
+        serde_json::to_string_pretty(&json!({
+            "status": "completed",
+            "delivered_followups": 1,
+            "events": [
+                {"type": "user_message", "ordinal": 0, "round": 1, "text": "Fix it."},
+                {"type": "assistant_message", "ordinal": 1, "round": 1, "text": "Which timezone?"},
+                {"type": "user_message", "ordinal": 2, "round": 2, "text": "US timezones."},
+                {"type": "assistant_message", "ordinal": 3, "round": 2, "text": "Done."}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    for (round, cost) in [(1, 0.25), (2, 0.5)] {
+        let round_dir = paths[0].outputs_dir.join(format!("turn-{round}"));
+        fs::create_dir_all(&round_dir).unwrap();
+        write_claude_events_with_cost(&round_dir, "unused", cost);
+    }
+    let dispatch_path = iter.join("dispatch.json");
+    let mut dispatch: Value =
+        serde_json::from_str(&fs::read_to_string(&dispatch_path).unwrap()).unwrap();
+    dispatch["tasks"][0]["conversation_path"] =
+        json!(conversation_path.to_string_lossy().to_string());
+    fs::write(
+        &dispatch_path,
+        serde_json::to_string_pretty(&dispatch).unwrap(),
+    )
+    .unwrap();
+
+    let result = record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), false).unwrap();
+    assert_eq!(result.recorded, 1);
+
+    let timing = read_timing_value(&iter, "clarify", "with_skill");
+    assert_eq!(timing["usage"]["cost_usd"], 0.75, "{timing}");
 }
 
 #[test]
@@ -375,6 +442,7 @@ fn records_runner_duration_without_partial_tokens_when_a_round_transcript_is_mis
     let timing = read_timing_value(&iter, "clarify", "with_skill");
     assert!(timing.get("total_tokens").is_none());
     assert!(timing.get("token_source").is_none());
+    assert!(timing.get("usage").is_none(), "{timing}");
     assert_eq!(timing["duration_ms"], 321);
     assert_eq!(timing["duration_source"], "runner");
 }

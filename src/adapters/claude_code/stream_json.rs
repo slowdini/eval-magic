@@ -7,8 +7,8 @@
 //! with the [`transcript`](super::transcript) record
 //! types. The differences are all in the envelope: there are no per-line
 //! timestamps, and a terminal `result` event carries the authoritative final
-//! text, wall-clock duration, token usage, and the tool calls the CLI refused to
-//! run. `system`, `rate_limit_event`, and any other non-message events are
+//! text, wall-clock duration, token usage, per-invocation cost, and the tool
+//! calls the CLI refused to run. `system`, `rate_limit_event`, and any other non-message events are
 //! ignored (they don't deserialize into an assistant/user record, so the shared
 //! extractor skips them).
 
@@ -19,7 +19,7 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::core::ToolInvocation;
+use crate::core::{ToolInvocation, UsageTotals};
 use crate::sandbox::{GUARD_REASON_PREFIX, command_arg};
 
 use crate::adapters::transcript::{
@@ -43,6 +43,10 @@ struct ResultEvent {
     is_error: Option<bool>,
     #[serde(default)]
     usage: Option<UsageRecord>,
+    /// Spend by model for this invocation only. `total_cost_usd` and `modelUsage` are cumulative on a
+    /// resumed session and are deliberately not read.
+    #[serde(default)]
+    model_usage_since_last_result: Option<Value>,
     /// Tool calls the CLI refused to run. Absent on builds that predate the
     /// field, empty when everything the agent asked for was permitted.
     #[serde(default)]
@@ -81,6 +85,30 @@ fn read_stream(
     Ok((values, records, result_event))
 }
 
+/// The invocation's cost in US dollars: the `costUSD` of every model entry in
+/// `model_usage_since_last_result`, summed. `None` when the value is absent, is not
+/// an object, or no entry carries a `costUSD` number.
+fn cost_since_last_result(value: Option<&Value>) -> Option<f64> {
+    value?
+        .as_object()?
+        .values()
+        .filter_map(|model| model.get("costUSD").and_then(Value::as_f64))
+        .fold(None, |sum, cost| Some(sum.unwrap_or(0.0) + cost))
+}
+
+/// The token and cost breakdown the `result` event reports for this invocation.
+fn usage_of(event: &ResultEvent) -> Option<UsageTotals> {
+    let usage = event.usage.as_ref();
+    UsageTotals {
+        input_tokens: usage.and_then(|u| u.input_tokens),
+        cache_write_tokens: usage.and_then(|u| u.cache_creation_input_tokens),
+        cache_read_tokens: usage.and_then(|u| u.cache_read_input_tokens),
+        output_tokens: usage.and_then(|u| u.output_tokens),
+        cost_usd: cost_since_last_result(event.model_usage_since_last_result.as_ref()),
+    }
+    .non_empty()
+}
+
 /// Parse the event stream into ordered tool invocations. Reuses the shared
 /// extractor: non-message events deserialize into records the extractor skips.
 pub fn parse_claude_stream_json(path: &Path) -> io::Result<Vec<ToolInvocation>> {
@@ -88,9 +116,9 @@ pub fn parse_claude_stream_json(path: &Path) -> io::Result<Vec<ToolInvocation>> 
 }
 
 /// Parse the event stream into a full [`TranscriptSummary`]. Final text,
-/// duration, and token totals come from the terminal `result` event; on a
-/// missing or errored `result` the final text falls back to the last assistant
-/// message's text, and duration/tokens fall back to `None`.
+/// duration, token totals, and the usage breakdown come from the terminal `result`
+/// event; on a missing or errored `result` the final text falls back to the last
+/// assistant message's text, and duration/tokens/usage fall back to `None`.
 pub fn parse_claude_stream_json_full(path: &Path) -> io::Result<TranscriptSummary> {
     let (values, records, result_event) = read_stream(path)?;
 
@@ -135,6 +163,7 @@ pub fn parse_claude_stream_json_full(path: &Path) -> io::Result<TranscriptSummar
         events,
         session_id,
         total_tokens,
+        usage: result_event.as_ref().and_then(usage_of),
         duration_ms,
         final_text,
     })
@@ -367,7 +396,7 @@ mod tests {
     use std::path::Path;
     use tempfile::TempDir;
 
-    fn write_jsonl(path: &Path, lines: &[Value]) {
+    pub(super) fn write_jsonl(path: &Path, lines: &[Value]) {
         let body = lines
             .iter()
             .map(|l| l.to_string())
@@ -376,7 +405,7 @@ mod tests {
         fs::write(path, format!("{body}\n")).unwrap();
     }
 
-    fn usage() -> Value {
+    pub(super) fn usage() -> Value {
         json!({
             "input_tokens": 4932,
             "output_tokens": 139,
@@ -515,6 +544,7 @@ mod tests {
         let summary = super::parse_claude_stream_json_full(&path).unwrap();
         assert_eq!(summary.duration_ms, None);
         assert_eq!(summary.total_tokens, None);
+        assert_eq!(summary.usage, None);
         assert_eq!(summary.final_text, Some("incomplete".into()));
     }
 
@@ -1025,3 +1055,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "stream_json_usage_tests.rs"]
+mod usage_tests;

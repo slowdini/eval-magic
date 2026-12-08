@@ -18,6 +18,7 @@ fn nested_read(prompt_path: &str, result: &str) -> TranscriptSummary {
         events: Vec::new(),
         session_id: None,
         total_tokens: None,
+        usage: None,
         duration_ms: None,
         final_text: None,
     }

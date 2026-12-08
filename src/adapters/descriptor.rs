@@ -656,6 +656,32 @@ timestamp_spread = "timestamp"
     }
 
     #[test]
+    fn usage_extract_survives_the_toml_round_trip() {
+        let d = load(&format!(
+            "{EXTRACTED}\n[transcript.extract.usage]\nwhere = {{ type = \"turn.completed\" }}\n\
+             input_tokens = \"usage.input_tokens\"\ninput_includes_cache_read = true\n\
+             cache_read_tokens = \"usage.cached_input_tokens\"\n"
+        ))
+        .unwrap();
+
+        let shown = toml::to_string(&d).expect("descriptor re-serializes");
+        let usage = load(&shown)
+            .unwrap()
+            .transcript
+            .unwrap()
+            .extract
+            .unwrap()
+            .usage
+            .expect("the usage table survives the round trip");
+        assert_eq!(usage.input_tokens.as_deref(), Some("usage.input_tokens"));
+        assert_eq!(
+            usage.cache_read_tokens.as_deref(),
+            Some("usage.cached_input_tokens")
+        );
+        assert!(usage.input_includes_cache_read);
+    }
+
+    #[test]
     fn transcript_section_dispatches_parse_to_the_extract_engine() {
         let transcript = load(EXTRACTED).unwrap().transcript.unwrap();
         let dir = tempfile::TempDir::new().unwrap();

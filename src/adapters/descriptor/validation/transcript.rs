@@ -132,12 +132,13 @@ pub(super) fn check_tiers(d: &HarnessDescriptor) -> Result<(), String> {
             && extract.assistant_messages.is_none()
             && extract.session_id.is_none()
             && extract.tokens.is_none()
+            && extract.usage.is_none()
             && extract.duration.is_none()
             && extract.session_surface.is_none()
         {
             return Err(
                 "[transcript.extract] declares none of tools/final_text/assistant_messages/\
-                 session_id/tokens/duration/session_surface; an empty extract block parses \
+                 session_id/tokens/usage/duration/session_surface; an empty extract block parses \
                  nothing — declare at least one output"
                     .into(),
             );
@@ -150,6 +151,31 @@ pub(super) fn check_tiers(d: &HarnessDescriptor) -> Result<(), String> {
                  (a millisecond pick) or timestamp_spread (last minus first timestamp)"
                     .into(),
             );
+        }
+        if let Some(usage) = &extract.usage {
+            if usage.input_tokens.is_none()
+                && usage.cache_write_tokens.is_none()
+                && usage.cache_read_tokens.is_none()
+                && usage.output_tokens.is_none()
+                && usage.cost_usd.is_none()
+            {
+                return Err(
+                    "[transcript.extract.usage] declares no figure; name at least one of \
+                     input_tokens, cache_write_tokens, cache_read_tokens, output_tokens or \
+                     cost_usd"
+                        .into(),
+                );
+            }
+            if usage.input_includes_cache_read
+                && (usage.input_tokens.is_none() || usage.cache_read_tokens.is_none())
+            {
+                return Err(
+                    "[transcript.extract.usage] input_includes_cache_read needs both \
+                     input_tokens and cache_read_tokens; without both there is nothing to \
+                     subtract"
+                        .into(),
+                );
+            }
         }
         if let Some(surface) = &extract.session_surface
             && surface.skills_field.is_none()

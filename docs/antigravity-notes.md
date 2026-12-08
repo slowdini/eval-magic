@@ -18,7 +18,7 @@ Antigravity support centers on the descriptor [`harnesses/antigravity.toml`](../
 | Component | Role |
 |---|---|
 | `harnesses/antigravity.toml` | Descriptor: `.agents/skills` staging, additional project roots, `<skills>` block, tool vocabulary, `.agents/hooks.json` guard (`hooks_key = "slow-powers-eval-guard"`), `--model`, `--mode plan`/`accept-edits`, `antigravity-stream-json`, `antigravity-skills` |
-| `src/adapters/antigravity/transcript.rs` | `antigravity-stream-json` named parser: `step_index`-keyed `agent_response` delta aggregation, `tool` `ACTIVE`/`DONE`/`ERROR` pairing, `duration_seconds -> duration_ms`, blended non-cached tokens, hook/plan-mode/headless refusal extraction + `result.denied_actions` dedup |
+| `src/adapters/antigravity/transcript.rs` | `antigravity-stream-json` named parser: `step_index`-keyed `agent_response` delta aggregation, `tool` `ACTIVE`/`DONE`/`ERROR` pairing, `duration_seconds -> duration_ms`, blended non-cached tokens, the `timing.json` `usage` breakdown from the last `result.usage` (`input_tokens` minus `cache_read_tokens` clamped at 0, `cache_read_tokens`, `output_tokens`; no cache write, no cost), hook/plan-mode/headless refusal extraction + `result.denied_actions` dedup |
 | `src/adapters/antigravity/skill_shadow.rs` | `antigravity-skills` preflight & resolution: ancestor walk to `.git` root across `.agents`/`.agent`/`_agents`/`_agent` (`skills/` and `plugins/`), `~/.gemini/config/{skills,plugins}` + `~/.agents/skills`, `config.json` `enablePersonalCustomizations` / `plugins.<name>.enabled` gates, project-over-global precedence |
 | `src/sandbox/guard.rs`, `policy.rs`, `decide.rs`, `src/pipeline/detect_stray_writes.rs` | Generic `toolCall` payload extraction, PascalCase path fields (`Path`, `TargetFile`, `NotebookPath`, `AbsolutePath`), and `CommandLine` shell extraction |
 
@@ -41,7 +41,7 @@ Antigravity support centers on the descriptor [`harnesses/antigravity.toml`](../
 | `[guard]` | `.agents/hooks.json`, `hooks_key = "slow-powers-eval-guard"`, `guard-hook --harness antigravity`, verdict `{"decision":"deny","reason":"{reason}"}` | `jsonhook` `.agents/hooks.json` schema (`toolCall: {id, name, args}` on stdin, deny verdict JSON on stdout) |
 | `[shadow]` | `preflight = "antigravity-skills"` | Workspace ancestor walk to `.git` root + `~/.gemini/config/{skills,plugins}` + `~/.agents/skills`, gated by `~/.gemini/antigravity-cli/config.json` |
 | `[dispatch]` | `cd <eval-root> && agy -p --output-format stream-json{mode_args}{model_arg} ... </dev/null` | `agy` has no `--cd` flag; `-p` auto-trusts workspace dir (`printmode.newSession`) |
-| `[conversation]` | `token_usage_aggregation = "last"`, `--conversation {session_arg}` | `buildResultOutput` takes cumulative session usage snapshot (`Steps` from index 0); `conversation_id` resumes the session |
+| `[conversation]` | `token_usage_aggregation = "last"`, `--conversation {session_arg}` | `buildResultOutput` takes cumulative session usage snapshot (`Steps` from index 0), so the last round's `result.usage` is used for the `total_tokens` and for the `usage` breakdown alike; `conversation_id` resumes the session |
 | `[plan_mode]` | `plan_args = " --mode plan --dangerously-skip-permissions"`, `act_args = " --mode accept-edits --dangerously-skip-permissions"`, no `plan_file` | Resuming `--conversation` preserves prior mode unless `--mode` is passed; `agy` writes no host plan file |
 
 ## Key runtime behaviors

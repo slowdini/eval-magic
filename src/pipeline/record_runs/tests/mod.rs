@@ -84,6 +84,18 @@ fn write_claude_events(outputs_dir: &Path, final_text: &str) {
     write_transcript_file(outputs_dir, "claude-events.jsonl", jsonl(&lines));
 }
 
+/// [`write_claude_events`] whose `result` event also reports `cost` for this
+/// invocation under `model_usage_since_last_result`.
+fn write_claude_events_with_cost(outputs_dir: &Path, final_text: &str, cost: f64) {
+    let lines = vec![
+        json!({"type": "system", "subtype": "init", "cwd": "/env"}),
+        json!({"type": "assistant", "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "bun test"}}]}}),
+        json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": final_text, "duration_ms": 30_000, "usage": {"input_tokens": 100, "output_tokens": 20, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 5}, "model_usage_since_last_result": {"claude-opus-4-8": {"costUSD": cost}}}),
+    ];
+    write_transcript_file(outputs_dir, "claude-events.jsonl", jsonl(&lines));
+}
+
 /// An `opencode run --format json` events fixture: a final `text` part and a
 /// `step_finish` carrying token usage (input 1 + output 1 + reasoning 0). Tokens
 /// sum to 2, matching the codex/claude base fixtures' minimal shape.

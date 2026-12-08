@@ -16,6 +16,7 @@ fn runner_duration_is_persisted_for_every_builtin_harness_and_byoh() {
         events: &'static str,
         byoh: bool,
         plan_mode: bool,
+        expected_usage: serde_json::Value,
     }
 
     let cases = [
@@ -26,6 +27,7 @@ fn runner_duration_is_persisted_for_every_builtin_harness_and_byoh() {
 "#,
             byoh: false,
             plan_mode: true,
+            expected_usage: serde_json::json!({"input_tokens": 2, "cache_read_tokens": 0, "output_tokens": 3}),
         },
         Case {
             label: "claude-code",
@@ -34,6 +36,7 @@ fn runner_duration_is_persisted_for_every_builtin_harness_and_byoh() {
 "#,
             byoh: false,
             plan_mode: true,
+            expected_usage: serde_json::json!({"input_tokens": 2, "output_tokens": 3}),
         },
         Case {
             label: "codex",
@@ -43,6 +46,7 @@ fn runner_duration_is_persisted_for_every_builtin_harness_and_byoh() {
 "#,
             byoh: false,
             plan_mode: false,
+            expected_usage: serde_json::json!({"input_tokens": 2, "output_tokens": 3}),
         },
         Case {
             label: "cline",
@@ -51,6 +55,12 @@ fn runner_duration_is_persisted_for_every_builtin_harness_and_byoh() {
 "#,
             byoh: false,
             plan_mode: false,
+            expected_usage: serde_json::json!({
+                "input_tokens": 2,
+                "cache_write_tokens": 0,
+                "cache_read_tokens": 0,
+                "output_tokens": 3
+            }),
         },
         Case {
             label: "opencode",
@@ -60,6 +70,12 @@ fn runner_duration_is_persisted_for_every_builtin_harness_and_byoh() {
 "#,
             byoh: false,
             plan_mode: true,
+            expected_usage: serde_json::json!({
+                "input_tokens": 2,
+                "cache_write_tokens": 0,
+                "cache_read_tokens": 0,
+                "output_tokens": 3
+            }),
         },
         Case {
             label: "cool-custom-harness",
@@ -69,6 +85,7 @@ fn runner_duration_is_persisted_for_every_builtin_harness_and_byoh() {
 "#,
             byoh: true,
             plan_mode: false,
+            expected_usage: serde_json::json!({"input_tokens": 2, "output_tokens": 3}),
         },
     ];
 
@@ -135,6 +152,11 @@ fn runner_duration_is_persisted_for_every_builtin_harness_and_byoh() {
         );
         assert_eq!(
             timing["token_source"], "transcript",
+            "{}: {timing}",
+            case.label
+        );
+        assert_eq!(
+            timing["usage"], case.expected_usage,
             "{}: {timing}",
             case.label
         );

@@ -226,6 +226,24 @@
                 }
               }
             },
+            "usage": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Token and cost breakdown recorded in timing.json beside the total: over matching records, each declared figure is added up. A figure whose path does not resolve in a record contributes nothing, and a figure no record carries stays absent rather than zero. Declaring at least one figure is a Rust loader invariant.",
+              "properties": {
+                "where": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" },
+                  "description": "Dotted-path-to-expected-string equality filter; omitted matches every record."
+                },
+                "input_tokens": { "type": "string", "minLength": 1, "description": "Dotted path to the integer count of input tokens." },
+                "cache_write_tokens": { "type": "string", "minLength": 1, "description": "Dotted path to the integer count of tokens written to the prompt cache." },
+                "cache_read_tokens": { "type": "string", "minLength": 1, "description": "Dotted path to the integer count of tokens read from the prompt cache." },
+                "output_tokens": { "type": "string", "minLength": 1, "description": "Dotted path to the integer count of output tokens." },
+                "cost_usd": { "type": "string", "minLength": 1, "description": "Dotted path to the cost in US dollars, as a number." },
+                "input_includes_cache_read": { "type": "boolean", "description": "True when the input_tokens figure already contains the cache-read tokens: each record's input contribution is then input_tokens minus cache_read_tokens, clamped at zero. Requires both paths (a Rust loader invariant)." }
+              }
+            },
             "duration": {
               "type": "object",
               "additionalProperties": false,

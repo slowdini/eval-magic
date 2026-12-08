@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::usage::UsageTotals;
+
 /// Token and duration measurements for a run, with provenance per metric.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(from = "TimingRecordWire")]
@@ -20,6 +22,10 @@ pub struct TimingRecord {
     /// Origin of [`Self::duration_ms`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_source: Option<TimingSource>,
+    /// Token and cost breakdown behind `total_tokens`; shares its `token_source`. Absent when the
+    /// harness's transcript reports no breakdown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<UsageTotals>,
 }
 
 impl TimingRecord {
@@ -49,6 +55,8 @@ struct TimingRecordWire {
     #[serde(default)]
     duration_source: Option<TimingSource>,
     #[serde(default)]
+    usage: Option<UsageTotals>,
+    #[serde(default)]
     source: Option<TimingSource>,
 }
 
@@ -66,6 +74,7 @@ impl From<TimingRecordWire> for TimingRecord {
             duration_ms: wire.duration_ms,
             token_source,
             duration_source,
+            usage: wire.usage,
         }
     }
 }
@@ -108,6 +117,44 @@ mod tests {
                 "duration_source": "runner"
             })
         );
+    }
+
+    #[test]
+    fn usage_round_trips_beside_the_token_total() {
+        let value = json!({
+            "total_tokens": 12,
+            "duration_ms": 34,
+            "token_source": "transcript",
+            "duration_source": "runner",
+            "usage": {"input_tokens": 10, "output_tokens": 2, "cost_usd": 0.25}
+        });
+        let timing: TimingRecord = serde_json::from_value(value.clone()).unwrap();
+
+        assert_eq!(
+            timing.usage,
+            Some(UsageTotals {
+                input_tokens: Some(10),
+                output_tokens: Some(2),
+                cost_usd: Some(0.25),
+                ..Default::default()
+            })
+        );
+        assert_eq!(serde_json::to_value(timing).unwrap(), value);
+    }
+
+    #[test]
+    fn a_record_without_usage_still_reads_and_writes_without_the_key() {
+        let timing: TimingRecord = serde_json::from_value(json!({
+            "total_tokens": 12,
+            "duration_ms": 34,
+            "token_source": "transcript",
+            "duration_source": "runner"
+        }))
+        .unwrap();
+
+        assert_eq!(timing.usage, None);
+        let written = serde_json::to_value(timing).unwrap();
+        assert!(written.get("usage").is_none(), "{written}");
     }
 
     #[test]

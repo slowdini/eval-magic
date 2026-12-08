@@ -14,13 +14,13 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::adapters::TranscriptSummary;
 use crate::adapters::transcript::{
     PermissionDenial, TranscriptEvent, read_jsonl, recorded_command,
 };
-use crate::core::ToolInvocation;
+use crate::core::{ToolInvocation, UsageTotals};
 use crate::sandbox::{GUARD_REASON_PREFIX, command_arg};
 
 /// Flatten a `content_start` tool event's nested `input` into the canonical
@@ -268,18 +268,37 @@ pub fn parse_cline_permission_denials(jsonl_path: &Path) -> io::Result<Vec<Permi
     Ok(denials)
 }
 
+/// The usage breakdown of a `run_result`'s `usage` object. `inputTokens` is
+/// reported with the cache reads inside it, so the uncached input is the
+/// difference (clamped at zero); an absent cache figure leaves the input as
+/// reported. `aggregateUsage` is not read.
+fn usage_totals_of(usage: &Map<String, Value>) -> Option<UsageTotals> {
+    let figure = |key: &str| usage.get(key).and_then(Value::as_i64);
+    let cache_read = figure("cacheReadTokens");
+    UsageTotals {
+        input_tokens: figure("inputTokens")
+            .map(|input| input.saturating_sub(cache_read.unwrap_or(0)).max(0)),
+        cache_write_tokens: figure("cacheWriteTokens"),
+        cache_read_tokens: cache_read,
+        output_tokens: figure("outputTokens"),
+        cost_usd: usage.get("totalCost").and_then(Value::as_f64),
+    }
+    .non_empty()
+}
+
 /// Parse a `cline --json` event stream into a full [`TranscriptSummary`].
 ///
 /// The terminal `run_result` line carries the final text, the run's token
-/// usage (cache reads subtracted, matching the codex parser's accounting),
-/// and `durationMs`. There is no session id anywhere in the stream, so
-/// `session_id` is always `None`.
+/// usage (cache reads subtracted, matching the codex parser's accounting)
+/// with the breakdown beneath it, and `durationMs`. There is no session id
+/// anywhere in the stream, so `session_id` is always `None`.
 pub fn parse_cline_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummary> {
     let records = read_jsonl::<Value>(jsonl_path)?;
     let (invocations, items) = parse_items(&records);
 
     let mut final_text = None;
     let mut total_tokens = None;
+    let mut usage_totals = None;
     let mut duration_ms = None;
     for record in &records {
         if record.get("type").and_then(Value::as_str) != Some("run_result") {
@@ -291,6 +310,7 @@ pub fn parse_cline_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
         if let Some(usage) = record.get("usage").and_then(Value::as_object) {
             let get = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
             total_tokens = Some(get("inputTokens") + get("outputTokens") - get("cacheReadTokens"));
+            usage_totals = usage_totals_of(usage);
         }
         if let Some(ms) = record.get("durationMs").and_then(Value::as_i64) {
             duration_ms = Some(ms);
@@ -302,6 +322,7 @@ pub fn parse_cline_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
         tool_invocations: invocations,
         session_id: None,
         total_tokens,
+        usage: usage_totals,
         duration_ms,
         final_text,
     })
@@ -316,7 +337,7 @@ mod tests {
 
     use super::{parse_cline_events, parse_cline_events_full, parse_cline_permission_denials};
     use crate::adapters::PermissionDenial;
-    use crate::core::ToolInvocation;
+    use crate::core::{ToolInvocation, UsageTotals};
 
     fn write_jsonl(path: &Path, lines: &[Value]) {
         let body = lines
@@ -624,5 +645,46 @@ mod tests {
             invocations[0].result,
             Some(Value::String("eval guard: blocked".into()))
         );
+    }
+
+    #[test]
+    fn usage_subtracts_cache_reads_from_input_and_carries_cache_writes_and_cost() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"ts": "2026-08-13T02:59:06.000Z", "type": "run_result", "finishReason": "completed", "usage": {"inputTokens": 100, "outputTokens": 20, "cacheReadTokens": 40, "cacheWriteTokens": 7, "totalCost": 0.25}, "aggregateUsage": {"inputTokens": 900, "outputTokens": 900, "cacheReadTokens": 900, "cacheWriteTokens": 900, "totalCost": 9.0}, "durationMs": 1, "text": "Done."}),
+            ],
+        );
+
+        let summary = parse_cline_events_full(&path).unwrap();
+        assert_eq!(
+            summary.usage,
+            Some(UsageTotals {
+                input_tokens: Some(60),
+                cache_write_tokens: Some(7),
+                cache_read_tokens: Some(40),
+                output_tokens: Some(20),
+                cost_usd: Some(0.25),
+            })
+        );
+        assert_eq!(summary.total_tokens, Some(80));
+    }
+
+    #[test]
+    fn usage_is_none_without_a_usage_object() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"ts": "2026-08-13T02:59:06.000Z", "type": "run_result", "finishReason": "completed", "aggregateUsage": {"inputTokens": 100, "outputTokens": 20}, "durationMs": 1, "text": "Done."}),
+            ],
+        );
+
+        let summary = parse_cline_events_full(&path).unwrap();
+        assert_eq!(summary.usage, None);
+        assert_eq!(summary.total_tokens, None);
     }
 }
