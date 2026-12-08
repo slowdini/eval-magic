@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 /// One eval `e1`, with `config_fields` merged into the top level and `eval_fields` into the eval.
-fn evals_with_fields(config_fields: Value, eval_fields: Value) -> String {
+pub(super) fn evals_with_fields(config_fields: Value, eval_fields: Value) -> String {
     let mut eval = json!({ "id": "e1", "prompt": "review this MR", "expected_output": "a review" });
     eval.as_object_mut()
         .unwrap()
@@ -27,7 +27,7 @@ fn evals_with_setup(setup: Value) -> String {
 }
 
 /// Run `run`, which must fail, and return what it printed on stderr.
-fn run_fails(cwd: &Path, skill_dir: &Path) -> String {
+pub(super) fn run_fails(cwd: &Path, skill_dir: &Path) -> String {
     let output = run_cmd(cwd, skill_dir)
         .assert()
         .failure()

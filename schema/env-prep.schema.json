@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://eval-magic.dev/schema/env-prep.schema.json",
   "title": "Environment preparation record",
-  "description": "What `eval-magic run` did in each task environment before dispatch: the declared commands, how each ended, and where the full output went. Written only when at least one environment ran a command; a rebuild deletes a stale record.",
+  "description": "What `eval-magic run` did in each task environment before dispatch: the declared commands, how each ended, where the full output went, and the starting_state the environment was put into. Written only when at least one eval declares a setup, a starting_state or a baseline_check; a rebuild deletes a stale record.",
   "type": "object",
   "additionalProperties": false,
   "required": ["generated", "iteration", "envs"],
@@ -27,6 +27,20 @@
         "setup": {
           "$ref": "#/$defs/command_run",
           "description": "The environment's setup command. When it failed, run stopped here and this is the last environment in the record."
+        },
+        "starting_state": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "What the environment was put into from the eval's starting_state, as declared.",
+          "properties": {
+            "branch": { "type": "string", "minLength": 1 },
+            "uncommitted_files": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
         },
         "baseline_check": { "$ref": "#/$defs/command_run" }
       }

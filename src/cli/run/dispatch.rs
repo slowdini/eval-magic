@@ -550,6 +550,7 @@ mod tests {
                 files_commit: None,
                 baseline_check: None,
                 setup: None,
+                starting_state: None,
             })
             .collect()
     }

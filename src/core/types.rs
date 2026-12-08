@@ -329,6 +329,23 @@ pub struct Eval {
     /// injects the effective value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<EnvCommand>,
+    /// The git state this eval's task environments start in: a named branch and files left
+    /// uncommitted. Per eval only; it is never injected from the config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting_state: Option<StartingState>,
+}
+
+/// The git state an eval's environments start in, applied after the baseline commit and any
+/// `setup`. See `eval-magic docs codebase`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartingState {
+    /// A new branch, created at the baseline `HEAD`, that the agent starts on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Destination paths, relative to the environment root, copied in after the branch switch
+    /// and left uncommitted. Sources resolve as `files` do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncommitted_files: Option<Vec<String>>,
 }
 
 /// What an eval's `plan_mode` declaration asks for.
@@ -1356,10 +1373,12 @@ mod tests {
             files_commit: None,
             baseline_check: None,
             setup: None,
+            starting_state: None,
         };
         let out = serde_json::to_value(&eval).unwrap();
         assert!(out.get("baseline_check").is_none());
         assert!(out.get("setup").is_none());
+        assert!(out.get("starting_state").is_none());
         assert!(out.get("files").is_none());
         assert!(out.get("files_root").is_none());
         assert!(out.get("files_commit").is_none());

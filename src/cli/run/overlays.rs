@@ -64,21 +64,56 @@ pub fn overlay_file_pairs(
     eval: &Eval,
     skill_dir: &Path,
 ) -> Result<Vec<(String, String)>, RunError> {
+    pairs_for(
+        eval.files.as_deref().unwrap_or_default(),
+        eval.files_root.as_deref(),
+        skill_dir,
+        "overlay file",
+    )
+}
+
+/// Resolve the files an eval's `starting_state` leaves uncommitted, without copying them. The
+/// sources resolve exactly as an overlay's do, beneath `<skill>/evals/` or `files_root`.
+pub fn starting_state_file_pairs(
+    eval: &Eval,
+    skill_dir: &Path,
+) -> Result<Vec<(String, String)>, RunError> {
+    let Some(files) = eval
+        .starting_state
+        .as_ref()
+        .and_then(|state| state.uncommitted_files.as_deref())
+    else {
+        return Ok(Vec::new());
+    };
+    pairs_for(
+        files,
+        eval.files_root.as_deref(),
+        skill_dir,
+        "starting_state file",
+    )
+}
+
+/// `(destination, absolute source)` for each of `files`, which resolve beneath
+/// `<skill>/evals/` or `files_root`. `noun` names a missing source in the error. The root is
+/// validated even when `files` is empty.
+fn pairs_for(
+    files: &[String],
+    files_root: Option<&str>,
+    skill_dir: &Path,
+    noun: &str,
+) -> Result<Vec<(String, String)>, RunError> {
     let mut source_root = skill_dir.join("evals");
-    if let Some(root) = eval.files_root.as_deref() {
+    if let Some(root) = files_root {
         validate_files_root_rel(root)?;
         source_root = source_root.join(root);
     }
-    let Some(files) = eval.files.as_ref().filter(|files| !files.is_empty()) else {
-        return Ok(Vec::new());
-    };
     let mut pairs = Vec::with_capacity(files.len());
     for file in files {
         validate_task_relative_path(file)?;
         let source = source_root.join(file);
         if !source.exists() {
             return Err(RunError::msg(format!(
-                "overlay file not found: {}",
+                "{noun} not found: {}",
                 source.display()
             )));
         }
@@ -156,7 +191,7 @@ pub fn copy_overlay_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::PlanMode;
+    use crate::core::{PlanMode, StartingState};
 
     fn eval_with_files(files: &[&str]) -> Eval {
         Eval {
@@ -177,7 +212,101 @@ mod tests {
             files_commit: None,
             baseline_check: None,
             setup: None,
+            starting_state: None,
         }
+    }
+
+    fn eval_with_uncommitted(files: &[&str]) -> Eval {
+        let mut eval = eval_with_files(&[]);
+        eval.starting_state = Some(StartingState {
+            branch: None,
+            uncommitted_files: Some(files.iter().map(|file| (*file).to_string()).collect()),
+        });
+        eval
+    }
+
+    #[test]
+    fn starting_state_file_pairs_resolve_like_files_beneath_files_root() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        let source = skill_dir.join("evals/pack/notes/wip.md");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "wip\n").unwrap();
+        let mut eval = eval_with_uncommitted(&["notes/wip.md"]);
+        eval.files_root = Some("pack".to_string());
+
+        let pairs = starting_state_file_pairs(&eval, &skill_dir).unwrap();
+
+        assert_eq!(
+            pairs,
+            [(
+                "notes/wip.md".to_string(),
+                source.to_string_lossy().into_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_missing_starting_state_source_is_named() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        fs::create_dir_all(skill_dir.join("evals")).unwrap();
+
+        let error = starting_state_file_pairs(&eval_with_uncommitted(&["gone.md"]), &skill_dir)
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(
+            error,
+            format!(
+                "starting_state file not found: {}",
+                skill_dir.join("evals/gone.md").display()
+            )
+        );
+    }
+
+    #[test]
+    fn overlay_file_pairs_keeps_its_missing_file_message() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        fs::create_dir_all(skill_dir.join("evals")).unwrap();
+
+        let error = overlay_file_pairs(&eval_with_files(&["gone.md"]), &skill_dir)
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(
+            error,
+            format!(
+                "overlay file not found: {}",
+                skill_dir.join("evals/gone.md").display()
+            )
+        );
+    }
+
+    #[test]
+    fn an_eval_without_starting_state_has_no_pairs() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        fs::create_dir_all(skill_dir.join("evals")).unwrap();
+
+        let none = eval_with_files(&[]);
+        assert!(
+            starting_state_file_pairs(&none, &skill_dir)
+                .unwrap()
+                .is_empty()
+        );
+
+        let mut branch_only = eval_with_files(&[]);
+        branch_only.starting_state = Some(StartingState {
+            branch: Some("wip".to_string()),
+            uncommitted_files: None,
+        });
+        assert!(
+            starting_state_file_pairs(&branch_only, &skill_dir)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// A `plan_source` resolves beneath the skill's evals directory, exactly

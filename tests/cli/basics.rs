@@ -191,6 +191,25 @@ fn run_help_describes_setup() {
         .stdout(contains("`setup`"));
 }
 
+/// An eval can declare a `starting_state`: a branch and uncommitted files. Both help texts name
+/// the field and `run --help` says the files stay uncommitted. Backticked needles, single tokens,
+/// because clap wraps lines.
+#[test]
+fn run_help_describes_starting_state() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`starting_state`"))
+        .stdout(contains("`uncommitted_files`"))
+        .stdout(contains("uncommitted"));
+    skill_eval()
+        .args(["init", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`starting_state`"));
+}
+
 #[test]
 fn run_help_documents_cost_and_runbook_authority() {
     skill_eval()
