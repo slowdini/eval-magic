@@ -14,7 +14,9 @@ A command that violates both layers is denied once, with a verdict that names ea
 so the denial never points at a fix that cannot unblock the command:
 
 - Direct write and patch tools must target the task environment.
-- Shell redirects and `tee` targets must resolve inside the task environment.
+- Shell redirects and `tee` targets must resolve inside the task environment. A command inside an
+  unquoted group `( … )` or `$( … )` substitution is read as a command of its own, so a redirect,
+  Git command, or recognized mutation there is checked like any other.
 - Remote Git mutations and repository-routing escapes are blocked.
 - `git worktree add` and `git worktree move` must place their working tree inside the task
   environment. The path is the first positional argument after `add`, or the destination (the last

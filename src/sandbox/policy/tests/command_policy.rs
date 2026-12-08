@@ -278,3 +278,71 @@ fn denials_is_empty_for_an_allowed_command() {
         classify_bash_denials("cargo build", &roots, Path::new("/work/env"), &policy).is_empty()
     );
 }
+
+const GIT_REMOTE: &str = "git remote operation";
+const WORKTREE_ADD: &str = "git worktree add (working tree outside the sandbox)";
+const POLICY: &str = "command not allowed by eval guard policy";
+
+fn verdict(command: &str, policy: &crate::core::GuardPolicyConfig) -> Option<BashClassification> {
+    classify_bash_with_policy(
+        command,
+        &["/work/env".to_string()],
+        Path::new("/work/env"),
+        policy,
+    )
+}
+
+/// An unquoted `( … )` group or `$( … )` body used to hide its first word from
+/// every classifier, because the parenthesis glued onto it made it dynamic.
+#[test]
+fn commands_inside_parentheses_and_substitutions_are_classified() {
+    let policy = crate::core::GuardPolicyConfig::default();
+    for (command, reason) in [
+        ("(git push origin x)", GIT_REMOTE),
+        ("( git push origin x )", GIT_REMOTE),
+        ("echo $(git push origin x)", GIT_REMOTE),
+        ("x=$(git push origin x); echo $x", GIT_REMOTE),
+        ("true && (git push origin x)", GIT_REMOTE),
+        ("(git worktree add /tmp/wt)", WORKTREE_ADD),
+        ("(rm /etc/x)", "file removal (rm)"),
+        ("(echo hi > /tmp/out.txt)", "output redirection to a file"),
+        ("{ git push origin x; }", GIT_REMOTE),
+    ] {
+        assert_eq!(
+            verdict(command, &policy).map(|denial| denial.reason),
+            Some(reason),
+            "{command}",
+        );
+    }
+    for command in [
+        "(git diff > tmp/x.patch)",
+        "git diff > tmp/x.patch",
+        "(cd tmp && ls)",
+        "echo $(date +%s)",
+        "(git worktree add wt-x)",
+        "echo $((1 + 2))",
+        "f() { echo hi; }; f",
+    ] {
+        assert_eq!(verdict(command, &policy), None, "{command}");
+    }
+}
+
+#[test]
+fn the_command_policy_judges_each_command_of_a_group_or_substitution() {
+    let policy = crate::core::GuardPolicyConfig {
+        allow_commands: vec!["npm test".to_string()],
+        ..crate::core::GuardPolicyConfig::default()
+    };
+    for (command, segment) in [
+        ("(npm install left-pad)", "npm install left-pad"),
+        ("export X=$(npm bin)", "npm bin"),
+        ("VAR=$(pwd) npm install", "npm install"),
+    ] {
+        let denial = verdict(command, &policy).unwrap_or_else(|| panic!("should deny: {command}"));
+        assert_eq!(denial.reason, POLICY, "{command}");
+        assert_eq!(denial.detail.as_deref(), Some(segment), "{command}");
+    }
+    for command in ["(npm test)", "echo $(npm test)", "VAR=$(pwd) npm test"] {
+        assert_eq!(verdict(command, &policy), None, "{command}");
+    }
+}
