@@ -152,6 +152,7 @@ mod tests {
                     version: None,
                 })
                 .collect(),
+            mcp_servers: Vec::new(),
         }
     }
 
