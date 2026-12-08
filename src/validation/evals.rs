@@ -33,6 +33,9 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
     if let Some(check) = &validated.baseline_check {
         validate_env_command(check, source, "baseline_check")?;
     }
+    if let Some(command) = &validated.setup {
+        validate_env_command(command, source, "setup")?;
+    }
 
     let mut seen = HashSet::new();
     for (index, ev) in validated.evals.iter().enumerate() {
@@ -49,6 +52,9 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
         validate_files_commit(ev, source)?;
         if let Some(check) = &ev.baseline_check {
             validate_env_command(check, source, &format!("eval '{}', baseline_check", ev.id))?;
+        }
+        if let Some(command) = &ev.setup {
+            validate_env_command(command, source, &format!("eval '{}', setup", ev.id))?;
         }
 
         for (turn_index, turn) in ev.turns.as_deref().unwrap_or(&[]).iter().enumerate() {

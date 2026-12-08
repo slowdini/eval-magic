@@ -1,11 +1,14 @@
 //! The environment preparation phase: commands the suite declared, run once in each task
 //! environment between the baseline commit and dispatch.
 //!
-//! An eval can declare a `baseline_check`, which asks whether the project's own
-//! check is already red before the agent starts. The phase runs `eval-magic run`'s own
-//! processes, not the agent's tool calls, so it runs outside the write guard. A failing command
-//! is recorded and reported as a warning; it never fails `run`. A failing Git step of the phase
-//! itself does, because a wrongly baselined environment would mis-measure silently.
+//! An eval can declare a `setup`, which prepares the project (for example installs its
+//! dependencies), and a `baseline_check`, which asks whether the project's own check is already
+//! red before the agent starts. `setup` runs first. The phase runs `eval-magic run`'s own
+//! processes, not the agent's tool calls, so it runs outside the write guard. A failing
+//! `baseline_check` is recorded and reported as a warning. A failing `setup` stops `run` before
+//! anything is dispatched, because every task would start on an environment the suite did not
+//! intend. So does a failing Git step of the phase, because a wrongly baselined environment
+//! would mis-measure silently.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -34,6 +37,10 @@ const LOG_DIR: &str = "env-prep";
 const EVALS_DIR_VARIABLE: &str = "EVAL_MAGIC_EVALS_DIR";
 /// Bytes of each stream a log keeps; the last ones win.
 const LOG_STREAM_CAP: usize = 262_144;
+/// Headings of a log's sections, as [`render_log`] writes them and [`log_tail`] skips them.
+const ERROR_HEADING: &str = "--- error ---";
+const STDOUT_HEADING: &str = "--- stdout ---";
+const STDERR_HEADING: &str = "--- stderr ---";
 
 /// What the phase did, for the caller to print.
 #[derive(Debug, Default)]
@@ -51,10 +58,18 @@ struct Slot {
     log_suffix: &'static str,
 }
 
+static SETUP: Slot = Slot {
+    label: "setup",
+    log_suffix: "setup",
+};
+
 static BASELINE_CHECK: Slot = Slot {
     label: "baseline_check",
     log_suffix: "baseline-check",
 };
+
+/// Lines of a failed `setup`'s log that its error repeats.
+const SETUP_TAIL_LINES: usize = 10;
 
 #[derive(Debug, Serialize)]
 struct EnvPrepRecord {
@@ -69,6 +84,8 @@ struct EnvPrepEnv {
     condition: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     run_index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    setup: Option<CommandRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     baseline_check: Option<CommandRecord>,
 }
@@ -88,13 +105,15 @@ struct CommandRecord {
     error: Option<String>,
 }
 
-/// Every command `eval` declares, with the slot that names it.
+/// Every command `eval` declares, in the order they run, with the slot that names each.
 fn declared_commands(eval: &Eval) -> Vec<(&'static Slot, &EnvCommand)> {
-    eval.baseline_check
-        .as_ref()
-        .map(|command| (&BASELINE_CHECK, command))
-        .into_iter()
-        .collect()
+    [
+        (&SETUP, &eval.setup),
+        (&BASELINE_CHECK, &eval.baseline_check),
+    ]
+    .into_iter()
+    .filter_map(|(slot, command)| command.as_ref().map(|command| (slot, command)))
+    .collect()
 }
 
 /// The eval an environment belongs to. An environment holds exactly one.
@@ -142,11 +161,16 @@ fn ttl_for(evals: &[&Eval]) -> Option<Duration> {
 /// Run every declared command once in each environment that declares one, then fix up the
 /// environment's Git state and baseline ref.
 ///
-/// Environments run one at a time, in `targets` order. Per environment the order is: the
-/// command, `reassert_runner_git_config` (a project's `prepare` script can re-enable its hooks),
-/// `capture_baseline_ref` (what the command left behind is the start state, not the agent's
-/// change), then `remove_reflogs` (a command can write reflog entries). A stale record from an
-/// earlier build of this iteration is deleted first, whether or not anything is declared.
+/// Environments run one at a time, in `targets` order. Per environment the order is: its
+/// commands (`setup`, then `baseline_check`), `reassert_runner_git_config` (a project's `prepare`
+/// script can re-enable its hooks), `capture_baseline_ref` (what the commands left behind is the
+/// start state, not the agent's change), then `remove_reflogs` (a command can write reflog
+/// entries). A stale record from an earlier build of this iteration is deleted first, whether or
+/// not anything is declared.
+///
+/// A `setup` that fails stops the phase there: no later command or Git step runs in that
+/// environment, and no later environment starts. The record, holding every environment prepared
+/// so far plus the failing one, is written before the error is returned.
 pub(super) fn prepare_environments(
     ctx: &RunContext,
     r: &Resolved,
@@ -174,23 +198,20 @@ pub(super) fn prepare_environments(
     let mut envs = Vec::with_capacity(total);
     for (index, (target, eval, commands)) in declared.into_iter().enumerate() {
         let condition = condition_of(target);
+        let at = place(&eval.id, condition, target.run_index);
         let mut entry = EnvPrepEnv {
             eval_id: eval.id.clone(),
             condition: condition.to_string(),
             run_index: target.run_index,
+            setup: None,
             baseline_check: None,
         };
         for (slot, command) in commands {
-            let run = target
-                .run_index
-                .map(|run| format!(", run {run}"))
-                .unwrap_or_default();
             println!(
-                "  env prep ({}/{total}): {} `{}` in eval '{}', {condition}{run}",
+                "  env prep ({}/{total}): {} `{}` in {at}",
                 index + 1,
                 slot.label,
                 command.command,
-                eval.id
             );
             let record = run_command(
                 slot,
@@ -200,12 +221,34 @@ pub(super) fn prepare_environments(
                 &evals_dir,
                 &r.iteration_dir,
             )?;
+            if std::ptr::eq(slot, &SETUP) && !record.passed {
+                let log_path = r.iteration_dir.join(&record.log);
+                let message = setup_failure_message(
+                    &command.command,
+                    &at,
+                    &failure_reason(&record),
+                    &log_tail(&log_path, SETUP_TAIL_LINES),
+                    &log_path,
+                    r.iteration,
+                );
+                store(&mut entry, slot, record);
+                envs.push(entry);
+                write_record(r, envs)?;
+                return Err(RunError::msg(message));
+            }
             store(&mut entry, slot, record);
         }
         record_start_state(target, &git)?;
         envs.push(entry);
     }
 
+    let warnings = baseline_check_warnings(&envs, &r.iteration_dir);
+    write_record(r, envs)?;
+    Ok(EnvPrepOutcome { warnings })
+}
+
+/// Validate the record against its schema and write it to the iteration directory.
+fn write_record(r: &Resolved, envs: Vec<EnvPrepEnv>) -> Result<(), RunError> {
     let record = EnvPrepRecord {
         generated: crate::pipeline::io::now_iso8601(),
         iteration: r.iteration,
@@ -218,17 +261,66 @@ pub(super) fn prepare_environments(
         &path.to_string_lossy(),
     )?;
     crate::core::fs::write_json(&path, &record)?;
-
-    Ok(EnvPrepOutcome {
-        warnings: baseline_check_warnings(&record.envs, &r.iteration_dir),
-    })
+    Ok(())
 }
 
 /// Keep the record field a slot owns in step with its slot.
 fn store(entry: &mut EnvPrepEnv, slot: &Slot, record: CommandRecord) {
-    if std::ptr::eq(slot, &BASELINE_CHECK) {
+    if std::ptr::eq(slot, &SETUP) {
+        entry.setup = Some(record);
+    } else if std::ptr::eq(slot, &BASELINE_CHECK) {
         entry.baseline_check = Some(record);
     }
+}
+
+/// "eval '<id>', <condition>[, run <k>]": where a command ran, as the progress line and the
+/// errors spell it.
+fn place(eval_id: &str, condition: &str, run_index: Option<u32>) -> String {
+    let run = run_index
+        .map(|run| format!(", run {run}"))
+        .unwrap_or_default();
+    format!("eval '{eval_id}', {condition}{run}")
+}
+
+/// The last `max_lines` lines a command printed, read back from its log: stdout, then stderr,
+/// without the log's section headings or blank lines. Empty when the command printed nothing,
+/// never started (its `error` section is not output), or the log cannot be read.
+fn log_tail(path: &Path, max_lines: usize) -> String {
+    let Ok(text) = fs::read_to_string(path) else {
+        return String::new();
+    };
+    let printed: Vec<&str> = text
+        .lines()
+        .skip_while(|line| *line != STDOUT_HEADING)
+        .filter(|line| *line != STDOUT_HEADING && *line != STDERR_HEADING)
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    printed[printed.len().saturating_sub(max_lines)..].join("\n")
+}
+
+/// The error that stops `run` when a `setup` fails: the command, where it ran and why it
+/// failed, the end of its output, where the rest is, and how to run the iteration again.
+fn setup_failure_message(
+    command: &str,
+    place: &str,
+    reason: &str,
+    tail: &str,
+    log_path: &Path,
+    iteration: u32,
+) -> String {
+    let mut message = format!("setup `{command}` failed in {place}: {reason}");
+    if !tail.is_empty() {
+        message.push_str("\n  last output:");
+        for line in tail.lines() {
+            message.push_str(&format!("\n    {line}"));
+        }
+    }
+    message.push_str(&format!("\n  full log: {}", log_path.display()));
+    message.push_str(&format!(
+        "\n  iteration-{iteration} is incomplete: fix the setup command, then rerun with \
+         --iteration {iteration}"
+    ));
+    message
 }
 
 /// The Git work that follows an environment's commands.
@@ -326,10 +418,10 @@ fn log_name(eval_id: &str, condition: &str, run_index: Option<u32>, slot: &Slot)
 fn render_log(error: Option<&str>, stdout: &[u8], stderr: &[u8]) -> String {
     let mut log = String::new();
     if let Some(error) = error {
-        log.push_str(&format!("--- error ---\n{error}\n"));
+        log.push_str(&format!("{ERROR_HEADING}\n{error}\n"));
     }
     log.push_str(&format!(
-        "--- stdout ---\n{}\n--- stderr ---\n{}\n",
+        "{STDOUT_HEADING}\n{}\n{STDERR_HEADING}\n{}\n",
         capped(stdout),
         capped(stderr)
     ));
@@ -469,8 +561,9 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        BASELINE_CHECK, CommandRecord, EnvPrepEnv, EnvPrepRecord, baseline_check_warnings,
-        failure_reason, log_name, render_log, ttl_for,
+        BASELINE_CHECK, CommandRecord, EnvPrepEnv, EnvPrepRecord, SETUP, baseline_check_warnings,
+        declared_commands, failure_reason, log_name, log_tail, place, render_log,
+        setup_failure_message, ttl_for,
     };
     use crate::core::Eval;
     use crate::sandbox::install::GUARD_TTL;
@@ -499,6 +592,7 @@ mod tests {
             eval_id: "e1".into(),
             condition: condition.into(),
             run_index: run,
+            setup: None,
             baseline_check: Some(record(exit_code, run, condition)),
         }
     }
@@ -633,22 +727,42 @@ mod tests {
         timeout.timed_out = true;
         let mut unstartable = record(None, None, "without_skill");
         unstartable.error = Some("could not start".into());
-        let envs = vec![
+        let mut envs = vec![
             env("with_skill", None, Some(0)),
             env("with_skill", None, Some(1)),
             EnvPrepEnv {
                 eval_id: "e1".into(),
                 condition: "with_skill".into(),
                 run_index: Some(2),
+                setup: None,
                 baseline_check: Some(timeout),
             },
             EnvPrepEnv {
                 eval_id: "e1".into(),
                 condition: "without_skill".into(),
                 run_index: None,
+                setup: None,
                 baseline_check: Some(unstartable),
             },
         ];
+        // A `setup` in each of the four ways a command ends. The last one is the record a
+        // failed setup leaves: no `baseline_check`, because run stopped there.
+        let mut setup_timeout = setup_record(None, None);
+        setup_timeout.timed_out = true;
+        for setup in [
+            setup_record(Some(0), None),
+            setup_record(Some(1), None),
+            setup_timeout,
+            setup_record(None, Some("no POSIX shell found.")),
+        ] {
+            envs.push(EnvPrepEnv {
+                eval_id: "e2".into(),
+                condition: "with_skill".into(),
+                run_index: None,
+                setup: Some(setup),
+                baseline_check: None,
+            });
+        }
         let value = serde_json::to_value(EnvPrepRecord {
             generated: "2026-12-08T10:15:00.000Z".into(),
             iteration: 3,
@@ -660,20 +774,47 @@ mod tests {
             .unwrap();
         let first = &value["envs"][0];
         assert!(first.get("run_index").is_none(), "absent for a single run");
+        assert!(first.get("setup").is_none(), "absent when none is declared");
         assert!(first["baseline_check"].get("error").is_none());
         let timed_out = &value["envs"][2]["baseline_check"];
         assert!(timed_out["exit_code"].is_null(), "null, not absent");
+        let failed_setup = &value["envs"][4];
+        assert!(failed_setup.get("baseline_check").is_none());
+        assert_eq!(
+            failed_setup["setup"]["log"],
+            "env-prep/e2-with_skill-setup.log"
+        );
+        assert!(value["envs"][6]["setup"]["exit_code"].is_null());
 
         let mut with_unknown_key = value.clone();
-        with_unknown_key["envs"][0]["setup"] = json!({});
-        assert!(
-            validate_against_schema::<serde_json::Value>(
-                SchemaName::EnvPrep,
-                &with_unknown_key,
-                "env-prep.json"
-            )
-            .is_err()
-        );
+        with_unknown_key["envs"][0]["unknown_key"] = json!(true);
+        let mut with_unknown_setup_key = value.clone();
+        with_unknown_setup_key["envs"][4]["setup"]["retries"] = json!(2);
+        for invalid in [with_unknown_key, with_unknown_setup_key] {
+            assert!(
+                validate_against_schema::<serde_json::Value>(
+                    SchemaName::EnvPrep,
+                    &invalid,
+                    "env-prep.json"
+                )
+                .is_err(),
+                "{invalid}"
+            );
+        }
+    }
+
+    /// A `setup` record for the schema test: its log name comes from [`SETUP`].
+    fn setup_record(exit_code: Option<i32>, error: Option<&str>) -> CommandRecord {
+        CommandRecord {
+            command: "npm ci".into(),
+            timeout_seconds: 900,
+            exit_code,
+            timed_out: false,
+            passed: exit_code == Some(0),
+            duration_ms: 4_200,
+            log: format!("env-prep/{}", log_name("e2", "with_skill", None, &SETUP)),
+            error: error.map(str::to_string),
+        }
     }
 
     #[test]
@@ -721,5 +862,142 @@ mod tests {
         );
         assert_eq!(ttl_for(&[&none, &none]), None);
         assert_eq!(ttl_for(&[]), None);
+
+        let both = eval_declaring(json!({
+            "setup": {"command": "npm ci", "timeout_seconds": 200},
+            "baseline_check": {"command": "npm run lint"},
+        }));
+        assert_eq!(
+            ttl_for(&[&both]),
+            Some(GUARD_TTL + Duration::from_secs(800)),
+            "setup's 200s plus baseline_check's default 600s"
+        );
+        let only_setup = eval_declaring(json!({"setup": {"command": "npm ci"}}));
+        assert_eq!(
+            ttl_for(&[&only_setup]),
+            Some(GUARD_TTL + Duration::from_secs(600))
+        );
+    }
+
+    fn eval_declaring(fields: serde_json::Value) -> Eval {
+        let mut eval = json!({"id": "e1", "prompt": "p", "expected_output": "o"});
+        eval.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        serde_json::from_value(eval).unwrap()
+    }
+
+    fn labels(eval: &Eval) -> Vec<&'static str> {
+        declared_commands(eval)
+            .iter()
+            .map(|(slot, _)| slot.label)
+            .collect()
+    }
+
+    #[test]
+    fn declared_commands_lists_setup_before_baseline_check() {
+        let both = eval_declaring(json!({
+            "baseline_check": {"command": "npm run lint"},
+            "setup": {"command": "npm ci"},
+        }));
+        assert_eq!(labels(&both), ["setup", "baseline_check"]);
+
+        let only_check = eval_declaring(json!({"baseline_check": {"command": "npm run lint"}}));
+        assert_eq!(labels(&only_check), ["baseline_check"]);
+
+        let only_setup = eval_declaring(json!({"setup": {"command": "npm ci"}}));
+        assert_eq!(labels(&only_setup), ["setup"]);
+        assert_eq!(declared_commands(&only_setup)[0].1.command, "npm ci");
+
+        assert!(labels(&eval_declaring(json!({}))).is_empty());
+    }
+
+    #[test]
+    fn place_names_the_run_only_for_multi_run_cells() {
+        assert_eq!(
+            place("fix-lint", "with_skill", None),
+            "eval 'fix-lint', with_skill"
+        );
+        assert_eq!(
+            place("fix-lint", "without_skill", Some(2)),
+            "eval 'fix-lint', without_skill, run 2"
+        );
+    }
+
+    #[test]
+    fn log_tail_keeps_only_the_last_lines_and_tolerates_a_missing_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("setup.log");
+        let twelve: Vec<String> = (1..=12).map(|n| format!("line {n}")).collect();
+        std::fs::write(&path, render_log(None, twelve.join("\n").as_bytes(), b"")).unwrap();
+
+        let tail = log_tail(&path, 10);
+
+        let kept: Vec<&str> = tail.lines().collect();
+        assert_eq!(kept.len(), 10, "{tail}");
+        assert_eq!(kept[0], "line 3");
+        assert_eq!(kept[9], "line 12");
+        assert_eq!(log_tail(&dir.path().join("missing.log"), 10), "");
+    }
+
+    #[test]
+    fn log_tail_shows_what_the_command_printed_not_the_logs_framing() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("setup.log");
+
+        std::fs::write(
+            &path,
+            render_log(None, b"added 3 packages\n\n", b"\nnpm ERR!\n"),
+        )
+        .unwrap();
+        assert_eq!(log_tail(&path, 10), "added 3 packages\nnpm ERR!");
+
+        std::fs::write(&path, render_log(None, b"", b"")).unwrap();
+        assert_eq!(log_tail(&path, 10), "", "a silent command has no tail");
+
+        std::fs::write(&path, render_log(Some("no shell"), b"", b"")).unwrap();
+        assert_eq!(
+            log_tail(&path, 10),
+            "",
+            "a command that could not start printed nothing; the failure reason carries its error"
+        );
+    }
+
+    #[test]
+    fn setup_failure_message_lists_the_tail_the_log_and_the_rerun_command() {
+        let message = setup_failure_message(
+            "npm ci",
+            "eval 'fix-lint', with_skill, run 2",
+            "exit code 1",
+            "a\nb",
+            Path::new("/x/env-prep/l.log"),
+            3,
+        );
+
+        assert_eq!(
+            message,
+            "setup `npm ci` failed in eval 'fix-lint', with_skill, run 2: exit code 1\n  \
+             last output:\n    a\n    b\n  full log: /x/env-prep/l.log\n  iteration-3 is \
+             incomplete: fix the setup command, then rerun with --iteration 3"
+        );
+    }
+
+    #[test]
+    fn setup_failure_message_omits_the_output_block_when_there_is_no_output() {
+        let message = setup_failure_message(
+            "npm ci",
+            "eval 'e1', with_skill",
+            "timed out after 1s",
+            "",
+            Path::new("/x/env-prep/l.log"),
+            1,
+        );
+
+        assert_eq!(
+            message,
+            "setup `npm ci` failed in eval 'e1', with_skill: timed out after 1s\n  full log: \
+             /x/env-prep/l.log\n  iteration-1 is incomplete: fix the setup command, then rerun \
+             with --iteration 1"
+        );
     }
 }

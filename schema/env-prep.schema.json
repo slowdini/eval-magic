@@ -24,6 +24,10 @@
           "minimum": 1,
           "description": "Present only for a cell with several runs."
         },
+        "setup": {
+          "$ref": "#/$defs/command_run",
+          "description": "The environment's setup command. When it failed, run stopped here and this is the last environment in the record."
+        },
         "baseline_check": { "$ref": "#/$defs/command_run" }
       }
     },

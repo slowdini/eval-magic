@@ -172,6 +172,25 @@ fn run_help_describes_baseline_check() {
         .stdout(contains("env-prep.json"));
 }
 
+/// `run` executes a declared `setup` before any `baseline_check`; both help texts name the field
+/// and `run --help` shows the dependency install it exists for. The needles carry their
+/// backticks: bare `setup` and `npm` already occur elsewhere in the help, and clap wraps lines,
+/// so each is a single token.
+#[test]
+fn run_help_describes_setup() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`setup`"))
+        .stdout(contains("`npm"));
+    skill_eval()
+        .args(["init", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`setup`"));
+}
+
 #[test]
 fn run_help_documents_cost_and_runbook_authority() {
     skill_eval()

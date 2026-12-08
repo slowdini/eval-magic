@@ -252,8 +252,77 @@ environment is the evidence, per arm and per run. `run` also prints the files it
 
 ## Prepare the environment before the agent starts
 
-`run` can execute a shell command once in each task environment before the agent starts. The
-command a suite declares is a `baseline_check`.
+`run` can execute two shell commands once in each task environment before the agent starts, in this
+order: `setup`, which prepares the project, then `baseline_check`, which tests it. An eval declares
+either, both, or neither. Once the commands have run, `run` brings the baseline ref up to date with
+what they left behind, so the run is measured against the environment as the agent finds it.
+
+### Install dependencies with `setup`
+
+A checkout does not contain `node_modules/` or any other installed dependency unless the project
+commits it. A suite that needs them has two poor options: tell the agent to install in every
+prompt, which spends a turn and spends it differently in each arm, or give up on running the
+project's own tests. `setup` is a command `run` executes in every environment before the agent
+starts, so both arms begin with the project ready.
+
+```json
+{
+  "skill_name": "slow-powers",
+  "codebase": { "url": "https://github.com/slowdini/example-project", "ref": "v1.4.0" },
+  "setup": { "command": "npm ci", "timeout_seconds": 900 },
+  "baseline_check": { "command": "npm run lint" },
+  "evals": [
+    { "id": "fix-lint", "prompt": "...", "expected_output": "..." }
+  ]
+}
+```
+
+Declared at the top level, `setup` is the default for every eval. Declared on an eval, it replaces
+that default completely. `command` and `timeout_seconds` follow the rules given for `baseline_check`
+below: POSIX shell text, a timeout of at least 1 second that defaults to 600, and the command and
+its child processes killed at the deadline. `setup` runs first in each environment, from the
+environment root and outside the write guard, with the same environment variables as
+`baseline_check`. It runs once per environment, for both arms and every repetition, so `--runs 10`
+runs it 20 times. It is not `command_check`'s `setup_files`, which injects held-out files at grading
+time.
+
+**What a failure does.** A failing `setup` stops `run`, because every task would start on an
+environment the suite did not intend. A non-zero exit, a timeout, a signal, or a shell that could
+not be started fails it. `run` stops at the first failing environment: no later environment starts,
+and nothing else runs in that one, neither its `baseline_check` nor the Git steps that follow the
+commands. Before it exits, `run` writes `env-prep.json` and the failing command's log, so the record
+holds every environment prepared so far plus the failing one. The error names the command, the
+environment, and the reason, shows the last 10 lines the command printed, and says how to run again:
+
+```
+error: setup `npm ci` failed in eval 'fix-lint', without_skill: exit code 1
+  last output:
+    npm ERR! code ENOTFOUND
+  full log: /…/iteration-3/env-prep/fix-lint-without_skill-setup.log
+  iteration-3 is incomplete: fix the setup command, then rerun with --iteration 3
+```
+
+The output block lists stdout, then stderr, so the command's own error message is the last thing
+shown. It skips blank lines and is left out when the command printed nothing or could not be
+started; the log file keeps both streams under their own headings. Fix the command, then run
+`eval-magic run` again with `--iteration 3`: `--iteration N` rebuilds that iteration and replaces
+its record and logs.
+
+**What it may leave behind.** Anything: new files, edits to tracked files, commits, staged changes,
+a branch switch. Whatever it leaves is the environment the agent starts from, not the agent's
+change, and "What a command leaves behind is the start state" below describes how `run` records
+that. What it means for the command you write:
+
+- A project that does not ignore `node_modules/` snapshots all of it after `npm ci`, so ignore it
+  in the project's `.gitignore` before relying on `setup`.
+- Git settings the command changes are put back. A `prepare` script, such as husky's, that points
+  `core.hooksPath` at the project's own hooks is undone, so the environment's hooks stay disabled.
+  The reflog is removed afterwards.
+- Changes staged with `git add` stay staged, and the snapshot includes them.
+- Do not delete what `run` placed in the environment root. `git clean -x` removes the ignored
+  `.eval-magic-outputs/` directory the dispatch needs.
+- A remote the command adds stays, but the armed write guard denies every remote Git operation, so
+  it is usable only in a `--no-guard` suite.
 
 ### Check the project with `baseline_check`
 
@@ -281,9 +350,10 @@ command. `command` is POSIX shell text, run with `sh -c`, and as trusted as a `c
 command. `timeout_seconds` is an integer of at least 1 and defaults to 600. At the deadline the
 command and its child processes are killed, and the check counts as failed.
 
-**When it runs.** After the baseline commit and the ignore files are written, before dispatch, one
-environment at a time. Every environment of an eval that declares a check runs it: both arms and
-every repetition, so `--runs 10` runs it 20 times.
+**When it runs.** After the baseline commit and the ignore files are written, and after the
+environment's `setup` when one is declared, before dispatch, one environment at a time. It sees the
+environment as the agent will find it, with whatever `setup` installed. Every environment of an eval
+that declares a check runs it: both arms and every repetition, so `--runs 10` runs it 20 times.
 
 **Where it runs.** From the environment root, outside the write guard. The guard governs the
 agent's tool calls from dispatch on, and `run`'s own processes are not tool calls. The command gets
@@ -315,26 +385,24 @@ is flakiness, so it earns only the failure warning. Declare a check that should 
 means the agent starts on a red project, so a check that is red on purpose only adds noise; leave it
 undeclared.
 
-**What it leaves behind is the start state.** Files a command writes, such as a `node_modules/`
-directory or generated code, are part of what the agent finds, so they must not count as the agent's
-change. After the command, `run` points `refs/eval-magic/baseline` at the working tree as the agent
-will find it:
+**What a command leaves behind is the start state.** Files a command writes, such as a
+`node_modules/` directory or generated code, are part of what the agent finds, so they must not
+count as the agent's change. After the last command of an environment, `run` points
+`refs/eval-magic/baseline` at the working tree as the agent will find it:
 
-- The command left the tree as `HEAD` has it: nothing moves, and the ref names `HEAD`, as it does
-  for an eval with no check.
-- The command created or changed files: the ref moves to a snapshot commit, `eval-magic start
+- The commands left the tree as `HEAD` has it: nothing moves, and the ref names `HEAD`, as it does
+  for an eval that declares no command.
+- A command created or changed files: the ref moves to a snapshot commit, `eval-magic start
   state`, whose only parent is `HEAD`. It carries the runner's identity and `HEAD`'s date. `HEAD`,
   the branch, and the index do not move, so `git log` shows no extra commit and `git status` lists the
   files as untracked or modified. `git log --all` lists the snapshot.
-- The command committed its changes: the ref moves to `HEAD`, and no snapshot is made.
+- A command committed its changes: the ref moves to `HEAD`, and no snapshot is made.
 
 Files the codebase's `.gitignore` or `.git/info/exclude` ignore are in neither the snapshot nor the
-measurement, as build output never counts toward a run's touched files. A project that does not
-ignore `node_modules/` snapshots all of it after `npm ci`, so ignore it before relying on a check
-that installs.
+measurement, as build output never counts toward a run's touched files.
 
-Git settings the command changes are put back: the committer identity, signing, and the empty hooks
-directory are rewritten after it exits, because a project's `prepare` script can point
+Git settings a command changes are put back: the committer identity, signing, and the empty hooks
+directory are rewritten after the last command exits, because a project's `prepare` script can point
 `core.hooksPath` at the project's own hooks. The reflog is removed afterwards, because a command
 such as `git checkout -b` writes to it.
 
@@ -363,6 +431,10 @@ command, and each full output is kept under `env-prep/`:
   ]
 }
 ```
+
+An entry holds a `setup` object and a `baseline_check` object of this shape, for whichever the eval
+declares; the log of a `setup` is `env-prep/fix-lint-with_skill-run-2-setup.log`. A failed `setup`
+ends the record: its entry has no `baseline_check`, and no later environment appears.
 
 `run_index` is present only for a cell with several runs. `exit_code` is `null` for a timeout, a
 signal, or a command that could not be started; the last also carries an `error` string. `passed`

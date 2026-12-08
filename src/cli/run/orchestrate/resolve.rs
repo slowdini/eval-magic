@@ -182,6 +182,7 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
         .map(|mut eval| {
             eval.guard = config.guard_for(&eval).cloned();
             eval.baseline_check = config.baseline_check_for(&eval).cloned();
+            eval.setup = config.setup_for(&eval).cloned();
             eval
         })
         .collect::<Vec<_>>();

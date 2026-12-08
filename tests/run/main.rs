@@ -28,6 +28,7 @@ mod conversation;
 mod diff_scope;
 mod env_layout;
 mod env_prep;
+mod env_setup;
 mod git_isolation;
 mod grouping;
 mod guard_policy;

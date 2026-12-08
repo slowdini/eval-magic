@@ -49,9 +49,11 @@ command that has no matching allowance is blocked. A tool claimed by `allow_comm
 other subcommands blocked. Commands that neither the containment classifier nor the command policy
 recognizes remain best-effort allowed and are inspected by `detect-stray-writes` after the run.
 
-The guard governs the agent's tool calls from dispatch on. An eval's `baseline_check` is run by
-`eval-magic run` itself, outside the guard, with the operator's own environment, so neither layer
-applies to it (`eval-magic docs codebase`).
+The guard governs the agent's tool calls from dispatch on. An eval's `setup` and `baseline_check` are
+run by `eval-magic run` itself, outside the guard, with the operator's own environment, so neither
+layer applies to them (`eval-magic docs codebase`). A remote that `setup` adds stays in the
+environment, but the armed guard denies every remote Git operation, so the agent can use it only in
+a `--no-guard` suite.
 
 ## Choose the configuration scope
 

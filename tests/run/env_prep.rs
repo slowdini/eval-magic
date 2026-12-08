@@ -47,7 +47,7 @@ fn overlay_evals(check: Value, files_commit: bool) -> String {
     config_with(None, vec![eval])
 }
 
-fn run_cmd(cwd: &Path, skill_dir: &Path) -> Command {
+pub(super) fn run_cmd(cwd: &Path, skill_dir: &Path) -> Command {
     let mut command = skill_eval();
     command
         .current_dir(cwd)
@@ -65,12 +65,12 @@ fn run_cmd(cwd: &Path, skill_dir: &Path) -> Command {
     command
 }
 
-struct Outcome {
-    stdout: String,
-    stderr: String,
+pub(super) struct Outcome {
+    pub(super) stdout: String,
+    pub(super) stderr: String,
 }
 
-fn run_ok(cwd: &Path, skill_dir: &Path) -> Outcome {
+pub(super) fn run_ok(cwd: &Path, skill_dir: &Path) -> Outcome {
     let output = run_cmd(cwd, skill_dir)
         .assert()
         .success()
@@ -82,15 +82,15 @@ fn run_ok(cwd: &Path, skill_dir: &Path) -> Outcome {
     }
 }
 
-fn record(cwd: &Path) -> Value {
+pub(super) fn record(cwd: &Path) -> Value {
     read_json(&iteration_dir(cwd).join("env-prep.json"))
 }
 
-fn rev(env: &Path, name: &str) -> String {
+pub(super) fn rev(env: &Path, name: &str) -> String {
     git_stdout(env, &["rev-parse", name]).trim().to_string()
 }
 
-fn envs(cwd: &Path) -> [PathBuf; 2] {
+pub(super) fn envs(cwd: &Path) -> [PathBuf; 2] {
     [
         cli_env_dir(cwd, "g1", "with_skill"),
         cli_env_dir(cwd, "g1", "without_skill"),
@@ -483,7 +483,7 @@ fn a_check_that_cannot_be_started_warns_and_the_run_succeeds() {
 }
 
 /// The guard marker's `expiresAt` minus the moment it was written, as seconds.
-fn guard_lifetime_seconds(env: &Path) -> i64 {
+pub(super) fn guard_lifetime_seconds(env: &Path) -> i64 {
     let marker = env.join(".claude/skills/.slow-powers-eval-guard.json");
     let expires =
         chrono::DateTime::parse_from_rfc3339(read_json(&marker)["expiresAt"].as_str().unwrap())
@@ -498,7 +498,7 @@ fn guard_lifetime_seconds(env: &Path) -> i64 {
     expires.timestamp() - written as i64
 }
 
-const SIX_HOURS: i64 = 6 * 60 * 60;
+pub(super) const SIX_HOURS: i64 = 6 * 60 * 60;
 
 #[test]
 fn a_guarded_run_with_a_check_lengthens_the_guard_marker_by_the_commands_timeouts() {
