@@ -13,6 +13,7 @@
 //!
 //! Both modes operate over a shared [`GradeContext`] assembled by the CLI.
 
+pub mod calibrate;
 pub mod command_check;
 pub mod diff_scope;
 pub mod evidence;
@@ -30,6 +31,11 @@ use std::path::Path;
 
 use crate::core::{AssertionSource, ConditionsRecord, EvalsConfig};
 
+pub use calibrate::{
+    CALIBRATION_CONDITION, CalibrationInputs, CalibrationPlan, CalibrationReport, FixtureResult,
+    FixtureStatus, PlannedFixture, ReportMeta, ReportSummary, RubricCoverage, plan_calibration,
+    report_calibration,
+};
 pub use command_check::grade_command_checks;
 pub use finalize::{FinalizeSummary, finalize};
 pub use instrument::{GradingInstrument, resolve_grading_instrument};

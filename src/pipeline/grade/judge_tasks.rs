@@ -151,7 +151,7 @@ fn build_judge_prompt(
 
 /// Assemble one bounded rubric-scoring judge prompt. The assertion section is
 /// the question with its levels listed highest first.
-fn build_rubric_judge_prompt(
+pub(super) fn build_rubric_judge_prompt(
     rubric: &AssertionRubricJudge,
     evidence_bundle: &str,
     response_path: &Path,
@@ -626,21 +626,34 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
     summary.total_tasks = tasks.len();
     summary.skipped_transcript_checks = unverifiable;
 
+    write_judge_tasks_file(&tasks_path, tasks, summary.meta_injected, unverifiable)?;
+
+    Ok(summary)
+}
+
+/// Validate `tasks` against the `judge-tasks` schema and write them, with the
+/// two counters the envelope carries, to `path`. Shared by iteration grading and
+/// calibration, so both emit one file shape.
+pub(super) fn write_judge_tasks_file(
+    path: &Path,
+    tasks: Vec<JudgeTask>,
+    meta_injected: usize,
+    skipped_transcript_checks: usize,
+) -> Result<(), PipelineError> {
     let file = JudgeTasksFile {
         generated: now_iso8601(),
         total_tasks: tasks.len(),
-        meta_tasks_injected: summary.meta_injected,
-        skipped_transcript_checks: unverifiable,
+        meta_tasks_injected: meta_injected,
+        skipped_transcript_checks,
         tasks,
     };
     validate_against_schema::<serde_json::Value>(
         SchemaName::JudgeTasks,
         &serde_json::to_value(&file)?,
-        &tasks_path.to_string_lossy(),
+        &path.to_string_lossy(),
     )?;
-    write_json(&tasks_path, &file)?;
-
-    Ok(summary)
+    write_json(path, &file)?;
+    Ok(())
 }
 
 #[cfg(test)]

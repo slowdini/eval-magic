@@ -34,8 +34,10 @@ pub use diff_scope::{
 };
 pub use error::PipelineError;
 pub use grade::{
-    GradeContext, GradingInstrument, emit_judge_tasks, finalize, grade_command_checks,
-    grade_mutation_checks, resolve_grading_instrument,
+    CALIBRATION_CONDITION, CalibrationInputs, CalibrationPlan, CalibrationReport, FixtureResult,
+    FixtureStatus, GradeContext, GradingInstrument, PlannedFixture, ReportMeta, ReportSummary,
+    RubricCoverage, emit_judge_tasks, finalize, grade_command_checks, grade_mutation_checks,
+    plan_calibration, report_calibration, resolve_grading_instrument,
 };
 pub use record_runs::{RecordRunsResult, record_runs};
 pub use slots::{RunSlot, run_slots};

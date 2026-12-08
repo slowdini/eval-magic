@@ -15,7 +15,9 @@ use serde_json::Value;
 use crate::validation::error::ValidationError;
 
 /// Names the portable-artifact schemas. `benchmark` and `judge-tasks` are
-/// first-class here, schema-gated like every other pipeline output.
+/// first-class here, schema-gated like every other pipeline output, and so are
+/// the two calibration schemas: `calibration-fixture` for the authored input and
+/// `calibration-report` for the written result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SchemaName {
     RunRecord,
@@ -34,6 +36,8 @@ pub enum SchemaName {
     PluginShadow,
     SessionSurface,
     EnvPrep,
+    CalibrationFixture,
+    CalibrationReport,
 }
 
 impl SchemaName {
@@ -55,6 +59,8 @@ impl SchemaName {
         SchemaName::PluginShadow,
         SchemaName::SessionSurface,
         SchemaName::EnvPrep,
+        SchemaName::CalibrationFixture,
+        SchemaName::CalibrationReport,
     ];
 
     /// The schema's kebab-case name, as used in error messages and the on-disk
@@ -77,6 +83,8 @@ impl SchemaName {
             SchemaName::PluginShadow => "plugin-shadow",
             SchemaName::SessionSurface => "session-surface",
             SchemaName::EnvPrep => "env-prep",
+            SchemaName::CalibrationFixture => "calibration-fixture",
+            SchemaName::CalibrationReport => "calibration-report",
         }
     }
 
@@ -111,6 +119,12 @@ impl SchemaName {
                 include_str!("../../schema/session-surface.schema.json")
             }
             SchemaName::EnvPrep => include_str!("../../schema/env-prep.schema.json"),
+            SchemaName::CalibrationFixture => {
+                include_str!("../../schema/calibration-fixture.schema.json")
+            }
+            SchemaName::CalibrationReport => {
+                include_str!("../../schema/calibration-report.schema.json")
+            }
         }
     }
 }
