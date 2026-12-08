@@ -43,11 +43,26 @@ fn tool_use_error(tool: &str, state: Value) -> Value {
     })
 }
 
+/// A denial that records no command: every tool but a shell tool.
 fn denial(tool: &str, reason: &str, input_keys: &[&str]) -> crate::adapters::PermissionDenial {
     crate::adapters::PermissionDenial {
         tool: tool.into(),
         reason: Some(reason.into()),
         input_keys: input_keys.iter().map(|k| (*k).into()).collect(),
+        command: None,
+    }
+}
+
+/// A shell-tool denial that records the refused `command`.
+fn denial_with_command(
+    tool: &str,
+    reason: &str,
+    input_keys: &[&str],
+    command: &str,
+) -> crate::adapters::PermissionDenial {
+    crate::adapters::PermissionDenial {
+        command: Some(command.into()),
+        ..denial(tool, reason, input_keys)
     }
 }
 
@@ -77,7 +92,12 @@ fn extracts_explicit_deny_rule_denial_from_the_event_stream() {
 
     assert_eq!(
         parse_opencode_permission_denials(&path).unwrap(),
-        vec![denial("bash", DENY_RULE_PREFIX, &["command"])]
+        vec![denial_with_command(
+            "bash",
+            DENY_RULE_PREFIX,
+            &["command"],
+            "pwd"
+        )]
     );
 }
 
@@ -139,7 +159,12 @@ fn extracts_headless_reject_denial_and_normalizes_the_reason() {
 
     assert_eq!(
         parse_opencode_permission_denials(&path).unwrap(),
-        vec![denial("bash", &format!("{REJECT_PREFIX}."), &["command"])]
+        vec![denial_with_command(
+            "bash",
+            &format!("{REJECT_PREFIX}."),
+            &["command"],
+            "pwd"
+        )]
     );
 }
 
@@ -343,7 +368,7 @@ fn denials_accumulate_across_every_refused_call_in_the_stream() {
     assert_eq!(
         parse_opencode_permission_denials(&path).unwrap(),
         vec![
-            denial("bash", DENY_RULE_PREFIX, &["command"]),
+            denial_with_command("bash", DENY_RULE_PREFIX, &["command"], "pwd"),
             denial(
                 "edit",
                 "eval guard: write to /x is outside the eval sandbox",
@@ -351,4 +376,34 @@ fn denials_accumulate_across_every_refused_call_in_the_stream() {
             ),
         ]
     );
+}
+
+#[test]
+fn a_refused_bash_call_records_its_command_but_an_edit_records_none() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("opencode-events.jsonl");
+    fs::write(
+        &path,
+        format!(
+            "{}\n{}\n",
+            tool_use_error(
+                "bash",
+                json!({"status": "error", "input": {"command": "TZ=UTC bun run repro.ts", "description": "repro"}, "error": format!("{REJECT_PREFIX}.")})
+            ),
+            tool_use_error(
+                "edit",
+                json!({"status": "error", "input": {"filePath": "/x", "oldString": "secret", "newString": "b"}, "error": format!("{REJECT_PREFIX}.")})
+            ),
+        ),
+    )
+    .unwrap();
+
+    let denials = parse_opencode_permission_denials(&path).unwrap();
+    assert_eq!(denials.len(), 2);
+    assert_eq!(
+        denials[0].command.as_deref(),
+        Some("TZ=UTC bun run repro.ts")
+    );
+    assert_eq!(denials[1].command, None);
+    assert!(!format!("{:?}", denials[1]).contains("secret"));
 }

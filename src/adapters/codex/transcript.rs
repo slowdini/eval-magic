@@ -6,8 +6,7 @@
 //! [`TranscriptSummary`] shape as the Claude adapter, but with Codex's blended
 //! token accounting: non-cached input plus output.
 
-use crate::adapters::transcript::TranscriptEvent;
-use crate::adapters::transcript::read_jsonl;
+use crate::adapters::transcript::{TranscriptEvent, read_jsonl, recorded_command};
 use crate::adapters::{PermissionDenial, TranscriptSummary};
 use crate::core::ToolInvocation;
 use serde_json::{Map, Value};
@@ -26,12 +25,22 @@ const ARG_OMIT_KEYS: [&str; 7] = [
     "error",
 ];
 
-fn permission_denial(tool: &str, reason: &str) -> PermissionDenial {
+fn permission_denial(tool: &str, reason: &str, command: Option<&str>) -> PermissionDenial {
     PermissionDenial {
         tool: tool.into(),
         reason: Some(reason.into()),
         input_keys: vec!["command".into()],
+        command: recorded_command(tool, command),
     }
+}
+
+/// The shell invocation an `exec_command failed for `…`: CreateProcess` stderr
+/// line names, exactly as Codex states it (shell-wrapped, for example
+/// `/bin/zsh -lc pwd`). `None` when the line carries no such text.
+fn exec_command_text(line: &str) -> Option<&str> {
+    let (_, after) = line.split_once("exec_command failed for `")?;
+    let (command, _) = after.split_once("`: CreateProcess")?;
+    Some(command)
 }
 
 fn parse_permission_denial_line(line: &str) -> Option<PermissionDenial> {
@@ -46,7 +55,7 @@ fn parse_permission_denial_line(line: &str) -> Option<PermissionDenial> {
         } else {
             "Bash"
         };
-        return Some(permission_denial(tool, reason));
+        return Some(permission_denial(tool, reason, Some(command)));
     }
 
     let rejected = line.split_once("Rejected(\\\"")?.1.split_once("\\\")")?.0;
@@ -55,7 +64,7 @@ fn parse_permission_denial_line(line: &str) -> Option<PermissionDenial> {
     } else {
         rejected.rsplit_once(" rejected: ")?.1
     };
-    Some(permission_denial("Bash", reason))
+    Some(permission_denial("Bash", reason, exec_command_text(line)))
 }
 
 fn stringify_value(v: &Value) -> String {

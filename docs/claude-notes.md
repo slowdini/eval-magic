@@ -124,6 +124,9 @@ Verified against `claude` **2.1.220**:
   `permissionDecisionReason` came back as the `tool_result` content. The eval write guard denies
   exactly that way, so its blocks appear here too and are attributed by the `eval guard: ` reason
   prefix so `aggregate` does not warn about one denial twice.
+- The refused call's `tool_input.command` is recorded as the denial's `command`, bounded to 300
+  bytes, for shell tools only. Other tools' input values (a refused `Write`'s `content`) are never
+  recorded, only their keys.
 - Builds predating the field simply omit it, which degrades to "no denials reported".
 
 `ingest` turns this into `permission-denials.json` and `aggregate` into one validity warning per

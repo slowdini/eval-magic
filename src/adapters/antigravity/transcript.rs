@@ -15,9 +15,11 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::adapters::TranscriptSummary;
-use crate::adapters::transcript::{PermissionDenial, TranscriptEvent, read_jsonl};
+use crate::adapters::transcript::{
+    PermissionDenial, TranscriptEvent, read_jsonl, recorded_command,
+};
 use crate::core::ToolInvocation;
-use crate::sandbox::GUARD_REASON_PREFIX;
+use crate::sandbox::{GUARD_REASON_PREFIX, command_arg};
 
 const HOOK_DENIAL_PREFIX: &str = "Tool call denied by pre-tool hook: ";
 
@@ -309,6 +311,7 @@ pub fn parse_antigravity_permission_denials(
                     tool: tool.to_string(),
                     reason: Some(reason),
                     input_keys: sorted_object_keys(info.get("parameters")),
+                    command: recorded_command(tool, info.get("parameters").and_then(command_arg)),
                 });
             }
             Some("result") => {
@@ -347,6 +350,7 @@ pub fn parse_antigravity_permission_denials(
                         tool: tool.to_string(),
                         reason,
                         input_keys: sorted_object_keys(params),
+                        command: recorded_command(tool, params.and_then(command_arg)),
                     });
                 }
             }
@@ -635,6 +639,7 @@ mod tests {
                     tool: "write_file".to_string(),
                     reason: Some("eval guard: blocked write_file outside sandbox".to_string()),
                     input_keys: vec!["Content".to_string(), "Path".to_string()],
+                    command: None,
                 },
                 PermissionDenial {
                     tool: "run_command".to_string(),
@@ -642,23 +647,61 @@ mod tests {
                         "Tool call denied by pre-tool hook: operator blocked rm".to_string()
                     ),
                     input_keys: vec!["CommandLine".to_string(), "Cwd".to_string()],
+                    command: Some("rm -rf /".to_string()),
                 },
                 PermissionDenial {
                     tool: "edit_file".to_string(),
                     reason: Some("Editing tools are refused while plan mode is on.".to_string()),
                     input_keys: vec!["Path".to_string(), "Target".to_string()],
+                    command: None,
                 },
                 PermissionDenial {
                     tool: "run_command".to_string(),
                     reason: Some("Action requires user approval in headless mode".to_string()),
                     input_keys: vec!["CommandLine".to_string()],
+                    command: Some("curl https://example.com".to_string()),
                 },
                 PermissionDenial {
                     tool: "write_to_file".to_string(),
                     reason: Some("Tool is not permitted in plan mode".to_string()),
                     input_keys: vec!["Overwrite".to_string(), "TargetFile".to_string()],
+                    command: None,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_shell_denial_seen_in_a_step_and_in_the_result_collapses_to_one_record_with_its_command() {
+        let message = "Action requires user approval in headless mode";
+        let parameters = json!({ "CommandLine": "curl https://example.com" });
+        let (_dir, path) = write_events(&[
+            json!({
+                "event": "step_update",
+                "step_index": 0,
+                "step_type": "tool",
+                "status": "ERROR",
+                "tool_info": {
+                    "name": "run_command",
+                    "parameters": parameters,
+                    "error": { "type": "HeadlessDenial", "message": message }
+                }
+            }),
+            json!({
+                "event": "result",
+                "denied_actions": [{
+                    "tool_name": "run_command",
+                    "reason": message,
+                    "parameters": parameters
+                }]
+            }),
+        ]);
+
+        let denials = parse_antigravity_permission_denials(&path).unwrap();
+        assert_eq!(denials.len(), 1, "{denials:?}");
+        assert_eq!(
+            denials[0].command.as_deref(),
+            Some("curl https://example.com")
         );
     }
 }

@@ -195,6 +195,50 @@ fn a_hook_error_wrapped_guard_block_adds_no_harness_refusal_warning() {
 }
 
 #[test]
+fn collects_the_refused_command_into_the_report() {
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "tz-bug",
+            condition: "with_skill",
+        }],
+    );
+    write_claude_events_with_denial(&paths[0].outputs_dir, "This command requires approval");
+
+    record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), false).unwrap();
+
+    let denial = &read_permission_denials(&iter)["tasks"][0]["denials"][0];
+    assert_eq!(denial["command"], "bun run repro.ts");
+    // `reason` stays the harness's own text; the command never leaks into it.
+    assert_eq!(denial["reason"], "This command requires approval");
+}
+
+#[test]
+fn a_guard_attributed_denial_also_carries_its_command() {
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "tz-bug",
+            condition: "with_skill",
+        }],
+    );
+    write_claude_events_with_denial(
+        &paths[0].outputs_dir,
+        "eval guard: blocked Bash (writes outside)",
+    );
+
+    record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), false).unwrap();
+
+    let denial = &read_permission_denials(&iter)["tasks"][0]["denials"][0];
+    assert_eq!(denial["guard_attributed"], true);
+    assert_eq!(denial["command"], "bun run repro.ts");
+}
+
+#[test]
 fn codex_guard_blocks_are_attributed_and_not_counted_as_harness_refusals() {
     let root = TempDir::new().unwrap();
     let iter = dirs(&root);

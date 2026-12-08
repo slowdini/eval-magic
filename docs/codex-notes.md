@@ -160,10 +160,15 @@ recognizes two structural Codex tool-router forms:
 - `exec_command` `Rejected(...)` records for approval-required policy and explicit deny rules;
 - `Command blocked by PreToolUse hook` records for `Bash` and patch-shaped `apply_patch` calls.
 
-The report stores `input_keys: ["command"]` but never the command or patch body. Explicit-rule
-command echoes and hook `. Command: ...` payloads are stripped from the reason; the
-`eval guard: ` prefix remains exact so aggregate can attribute guard blocks without warning
-twice. A missing stderr capture, unrelated/malformed lines, and ordinary JSONL command failures
+The report stores `input_keys: ["command"]` and, for shell commands, the bounded command text
+(300 bytes) as Codex states it, never a patch body. The hook form states the raw command, the text
+after `. Command: `. The two `exec_command failed for` forms state the shell-wrapped invocation
+(for example `/bin/zsh -lc pwd`), which is recorded as is: the wrapper is shell-quoted, so
+unwrapping it would be guesswork. The reader consumes stderr line by line, so a multi-line command
+is recorded up to its first line. A line that names no command still records the denial, without a
+`command`. Explicit-rule command echoes and hook `. Command: ...` payloads are stripped from the
+reason; the `eval guard: ` prefix remains exact so aggregate can attribute guard blocks without
+warning twice. A missing stderr capture, unrelated/malformed lines, and ordinary JSONL command failures
 produce no denial. In particular, DNS and OS-process failures are indistinguishable from normal
 tool failures and are intentionally left unclassified to avoid false positives.
 
@@ -192,7 +197,8 @@ blocked.
 
 Guard installation initializes `.eval-magic-outputs/guard-denials.jsonl` and records its absolute
 path in the optional marker field `denialLogPath`. Each block appends only timestamp, harness,
-tool, reason, resolved targets, and sorted input keys — never patch or command content. Re-arming
+tool, reason, resolved targets, and sorted input keys, plus the bounded command text for shell-tool
+denials; patch content is never recorded. Re-arming
 truncates the log; guard teardown preserves it; a logging failure never suppresses the block.
 `detect-stray-writes` joins the raw logs to dispatch tasks in `guard-denials.json`, and
 `aggregate` reports one validity warning per affected task.

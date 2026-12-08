@@ -561,10 +561,15 @@ fn claude_ingest_reports_permission_denied_tool_calls() {
         reported[0]["denials"][0]["reason"],
         "This command requires approval"
     );
-    // Privacy-safe like guard-denials.json: keys, never the values.
+    // Privacy-safe like guard-denials.json: keys, never the values — except the
+    // shell command, which is recorded bounded.
     assert_eq!(
         reported[0]["denials"][0]["input_keys"],
         serde_json::json!(["command", "description"])
+    );
+    assert_eq!(
+        reported[0]["denials"][0]["command"],
+        "TZ=UTC bun run repro.ts"
     );
 
     // Grading is untouched — both arms still produced run records.

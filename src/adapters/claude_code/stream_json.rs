@@ -19,10 +19,11 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::core::ToolInvocation;
-use crate::sandbox::GUARD_REASON_PREFIX;
+use crate::sandbox::{GUARD_REASON_PREFIX, command_arg};
 
 use crate::adapters::transcript::{
     LoadedPlugin, PermissionDenial, SessionSurface, TranscriptEvent, TranscriptSummary, read_jsonl,
+    recorded_command,
 };
 
 use super::transcript::{
@@ -256,6 +257,10 @@ pub fn parse_claude_permission_denials(path: &Path) -> io::Result<Vec<Permission
                     .and_then(|id| reasons.get(id))
                     .map(|reason| unwrap_guard_hook_error(reason)),
                 input_keys,
+                command: recorded_command(
+                    &entry.tool_name,
+                    entry.tool_input.as_ref().and_then(command_arg),
+                ),
             }
         })
         .collect())
@@ -575,6 +580,82 @@ mod tests {
                 // Not the guard's message: kept verbatim so it stays a harness refusal.
                 Some("PreToolUse:Bash hook error: operator hook said no".to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn a_refused_bash_call_records_its_command_and_a_refused_write_records_none() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done", "duration_ms": 12, "usage": usage(),
+                "permission_denials": [
+                    {"tool_name": "Bash", "tool_use_id": "toolu_b", "tool_input": {"command": "TZ=UTC bun run repro.ts", "description": "repro"}},
+                    {"tool_name": "Write", "tool_use_id": "toolu_w", "tool_input": {"file_path": "/tmp/x", "content": "secret body"}}
+                ]}),
+            ],
+        );
+
+        let denials = super::parse_claude_permission_denials(&path).unwrap();
+        assert_eq!(denials.len(), 2);
+        assert_eq!(
+            denials[0].command.as_deref(),
+            Some("TZ=UTC bun run repro.ts")
+        );
+        assert_eq!(denials[1].command, None);
+        assert!(!format!("{:?}", denials[1]).contains("secret body"));
+    }
+
+    #[test]
+    fn a_long_refused_command_is_cut_to_300_bytes() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let command = format!("echo {}", "é".repeat(400));
+        write_jsonl(
+            &path,
+            &[
+                json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done", "duration_ms": 12, "usage": usage(),
+                "permission_denials": [
+                    {"tool_name": "Bash", "tool_use_id": "toolu_b", "tool_input": {"command": command}}
+                ]}),
+            ],
+        );
+
+        let denials = super::parse_claude_permission_denials(&path).unwrap();
+        let recorded = denials[0]
+            .command
+            .as_deref()
+            .expect("the command is recorded");
+        assert!(recorded.len() <= 300, "{} bytes", recorded.len());
+        assert!(recorded.ends_with('…'));
+        assert!(command.starts_with(recorded.trim_end_matches('…')));
+    }
+
+    #[test]
+    fn a_hook_error_wrapped_guard_block_keeps_its_command() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"type": "user", "message": {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_b", "content": "PreToolUse:Bash hook error: eval guard: blocked Bash (writes outside)", "is_error": true}
+                ]}}),
+                json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done", "duration_ms": 12, "usage": usage(),
+                "permission_denials": [
+                    {"tool_name": "Bash", "tool_use_id": "toolu_b", "tool_input": {"command": "echo hi > /etc/hosts"}}
+                ]}),
+            ],
+        );
+
+        let denials = super::parse_claude_permission_denials(&path).unwrap();
+        assert_eq!(denials.len(), 1);
+        assert_eq!(denials[0].command.as_deref(), Some("echo hi > /etc/hosts"));
+        assert_eq!(
+            denials[0].reason.as_deref(),
+            Some("eval guard: blocked Bash (writes outside)")
         );
     }
 

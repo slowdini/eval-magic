@@ -523,6 +523,53 @@ mod tests {
     }
 
     #[test]
+    fn validates_permission_denials_command_and_rejects_unexpected_payload_content() {
+        let report = serde_json::json!({
+            "generated": "2026-07-26T12:00:00.000Z",
+            "iteration": 1,
+            "total_denials": 1,
+            "tasks": [{
+                "eval_id": "e1",
+                "condition": "old_skill",
+                "denial_count": 1,
+                "guard_attributed_count": 0,
+                "denials": [{
+                    "tool": "Bash",
+                    "input_keys": ["command"],
+                    "guard_attributed": false,
+                }],
+            }],
+        });
+        validate_against_schema::<serde_json::Value>(
+            SchemaName::PermissionDenials,
+            &report,
+            "permission-denials.json",
+        )
+        .unwrap();
+
+        let mut with_command = report;
+        with_command["tasks"][0]["denials"][0]["command"] =
+            serde_json::json!("TZ=UTC bun run repro.ts");
+        validate_against_schema::<serde_json::Value>(
+            SchemaName::PermissionDenials,
+            &with_command,
+            "permission-denials.json",
+        )
+        .unwrap();
+
+        let mut extra = with_command;
+        extra["tasks"][0]["denials"][0]["tool_input"] = serde_json::json!({"command": "secret"});
+        assert!(
+            validate_against_schema::<serde_json::Value>(
+                SchemaName::PermissionDenials,
+                &extra,
+                "permission-denials.json",
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn tool_invocation_ordinal_must_be_an_integer() {
         let mut data = valid_run_record();
         data["tool_invocations"] = json!([{ "name": "Bash", "ordinal": "zero" }]);

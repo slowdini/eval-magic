@@ -202,9 +202,17 @@ A denial of a shell tool (`Bash` and its equivalents) also carries `command`, th
 text. It makes denials classifiable without reopening transcripts. The text is capped at 300 bytes;
 a longer command is cut on a UTF-8 character boundary and ends with `…`, which counts toward the
 300 bytes. Denials of other tools have no `command` field, and neither does a record written before
-the field existed. `permission-denials.json` never carries command text.
+the field existed.
 
-Commands can contain secrets. Treat `guard-denials.json` with the same care as the transcripts.
+`permission-denials.json` lists every refusal the harness reported, the guard's own blocks
+included. Its entries carry the same bounded `command` under the same rules: shell-tool denials
+only, capped at 300 bytes, `…` marking a cut. A guard block therefore appears with its command in
+both files. Codex reports some refusals only with the shell invocation it ran, so a Codex `command`
+can read `/bin/zsh -lc pwd` where another harness reads `pwd`, and a multi-line Codex command is
+recorded up to its first line.
+
+Commands can contain secrets. Treat `guard-denials.json` and `permission-denials.json` with the same
+care as the transcripts.
 
 ## Test a policy without recording denials
 

@@ -10,6 +10,7 @@ use std::io;
 use std::path::Path;
 
 use crate::core::ToolInvocation;
+use crate::sandbox::{bounded_command, is_shell_tool};
 
 /// One ordered, user-visible or tool event parsed from a harness transcript.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,7 +35,8 @@ pub enum TranscriptEvent {
 /// Deliberately compact and privacy-safe, like
 /// [`GuardDenialRecord`](crate::sandbox::GuardDenialRecord): input *keys*, never
 /// input values, so a refused `Write` cannot spill a file body into a report.
-/// The refusal `reason` is harness-authored text and often names the refused
+/// The one input value kept is `command`, and only for a shell tool. The
+/// refusal `reason` is harness-authored text and often names the refused
 /// command on its own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionDenial {
@@ -44,6 +46,22 @@ pub struct PermissionDenial {
     pub reason: Option<String>,
     /// Sorted keys of the refused tool input.
     pub input_keys: Vec<String>,
+    /// The refused command, bounded; shell-tool denials only. Readers build it
+    /// with `recorded_command` so every harness applies the same rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+/// The command text a denial record keeps: only for a shell tool, never
+/// empty, cut by [`bounded_command`] to the same 300 bytes `guard-denials.json`
+/// uses.
+pub(crate) fn recorded_command(tool: &str, command: Option<&str>) -> Option<String> {
+    if !is_shell_tool(tool) {
+        return None;
+    }
+    command
+        .filter(|command| !command.is_empty())
+        .map(bounded_command)
 }
 
 /// Read a JSONL file, deserializing each non-blank line as `T` and silently
@@ -111,7 +129,7 @@ pub struct TranscriptSummary {
 
 #[cfg(test)]
 mod tests {
-    use super::read_jsonl;
+    use super::{read_jsonl, recorded_command};
     use serde_json::Value;
     use std::fs;
     use tempfile::TempDir;
@@ -141,5 +159,44 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let missing = dir.path().join("absent.jsonl");
         assert!(read_jsonl::<Value>(&missing).is_err());
+    }
+
+    #[test]
+    fn recorded_command_keeps_a_shell_tools_command_and_drops_everything_else() {
+        for tool in [
+            "Bash",
+            "bash",
+            "run_command",
+            "run_commands",
+            "command_execution",
+        ] {
+            assert_eq!(
+                recorded_command(tool, Some("ls")),
+                Some("ls".to_string()),
+                "{tool} is a shell tool"
+            );
+        }
+        for tool in ["Write", "apply_patch", "Read", ""] {
+            assert_eq!(
+                recorded_command(tool, Some("ls")),
+                None,
+                "{tool:?} is not a shell tool"
+            );
+        }
+        assert_eq!(recorded_command("Bash", None), None);
+        assert_eq!(recorded_command("Bash", Some("")), None);
+    }
+
+    #[test]
+    fn recorded_command_bounds_a_long_command_to_300_bytes_on_a_char_boundary() {
+        let command = "é".repeat(200);
+        let recorded = recorded_command("Bash", Some(&command)).expect("a command is recorded");
+        assert!(recorded.len() <= 300, "{} bytes", recorded.len());
+        assert!(recorded.ends_with('…'));
+        let kept = recorded.trim_end_matches('…');
+        assert!(
+            command.starts_with(kept),
+            "the record is a prefix of the command"
+        );
     }
 }
