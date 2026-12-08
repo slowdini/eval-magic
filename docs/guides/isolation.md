@@ -84,7 +84,9 @@ Account-level claude.ai connectors are MCP servers attached to your Claude accou
 the project. A `claude -p` session loads them unless told not to, so an eval agent could call
 services you have connected. The `claude-code` harness sets `ENABLE_CLAUDEAI_MCP_SERVERS=false` on
 every command it spawns for eval-agent, responder, and judge dispatches, so those connectors are
-not loaded into any of them.
+not loaded into any of them. This holds whether a judge or responder command comes from
+`exec_template` or from its own role template (`eval-magic docs byoh`): every command gets the same
+`[dispatch.env]` exports.
 
 To load the connectors for a run, pass the variable back as an override:
 

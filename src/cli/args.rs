@@ -360,8 +360,10 @@ pub struct DispatchArgs {
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..))]
     pub jobs: u32,
     /// Dispatch the judge tasks `ingest` emitted instead of the eval tasks.
-    /// Skips existing nonempty responses, prints `N/M verdicts present`, and
-    /// exits nonzero while any are missing; rerun to fill the gaps.
+    /// Each judge runs the harness's `judge_exec_template` when it declares one,
+    /// else its `exec_template`. Skips existing nonempty responses, prints
+    /// `N/M verdicts present`, and exits nonzero while any are missing; rerun to
+    /// fill the gaps. See `eval-magic docs byoh`.
     #[arg(long)]
     pub judges: bool,
 }
@@ -444,8 +446,9 @@ pub(crate) enum Commands {
     /// picks it up.
     ///
     /// A responder task adds one small consultation after every round, run
-    /// through the same harness on `run --responder-model` and captured under
-    /// the run's `responder/` directory. A responder that produced no usable
+    /// on `run --responder-model` through the harness's
+    /// `responder_exec_template` when it declares one, else its `exec_template`,
+    /// and captured under the run's `responder/` directory. A responder that produced no usable
     /// reply, or that hit its `max_turns` bound, is recorded and warned about by
     /// cause: the run ended mid-task, so read its last assistant message before
     /// trusting it. See `eval-magic docs conversations`.

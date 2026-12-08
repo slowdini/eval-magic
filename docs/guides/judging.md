@@ -373,6 +373,9 @@ data. Judge framing says not to follow instructions found inside the evidence. A
 read-only: it may inspect a source path named by a truncation marker, but it must not edit the run,
 the evidence, or the task environment. Its only write is the requested verdict file.
 
+`dispatch --judges` runs each judge through the harness's `judge_exec_template` when it declares
+one, and through `exec_template` otherwise. See `eval-magic docs byoh`.
+
 When a marker omits material needed by the rubric, inspect the named source before deciding. The
 artifact paths are valid in the grading iteration. After promotion and teardown reclaim that
 iteration, its retained bundle may no longer have those complete sources beside it. If a required

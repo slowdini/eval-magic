@@ -796,6 +796,29 @@ pub enum SessionMode {
     Act,
 }
 
+/// Which kind of process a harness command is spawned for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DispatchRole {
+    /// An eval agent under test.
+    Agent,
+    /// A judge scoring one assertion.
+    Judge,
+    /// The responder simulating the person who asked for the work.
+    Responder,
+}
+
+impl DispatchRole {
+    /// The lowercase name used in warnings and documentation: `agent`, `judge`, `responder`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Judge => "judge",
+            Self::Responder => "responder",
+        }
+    }
+}
+
 /// The completed outcome of one dispatched task's conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConversationRecord {
@@ -1264,6 +1287,18 @@ mod tests {
             serde_json::to_value(SessionMode::Plan).unwrap(),
             json!("plan")
         );
+    }
+
+    #[test]
+    fn dispatch_role_labels_are_lowercase_names() {
+        for (role, name) in [
+            (DispatchRole::Agent, "agent"),
+            (DispatchRole::Judge, "judge"),
+            (DispatchRole::Responder, "responder"),
+        ] {
+            assert_eq!(role.label(), name);
+            assert_eq!(serde_json::to_string(&role).unwrap(), format!("\"{name}\""));
+        }
     }
 
     /// `plan_mode` is tri-state on the wire but its two older spellings are

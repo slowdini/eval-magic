@@ -1,10 +1,11 @@
 //! The responder: what the person who asked for the work says next.
 //!
 //! One small model, dispatched through the same harness as the agent under
-//! test, consulted once after every round. It answers the agent's question,
-//! judges the task finished, or says it cannot answer — and the runner never
-//! delivers a reply that fails validation, because a reply nobody vouched for
-//! silently changes what the agent was asked to do.
+//! test — its `responder_exec_template` when it declares one, else its
+//! `exec_template` — consulted once after every round. It answers the agent's
+//! question, judges the task finished, or says it cannot answer — and the
+//! runner never delivers a reply that fails validation, because a reply nobody
+//! vouched for silently changes what the agent was asked to do.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use crate::adapters::descriptor_adapter::DescriptorAdapter;
 use crate::adapters::harness::HarnessAdapter;
-use crate::core::{ResponderStopCause, ShellOutcome, run_in_posix_shell};
+use crate::core::{DispatchRole, ResponderStopCause, ShellOutcome, run_in_posix_shell};
 
 use super::render_dispatch_command;
 
@@ -120,7 +121,7 @@ impl ResponderRuntime<'_> {
         // this dispatch runs outside every guarded task env.
         let template = self
             .adapter
-            .cli_exec_command(false, self.model, self.agent_env)
+            .cli_exec_command_for_role(DispatchRole::Responder, self.model, self.agent_env)
             .ok_or(ResponderStopCause::DispatchFailed)?;
         let command = render_dispatch_command(
             &template,
