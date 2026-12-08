@@ -67,6 +67,7 @@ fn extract_record(spec: &SessionSurfaceExtract, record: &Value) -> Option<Sessio
             .flatten()
             .filter_map(|plugin| extract_plugin(spec, plugin))
             .collect(),
+        mcp_servers: Vec::new(),
     })
 }
 

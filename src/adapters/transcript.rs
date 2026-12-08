@@ -90,6 +90,45 @@ pub struct LoadedPlugin {
     pub version: Option<String>,
 }
 
+/// Where a transcript showed an MCP server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpEvidence {
+    /// The session's `init` event listed the server.
+    Init,
+    /// A later `commands_changed` event listed one of the server's prompts.
+    CommandsChanged,
+}
+
+/// One MCP server a dispatch showed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpServer {
+    /// From `init`: the name as reported. From `commands_changed`: the
+    /// normalized server id in `mcp__<id>__<prompt>`.
+    pub name: String,
+    /// The connection status `init` reported (`connected`, `pending`,
+    /// `needs-auth`, ...). Absent for `commands_changed` evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Where `init` said the server came from (`claudeai`, `plugin`). Absent for
+    /// `commands_changed` evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    pub evidence: McpEvidence,
+}
+
+impl McpServer {
+    /// False only for a reported status of `failed`, `needs-auth` or `disabled`.
+    /// Evidence without a status counts as callable: the server showed up, and
+    /// nothing says it could not be used.
+    pub fn could_be_called(&self) -> bool {
+        !matches!(
+            self.status.as_deref(),
+            Some("failed" | "needs-auth" | "disabled")
+        )
+    }
+}
+
 /// What one dispatch reported it could discover, read from that dispatch's own
 /// transcript.
 ///
@@ -98,12 +137,20 @@ pub struct LoadedPlugin {
 /// vectors are empty is a harness positively reporting an empty surface — proof
 /// that nothing live loaded. Collapsing the two would turn "we cannot tell" into
 /// "nothing was there", which is exactly the wrong direction to guess in.
+///
+/// `mcp_servers` is the exception: it is a lower bound. Claude Code writes its
+/// `init` event before account connectors attach, so an empty `mcp_servers`
+/// never proves that no server loaded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionSurface {
     /// Runtime skill identifiers the session could see: staged slugs, natural
     /// names, and namespaced plugin skills (`<plugin>:<skill>`).
     pub advertised_skills: Vec<String>,
     pub loaded_plugins: Vec<LoadedPlugin>,
+    /// MCP servers the transcript showed. Omitted from the serialized surface
+    /// when none were observed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_servers: Vec<McpServer>,
 }
 
 /// A transcript boiled down to the artifacts the pipeline needs.
@@ -129,8 +176,8 @@ pub struct TranscriptSummary {
 
 #[cfg(test)]
 mod tests {
-    use super::{read_jsonl, recorded_command};
-    use serde_json::Value;
+    use super::{McpEvidence, McpServer, SessionSurface, read_jsonl, recorded_command};
+    use serde_json::{Value, json};
     use std::fs;
     use tempfile::TempDir;
 
@@ -198,5 +245,50 @@ mod tests {
             command.starts_with(kept),
             "the record is a prefix of the command"
         );
+    }
+
+    fn server(status: Option<&str>) -> McpServer {
+        McpServer {
+            name: "a".to_string(),
+            status: status.map(str::to_string),
+            source: None,
+            evidence: McpEvidence::Init,
+        }
+    }
+
+    #[test]
+    fn mcp_server_could_be_called_unless_failed_needs_auth_or_disabled() {
+        for status in [Some("connected"), Some("pending"), None] {
+            assert!(server(status).could_be_called(), "{status:?}");
+        }
+        for status in ["failed", "needs-auth", "disabled"] {
+            assert!(!server(Some(status)).could_be_called(), "{status}");
+        }
+    }
+
+    #[test]
+    fn mcp_server_serializes_without_absent_fields_and_a_surface_without_servers_omits_the_key() {
+        let bare = McpServer {
+            name: "a".to_string(),
+            status: None,
+            source: None,
+            evidence: McpEvidence::CommandsChanged,
+        };
+        assert_eq!(
+            serde_json::to_string(&bare).unwrap(),
+            r#"{"name":"a","evidence":"commands_changed"}"#
+        );
+
+        let surface = SessionSurface {
+            advertised_skills: Vec::new(),
+            loaded_plugins: Vec::new(),
+            mcp_servers: Vec::new(),
+        };
+        let value = serde_json::to_value(&surface).unwrap();
+        assert!(value.get("mcp_servers").is_none(), "{value}");
+
+        let parsed: SessionSurface =
+            serde_json::from_value(json!({"advertised_skills": [], "loaded_plugins": []})).unwrap();
+        assert!(parsed.mcp_servers.is_empty());
     }
 }

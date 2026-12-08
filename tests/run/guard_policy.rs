@@ -55,6 +55,17 @@ fn automatic_profiles_compose_and_are_frozen_into_dispatch_and_marker() {
             .iter()
             .any(|command| command == "python -m pytest")
     );
+    // No packaged profile claims `npx` or `bunx`, so neither is restricted.
+    assert!(
+        !policy["allow_commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|command| {
+                let command = command.as_str().unwrap();
+                command.starts_with("npx ") || command.starts_with("bunx ")
+            })
+    );
 
     let marker = read_json(
         &cli_env_dir(&cwd, "g1", "with_skill").join(".claude/skills/.slow-powers-eval-guard.json"),
@@ -150,7 +161,7 @@ fn a_plain_package_json_detects_language_javascript_with_dev_and_start() {
         .collect();
     assert!(commands.contains(&"npm run dev"), "{commands:?}");
     assert!(commands.contains(&"npm run start"), "{commands:?}");
-    for command in ["npm run", "npm exec", "npm ls"] {
+    for command in ["npm run", "npm exec", "npm ls", "npm view", "npm pkg get"] {
         assert!(commands.contains(&command), "{command}: {commands:?}");
     }
     assert!(!commands.contains(&"npx next dev"), "{commands:?}");

@@ -14,7 +14,9 @@ A command that violates both layers is denied once, with a verdict that names ea
 so the denial never points at a fix that cannot unblock the command:
 
 - Direct write and patch tools must target the task environment.
-- Shell redirects and `tee` targets must resolve inside the task environment.
+- Shell redirects and `tee` targets must resolve inside the task environment. A command inside an
+  unquoted group `( … )` or `$( … )` substitution is read as a command of its own, so a redirect,
+  Git command, or recognized mutation there is checked like any other.
 - Remote Git mutations and repository-routing escapes are blocked.
 - `git worktree add` and `git worktree move` must place their working tree inside the task
   environment. The path is the first positional argument after `add`, or the destination (the last
@@ -99,8 +101,10 @@ The `guard` object accepts three arrays:
 Command rules cannot contain pipes, separators, redirects, variable expansions, or command
 substitutions. Eval validation rejects those shapes. Matching normalizes an executable path to its
 basename, skips leading environment assignments, and understands the `env`, `command`, `exec`,
-`nice`, and `timeout` wrappers. A literal command passed through `sh -c`, `bash -c`, or `zsh -c` is
-matched recursively. Every segment of a compound command must be allowed independently.
+`nice`, and `timeout` wrappers. A literal command passed to `sh`, `bash`, `dash`, `ksh`, or `zsh`
+with `-c`, or with a flag cluster that contains `c` such as `-lc`, is matched recursively. Commands
+inside an unquoted `( … )` group or `$( … )` substitution are matched as segments of their own.
+Every segment of a compound command must be allowed independently.
 
 For example, this policy permits the listed Next.js lifecycle scripts but claims no other npm
 subcommands:
@@ -134,11 +138,15 @@ The packaged profiles are:
 - `language/javascript` is detected from `package.json`. It allows npm install, CI, test, build,
   dev, start, lint, and typecheck commands, plus corresponding pnpm, Yarn, and Bun install, add,
   test, build, dev, start, lint, and typecheck commands. It also allows `run <script>` for any
-  script name, `exec`, and the listing commands (`npm ls`, `pnpm ls`, `yarn list`, `bun pm ls`).
-  The profile does not read `package.json` to check that a script exists.
+  script name, `exec`, the listing commands (`npm ls`, `pnpm ls`, `yarn list`, `bun pm ls`), and the
+  read-only `npm view` and `npm pkg get`. The profile does not read `package.json` to check that a
+  script exists: a script body is shell the agent can edit, so a name check adds no containment, and
+  the policy is frozen before the run starts.
 - `framework/nextjs` is detected when `package.json` declares a `next` dependency. It allows npm,
-  pnpm, Yarn, and Bun dev, build, and start scripts, plus direct `next` invocations through `npx`,
-  `pnpm exec`, `yarn`, and `bunx`.
+  pnpm, Yarn, and Bun dev, build, and start scripts, plus direct `next` invocations through
+  `pnpm exec` and `yarn`. It does not restrict `npx` or `bunx`: a profile row for a tool denies every
+  other use of that tool, and no packaged profile has one for them, so only the containment checks
+  apply to them.
 - `language/python` is detected from `pyproject.toml`, `setup.py`, or a
   `requirements*.txt` file. It allows pip installs, Python module invocations for pip, build,
   pytest, and unittest, and direct `pytest`.
@@ -186,6 +194,12 @@ redirects point to, and Git ignores it.
 
 Command matching is by token prefix: an `allow_commands` entry allows every command that starts
 with those tokens, so `npm run` allows `npm run <anything>`.
+
+The scanner is not a shell parser. It reads unquoted `( … )` groups and `$( … )` bodies, and it
+unwraps a shell run with `-c` or a flag cluster that contains `c`. It does not read a substitution
+inside double quotes or backticks, a script file, or a shell started with an option that takes an
+argument before `-c` (`bash -o pipefail -c`). `detect-stray-writes` audits what it cannot read after
+the run.
 
 The command policy is not a complete shell sandbox. Keep task environments isolated, inspect guard
 denials and stray-write findings during ingest, and use narrow `allow_commands` entries when the

@@ -7,6 +7,10 @@
 //! evidence so `aggregate` can tell a real collision from a correctly-isolated
 //! run instead of warning about both.
 //!
+//! The report also carries the MCP servers each dispatch showed. Unlike the skill
+//! and plugin rosters, that list is a lower bound: an empty one never proves that
+//! no server loaded.
+//!
 //! Only written when the harness can report a surface, so a missing file always
 //! means "cannot report" rather than "nothing loaded". Within a task, evidence is
 //! per round: isolation has to hold for the initial dispatch *and* every resumed
@@ -16,7 +20,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::adapters::SessionSurface;
+use crate::adapters::{McpServer, SessionSurface};
 use crate::core::fs::write_json;
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::io::now_iso8601;
@@ -92,6 +96,17 @@ impl TaskSessionSurface {
                 None => plugin.name == bare,
             })
     }
+
+    /// Servers any round showed that an agent could call (see
+    /// [`McpServer::could_be_called`]). Evidence only: a task with none may
+    /// still have had a server the transcript never revealed.
+    pub(crate) fn callable_mcp_servers(&self) -> impl Iterator<Item = &McpServer> {
+        self.rounds
+            .iter()
+            .filter_map(|round| round.surface.as_ref())
+            .flat_map(|surface| &surface.mcp_servers)
+            .filter(|server| server.could_be_called())
+    }
 }
 
 impl SessionSurfaceReport {
@@ -138,8 +153,17 @@ pub(crate) fn write_report(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapters::LoadedPlugin;
+    use crate::adapters::{LoadedPlugin, McpEvidence, McpServer};
     use tempfile::TempDir;
+
+    fn server(name: &str, status: Option<&str>, evidence: McpEvidence) -> McpServer {
+        McpServer {
+            name: name.to_string(),
+            status: status.map(str::to_string),
+            source: None,
+            evidence,
+        }
+    }
 
     fn surface(skills: &[&str], plugins: &[(&str, Option<&str>)]) -> SessionSurface {
         SessionSurface {
@@ -152,6 +176,7 @@ mod tests {
                     version: None,
                 })
                 .collect(),
+            mcp_servers: Vec::new(),
         }
     }
 
@@ -244,6 +269,40 @@ mod tests {
             },
         ]);
         assert!(contaminated.advertises("slow-powers:hardening-plans"));
+    }
+
+    #[test]
+    fn callable_mcp_servers_skips_servers_that_cannot_be_called() {
+        let round = |round, mcp_servers| RoundSurface {
+            round,
+            surface: Some(SessionSurface {
+                mcp_servers,
+                ..surface(&[], &[])
+            }),
+        };
+        let task = task(vec![
+            round(
+                1,
+                vec![
+                    server("connected-one", Some("connected"), McpEvidence::Init),
+                    server("needs-login", Some("needs-auth"), McpEvidence::Init),
+                ],
+            ),
+            round(
+                2,
+                vec![server("prompt-only", None, McpEvidence::CommandsChanged)],
+            ),
+            RoundSurface {
+                round: 3,
+                surface: None,
+            },
+        ]);
+
+        let names: Vec<&str> = task
+            .callable_mcp_servers()
+            .map(|server| server.name.as_str())
+            .collect();
+        assert_eq!(names, ["connected-one", "prompt-only"]);
     }
 
     #[test]

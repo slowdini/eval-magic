@@ -331,6 +331,58 @@ fn a_responder_run_that_reaches_max_turns_is_recorded_not_failed() {
     );
 }
 
+/// The responder runs its own command when the harness declares one. The stub
+/// every other consultation here uses is still the agent's `exec_template`, and
+/// its canned verdict carries a different rationale, so the reply that reaches
+/// the agent shows which command answered.
+#[test]
+fn a_consultation_runs_the_responder_exec_template() {
+    const ROLE_ANSWER: &str = r#"{\"verdict\":\"answer\",\"reply\":\"An in-process LRU is fine.\",\"rationale\":\"answered by the responder template\"}"#;
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), &responder_evals(Some(1)));
+    prepare(&skill_dir, &cwd);
+    stub_rounds(
+        tmp.path(),
+        &cwd,
+        "Which cache should I use?",
+        "Caching is in place.",
+        &[("1", ANSWER)],
+    );
+    // The trailing `:` names the two paths a role template must reference; the
+    // builtin ignores the words it expands to.
+    set_dispatch_field(
+        &cwd,
+        "responder_exec_template",
+        &format!(
+            "{} && : <eval-root> <dispatch_prompt_path>",
+            fixture(&[
+                "--text",
+                ROLE_ANSWER,
+                "--write",
+                "<outputs_dir>/verdict.json"
+            ])
+        ),
+    );
+
+    dispatch_one(&skill_dir, &cwd, "codex", 0, false)
+        .assert()
+        .success();
+
+    let conversation = conversation_of(&cwd, 0);
+    let synthesized = conversation["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["type"] == "user_message")
+        .nth(1)
+        .expect("the responder delivered a second user turn");
+    assert_eq!(
+        synthesized["origin"]["rationale"], "answered by the responder template",
+        "{conversation}"
+    );
+}
+
 /// A responder needs the same native-resume capability a scripted array does:
 /// starting a fresh session each round would make the answer meaningless. `run`
 /// has to say so at prep time, not leave it to fail mid-dispatch.

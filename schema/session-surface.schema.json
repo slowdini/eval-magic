@@ -85,7 +85,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["advertised_skills", "loaded_plugins"],
-      "description": "Present means the transcript reported a roster; empty arrays are a positive report that nothing was discoverable.",
+      "description": "Present means the transcript reported a roster. For `advertised_skills` and `loaded_plugins`, an empty array is a positive report that nothing was discoverable. `mcp_servers` is never proof of absence.",
       "properties": {
         "advertised_skills": {
           "type": "array",
@@ -100,6 +100,13 @@
           "items": {
             "$ref": "#/$defs/plugin"
           }
+        },
+        "mcp_servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mcp_server"
+          },
+          "description": "MCP servers this dispatch showed. A lower bound: absence or an empty array never proves that none loaded, because Claude Code writes the init event before account connectors attach and `commands_changed` shows only servers that expose prompts."
         }
       }
     },
@@ -121,6 +128,32 @@
         "version": {
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "mcp_server": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "evidence"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "From init: the name as reported. From commands_changed: Claude's normalized server id, the `<id>` of `mcp__<id>__<prompt>` (`claude.ai Notion` becomes `claude_ai_Notion`)."
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Connection status the init event reported, for example `connected`, `pending`, `needs-auth`, `failed`, `disabled`. Absent for commands_changed evidence."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Where the server came from as the init event reported it, for example `claudeai` or `plugin`. Absent for commands_changed evidence."
+        },
+        "evidence": {
+          "enum": ["init", "commands_changed"],
+          "description": "Which event showed the server. A server both events showed is listed once, as init."
         }
       }
     }

@@ -12,6 +12,8 @@ allow_commands = [
   "npm run",
   "npm exec",
   "npm ls",
+  "npm view",
+  "npm pkg get",
   "pnpm install",
   "pnpm add",
   "pnpm test",

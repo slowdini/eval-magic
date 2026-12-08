@@ -16,7 +16,9 @@ Native conversation resume remains optional; an eval that declares scripted `tur
 ## One dispatch mechanism
 
 `eval-magic dispatch` runs every task — one-shot, scripted, and judge alike — through the harness
-CLI, one subprocess per round, `--jobs` tasks at a time. A scripted eval resumes one harness-native
+CLI, one subprocess per round, `--jobs` tasks at a time. A judge or responder runs the command
+its harness declares for that role (`judge_exec_template`, `responder_exec_template`) and falls
+back to `exec_template` when it declares none. A scripted eval resumes one harness-native
 session across its rounds in one `eval_root`. The **generated artifacts are the runtime source of
 truth** for how to dispatch: `run` writes `RUNBOOK.md` and `dispatch-manifest.md` naming the exact
 command for the selected harness — hand-maintained docs never carry command recipes. Eval-agent
@@ -38,7 +40,7 @@ A harness qualifies at baseline when its descriptor provides:
 
 That baseline already yields a working eval: `llm_judge` assertions grade soft behavior,
 runner-owned `command_check` assertions can inject held-out files and execute deterministically,
-runner-owned final-environment metrics land in `diff-scope.json` with the diff itself in
+runner-owned final-environment metrics land in `diff-scope.json` with the environment's diff in
 `diff.patch`, `diff_scope` assertions gate files/lines deterministically, and the
 `detect-stray-writes` post-pass (folded into `ingest`) audits
 writes that leave the private task environment. `dispatch` records monotonic eval-agent subprocess
@@ -103,8 +105,9 @@ During `ingest`, before any held-out setup is injected, Git measures the final e
 that ref. The runner seeds a scratch index from the baseline, brings it up to the working tree with
 one `git add`, and diffs the two trees — so creations, modifications, and deletions all fall out of
 one pass, and an untracked creation is not missed. Raw `files_touched`, `lines_added`,
-`lines_removed`, and zero-context `hunks` go to `diff-scope.json`, alongside the changed-file list;
-the diff itself goes to `diff.patch` beside it, capped and marked when a diff exceeds the cap.
+`lines_removed`, and zero-context `hunks` go to `diff-scope.json` as totals plus one entry per diff,
+each with its own changed-file list and patch; the environment's patch is `diff.patch`, beside it,
+capped and marked when a diff exceeds the cap.
 `benchmark.json` preserves the metrics per run even without a `diff_scope` assertion. An assertion
 may gate `max_files_touched`, `max_lines_changed` (added plus removed), and the paths changed
 (`allowed_paths`, `forbidden_paths`), alone or together.
@@ -232,16 +235,16 @@ A scripted turn is gated by `agent_asks` (`?`) plus the optional response regex.
 *derives* each turn by consulting a small model, once after every round, and records that origin on
 the turn itself. **The responder needs no descriptor field and no named capability of its own:** it
 reads the round's last assistant message out of `final_text`, which every transcript parser already
-normalizes, and it dispatches its own consultations through the same `[dispatch].exec_template` a
-judge uses. Every harness that resolves a resume template gets it for free, and none can be
-"missing" it.
+normalizes, and it dispatches its own consultations through `[dispatch].responder_exec_template`
+when the harness declares one, else `[dispatch].exec_template`. Every harness that resolves a resume
+template gets it for free, and none can be "missing" it.
 
 That portability is not a happy accident, it is forced. A dispatch runs headless with stdin
 detached, so a harness-native question tool has no channel to be answered on; the runner can only
 send free text as the next user turn. Text is therefore the only mechanism that fits, and it is the
 one every transcript parser already normalizes into `final_text`.
 
-A consultation binds the exec template's placeholders the way a judge dispatch does — guard
+A consultation binds its template's placeholders the way a judge dispatch does — guard
 arguments off, its own capture directory, its own prompt — with one addition: `<eval-root>` is the
 run's `responder/turn-N/` directory rather than the task env. A consultation must not be able to
 write into the codebase under measurement, nor inherit that codebase's `CLAUDE.md` as instructions
@@ -331,7 +334,9 @@ the templates parse as JSON, and that their `{command}`/`{matcher}`/`{reason}` p
 in string values. Patch payload extraction accepts structured `files` plus raw
 `command`/`patch`/`input`/`content`/`patchText` bodies and validates every source and destination.
 The quote-aware Bash scanner resolves literal redirect and `tee` targets from the invocation cwd;
-dynamic, malformed, or outside targets remain denied. It allows local Git inspection, staging,
+dynamic, malformed, or outside targets remain denied. It reads unquoted `( … )` groups and `$( … )`
+bodies as commands of their own and unwraps `sh`, `bash`, `dash`, `ksh`, and `zsh` run with `-c` or
+a flag cluster containing `c`. It allows local Git inspection, staging,
 commits, and branching within the task boundary, but denies outside/dynamic repository routing,
 `git worktree add` or `git worktree move` whose working-tree path is outside the task boundary, dynamic, or missing,
 remote-capable subcommands, mutating `git remote`, and remote/url config writes.
@@ -380,7 +385,8 @@ remain warnings when preserved. Schema-v2 and historical unversioned artifacts r
 
 *Why harness-specific:* only some CLIs announce what a session could discover. Claude Code's
 stream-json opens with a `system`/`init` event carrying `skills` and `plugins`; Codex announces a
-bare `thread_id` on `thread.started` and OpenCode's envelope carries no roster at all.
+bare `thread_id` on `thread.started` and OpenCode's envelope carries no roster at all. Only Claude
+Code announces MCP servers.
 
 *What it unlocks:* verified shadow findings. `record-runs` collects each dispatch's reported
 roster — per round, so resumed turns are covered — into `session-surface.json`, then resolves every
@@ -406,8 +412,19 @@ it is authoritative, even if a named parser also has legacy surface support.
 
 *Capability:* session-surface extraction is generic descriptor data. Parser-only descriptors retain
 named-parser fallback for compatibility; the built-in Claude descriptor uses the declarative
-mapping. This is additive descriptor schema surface, so it does not change the
-version or shape of `session-surface.json`.
+mapping. The descriptor schema is unchanged; `session-surface.json` gains an optional
+`mcp_servers` array per round surface.
+
+*MCP evidence:* Claude Code's capture also carries the MCP servers a dispatch showed, from the
+`init` event's `mcp_servers` and from `mcp__<server>__<prompt>` commands in later
+`commands_changed` events. The named parser `claude-stream-json` supplies it and
+`TranscriptSection::parse_session_surface` overlays it onto whichever surface the declarative mapping
+or the parser produced, so a descriptor with only declarative extraction gets none. The overlay never
+turns an unreported surface into a reported one. Unlike the skill and plugin rosters, the list is a
+lower bound: `init` is written before account connectors attach and `commands_changed` shows only
+servers that expose prompts, so an empty or absent `mcp_servers` never proves that none loaded.
+`record-runs` counts the dispatches that had a server an agent could call (not `failed`,
+`needs-auth` or `disabled`) and `ingest` warns about them.
 
 *Fallback:* no preflight — the run proceeds with no shadow report. This does not prove the live
 environment is clean; the operator must check any harness-native global discovery sources.
@@ -478,15 +495,17 @@ runner to run, and `dispatch` fails for that harness.
 *Fallback:* none. The `run` preflight rejects a descriptor without `exec_template`, so the gap
 surfaces before a workspace is built.
 
-*Descriptor fields:* the `[dispatch]` table — `env`, `exec_template`, `next_steps_template`,
-`manifest_template`, `guard_args`, `model_note`. Templates carry
-`{model_arg}`/`{guard_args}` slots the renderer fills for eval-agent dispatches, plus `{mode_args}`
-when a `[plan_mode]` table backs it; a judge dispatch
-reuses `exec_template` with `guard_args` deliberately empty, because judges run from the iteration
-directory outside every guarded task env. `env` contains non-secret eval-agent defaults, applied
-per task when the runner spawns the command; unset keys inherit the host environment and no
-timezone default is imposed. Validation rejects a template whose placeholder has no backing
-field.
+*Descriptor fields:* the `[dispatch]` table — `env`, `exec_template`, `judge_exec_template`,
+`responder_exec_template`, `next_steps_template`, `manifest_template`, `guard_args`, `model_note`.
+Templates carry `{model_arg}`/`{guard_args}` slots the renderer fills for eval-agent dispatches,
+plus `{mode_args}` when a `[plan_mode]` table backs it. A judge or responder dispatch runs its own
+role template when the descriptor declares one and `exec_template` otherwise, always with
+`guard_args` deliberately empty, because judges and responders run outside every guarded task env.
+A role template must reference `<eval-root>`, `<dispatch_prompt_path>`, and `<outputs_dir>`, must
+not reference `{guard_args}`, and requires `exec_template`. `env` contains non-secret defaults,
+applied per task when the runner spawns an eval-agent, responder, or judge command; unset keys
+inherit the host environment and no timezone default is imposed. Validation rejects a template
+whose placeholder has no backing field.
 
 ## Current support
 

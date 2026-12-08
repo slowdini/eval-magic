@@ -73,3 +73,66 @@ fn claude_warning_points_at_events_file() {
         "CLI dispatch doesn't use agent_description: {warning}"
     );
 }
+
+const MCP_WARNING_TAIL: &str = "An eval agent can call their tools, and they change the tool \
+     surface and token counts. See mcp_servers in session-surface.json; `eval-magic docs \
+     isolation` covers keeping claude.ai connectors out.";
+
+fn mcp_result(dispatches: usize, names: &[&str]) -> RecordRunsResult {
+    RecordRunsResult {
+        dispatches_with_mcp_servers: dispatches,
+        mcp_server_names: names.iter().map(|name| (*name).to_string()).collect(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn no_mcp_warning_when_no_dispatch_had_a_callable_server() {
+    assert_eq!(RecordRunsResult::default().mcp_server_warning(), None);
+    // Names alone never warn; the dispatch count is the trigger.
+    assert_eq!(
+        mcp_result(0, &["claude_ai_Notion"]).mcp_server_warning(),
+        None
+    );
+}
+
+#[test]
+fn mcp_warning_names_the_count_and_servers() {
+    let warning = mcp_result(3, &["claude_ai_Notion", "plugin:context7:context7"])
+        .mcp_server_warning()
+        .unwrap();
+    assert_eq!(
+        warning,
+        format!(
+            "⚠ 3 dispatches had MCP servers attached: claude_ai_Notion, \
+             plugin:context7:context7. {MCP_WARNING_TAIL}"
+        )
+    );
+
+    let singular = mcp_result(1, &["claude_ai_Notion"])
+        .mcp_server_warning()
+        .unwrap();
+    assert_eq!(
+        singular,
+        format!("⚠ 1 dispatch had MCP servers attached: claude_ai_Notion. {MCP_WARNING_TAIL}")
+    );
+}
+
+#[test]
+fn mcp_warning_caps_the_names_at_five() {
+    let names = ["a", "b", "c", "d", "e", "f", "g"];
+    let warning = mcp_result(2, &names).mcp_server_warning().unwrap();
+    assert_eq!(
+        warning,
+        format!(
+            "⚠ 2 dispatches had MCP servers attached: a, b, c, d, e, and 2 more. \
+             {MCP_WARNING_TAIL}"
+        )
+    );
+
+    let exactly_five = mcp_result(2, &names[..5]).mcp_server_warning().unwrap();
+    assert!(
+        exactly_five.contains("a, b, c, d, e. An eval agent"),
+        "{exactly_five}"
+    );
+}

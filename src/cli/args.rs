@@ -360,8 +360,10 @@ pub struct DispatchArgs {
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..))]
     pub jobs: u32,
     /// Dispatch the judge tasks `ingest` emitted instead of the eval tasks.
-    /// Skips existing nonempty responses, prints `N/M verdicts present`, and
-    /// exits nonzero while any are missing; rerun to fill the gaps.
+    /// Each judge runs the harness's `judge_exec_template` when it declares one,
+    /// else its `exec_template`. Skips existing nonempty responses, prints
+    /// `N/M verdicts present`, and exits nonzero while any are missing; rerun to
+    /// fill the gaps. See `eval-magic docs byoh`.
     #[arg(long)]
     pub judges: bool,
 }
@@ -444,8 +446,9 @@ pub(crate) enum Commands {
     /// picks it up.
     ///
     /// A responder task adds one small consultation after every round, run
-    /// through the same harness on `run --responder-model` and captured under
-    /// the run's `responder/` directory. A responder that produced no usable
+    /// on `run --responder-model` through the harness's
+    /// `responder_exec_template` when it declares one, else its `exec_template`,
+    /// and captured under the run's `responder/` directory. A responder that produced no usable
     /// reply, or that hit its `max_turns` bound, is recorded and warned about by
     /// cause: the run ended mid-task, so read its last assistant message before
     /// trusting it. See `eval-magic docs conversations`.
@@ -503,8 +506,9 @@ pub(crate) enum Commands {
     /// `guard-denials.json` (including tasks without `run.json`). Malformed raw
     /// records fail with their source path and line number. It measures the
     /// finished environment against the `eval-magic/baseline` ref it was marked
-    /// with, writing always-on files/lines/hunks and the changed-file list to
-    /// `diff-scope.json` and the diff itself to `diff.patch`, grades
+    /// with, writing always-on files/lines/hunks totals and, per diff, the
+    /// changed-file list to `diff-scope.json` and the environment's diff to
+    /// `diff.patch`, grades
     /// `transcript_check` assertions (tool patterns match native names plus the
     /// portable spellings the descriptors declare for that tool's role), prepares
     /// `diff_scope` grading for finalize, injects held-out
@@ -545,8 +549,8 @@ pub(crate) enum Commands {
     /// records the result without counting it), so `pass_rate` is the weighted
     /// mean while `passed`/`failed`/`total` stay plain counts. See
     /// `eval-magic docs assertions`.
-    /// The per-run changed-file list and `diff.patch` stay beside each run rather
-    /// than being rolled up. If a live
+    /// Each run's per-diff changed-file lists and its `diff.patch` (the
+    /// environment's diff) stay beside the run rather than being rolled up. If a live
     /// guard remains armed — the cwd guard, or any per-task Cli env guard — prints
     /// a `teardown` reminder before source edits. Requires `--iteration`.
     Finalize(CommonArgs),
@@ -581,8 +585,11 @@ pub(crate) enum Commands {
     /// becomes `isolated` and raises no validity warning; refuting requires every
     /// cell to have reported, so a missing transcript leaves it unverified rather
     /// than isolated. No file is written for a harness that cannot report a
-    /// surface, so its absence never reads as "nothing loaded". See
-    /// `eval-magic docs isolation`.
+    /// surface, so its absence never reads as "nothing loaded". For Claude Code
+    /// it also lists, under `mcp_servers`, the MCP servers each dispatch showed
+    /// (from the `init` and `commands_changed` events), and warns when a dispatch
+    /// had one an agent could call. That list is a lower bound, so an empty one
+    /// never proves that none loaded. See `eval-magic docs isolation`.
     RecordRuns(CommonArgs),
     /// Detect writes outside each private task environment.
     ///
@@ -598,9 +605,9 @@ pub(crate) enum Commands {
     DetectStrayWrites(CommonArgs),
     /// Grade run records (runner checks + LLM-judge task emission).
     ///
-    /// Captures always-on final-environment files/lines/hunks plus the
-    /// changed-file list in `diff-scope.json`, writes the diff itself to
-    /// `diff.patch` beside it (truncated with a marker past its size cap),
+    /// Captures always-on final-environment files/lines/hunks totals plus, per
+    /// diff, the changed-file list in `diff-scope.json`, writes the environment's
+    /// diff to `diff.patch` beside it (truncated with a marker past its size cap),
     /// and evaluates `transcript_check` assertions directly: regex against
     /// tool invocations or, for scripted evals, assistant messages across rounds.
     /// Checks can require a match before the final completion claim or before the
@@ -686,8 +693,9 @@ pub(crate) enum Commands {
     /// The resolved descriptor's `isolates_live_sources = true` assertion
     /// suppresses only operator-environment findings; codebase findings require
     /// the eval's separate `codebase.exclude_skill_sources` policy. The benchmark
-    /// also carries raw per-run files/lines/hunks from `diff-scope.json`. Each run's
-    /// changed-file list and its `diff.patch` stay in the run directory. Shadow
+    /// also carries raw per-run files/lines/hunks totals from `diff-scope.json`. Each
+    /// run's per-diff changed-file lists and the environment's `diff.patch` stay in
+    /// the run directory. Shadow
     /// findings retain their intrinsic warning or comparison-invalid severity,
     /// per-cell appearances, resolution, and remediation. A timing metric with
     /// `n: 0` is unavailable, not a measured zero. The top-level `diff_scope` field

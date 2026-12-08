@@ -138,6 +138,21 @@ impl TranscriptParser {
             | TranscriptParser::OpencodeEvents => Ok(None),
         }
     }
+
+    /// Parse the MCP servers the session showed. Empty for parsers whose streams
+    /// announce none. Always a lower bound: an empty result never shows that no
+    /// server loaded.
+    pub(crate) fn parse_mcp_servers(self, path: &Path) -> io::Result<Vec<super::McpServer>> {
+        match self {
+            TranscriptParser::ClaudeStreamJson => {
+                super::claude_code::stream_json::parse_claude_mcp_servers(path)
+            }
+            TranscriptParser::AntigravityStreamJson
+            | TranscriptParser::ClineJson
+            | TranscriptParser::CodexItems
+            | TranscriptParser::OpencodeEvents => Ok(Vec::new()),
+        }
+    }
 }
 
 /// Staged-slug generators, for harnesses whose naming rules need

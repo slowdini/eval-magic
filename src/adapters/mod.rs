@@ -52,4 +52,6 @@ pub use skill_shadow::{
     ShadowResolution, ShadowRoot, ShadowRootScope, ShadowSeverity, ShadowSkillRole, ShadowSource,
     ShadowSourceKind, ShadowSourceOrigin, format_shadow_banner, shadow_validity_warnings,
 };
-pub use transcript::{LoadedPlugin, PermissionDenial, SessionSurface, TranscriptSummary};
+pub use transcript::{
+    LoadedPlugin, McpEvidence, McpServer, PermissionDenial, SessionSurface, TranscriptSummary,
+};
