@@ -206,7 +206,7 @@ Which ignore files get the block is detected from the codebase's own tooling:
 | Detected | Ignore file | Created when the project has none |
 | --- | --- | --- |
 | Prettier | `.prettierignore` | yes |
-| ESLint | `.eslintignore` | no — ESLint 9's flat config no longer reads it |
+| ESLint | `.eslintignore` | no — ESLint 9's flat config no longer reads it; `run` warns when it is missing |
 | Stylelint | `.stylelintignore` | yes |
 | markdownlint | `.markdownlintignore` | yes |
 | Docker | `.dockerignore` | yes |
@@ -214,6 +214,14 @@ Which ignore files get the block is detected from the codebase's own tooling:
 Detection reads config-file markers and `package.json` dependencies anywhere in the tree. The list
 is short because the ignore-file convention is: Python, Rust, and Go formatters have no ignore file
 and already skip dot-directories, so they never see the staged skills in the first place.
+
+When ESLint is detected and the project has no `.eslintignore`, `run` cannot hide the staged skills
+from it, and prints one warning that says so. A legacy `.eslintrc` project fixes this by declaring
+`"ignore_files": [".eslintignore"]`, which creates the file. A flat config (`eslint.config.*`)
+reads no ignore file, so there is nothing to write: add the framework paths to the config's
+`ignores` (an overlay of the config file does it), or declare `"ignore_files": []` to accept the
+gap and silence the warning. Without one of those, `eslint .` lints the staged skill's `.ts` and
+`.js` files in the treatment arm only.
 
 Name the ignore files yourself when the project's are somewhere detection will not look, or when
 you want none at all:

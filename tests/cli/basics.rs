@@ -148,6 +148,17 @@ fn run_help_mentions_files_commit() {
         .stdout(contains("files_commit"));
 }
 
+/// `run` warns about a detected ESLint project with no ignore file; the help
+/// has to say so. One token, because clap wraps lines.
+#[test]
+fn run_help_names_the_eslint_advisory() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains(".eslintignore"));
+}
+
 #[test]
 fn run_help_documents_cost_and_runbook_authority() {
     skill_eval()

@@ -92,6 +92,8 @@ fn keeps_the_framework_ignore_contract_and_its_override() {
         .stdout(contains("ignore_files"))
         .stdout(contains(".prettierignore"))
         .stdout(contains(".eslintignore"))
+        .stdout(contains("flat config"))
+        .stdout(contains("`eslint .` lints the staged skill's"))
         .stdout(contains(">>> eval-magic framework files >>>"))
         .stdout(contains("both arms"))
         .stdout(contains("replaces detection"))

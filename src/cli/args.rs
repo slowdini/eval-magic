@@ -472,7 +472,9 @@ pub(crate) enum Commands {
     /// (`.prettierignore` and friends, detected from the codebase's tooling)
     /// taught to skip them — identically in both arms, so a project lint step
     /// cannot fail in the treatment arm alone. Set the codebase's `ignore_files`
-    /// to name those files yourself, or to `[]` to opt out. See
+    /// to name those files yourself, or to `[]` to opt out. Where a detected
+    /// tool's ignore file is missing and may not be created (ESLint's
+    /// `.eslintignore`), `run` warns instead and names the remedies. See
     /// `eval-magic docs codebase`.
     Run(RunArgs),
     /// Run every task in a prepared iteration through its harness CLI.

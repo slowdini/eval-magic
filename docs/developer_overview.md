@@ -61,8 +61,9 @@ preconditions, handoffs, and recovery commands.
 - `guard-profiles/` contains packaged command-policy defaults discovered and embedded by `build.rs`.
 - `ignore-profiles/` contains packaged tool-ignore targets, discovered and embedded the same way:
   which ignore file a detected formatter or linter reads, so `run` can hide the framework's own
-  staged files from a sourced codebase's tooling. Both families detect through
-  `src/core/tree_profiles.rs`.
+  staged files from a sourced codebase's tooling. A profile can carry `advice_when_missing`, the
+  sentence `run` prints when the tool is detected but its ignore file is absent and may not be
+  created. Both families detect through `src/core/tree_profiles.rs`.
 - `profiles/` contains the `RUNBOOK.md` prose template, embedded in the binary.
 - `tests/cli/` covers CLI and packaging contracts; `tests/run/` covers campaign behavior across
   the run boundary. Focused unit tests normally live beside the implementation.
