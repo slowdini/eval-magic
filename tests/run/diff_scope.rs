@@ -565,3 +565,72 @@ fn revision_mode_measures_and_captures_the_diff_for_both_arms() {
         "the skill source must still reach conditions.json: {conditions}"
     );
 }
+
+#[test]
+fn ingest_measures_from_the_overlay_commit_when_the_overlay_is_its_own_commit() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let config = json!({
+        "skill_name": "mr-review",
+        "evals": [{
+            "id": "edit",
+            "prompt": "fix source.txt",
+            "expected_output": "fixed",
+            "skill_should_trigger": false,
+            "files": ["source.txt"],
+            "files_commit": {
+                "message": "refactor(app): rewrite source",
+                "author": "Priya Raman <priya@example.com>",
+                "date": "2026-03-02T16:40:00Z"
+            }
+        }]
+    });
+    let (skill_dir, cwd) = setup(tmp.path(), &config.to_string());
+    fs::write(skill_dir.join("mr-review/evals/source.txt"), "old\n").unwrap();
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    for task in dispatch["tasks"].as_array().unwrap() {
+        let eval_root = Path::new(task["eval_root"].as_str().unwrap());
+        write_default_task_result(&cwd, task, "done");
+        if task["condition"] == "with_skill" {
+            fs::write(eval_root.join("source.txt"), "new\n").unwrap();
+        }
+    }
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["ingest", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--iteration",
+            "1",
+            "--harness",
+            "claude-code",
+        ])
+        .assert()
+        .success();
+
+    let with_dir = iteration_dir(&cwd).join("eval-edit/with_skill");
+    let with = read_json(&with_dir.join("diff-scope.json"));
+    assert_eq!(with["files_touched"], 1);
+    assert_eq!(
+        with["files"],
+        json!([
+            { "path": "source.txt", "status": "modified", "lines_added": 1, "lines_removed": 1 },
+        ])
+    );
+    let patch = read_str(&with_dir.join("diff.patch"));
+    assert!(patch.contains("-old"), "{patch}");
+    assert!(patch.contains("+new"), "{patch}");
+    assert!(!patch.contains(".claude"), "{patch}");
+    assert!(!patch.contains("eval-magic"), "{patch}");
+}
