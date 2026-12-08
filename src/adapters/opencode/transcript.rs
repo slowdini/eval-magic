@@ -11,9 +11,11 @@
 //! the envelope timestamps.
 
 use crate::adapters::TranscriptSummary;
-use crate::adapters::transcript::{PermissionDenial, TranscriptEvent, read_jsonl};
+use crate::adapters::transcript::{
+    PermissionDenial, TranscriptEvent, read_jsonl, recorded_command,
+};
 use crate::core::ToolInvocation;
-use crate::sandbox::GUARD_REASON_PREFIX;
+use crate::sandbox::{GUARD_REASON_PREFIX, command_arg};
 use serde_json::Value;
 use std::io;
 use std::path::Path;
@@ -128,7 +130,8 @@ pub fn parse_opencode_events(jsonl_path: &Path) -> io::Result<Vec<ToolInvocation
 /// guessing from result text. The ruleset JSON and any correction feedback are
 /// stripped from the reason; the guard reason is kept verbatim so the pipeline
 /// can attribute it via [`GUARD_REASON_PREFIX`]. Records the refused input's
-/// *keys*, never its values.
+/// *keys*, never its values; the one value kept is a shell tool's bounded
+/// `command`.
 pub fn parse_opencode_permission_denials(jsonl_path: &Path) -> io::Result<Vec<PermissionDenial>> {
     let records = match read_jsonl::<Value>(jsonl_path) {
         Ok(records) => records,
@@ -163,6 +166,7 @@ fn permission_denial_from_event(record: &Value) -> Option<PermissionDenial> {
         tool: tool.to_string(),
         reason: Some(reason),
         input_keys,
+        command: recorded_command(tool, state.get("input").and_then(command_arg)),
     })
 }
 

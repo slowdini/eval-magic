@@ -24,6 +24,7 @@ fn extracts_approval_policy_denial_from_sibling_stderr_capture() {
             tool: "Bash".into(),
             reason: Some("approval required by policy, but AskForApproval is set to Never".into()),
             input_keys: vec!["command".into()],
+            command: Some("/bin/zsh -lc pwd".into()),
         }]
     );
 }
@@ -50,6 +51,7 @@ fn extracts_explicit_rule_denial_without_copying_the_command_into_the_reason() {
             tool: "Bash".into(),
             reason: Some("permission-denial probe".into()),
             input_keys: vec!["command".into()],
+            command: Some("/bin/zsh -lc pwd".into()),
         }]
     );
     assert!(!denials[0].reason.as_deref().unwrap().contains("/bin/zsh"));
@@ -75,6 +77,7 @@ fn extracts_pre_tool_use_shell_denial_and_preserves_guard_attribution() {
             tool: "Bash".into(),
             reason: Some("eval guard: probe denial".into()),
             input_keys: vec!["command".into()],
+            command: Some("pwd".into()),
         }]
     );
 }
@@ -104,6 +107,7 @@ fn extracts_pre_tool_use_patch_denial_without_copying_patch_payload() {
             tool: "apply_patch".into(),
             reason: Some("eval guard: probe denial".into()),
             input_keys: vec!["command".into()],
+            command: None,
         }]
     );
     assert!(!format!("{denials:?}").contains("do not copy this payload"));
@@ -178,4 +182,54 @@ fn ordinary_failed_command_events_and_process_errors_are_not_denials() {
         parse_codex_permission_denials(&events_path).unwrap(),
         Vec::new()
     );
+}
+
+#[test]
+fn a_shell_wrapped_refusal_that_names_no_command_still_records_the_denial() {
+    let dir = TempDir::new().unwrap();
+    let events_path = dir.path().join("codex-events.jsonl");
+    fs::write(
+        dir.path().join("codex-stderr.log"),
+        concat!(
+            "2026-07-30T06:11:00Z ERROR codex_core::tools::router: ",
+            "error=CreateProcess { ",
+            "message: \"Rejected(\\\"`/bin/zsh -lc pwd` rejected: ",
+            "permission-denial probe\\\")\" }\n"
+        ),
+    )
+    .unwrap();
+
+    assert_eq!(
+        parse_codex_permission_denials(&events_path).unwrap(),
+        vec![crate::adapters::PermissionDenial {
+            tool: "Bash".into(),
+            reason: Some("permission-denial probe".into()),
+            input_keys: vec!["command".into()],
+            command: None,
+        }]
+    );
+}
+
+#[test]
+fn a_long_hook_command_is_cut_to_300_bytes() {
+    let dir = TempDir::new().unwrap();
+    let events_path = dir.path().join("codex-events.jsonl");
+    let command = "é".repeat(200);
+    fs::write(
+        dir.path().join("codex-stderr.log"),
+        format!(
+            "2026-07-30T06:12:00Z ERROR codex_core::tools::router: \
+             error=Command blocked by PreToolUse hook: eval guard: probe denial. Command: {command}\n"
+        ),
+    )
+    .unwrap();
+
+    let denials = parse_codex_permission_denials(&events_path).unwrap();
+    let recorded = denials[0]
+        .command
+        .as_deref()
+        .expect("the command is recorded");
+    assert!(recorded.len() <= 300, "{} bytes", recorded.len());
+    assert!(recorded.ends_with('…'));
+    assert!(command.starts_with(recorded.trim_end_matches('…')));
 }

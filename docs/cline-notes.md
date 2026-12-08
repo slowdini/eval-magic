@@ -140,7 +140,9 @@ the descriptor references. "Probe capture" refers to the observed dispatches des
   `skill_tool = "skills"` / `skill_arg = "skill"` — the parser hoists the slug to top level, so
   the meta-check grades from the transcript instead of the LLM-judge fallback.
 - **Permission denials**: the parser reads refusal evidence (`content_end` `{"error"}` payloads
-  with the guard prefix or the runtime's policy wordings) into `permission-denials.json`.
+  with the guard prefix or the runtime's policy wordings) into `permission-denials.json`. A refused
+  `run_commands` call records its `commands` joined with newlines as the bounded `command`, while
+  its `input_keys` stay the raw `["commands"]`.
 - **`cline-skills` shadow preflight**: scans the two live global roots a dispatch can actually
   see — `$CLINE_DIR/skills` (default `~/.cline/skills`, native) and `~/.agents/skills`
   (cross-harness; `cline skill install` lands global installs there). Root verification

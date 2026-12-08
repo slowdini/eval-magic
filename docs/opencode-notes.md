@@ -156,7 +156,8 @@ tool body runs — so matching it is not guessing from arbitrary result text:
   rather than reporting it twice.
 
 The report stores the refused input's *keys* — sorted, never values — so a refused `edit`/`write`
-cannot spill a file body and a refused `apply_patch` cannot spill its patch. Ordinary tool errors
+cannot spill a file body and a refused `apply_patch` cannot spill its patch. The one value kept is
+a refused `bash` call's `command`, bounded to 300 bytes. Ordinary tool errors
 (a bash `command not found`, an `edit` `oldString not found`, DNS and OS-process failures) never
 match those OpenCode-authored prefixes and are therefore not classified as permission denials.
 

@@ -117,6 +117,7 @@ fn opencode_record_runs_reports_permission_denials_from_the_event_stream() {
         reported[0]["denials"][0]["input_keys"],
         serde_json::json!(["command"])
     );
+    assert_eq!(reported[0]["denials"][0]["command"], "pwd");
 
     for task in &tasks {
         assert!(

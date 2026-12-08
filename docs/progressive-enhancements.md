@@ -177,7 +177,9 @@ authors at its permission layer (a fixed `PermissionDeniedError`/`PermissionReje
 or the shared `eval guard: ` reason for a guard block). Each denial reader recognizes only its
 harness's own refusal strings; ordinary failed tool calls — including ambiguous DNS and OS-process
 failures, and OpenCode tool-body errors like `oldString not found` — remain unclassified rather
-than creating false positives. *Fallback:* no report and no warning — a run that degraded to static
+than creating false positives. Each reader also records the refused shell command, bounded to 300
+bytes, so a denial can be classified without reopening the transcript; a reader that cannot find
+the command still records the denial. *Fallback:* no report and no warning — a run that degraded to static
 reasoning is only visible in the raw captures, which `run` preflight states once naming that
 fallback.
 *Capability:* `transcript.permission_denials_parser` names the reader independently of the primary

@@ -560,7 +560,9 @@ pub(crate) enum Commands {
     /// `permission-denials.json` and warns on
     /// stderr: the dispatch can exit 0 either way, so a run the harness refused
     /// — and which therefore fell back to static reasoning — is otherwise
-    /// invisible. `aggregate` lifts one validity warning per affected task from
+    /// invisible. Each shell-tool denial in it carries the refused command,
+    /// capped at 300 bytes (see `eval-magic docs guard`). `aggregate` lifts one
+    /// validity warning per affected task from
     /// that file. No file is written for a harness that cannot detect a refusal,
     /// so its absence never reads as "nothing was refused".
     ///
