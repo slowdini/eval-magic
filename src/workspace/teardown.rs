@@ -91,6 +91,8 @@ pub fn cleanup_workspace(
             summary.removed_iterations.push(name.clone());
             summary.discarded_iterations.push(name);
         } else {
+            // Calibration is scratch for a rubric, not a result of this iteration.
+            let _ = fs::remove_dir_all(layout::calibration_dir(&iter_dir));
             summary.kept_iterations.push(KeptIteration {
                 iteration: name,
                 reason: UNCOMMITTED_REASON.to_string(),
@@ -375,6 +377,29 @@ mod tests {
         cleanup_workspace(&ws, "mr-review", None);
 
         assert!(env.join("marker.txt").exists());
+    }
+
+    #[test]
+    fn teardown_removes_calibration_from_a_kept_iteration() {
+        let tmp = TempDir::new().unwrap();
+        let ws = tmp.path().join(".eval-magic");
+        fs::create_dir_all(&ws).unwrap();
+        let iter = make_iteration(
+            &ws,
+            "mr-review",
+            "iteration-1",
+            IterOpts {
+                benchmark: true,
+                ..Default::default()
+            },
+        );
+        write(&iter.join("calibration/calibration.json"), "{}\n");
+
+        let summary = cleanup_workspace(&ws, "mr-review", None);
+
+        assert_eq!(kept_names(&summary), vec!["iteration-1"]);
+        assert!(iter.join("benchmark.json").exists());
+        assert!(!iter.join("calibration").exists());
     }
 
     #[test]

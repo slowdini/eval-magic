@@ -125,14 +125,17 @@ pub struct CommonArgs {
     ///
     /// `run` and `dispatch` both honor it: `dispatch` runs only the selected
     /// evals' agent tasks, or with `--judges` only their judge tasks, and
-    /// reports completion for that selection alone. Mutually exclusive with
+    /// reports completion for that selection alone. `calibrate` honors it too,
+    /// among the evals that have calibration fixtures. Mutually exclusive with
     /// `--skip`; every named id must exist, or the command aborts with the
     /// available ids listed. For cost-conscious reduced-set runs without editing
     /// `evals.json`.
     #[arg(long)]
     pub only: Option<String>,
     /// Skip these eval ids (comma-separated). Mutually exclusive with `--only`.
-    /// `run` and `dispatch` both honor it, with the same selection rules.
+    /// `run` and `dispatch` both honor it, with the same selection rules, and
+    /// `calibrate` honors it with the same rule among the evals that have
+    /// calibration fixtures.
     #[arg(long)]
     pub skip: Option<String>,
     /// Replace existing records and rerun completed command and mutation checks.
@@ -576,7 +579,8 @@ pub(crate) enum Commands {
     /// An iteration that holds results never promoted to `evals/baseline/` is kept
     /// with its environments and listed with two ways forward: `promote-baseline`
     /// to commit it, or `teardown --iteration <N> --discard` to throw it away.
-    /// Run it at the end of a run.
+    /// A kept iteration still loses its `calibration/` directory, the scratch
+    /// space of `eval-magic calibrate`. Run it at the end of a run.
     Teardown(TeardownArgs),
     /// Disarm the write guard.
     ///
@@ -643,6 +647,8 @@ pub(crate) enum Commands {
     Ingest(IngestArgs),
     #[command(about = super::compare_args::ABOUT, long_about = super::compare_args::LONG_ABOUT)]
     Compare(super::compare_args::CompareArgs),
+    #[command(about = super::calibrate_args::ABOUT, long_about = super::calibrate_args::LONG_ABOUT)]
+    Calibrate(super::calibrate_args::CalibrateArgs),
     /// Finalize grading after judge responses are in.
     ///
     /// Fixed-order chain: grade `--finalize` → aggregate. Merges judge verdicts,
@@ -794,7 +800,9 @@ pub(crate) enum Commands {
     /// level is 0 and the highest is 1. A missing, malformed, or off-rubric
     /// verdict, or `points: null`, is recorded as unverifiable and excluded from
     /// the score, so 0 always means a judge chose a level worth 0. Rubric scores
-    /// go in `grading.json`'s `score_summary` and never change `pass_rate`.
+    /// go in `grading.json`'s `score_summary` and never change `pass_rate`. To
+    /// test a rubric's lower levels against hand-written outputs, see
+    /// `eval-magic calibrate`.
     ///
     /// Every other assertion type takes an optional `weight` (default 1): each
     /// result counts toward `pass_rate` by its weight, and `0` records the result

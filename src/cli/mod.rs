@@ -31,6 +31,7 @@ use crate::core::fs::artifact_path;
 use crate::core::{DetectInput, Harness, RunContext, detect_run_context};
 
 mod args;
+mod calibrate_args;
 mod commands;
 mod compare_args;
 mod help;
@@ -112,6 +113,7 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
         Commands::Dispatch(args) => run_dispatch(args),
         Commands::Ingest(args) => run_ingest(args),
         Commands::Compare(args) => run_compare(args),
+        Commands::Calibrate(args) => run_calibrate(args),
         Commands::Finalize(args) => run_finalize(args),
         Commands::Init(args) => run_init(args),
         Commands::Validate(args) => run_validate(args),

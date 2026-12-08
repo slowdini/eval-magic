@@ -196,12 +196,13 @@ impl CalibrationReport {
 /// Read the verdicts the judges wrote, classify each fixture, and write `calibration.json`.
 ///
 /// A verdict that is missing, malformed or off the rubric makes its fixture unverifiable, never
-/// a mismatch. The result carries the plan's warnings and one warning per such verdict file.
+/// a mismatch. The result's warnings name each such verdict file; the plan's own warnings stay on
+/// the plan.
 pub fn report_calibration(
     plan: &CalibrationPlan,
     meta: ReportMeta,
 ) -> Result<CalibrationReport, PipelineError> {
-    let mut warnings = plan.warnings.clone();
+    let mut warnings = Vec::new();
     let mut fixtures = Vec::with_capacity(plan.fixtures.len());
     for fixture in &plan.fixtures {
         let verdicts = grade_rubric_judge(

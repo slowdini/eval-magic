@@ -10,6 +10,7 @@ use predicates::str::contains;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod calibration;
 mod codebase;
 
 fn repo_root() -> &'static Path {
@@ -450,6 +451,7 @@ fn every_guide_reference_in_shipped_help_resolves() {
         "teardown --help",
         "teardown-guard --help",
         "ingest --help",
+        "calibrate --help",
         "finalize --help",
         "record-runs --help",
         "detect-stray-writes --help",

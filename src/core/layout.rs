@@ -63,6 +63,14 @@ pub fn envs_dir(iteration_dir: &Path) -> PathBuf {
     workspace.join(ENVS_DIR_NAME).join(env_scope(iteration_dir))
 }
 
+/// The directory `eval-magic calibrate` writes into: `<iteration>/calibration`.
+///
+/// It sits beside the iteration's `eval-*` directories and is not one of them, so the stages
+/// that read an iteration's cells never see a calibration cell.
+pub fn calibration_dir(iteration_dir: &Path) -> PathBuf {
+    iteration_dir.join("calibration")
+}
+
 /// The iteration number an [`env_scope`] directory name spells, or `None` when `scope` is
 /// not one.
 ///
@@ -192,6 +200,14 @@ mod tests {
             env_dir(iteration, "g2", "without_skill", Some(3)),
             envs.join(format!("env-g2-{key}-run-3"))
         );
+    }
+
+    #[test]
+    fn calibration_dir_is_a_child_of_the_iteration_that_is_not_an_eval_dir() {
+        let dir = calibration_dir(Path::new("/ws/mr-review/iteration-1"));
+        assert_eq!(dir, Path::new("/ws/mr-review/iteration-1/calibration"));
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(!name.starts_with("eval-"), "{name}");
     }
 
     #[test]

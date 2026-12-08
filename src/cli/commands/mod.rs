@@ -4,6 +4,7 @@
 //! below; the handlers lean on the shared context/iteration helpers in
 //! [`super`] (`crate::cli`).
 
+mod calibrate;
 mod compare;
 mod docs;
 mod fixture;
@@ -15,6 +16,7 @@ mod run;
 mod validate;
 mod workspace;
 
+pub(crate) use calibrate::run_calibrate;
 pub(crate) use compare::run_compare;
 pub(crate) use docs::run_docs;
 pub(crate) use fixture::run_fixture;
