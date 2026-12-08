@@ -22,6 +22,7 @@ pub fn grade_diff_scope(
                 evidence: format!("path rules could not be applied: {message}"),
                 confidence: Some(1.0),
                 grader: Some(Grader::DiffScope),
+                weight: None,
             };
         }
     };
@@ -94,6 +95,7 @@ pub fn grade_diff_scope(
         ),
         confidence: Some(1.0),
         grader: Some(Grader::DiffScope),
+        weight: None,
     }
 }
 
@@ -194,6 +196,7 @@ mod tests {
             max_lines_changed: lines,
             allowed_paths: None,
             forbidden_paths: None,
+            weight: None,
         }
     }
 
@@ -205,6 +208,7 @@ mod tests {
             max_lines_changed: None,
             allowed_paths: allowed.map(list),
             forbidden_paths: forbidden.map(list),
+            weight: None,
         }
     }
 

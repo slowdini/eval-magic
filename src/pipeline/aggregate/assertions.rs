@@ -283,6 +283,7 @@ mod tests {
             evidence: String::new(),
             confidence: None,
             grader: None,
+            weight: None,
         });
         let mut rollup = AssertionRollup::default();
         rollup.record("e1", "with_skill", &[pass_fail]).unwrap();

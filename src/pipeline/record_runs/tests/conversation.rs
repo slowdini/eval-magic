@@ -134,6 +134,7 @@ fn a_one_shot_run_conversation_grades_assistant_message_matches() {
         expect,
         must_follow: None,
         write_pattern: None,
+        weight: None,
     };
     let naming = ToolNaming::without_aliases(&crate::adapters::EMPTY_TOOL_VOCABULARY);
     let grade = |assertion: &AssertionTranscriptCheck| {

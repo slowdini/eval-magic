@@ -706,6 +706,81 @@ mod tests {
         assert!(error.contains("samples"), "error was: {error}");
     }
 
+    /// One assertion of each pass/fail type, `weight` left for the caller to set.
+    fn pass_fail_assertions() -> [Value; 4] {
+        [
+            json!({"id": "t", "type": "transcript_check", "check": "tool_invocation_matches", "pattern": "cargo"}),
+            json!({"id": "j", "type": "llm_judge", "rubric": "Is it well designed?"}),
+            json!({"id": "c", "type": "command_check", "command": "cargo test"}),
+            json!({"id": "d", "type": "diff_scope", "max_files_touched": 3}),
+        ]
+    }
+
+    #[test]
+    fn accepts_a_weight_of_zero_or_more_on_the_four_pass_fail_types() {
+        let mut config = base();
+        let weighted: Vec<Value> = pass_fail_assertions()
+            .into_iter()
+            .zip([json!(0), json!(0.5), json!(1), json!(3)])
+            .map(|(mut assertion, weight)| {
+                assertion["weight"] = weight;
+                assertion
+            })
+            .collect();
+        config["evals"][0]["assertions"] = json!(weighted);
+
+        let parsed = validate_evals_config(&config, "evals.json").unwrap();
+        let weights: Vec<Option<f64>> = parsed.evals[0]
+            .assertions
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(Assertion::weight)
+            .collect();
+        assert_eq!(weights, [Some(0.0), Some(0.5), Some(1.0), Some(3.0)]);
+    }
+
+    #[test]
+    fn rejects_a_negative_weight() {
+        let mut config = base();
+        let assertion = |weight: i32| {
+            json!([{
+                "id": "c",
+                "type": "command_check",
+                "command": "cargo test",
+                "weight": weight
+            }])
+        };
+        // The same assertion with a non-negative weight is valid, so the weight is the cause.
+        config["evals"][0]["assertions"] = assertion(0);
+        validate_evals_config(&config, "evals.json").unwrap();
+
+        config["evals"][0]["assertions"] = assertion(-1);
+        let error = validate_evals_config(&config, "evals.json")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("weight"), "error was: {error}");
+    }
+
+    #[test]
+    fn rejects_a_weight_on_a_rubric_judge() {
+        let mut config = base();
+        let mut rubric = rubric_assertion(json!([
+            {"points": 0, "criteria": "Untested."},
+            {"points": 1, "criteria": "Tested."}
+        ]));
+        // Without the weight the same rubric is valid, so the weight is the cause.
+        config["evals"][0]["assertions"] = rubric.clone();
+        validate_evals_config(&config, "evals.json").unwrap();
+
+        rubric[0]["weight"] = json!(2);
+        config["evals"][0]["assertions"] = rubric;
+        let error = validate_evals_config(&config, "evals.json")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("weight"), "error was: {error}");
+    }
+
     #[test]
     fn rejects_an_empty_files_root() {
         let mut config = base();

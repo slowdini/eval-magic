@@ -545,6 +545,10 @@ pub(crate) enum Commands {
     /// pass^k; `rubric_judge` assertions report per-run score means, their
     /// unverifiable counts, and the distribution of chosen levels. Raw per-run
     /// metrics come from `diff-scope.json`.
+    /// Each pass/fail result counts by its assertion's `weight` (default 1; `0`
+    /// records the result without counting it), so `pass_rate` is the weighted
+    /// mean while `passed`/`failed`/`total` stay plain counts. See
+    /// `eval-magic docs assertions`.
     /// Each run's per-diff changed-file lists and its `diff.patch` (the
     /// environment's diff) stay beside the run rather than being rolled up. If a live
     /// guard remains armed — the cwd guard, or any per-task Cli env guard — prints
@@ -652,6 +656,13 @@ pub(crate) enum Commands {
     /// the score, so 0 always means a judge chose a level worth 0. Rubric scores
     /// go in `grading.json`'s `score_summary` and never change `pass_rate`.
     ///
+    /// Every other assertion type takes an optional `weight` (default 1): each
+    /// result counts toward `pass_rate` by its weight, and `0` records the result
+    /// in `grading.json` without counting it. `pass_rate` is the weighted mean of
+    /// the counted results, while `passed`/`failed`/`total` stay plain counts of
+    /// them. Editing a weight and re-running `--finalize` re-weights without
+    /// re-running any check. See `eval-magic docs assertions`.
+    ///
     /// Injects one `__skill_invoked` meta-check per treatment member. Deterministic
     /// harnesses match each member's staged slug using the invocation signature in
     /// the harness descriptor; other harnesses emit one LLM fallback task per
@@ -701,9 +712,12 @@ pub(crate) enum Commands {
     /// per-run `rubric_score` and `rubric_unverifiable` counts, the score's
     /// delta, and `rubric_test`: a Mann-Whitney test stratified by eval, with an
     /// exact two-sided p-value and the probability that a run of the first
-    /// condition outscores a run of the second on the same eval. Runs whose
-    /// only assertions are rubrics add no `pass_rate` sample. See
-    /// `eval-magic docs judging`.
+    /// condition outscores a run of the second on the same eval. A run with no
+    /// scored pass/fail assertion, whether its assertions are all rubrics or all
+    /// weight 0, adds no `pass_rate` sample. `benchmark.json` also reports each
+    /// case's own `pass_rate` per condition under `cases`, from the same
+    /// per-run samples. See `eval-magic docs judging` and
+    /// `eval-magic docs assertions`.
     ///
     /// Read `validity_warnings` before trusting the delta. Raw `diff_scope` entries
     /// are diagnostic context rather than an optimization target: smaller is not
