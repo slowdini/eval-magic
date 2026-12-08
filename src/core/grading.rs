@@ -17,7 +17,8 @@ pub enum CheckUnverifiable {
     /// The check's own control run failed, so its verdict proves nothing. Written by
     /// `mutation_check`; nothing in this version writes it.
     Inconclusive,
-    /// A `transcript_check` absence check whose transcript is missing or cut short.
+    /// A `transcript_check` absence check whose transcript is missing or cut short, or a skill
+    /// non-invocation check whose run has no deterministic signal to look for.
     EvidenceIncomplete,
 }
 
@@ -74,8 +75,9 @@ pub struct MetaResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_name: Option<String>,
     pub passed: bool,
-    /// How a code-checked check found the skill in use. Absent on a failing
-    /// result and on a behavioral-influence fallback result.
+    /// How a code-checked check found the skill in use: set on a passing
+    /// `__skill_invoked` result and on a failing `__skill_not_invoked` result. Absent
+    /// everywhere else, including a behavioral-influence fallback result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<SkillUseVia>,
     pub evidence: String,
@@ -554,9 +556,19 @@ pub struct MetaSummary {
     pub passed: u32,
     pub failed: u32,
     pub total: u32,
-    /// `None` (serialized `null`) when invocation could not be determined.
+    /// Whether the skill was observed in use: for a `__skill_invoked` run, when any
+    /// treatment member's check passed; for a `__skill_not_invoked` run, when any member's
+    /// check found it used. `None` (serialized `null`) when the run could not settle it: a
+    /// negative run with an unverifiable member and no observed use.
     pub skill_invoked: Option<bool>,
+    /// Meta results that carry an `unverifiable` marker. Each is also in `failed`.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub unverifiable: u32,
 }
+
+#[cfg(test)]
+#[path = "grading_meta_tests.rs"]
+mod meta_tests;
 
 #[cfg(test)]
 mod tests {

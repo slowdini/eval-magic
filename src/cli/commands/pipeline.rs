@@ -343,6 +343,18 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
                 s.meta_failures
             );
         }
+        if s.unexpected_invocations > 0 {
+            eprintln!(
+                "\n⚠ {} run(s) used the skill on an eval marked skill_should_trigger: false.",
+                s.unexpected_invocations
+            );
+        }
+        if s.meta_unverifiable > 0 {
+            eprintln!(
+                "\n⚠ {} run(s) on a skill_should_trigger: false eval could not be checked for non-invocation (incomplete transcript or no deterministic signal).",
+                s.meta_unverifiable
+            );
+        }
         let target_args = command_target_args(&ctx);
         println!("\nNext: eval-magic aggregate{target_args} --iteration {iteration}");
     } else {

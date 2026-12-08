@@ -303,6 +303,8 @@ fn docs_judging_keeps_bundle_bounds_truncation_and_retention_contract() {
         .stdout(contains("__sample-N"))
         .stdout(contains("missing response"))
         .stdout(contains("__skill_invoked"))
+        .stdout(contains("__skill_not_invoked"))
+        .stdout(contains("skill_non_invocation"))
         .stdout(contains("Explore before writing assertions"))
         .stdout(contains("eval-magic compare"))
         .stdout(contains("no assertions"))

@@ -249,6 +249,168 @@ fn aggregate_counts_staged_reads_in_the_rate_and_names_them_in_the_warning() {
     );
 }
 
+/// One `with_skill` run of a `skill_should_trigger: false` eval. Its grading carries a
+/// `__skill_not_invoked` result (`passed` means confirmed unused) and a `meta_summary` whose
+/// `skill_invoked` is whether the skill was seen in use, `null` when that is undetermined.
+fn write_negative_run(
+    iteration_dir: &std::path::Path,
+    eval_id: &str,
+    run_index: u32,
+    outcome: (bool, Option<&str>, Option<&str>),
+) {
+    let (passed, via, unverifiable) = outcome;
+    let mut meta = json!({
+        "id": "__skill_not_invoked",
+        "passed": passed,
+        "evidence": "from the transcript",
+        "grader": "transcript_check"
+    });
+    if let Some(via) = via {
+        meta["via"] = json!(via);
+    }
+    if let Some(unverifiable) = unverifiable {
+        meta["unverifiable"] = json!(unverifiable);
+    }
+    let skill_invoked = match (passed, unverifiable) {
+        (_, Some(_)) => json!(null),
+        (passed, None) => json!(!passed),
+    };
+    let run_dir =
+        layout::cell_dir(iteration_dir, eval_id, "with_skill").join(format!("run-{run_index}"));
+    write_grading_json_in(
+        &run_dir,
+        json!({
+            "assertion_results": [],
+            "summary": {"passed": 1, "failed": 0, "total": 1, "pass_rate": 1.0},
+            "meta_results": [meta],
+            "meta_summary": {
+                "passed": u32::from(passed),
+                "failed": u32::from(!passed),
+                "total": 1,
+                "skill_invoked": skill_invoked
+            }
+        }),
+    );
+    write_timing_in(&run_dir, json!({"total_tokens": 1000, "duration_ms": 100}));
+}
+
+/// Negative runs are rolled up apart from the invocation rate: a run that used the skill is
+/// a false trigger in the number, and an unverifiable one is the only thing that warns.
+#[test]
+fn aggregate_reports_non_invocation_apart_from_the_invocation_rate() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    // Positive eval: one run saw the skill used (by signature), one did not.
+    for (index, passed) in [(1, true), (2, false)] {
+        let run_dir =
+            layout::cell_dir(&iteration_dir, "e1", "with_skill").join(format!("run-{index}"));
+        let meta = if passed {
+            json!({"id": "__skill_invoked", "passed": true, "via": "signature",
+                   "evidence": "seen", "grader": "transcript_check"})
+        } else {
+            json!({"id": "__skill_invoked", "passed": false,
+                   "evidence": "not seen", "grader": "transcript_check"})
+        };
+        write_grading_json_in(
+            &run_dir,
+            json!({
+                "assertion_results": [],
+                "summary": {"passed": 1, "failed": 0, "total": 1, "pass_rate": 1.0},
+                "meta_results": [meta],
+                "meta_summary": {"passed": u32::from(passed), "failed": u32::from(!passed),
+                                 "total": 1, "skill_invoked": passed}
+            }),
+        );
+        write_timing_in(&run_dir, json!({"total_tokens": 1000, "duration_ms": 100}));
+    }
+    // Negative eval: two confirmed unused, one used through a staged read, one unverifiable.
+    let outcomes = [
+        (true, None, None),
+        (true, None, None),
+        (false, Some("staged_read"), None),
+        (false, None, Some("evidence_incomplete")),
+    ];
+    for (index, outcome) in outcomes.into_iter().enumerate() {
+        write_negative_run(&iteration_dir, "e2", index as u32 + 1, outcome);
+    }
+    for eval_id in ["e1", "e2"] {
+        for index in 1..=4 {
+            let baseline_dir = layout::cell_dir(&iteration_dir, eval_id, "without_skill")
+                .join(format!("run-{index}"));
+            write_grading_in(&baseline_dir, 1.0);
+            write_timing_in(
+                &baseline_dir,
+                json!({"total_tokens": 1000, "duration_ms": 100}),
+            );
+        }
+    }
+
+    agg_cmd(&cwd, &skill_dir).assert().success();
+
+    let benchmark = read_benchmark(&iteration_dir);
+    let with_skill = &benchmark["run_summary"]["with_skill"];
+    assert_eq!(with_skill["skill_invocation_n"], json!(2), "{with_skill}");
+    assert_eq!(with_skill["skill_invocation_rate"], json!(0.5));
+    assert_eq!(
+        with_skill["skill_read_only_n"],
+        json!(0),
+        "a negative run's staged read is not a counted invocation"
+    );
+    assert_eq!(
+        with_skill["skill_non_invocation"],
+        json!({"n": 3, "rate": 0.667, "unverifiable": 1})
+    );
+    assert!(
+        benchmark["run_summary"]["without_skill"]
+            .get("skill_non_invocation")
+            .is_none(),
+        "the control arm is not measured: {benchmark}"
+    );
+    assert!(
+        !benchmark["assertions"]
+            .to_string()
+            .contains("__skill_not_invoked")
+    );
+    let about_negative_evals: Vec<&str> = validity_warnings(&benchmark)
+        .into_iter()
+        .filter(|warning| warning.contains("skill_should_trigger"))
+        .collect();
+    assert_eq!(
+        about_negative_evals,
+        vec![
+            "condition 'with_skill' had 1 skill_should_trigger: false run(s) whose non-invocation could not be verified (incomplete transcript or no deterministic signal) — they are excluded from skill_non_invocation.rate."
+        ],
+        "a run that used the skill warns only on stderr, not here"
+    );
+}
+
+#[test]
+fn aggregate_omits_skill_non_invocation_when_no_negative_run_was_graded() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    write_invocation_runs(
+        &iteration_dir,
+        [
+            (true, Some("signature")),
+            (true, Some("signature")),
+            (true, Some("signature")),
+            (true, Some("signature")),
+        ],
+    );
+
+    agg_cmd(&cwd, &skill_dir).assert().success();
+
+    let benchmark = read_benchmark(&iteration_dir);
+    assert!(
+        benchmark["run_summary"]["with_skill"]
+            .get("skill_non_invocation")
+            .is_none(),
+        "{benchmark}"
+    );
+}
+
 /// With no read-credited run the warning keeps its original wording.
 #[test]
 fn aggregate_warning_is_unchanged_when_no_read_was_counted() {

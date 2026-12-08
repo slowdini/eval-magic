@@ -187,7 +187,9 @@ best-effort read of the staged `SKILL.md` (`via: staged_read`) when the declared
 match. The run's own `[tools]` shell and read roles pick the calls scanned, and a read is judged on
 its command or path alone: the Claude Code and OpenCode transcript parsers drop the tool result's
 error flag, so a failed `cat` there credits the same as a successful one. Codex's exact-path form
-stays strict and reports `via: signature`.
+stays strict and reports `via: signature`. An eval marked `skill_should_trigger: false` is graded
+for non-invocation (`__skill_not_invoked`) from the same evidence; a descriptor that declares no
+skill signature leaves those runs unverifiable rather than judged.
 
 **Sub-capability: permission-denied tool results.** A refused tool call can be reported in the
 event stream or a paired harness capture while the overall dispatch still exits 0. On its own that

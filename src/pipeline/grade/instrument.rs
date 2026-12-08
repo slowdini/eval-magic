@@ -301,7 +301,7 @@ mod tests {
         let eval = &instrument.evals.evals[0];
         assert_eq!(eval.prompt, "The prompt the agent actually got.");
         assert_eq!(eval.files.as_deref().unwrap(), ["fixture.txt"]);
-        // skill_should_trigger gates the skill-invocation meta-check and is
+        // skill_should_trigger picks which skill meta-check a run gets and is
         // read only at grade time, so it refreshes with the assertions.
         assert_eq!(eval.skill_should_trigger, Some(false));
     }

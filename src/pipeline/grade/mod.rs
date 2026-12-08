@@ -19,6 +19,7 @@ pub mod evidence;
 pub mod finalize;
 pub mod instrument;
 pub mod judge_tasks;
+mod non_invocation_run;
 mod rubric_verdict;
 mod runner_checks;
 pub mod stale_verdicts;
@@ -32,6 +33,7 @@ pub use command_check::grade_command_checks;
 pub use finalize::{FinalizeSummary, finalize};
 pub use instrument::{GradingInstrument, resolve_grading_instrument};
 pub use judge_tasks::{EmitSummary, check_skill_invoked_from_transcript, emit_judge_tasks};
+pub use non_invocation_run::{NonInvocationRun, classify_non_invocation_run};
 pub use runner_checks::CheckSummary;
 pub use transcript_check::{
     ToolNaming, absence_unverifiable, grade_transcript_check, grade_transcript_check_with_context,

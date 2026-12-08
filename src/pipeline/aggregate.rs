@@ -16,6 +16,7 @@
 
 mod assertions;
 mod cases;
+mod non_invocation;
 mod rank_test;
 mod rubric;
 mod unverifiable;
@@ -31,6 +32,7 @@ use serde_json::Value;
 
 use self::assertions::AssertionRollup;
 use self::cases::CaseRollup;
+use self::non_invocation::{NonInvocationRollup, NonInvocationSummary};
 use self::rubric::{RubricRollup, RubricTest, RubricUnverifiable};
 use self::unverifiable::UnverifiableRollup;
 use crate::adapters::adapter_for;
@@ -125,6 +127,10 @@ struct ConditionSummary {
     /// artifacts; the suite-level fields above retain their established shape.
     #[serde(skip_serializing_if = "Option::is_none")]
     skill_invocations: Option<BTreeMap<String, SkillInvocationSummary>>,
+    /// Non-invocation on `skill_should_trigger: false` evals, apart from the rate above.
+    /// Present only when the skill was loaded and such a run was graded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skill_non_invocation: Option<NonInvocationSummary>,
     /// Tokens and cost the condition's dispatches reported, by role. Totals over every run, not
     /// means; absent when nothing was dispatched or recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -301,6 +307,7 @@ pub fn aggregate(
     let mut has_sampled_gradings = false;
     let mut rubric = RubricRollup::default();
     let mut unverifiable = UnverifiableRollup::default();
+    let mut non_invocation = NonInvocationRollup::default();
     let mut diff_scope_by_condition: HashMap<String, Vec<DiffScopeRun>> = condition_names
         .iter()
         .map(|condition| (condition.clone(), Vec::new()))
@@ -367,8 +374,18 @@ pub fn aggregate(
                     missing_gradings += 1;
                     continue;
                 }
-                let grading: GradingResult =
+                let mut grading: GradingResult =
                     serde_json::from_str(&fs::read_to_string(&grading_path)?)?;
+                // A `skill_should_trigger: false` run is measured on its own. Its meta results
+                // are taken out here so the invocation rollups below never see them.
+                let negative_run = grading
+                    .meta_results
+                    .as_deref()
+                    .is_some_and(|results| non_invocation.record(cond, results));
+                if negative_run {
+                    grading.meta_results = None;
+                    grading.meta_summary = None;
+                }
                 assertion_counts.record(eval_id, cond, &grading.assertion_results)?;
                 unverifiable.record(cond, &grading.assertion_results);
                 let bucket = by_condition.get_mut(cond).expect("condition bucket");
@@ -488,6 +505,9 @@ pub fn aggregate(
                     })
                     .collect()
             }),
+            skill_non_invocation: non_invocation
+                .summary(cond)
+                .filter(|_| bucket.had_skill_loaded),
             usage: (!bucket.usage.is_empty()).then(|| bucket.usage.clone().rounded()),
         };
         run_summary.insert(cond.clone(), serde_json::to_value(&summary)?);
@@ -565,6 +585,12 @@ pub fn aggregate(
                 rate * 100.0
             ));
         }
+        validity_warnings.extend(
+            summary
+                .skill_non_invocation
+                .as_ref()
+                .and_then(|negative| negative.validity_warning(cond)),
+        );
     }
 
     validity_warnings.extend(

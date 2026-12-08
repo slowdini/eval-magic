@@ -173,6 +173,7 @@ mod tests {
     use serde_json::{Value, json};
 
     mod benchmark;
+    mod non_invocation;
     mod unverifiable;
 
     /// The canonical valid run-record the cases below mutate.

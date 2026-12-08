@@ -382,6 +382,17 @@
             }
           }
         },
+        "skill_non_invocation": {
+          "type": "object",
+          "description": "Non-invocation of the skill on skill_should_trigger: false evals, kept apart from skill_invocation_rate. Present when the condition had the skill loaded and at least one such run was graded.",
+          "required": ["n", "rate", "unverifiable"],
+          "additionalProperties": false,
+          "properties": {
+            "n": { "type": "integer", "minimum": 0, "description": "Runs whose outcome was determined (confirmed unused, or used)." },
+            "rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Share of determined runs that did not use the skill; null when n is 0." },
+            "unverifiable": { "type": "integer", "minimum": 0, "description": "Runs whose non-invocation could not be checked; excluded from n and rate." }
+          }
+        },
         "usage": { "$ref": "#/definitions/usage" }
       }
     },

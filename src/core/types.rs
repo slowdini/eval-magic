@@ -21,6 +21,10 @@ use crate::core::context::Harness;
 /// Meta-assertion id reserved for the skill-invocation check.
 pub const SKILL_INVOKED_META_ID: &str = "__skill_invoked";
 
+/// Meta-assertion id reserved for the non-invocation check on `skill_should_trigger: false`
+/// evals: it passes when the treatment run never used the skill.
+pub const SKILL_NOT_INVOKED_META_ID: &str = "__skill_not_invoked";
+
 /// A single assertion attached to an eval, tagged on `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1675,6 +1679,7 @@ mod tests {
             failed: 0,
             total: 0,
             skill_invoked: None,
+            unverifiable: 0,
         };
         let out = serde_json::to_value(ms).unwrap();
         assert_eq!(out.get("skill_invoked"), Some(&Value::Null));
