@@ -1,8 +1,9 @@
 //! Run-slot enumeration for a condition cell.
 //!
-//! A condition directory holds either a single run directly (the legacy flat
-//! layout: `eval-<id>/<cond>/run.json`) or N nested runs under 1-based
-//! `run-<k>` subdirectories (`eval-<id>/<cond>/run-2/run.json`). Stages that
+//! A cell directory holds either a single run directly (the legacy flat
+//! layout: `eval-<id>/<key>/run.json`) or N nested runs under 1-based
+//! `run-<k>` subdirectories (`eval-<id>/<key>/run-2/run.json`), where `<key>`
+//! is the condition's blind key (see `core::layout::cell_dir`). Stages that
 //! walk the workspace by convention enumerate slots through [`run_slots`] so
 //! both layouts — including a mix across cells within one iteration — read the
 //! same way.
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunSlot {
     /// 1-based index parsed from the `run-<k>` directory name; `None` for the
-    /// legacy flat layout where the condition directory is the single slot.
+    /// legacy flat layout where the cell directory is the single slot.
     pub run_index: Option<u32>,
     pub dir: PathBuf,
 }

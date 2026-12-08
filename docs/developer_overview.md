@@ -57,7 +57,11 @@ preconditions, handoffs, and recovery commands.
   task-environment and cell directories included; build such names there and nowhere else.
   Environment directories live in `<workspace>/.envs/<scope>`, outside the iteration directory,
   and `eval-magic teardown` removes them with their iteration; the staged skill's slug takes the
-  same key in place of the condition name.
+  same key in place of the condition name. A cell directory (`<iteration>/eval-<id>/<key>/`) is
+  named by the condition's blind key too, so the paths a judge reads do not name the arm; it is
+  always recomputed from the iteration directory and the condition, never read back from
+  `conditions.json`. `promote-baseline` maps the keys back to condition names through
+  `conditions.json`.
 - `schema/` contains the JSON schemas for user input and generated artifacts.
 - `harnesses/` contains built-in descriptors, descriptor scaffolding, and embedded harness assets.
 - `guard-profiles/` contains packaged command-policy defaults discovered and embedded by `build.rs`.

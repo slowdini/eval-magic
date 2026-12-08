@@ -146,6 +146,68 @@ fn promote_names_baseline_files_by_the_recorded_conditions() {
     assert_eq!(copied, ["e1__with_skill.json", "e1__without_skill.json"]);
 }
 
+/// A cell directory is named by the condition's blind key, but a baseline outlives the
+/// iteration and is read by people: its files carry the real condition name, mapped back
+/// through `conditions.json`.
+#[test]
+fn promote_reads_cells_by_key_and_names_baseline_files_by_condition() {
+    let f = fixture(1);
+    write(&f.iteration_dir.join("conditions.json"), CONDITIONS);
+    write(&f.iteration_dir.join("benchmark.json"), "{}");
+    for condition in ["with_skill", "without_skill"] {
+        let cell = layout::cell_dir(&f.iteration_dir, "e1", condition);
+        write(&cell.join("grading.json"), r#"{"summary":{"pass_rate":1}}"#);
+        write(&cell.join("judge-evidence.md"), "# Judge evidence bundle\n");
+    }
+    let with_key = layout::blind_key(&f.iteration_dir, "with_skill");
+    let without_key = layout::blind_key(&f.iteration_dir, "without_skill");
+    assert!(
+        !f.iteration_dir.join("eval-e1").join("with_skill").exists(),
+        "no cell directory carries the condition name"
+    );
+    assert_eq!(
+        layout::cell_dir(&f.iteration_dir, "e1", "with_skill")
+            .file_name()
+            .unwrap()
+            .to_string_lossy(),
+        with_key
+    );
+
+    let res = promote_baseline(&opts(&f, 1)).unwrap();
+
+    assert_eq!(res.gradings_copied, 2);
+    for dir in ["grading", "evidence"] {
+        let extension = if dir == "grading" { "json" } else { "md" };
+        let names = sorted_entry_names(&res.baseline_dir.join(dir));
+        assert_eq!(
+            names,
+            [
+                format!("e1__with_skill.{extension}"),
+                format!("e1__without_skill.{extension}")
+            ],
+            "{dir}/"
+        );
+    }
+    for entry in walk_names(&res.baseline_dir) {
+        assert!(
+            !entry.contains(&with_key) && !entry.contains(&without_key),
+            "a baseline file name carries a blind key: {entry}"
+        );
+    }
+}
+
+/// Every file and directory name under `dir`, recursively.
+fn walk_names(dir: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir).unwrap().flatten() {
+        names.push(entry.file_name().to_string_lossy().into_owned());
+        if entry.path().is_dir() {
+            names.extend(walk_names(&entry.path()));
+        }
+    }
+    names
+}
+
 /// The workspace defaults to the eval home outside the skill's repository, so
 /// the provenance must not tell readers it sits gitignored under `.eval-magic/`.
 #[test]

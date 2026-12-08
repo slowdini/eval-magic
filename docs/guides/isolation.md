@@ -412,6 +412,10 @@ That closes the routes by which a path reaches the agent: `pwd`, the `Task envir
 first message (`.eval-magic-outputs/task/dispatch-prompt.txt`), `git config` and `git reflog` name
 nothing about the arm or the skill.
 
+Cell directories, where a judge's evidence, verdict and artifact paths live, are named by the same
+key: `eval-<id>/<key>/`. To open one by hand, take its path from `dispatch.json`
+(`tasks[].run_record_path`) or the key from `conditions.json`.
+
 It does not stop the agent reading further up. The write guard blocks writes, not reads, so a
 dispatch or a judge that lists the parents of its working directory finds the skill's directory in
 the workspace root. `<workspace>/<skill>/iteration-N/` holds `conditions.json`, which maps each key

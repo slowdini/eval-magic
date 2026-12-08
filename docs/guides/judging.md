@@ -173,7 +173,10 @@ what it changed:
   by the rule under "How the bounds work" when it does not
 
 The bundle and the judge prompt that inlines it do not state the condition or the resolved skill
-source, although artifact paths in the manifest still contain the condition name.
+source. The paths do not name it either: a cell's directory is named by the condition's opaque key
+(`blind_key` in `conditions.json`), so the verdict path and the manifest's artifact paths read
+`eval-<id>/<key>/...`. A judge starts in the iteration directory, where `conditions.json` holds the
+mapping; see `eval-magic docs isolation`.
 
 A one-shot run has an explicit “no conversation record” entry. Missing diff evidence is also
 explicit; it is never presented as an empty successful change.
@@ -546,8 +549,10 @@ jq '{files_touched, lines_added, lines_removed, hunks, diffs}' diff-scope.json
 
 `promote-baseline` copies each exact bounded bundle into `<skill>/evals/baseline/evidence/` beside
 the retained benchmark and gradings. A single-run bundle is named
-`<eval-id>__<condition>.md`; multi-run bundles add `__rN`. This preserves the primary judge input
-without copying unbounded transcripts, patches, or task environments into the skill repository.
+`<eval-id>__<condition>.md`; multi-run bundles add `__rN`. Baseline files carry the real condition
+name, mapped from the iteration's `conditions.json`; only the directories inside an iteration use
+keys. This preserves the primary judge input without copying unbounded transcripts, patches, or
+task environments into the skill repository.
 
 Older iterations can have gradings without `judge-evidence.md`. Promotion preserves compatibility
 by warning about each missing legacy bundle instead of failing, but such a baseline does not retain

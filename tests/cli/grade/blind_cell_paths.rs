@@ -1,0 +1,112 @@
+//! The paths a judge reads (its verdict path, the evidence bundle and the artifact paths in
+//! `judge-tasks.json`) sit in a cell directory named by the condition's blind key, so none of
+//! them names the arm.
+
+use super::*;
+use serde_json::{Value, json};
+use std::path::Path;
+
+#[test]
+fn judge_task_paths_and_prompt_name_the_blind_key_and_never_the_condition() {
+    let (_tmp, root) = canonical_root();
+    let skill_dir = root.join("skill-dir");
+    let skill_sub = skill_dir.join("mr-review");
+    write_skill(
+        &skill_sub,
+        "---\nname: mr-review\ndescription: review MRs\n---\n\nbody\n",
+        &json!({"skill_name": "mr-review", "evals": [
+            {"id": "pos-eval", "prompt": "Fix it.", "expected_output": "debugs",
+             "assertions": [{"id": "a1", "type": "llm_judge", "rubric": "Did it debug?"}]}
+        ]}),
+    );
+    let skill_md = skill_sub.join("SKILL.md").to_string_lossy().into_owned();
+
+    let cwd = root.join("work");
+    let iteration_dir = cwd
+        .join(".eval-magic")
+        .join("mr-review")
+        .join("iteration-1");
+    fs::create_dir_all(&iteration_dir).unwrap();
+    fs::write(
+        iteration_dir.join("conditions.json"),
+        serde_json::to_string(&json!({
+            "mode": "new-skill",
+            "conditions": [
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
+            ],
+            "timestamp": "2026-06-08T00:00:00.000Z",
+            "harness": "claude-code",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    for cond in ["with_skill", "without_skill"] {
+        let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", cond);
+        fs::create_dir_all(&cond_dir).unwrap();
+        let skill_path = if cond == "with_skill" {
+            json!(skill_md)
+        } else {
+            json!(null)
+        };
+        fs::write(
+            cond_dir.join("run.json"),
+            serde_json::to_string(&json!({
+                "eval_id": "pos-eval", "condition": cond, "skill_path": skill_path,
+                "prompt": "p", "files": [], "final_message": "done",
+                "tool_invocations": [], "total_tokens": 100, "duration_ms": 1000,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    grade_cmd(&cwd, &skill_dir, None).assert().success();
+
+    let judge_tasks: Value =
+        serde_json::from_str(&fs::read_to_string(iteration_dir.join("judge-tasks.json")).unwrap())
+            .unwrap();
+    let tasks = judge_tasks["tasks"].as_array().unwrap();
+    assert!(!tasks.is_empty());
+    let mut conditions_seen = std::collections::BTreeSet::new();
+    for task in tasks {
+        let condition = task["condition"].as_str().unwrap();
+        conditions_seen.insert(condition.to_string());
+        let cell = layout::cell_dir(&iteration_dir, "pos-eval", condition);
+        assert_ne!(
+            cell.file_name().unwrap().to_string_lossy(),
+            condition,
+            "the {condition} cell is named by its key"
+        );
+        for (field, path) in [
+            ("run_record_path", &task["run_record_path"]),
+            ("outputs_dir", &task["outputs_dir"]),
+            ("response_path", &task["response_path"]),
+            ("dispatch_prompt_path", &task["dispatch_prompt_path"]),
+            ("evidence_bundle.path", &task["evidence_bundle"]["path"]),
+        ] {
+            let path = path.as_str().unwrap_or_else(|| panic!("{field}: {task}"));
+            assert!(
+                Path::new(path).starts_with(&cell),
+                "{field} is under the {condition} cell {}: {path}",
+                cell.display()
+            );
+            assert!(
+                !path.contains("with_skill") && !path.contains("without_skill"),
+                "{field} names the arm: {path}"
+            );
+        }
+        let prompt = fs::read_to_string(task["dispatch_prompt_path"].as_str().unwrap()).unwrap();
+        for name in ["with_skill", "without_skill"] {
+            assert!(
+                !prompt.contains(name),
+                "the {condition} judge prompt names {name}"
+            );
+        }
+    }
+    assert_eq!(
+        conditions_seen.len(),
+        2,
+        "both arms were judged: {conditions_seen:?}"
+    );
+}

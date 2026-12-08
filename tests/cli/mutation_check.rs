@@ -2,6 +2,7 @@
 
 use crate::helpers::{canonical_root, skill_eval};
 use assert_cmd::assert::Assert;
+use eval_magic::core::layout;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -43,7 +44,7 @@ fn iteration(root: &std::path::Path, result: Option<Value>) -> (PathBuf, PathBuf
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let run_dir = iteration_dir.join("eval-pos-eval").join("without_skill");
+    let run_dir = layout::cell_dir(&iteration_dir, "pos-eval", "without_skill");
     fs::create_dir_all(run_dir.join("mutation-checks")).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),

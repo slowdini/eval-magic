@@ -96,15 +96,17 @@ pub fn env_dir(
     envs_dir(iteration_dir).join(name)
 }
 
-/// The cell directory of one (eval, condition): `<iteration>/eval-<eval_id>/<condition>`.
+/// The cell directory of one (eval, condition): `<iteration>/eval-<eval_id>/<blind_key>`.
 ///
-/// `eval_id` is the bare id (`e1`), not the directory name (`eval-e1`). A multi-run cell holds
-/// `run-<k>/` subdirectories below it (see `pipeline::slots::run_slots`). Build a cell directory
-/// here and nowhere else, so a change to how cells are named is a change to this function.
+/// The condition's blind key names the directory, so the paths a judge reads (its verdict path,
+/// its evidence and artifact paths) do not name the arm. `eval_id` is the bare id (`e1`), not
+/// the directory name (`eval-e1`). A multi-run cell holds `run-<k>/` subdirectories below it
+/// (see `pipeline::slots::run_slots`). The key is recomputed here, never read back from
+/// `conditions.json`. Build a cell directory here and nowhere else.
 pub fn cell_dir(iteration_dir: &Path, eval_id: &str, condition: &str) -> PathBuf {
     iteration_dir
         .join(format!("eval-{eval_id}"))
-        .join(condition)
+        .join(blind_key(iteration_dir, condition))
 }
 
 #[cfg(test)]
@@ -270,10 +272,23 @@ mod tests {
     }
 
     #[test]
-    fn cell_dir_is_the_eval_dir_joined_with_the_condition() {
+    fn cell_dir_is_the_eval_dir_joined_with_the_blind_key() {
+        let iteration = Path::new("/ws/mr-review/iteration-1");
         assert_eq!(
-            cell_dir(Path::new("/ws/mr-review/iteration-1"), "e1", "with_skill"),
-            Path::new("/ws/mr-review/iteration-1/eval-e1/with_skill")
+            cell_dir(iteration, "e1", "with_skill"),
+            Path::new("/ws/mr-review/iteration-1/eval-e1").join(blind_key(iteration, "with_skill"))
         );
+    }
+
+    #[test]
+    fn cell_dir_never_names_the_condition_and_differs_per_condition() {
+        let iteration = Path::new("/ws/mr-review/iteration-1");
+        let with = cell_dir(iteration, "e1", "with_skill");
+        let without = cell_dir(iteration, "e1", "without_skill");
+        assert_ne!(with, without);
+        for (cell, condition) in [(&with, "with_skill"), (&without, "without_skill")] {
+            let printed = cell.display().to_string();
+            assert!(!printed.contains(condition), "{printed} names {condition}");
+        }
     }
 }

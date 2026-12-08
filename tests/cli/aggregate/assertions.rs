@@ -773,13 +773,12 @@ fn aggregate_reports_the_pass_rate_of_each_case_by_condition() {
     let (_tmp, root) = canonical_root();
     let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
     new_skill_conditions(&iteration_dir, &skill_md);
-    let e1 = iteration_dir.join("eval-e1");
-    write_grading_in(&e1.join("with_skill/run-1"), 1.0);
-    write_grading_in(&e1.join("with_skill/run-2"), 0.5);
-    write_grading_in(&e1.join("without_skill/run-1"), 0.0);
-    let e2 = iteration_dir.join("eval-e2");
-    write_grading_in(&e2.join("with_skill"), 1.0);
-    write_grading_in(&e2.join("without_skill"), 1.0);
+    let cell = |eval_id, condition| layout::cell_dir(&iteration_dir, eval_id, condition);
+    write_grading_in(&cell("e1", "with_skill").join("run-1"), 1.0);
+    write_grading_in(&cell("e1", "with_skill").join("run-2"), 0.5);
+    write_grading_in(&cell("e1", "without_skill").join("run-1"), 0.0);
+    write_grading_in(&cell("e2", "with_skill"), 1.0);
+    write_grading_in(&cell("e2", "without_skill"), 1.0);
 
     agg_cmd(&cwd, &skill_dir).assert().success();
 
@@ -811,10 +810,13 @@ fn aggregate_gives_an_all_informational_run_no_pass_rate_sample() {
     let (_tmp, root) = canonical_root();
     let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
     new_skill_conditions(&iteration_dir, &skill_md);
-    let with_skill = iteration_dir.join("eval-e1/with_skill");
+    let with_skill = layout::cell_dir(&iteration_dir, "e1", "with_skill");
     write_grading_json_in(&with_skill.join("run-1"), informational_grading());
     write_grading_in(&with_skill.join("run-2"), 1.0);
-    write_grading_in(&iteration_dir.join("eval-e1/without_skill/run-1"), 0.0);
+    write_grading_in(
+        &layout::cell_dir(&iteration_dir, "e1", "without_skill").join("run-1"),
+        0.0,
+    );
 
     agg_cmd(&cwd, &skill_dir).assert().success();
 

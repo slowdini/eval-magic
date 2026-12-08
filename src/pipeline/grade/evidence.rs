@@ -810,8 +810,12 @@ mod tests {
     }
 
     /// The judge must not learn which arm produced the run, so the bundle never
-    /// states the condition or the resolved skill source. Artifact paths still
-    /// contain the condition name; this pins only the labelled lines.
+    /// states the condition or the resolved skill source. The bundle prints the
+    /// artifact paths it is given; the cell directory in them is named by the
+    /// condition's blind key, which
+    /// `judge_task_paths_and_prompt_name_the_blind_key_and_never_the_condition`
+    /// (`tests/cli/grade/blind_cell_paths.rs`) pins. This test pins only the
+    /// labelled lines.
     #[test]
     fn bundle_does_not_state_the_condition_or_the_skill_source() {
         let temp = tempfile::TempDir::new().unwrap();

@@ -181,12 +181,15 @@ pub(crate) struct RunArgs {
     ///
     /// Dispatches every eval N times per condition, so an iteration needs
     /// `evals × 2 conditions × N` dispatches. Each run gets its own
-    /// `run-<k>/` directory under the condition (own `inputs/`, `outputs/`,
+    /// `run-<k>/` directory under the cell directory (own `inputs/`, `outputs/`,
     /// `run.json`, `timing.json`, `grading.json`) and a unique
     /// `agent_description` carrying an `r<k>` segment. With N=1 the layout is
-    /// unchanged (artifacts sit directly in the condition directory). The
-    /// benchmark's per-condition `mean`/`stddev`/`n` then reflect all runs. A
-    /// per-eval `runs` field in evals.json overrides this flag for that eval.
+    /// unchanged (artifacts sit directly in the cell directory). A cell
+    /// directory is `eval-<id>/<key>/`, named by the condition's opaque
+    /// `blind_key` from `conditions.json`, so the paths a judge reads do not
+    /// name the arm. The benchmark's per-condition `mean`/`stddev`/`n` then
+    /// reflect all runs. A per-eval `runs` field in evals.json overrides this
+    /// flag for that eval.
     /// Before staging, a fully binary run summary prints the minimum attainable
     /// two-sided Fisher exact p-value for each effective run count, assuming
     /// perfect separation between the two conditions. A run with sampled LLM

@@ -8,6 +8,7 @@ use predicates::str::contains;
 use std::fs;
 
 mod assertion_source;
+mod blind_cell_paths;
 mod negative_invocation;
 mod rubric;
 mod sampling;
