@@ -1,0 +1,183 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://eval-magic.dev/schema/calibration-report.schema.json",
+  "title": "Calibration report",
+  "description": "Result of judging calibration fixtures: for each fixture, the points the judges awarded beside the level the fixture expects, and which rubric levels no fixture covers. Lives at <iteration>/calibration/calibration.json.",
+  "type": "object",
+  "required": [
+    "generated",
+    "harness",
+    "judge_model",
+    "fixtures",
+    "rubrics",
+    "uncalibrated_rubrics",
+    "summary"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "generated": { "type": "string", "description": "ISO timestamp" },
+    "harness": {
+      "type": ["string", "null"],
+      "description": "The harness the judges ran on; null when the run names none."
+    },
+    "judge_model": {
+      "type": ["string", "null"],
+      "description": "The run's default judge model; null when none is set. An assertion's own model overrides it."
+    },
+    "fixtures": {
+      "type": "array",
+      "description": "One result per judged fixture, in fixture-file-name order.",
+      "items": { "$ref": "#/definitions/fixtureResult" }
+    },
+    "rubrics": {
+      "type": "array",
+      "description": "Each rubric that has at least one judged fixture, in evals.json order.",
+      "items": { "$ref": "#/definitions/rubricCoverage" }
+    },
+    "uncalibrated_rubrics": {
+      "type": "array",
+      "description": "<eval>/<assertion> of each rubric_judge assertion in the judged evals that no judged fixture names, in evals.json order.",
+      "items": { "type": "string" }
+    },
+    "summary": {
+      "type": "object",
+      "description": "Fixture counts by status.",
+      "required": ["fixtures", "matched", "mismatched", "unverifiable"],
+      "additionalProperties": false,
+      "properties": {
+        "fixtures": { "type": "integer", "minimum": 0, "description": "Fixtures judged." },
+        "matched": { "type": "integer", "minimum": 0, "description": "Fixtures with status matched." },
+        "mismatched": { "type": "integer", "minimum": 0, "description": "Fixtures with status mismatched." },
+        "unverifiable": { "type": "integer", "minimum": 0, "description": "Fixtures with status unverifiable." }
+      }
+    }
+  },
+  "definitions": {
+    "fixtureResult": {
+      "type": "object",
+      "required": [
+        "fixture",
+        "cell",
+        "eval_id",
+        "assertion_id",
+        "expected_points",
+        "status",
+        "verdicts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fixture": { "type": "string", "description": "The fixture's id: its file name without .json." },
+        "cell": {
+          "type": "string",
+          "description": "Name of the fixture's directory under calibration/eval-<eval_id>/. A hash of the fixture id, so the judge never sees the id."
+        },
+        "eval_id": { "type": "string", "description": "The eval whose prompt the judge was shown." },
+        "assertion_id": { "type": "string", "description": "The rubric_judge assertion the fixture calibrates." },
+        "expected_points": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The level the fixture says the judge should award."
+        },
+        "status": {
+          "enum": ["matched", "mismatched", "unverifiable"],
+          "description": "matched: every verdict is verified and equals expected_points. mismatched: at least one verified verdict differs from expected_points, whatever the other verdicts are. unverifiable: no verified verdict differs, but at least one verdict is missing, malformed, off the rubric, or reported by the judge as unanswerable."
+        },
+        "verdicts": {
+          "type": "array",
+          "description": "One entry per requested judge sample, in sample order.",
+          "items": { "$ref": "#/definitions/verdict" }
+        },
+        "usage": {
+          "$ref": "#/definitions/roleUsage"
+        }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": ["sample_index", "points", "evidence", "confidence"],
+      "additionalProperties": false,
+      "properties": {
+        "sample_index": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based position among the fixture's judge samples."
+        },
+        "points": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "The level the judge awarded; null when the verdict is unverifiable."
+        },
+        "unverifiable": {
+          "enum": ["missing", "malformed", "off_rubric", "judge_unverifiable"],
+          "description": "Why points is null. missing: no verdict file. malformed: not JSON of the requested shape. off_rubric: the judge chose points that are not an authored level. judge_unverifiable: the judge answered null because the evidence cannot answer the question. Absent when points is set."
+        },
+        "evidence": { "type": "string", "description": "The judge's quoted evidence, or why the verdict is unusable." },
+        "confidence": {
+          "type": "number",
+          "description": "The judge's confidence, 0 to 1. 0 when the verdict is missing or malformed."
+        }
+      }
+    },
+    "rubricCoverage": {
+      "type": "object",
+      "required": ["eval_id", "assertion_id", "levels", "levels_without_fixture"],
+      "additionalProperties": false,
+      "properties": {
+        "eval_id": { "type": "string" },
+        "assertion_id": { "type": "string" },
+        "levels": {
+          "type": "array",
+          "description": "Every level the rubric authors, highest first.",
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "levels_without_fixture": {
+          "type": "array",
+          "description": "The levels no judged fixture expects, highest first.",
+          "items": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "roleUsage": {
+      "type": "object",
+      "required": ["dispatches", "unreported"],
+      "additionalProperties": false,
+      "description": "Totals over the judge dispatches behind one fixture's verdicts, including verdicts reused from an earlier invocation: the sums of what the harness reported. A figure no dispatch reported is absent, never zero. Absent from a fixture whose judges left no capture.",
+      "properties": {
+        "dispatches": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Judge dispatches counted for the fixture."
+        },
+        "unreported": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of those, dispatches with neither a token breakdown nor a token total (no log, no result event, killed or timed out). The totals undercount by these."
+        },
+        "total_tokens": {
+          "type": "integer",
+          "description": "Sum of the harness-normalized token totals. Each harness defines its own total; compare the breakdown across harnesses."
+        },
+        "input_tokens": {
+          "type": "integer",
+          "description": "Input tokens neither written to nor read from the prompt cache."
+        },
+        "cache_write_tokens": {
+          "type": "integer",
+          "description": "Tokens written to the prompt cache."
+        },
+        "cache_read_tokens": {
+          "type": "integer",
+          "description": "Tokens read from the prompt cache."
+        },
+        "output_tokens": {
+          "type": "integer",
+          "description": "Output tokens."
+        },
+        "cost_usd": {
+          "type": "number",
+          "description": "Sum of the costs the harness reported, in US dollars, rounded to six decimals. Claude Code reports list API price, not a subscription bill. eval-magic never prices tokens."
+        }
+      }
+    }
+  }
+}
