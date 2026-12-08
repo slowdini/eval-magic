@@ -219,27 +219,95 @@ pub(crate) fn command_target_args(ctx: &RunContext) -> String {
 /// mid-campaign while the iteration's artifacts keep the prep-time
 /// declarations. Returns the warning when this invocation's resolved
 /// descriptor differs from the one the iteration was prepared with; `None`
-/// when they match, or when the iteration predates descriptor provenance.
-pub(crate) fn harness_descriptor_drift_warning(
-    ctx: &RunContext,
-    iteration_dir: &Path,
-) -> Option<String> {
+/// when they match, when the operator accepted the resolved digest with
+/// `--accept-harness-drift`, or when the iteration predates descriptor
+/// provenance.
+fn harness_descriptor_drift_warning(ctx: &RunContext, iteration_dir: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(iteration_dir.join("conditions.json")).ok()?;
     let conditions: crate::core::ConditionsRecord = serde_json::from_str(&raw).ok()?;
     let prepared = conditions.harness_descriptor_digest?;
     let current = crate::adapters::registry::descriptor_digest(ctx.harness);
-    if prepared == current {
+    if prepared == current
+        || conditions
+            .harness_descriptor_acknowledged
+            .contains(&current)
+    {
         return None;
     }
     let label = ctx.harness.name();
     Some(match (&conditions.harness_file, &ctx.harness_file) {
         (Some(file), None) => format!(
-            "harness descriptor drift: this iteration was prepared with --harness-file {file} (descriptor digest {prepared}), but this invocation resolved '{label}' as digest {current}. Re-run with --harness-file {file}: the iteration's dispatch templates and shadow declarations came from that descriptor."
+            "harness descriptor drift: this iteration was prepared with --harness-file {file} (descriptor digest {prepared}), but this invocation resolved '{label}' as digest {current}. Re-run with --harness-file {file}: the iteration's dispatch templates and shadow declarations came from that descriptor. If the change was deliberate, pass --accept-harness-drift to record it and silence this warning."
         ),
         _ => format!(
-            "harness descriptor drift: '{label}' resolves to digest {current}, but this iteration was prepared with digest {prepared} — descriptor files changed since prep. Stages resolve the descriptor by label, so continuing mixes two descriptors in one comparison."
+            "harness descriptor drift: '{label}' resolves to digest {current}, but this iteration was prepared with digest {prepared} — descriptor files changed since prep. Stages resolve the descriptor by label, so continuing mixes two descriptors in one comparison. If the change was deliberate, pass --accept-harness-drift to record it and silence this warning."
         ),
     })
+}
+
+/// Record the descriptor digest this invocation resolved as accepted for the iteration, when it
+/// differs from the prepared one and is not already recorded. Returns the confirmation line to
+/// show, or `None` when there was nothing to record: no drift, an already-accepted digest, or a
+/// record that predates descriptor provenance. An unreadable `conditions.json` is an error,
+/// because the operator asked for something that cannot be done.
+fn acknowledge_harness_descriptor_drift(
+    ctx: &RunContext,
+    iteration_dir: &Path,
+    iteration: u32,
+) -> anyhow::Result<Option<String>> {
+    let path = iteration_dir.join("conditions.json");
+    let raw = std::fs::read_to_string(&path).map_err(|error| {
+        anyhow!(
+            "--accept-harness-drift: cannot read {}: {error}",
+            path.display()
+        )
+    })?;
+    let mut conditions: crate::core::ConditionsRecord =
+        serde_json::from_str(&raw).map_err(|error| {
+            anyhow!(
+                "--accept-harness-drift: {} is not a readable conditions record: {error}",
+                path.display()
+            )
+        })?;
+    let Some(prepared) = conditions.harness_descriptor_digest.clone() else {
+        return Ok(None);
+    };
+    let current = crate::adapters::registry::descriptor_digest(ctx.harness);
+    if prepared == current
+        || conditions
+            .harness_descriptor_acknowledged
+            .contains(&current)
+    {
+        return Ok(None);
+    }
+    conditions
+        .harness_descriptor_acknowledged
+        .push(current.clone());
+    crate::core::fs::write_json(&path, &conditions)?;
+    Ok(Some(format!(
+        "ℹ Acknowledged harness descriptor drift for iteration-{iteration}: '{}' now resolves to digest {current} (prepared with {prepared}); recorded in conditions.json.",
+        ctx.harness.name()
+    )))
+}
+
+/// Report descriptor drift for a stage that resolves the descriptor by label. With `accept`, a
+/// drifted digest is recorded as acknowledged first, so the invocation that accepts it is silent
+/// about it too; then any remaining drift warns.
+pub(crate) fn report_harness_descriptor_drift(
+    ctx: &RunContext,
+    iteration_dir: &Path,
+    iteration: u32,
+    accept: bool,
+) -> anyhow::Result<()> {
+    if accept
+        && let Some(line) = acknowledge_harness_descriptor_drift(ctx, iteration_dir, iteration)?
+    {
+        eprintln!("{line}");
+    }
+    if let Some(warning) = harness_descriptor_drift_warning(ctx, iteration_dir) {
+        eprintln!("⚠ {warning}");
+    }
+    Ok(())
 }
 
 /// Resolve the explicit iteration, or default to the latest existing
@@ -435,6 +503,130 @@ mod tests {
             envs.sort();
             (found.iteration, envs)
         })
+    }
+
+    /// Write `<dir>/conditions.json` as an iteration prepared with descriptor digest `prepared`,
+    /// listing `acknowledged` digests. An empty list leaves the key out, so the file also reads
+    /// as a record written before acknowledgement existed.
+    fn write_conditions(dir: &Path, prepared: &str, acknowledged: &[&str]) {
+        let mut record = serde_json::json!({
+            "mode": "new-skill",
+            "conditions": [],
+            "timestamp": "2026-01-01T00:00:00Z",
+            "harness_descriptor_digest": prepared,
+        });
+        if !acknowledged.is_empty() {
+            record["harness_descriptor_acknowledged"] = serde_json::json!(acknowledged);
+        }
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("conditions.json"), record.to_string()).unwrap();
+    }
+
+    /// A resolved context, the iteration directory it prepared, and the digest of the descriptor
+    /// the context resolves.
+    fn drift_fixture(tmp: &TempDir) -> (RunContext, PathBuf, String) {
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let skill_subdir = make_skill(&root, "skills", "mr-review");
+        let ctx = detect_run_context(DetectInput {
+            cwd: Some(skill_subdir),
+            ..Default::default()
+        })
+        .unwrap();
+        let current = crate::adapters::registry::descriptor_digest(ctx.harness);
+        (ctx, root.join("iteration-3"), current)
+    }
+
+    fn acknowledged_in(dir: &Path) -> Vec<String> {
+        let raw = fs::read_to_string(dir.join("conditions.json")).unwrap();
+        let record: crate::core::ConditionsRecord = serde_json::from_str(&raw).unwrap();
+        record.harness_descriptor_acknowledged
+    }
+
+    #[test]
+    fn drift_warning_is_silent_for_an_acknowledged_digest() {
+        let tmp = TempDir::new().unwrap();
+        let (ctx, dir, current) = drift_fixture(&tmp);
+        write_conditions(&dir, "deadbeef", &[&current]);
+
+        assert_eq!(harness_descriptor_drift_warning(&ctx, &dir), None);
+    }
+
+    #[test]
+    fn drift_warning_fires_for_a_digest_that_was_not_acknowledged_and_names_the_flag() {
+        let tmp = TempDir::new().unwrap();
+        let (ctx, dir, _current) = drift_fixture(&tmp);
+        write_conditions(&dir, "deadbeef", &["cafe"]);
+
+        let warning = harness_descriptor_drift_warning(&ctx, &dir).expect("drift warns");
+
+        assert!(warning.contains("pass --accept-harness-drift"), "{warning}");
+    }
+
+    #[test]
+    fn acknowledging_drift_records_the_current_digest_once() {
+        let tmp = TempDir::new().unwrap();
+        let (ctx, dir, current) = drift_fixture(&tmp);
+        write_conditions(&dir, "deadbeef", &[]);
+
+        let line = acknowledge_harness_descriptor_drift(&ctx, &dir, 3)
+            .unwrap()
+            .expect("a differing digest is recorded");
+
+        assert!(line.contains("iteration-3"), "{line}");
+        assert!(line.contains("recorded in conditions.json"), "{line}");
+        assert_eq!(acknowledged_in(&dir), vec![current]);
+        let recorded = fs::read(dir.join("conditions.json")).unwrap();
+
+        assert_eq!(
+            acknowledge_harness_descriptor_drift(&ctx, &dir, 3).unwrap(),
+            None
+        );
+        assert_eq!(fs::read(dir.join("conditions.json")).unwrap(), recorded);
+    }
+
+    #[test]
+    fn acknowledging_without_drift_leaves_the_file_untouched() {
+        let tmp = TempDir::new().unwrap();
+        let (ctx, dir, current) = drift_fixture(&tmp);
+        write_conditions(&dir, &current, &[]);
+        let before = fs::read(dir.join("conditions.json")).unwrap();
+
+        assert_eq!(
+            acknowledge_harness_descriptor_drift(&ctx, &dir, 3).unwrap(),
+            None
+        );
+        assert_eq!(fs::read(dir.join("conditions.json")).unwrap(), before);
+
+        // A record that predates descriptor provenance has nothing to compare.
+        let legacy = serde_json::json!({
+            "mode": "new-skill",
+            "conditions": [],
+            "timestamp": "2026-01-01T00:00:00Z",
+        });
+        fs::write(dir.join("conditions.json"), legacy.to_string()).unwrap();
+        let before = fs::read(dir.join("conditions.json")).unwrap();
+
+        assert_eq!(
+            acknowledge_harness_descriptor_drift(&ctx, &dir, 3).unwrap(),
+            None
+        );
+        assert_eq!(fs::read(dir.join("conditions.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn acknowledging_with_a_missing_conditions_file_is_an_error() {
+        let tmp = TempDir::new().unwrap();
+        let (ctx, dir, _current) = drift_fixture(&tmp);
+        fs::create_dir_all(&dir).unwrap();
+
+        let error = acknowledge_harness_descriptor_drift(&ctx, &dir, 3).unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("--accept-harness-drift: cannot read"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -4,11 +4,11 @@
 
 use anyhow::bail;
 
-use crate::cli::args::{CommonArgs, GradeArgs};
+use crate::cli::args::{CommonArgs, GradeArgs, IngestArgs};
 use crate::cli::command_target_args;
 use crate::cli::run;
 use crate::cli::{
-    harness_descriptor_drift_warning, iteration_dir, resolve_iteration, run_context_from,
+    iteration_dir, report_harness_descriptor_drift, resolve_iteration, run_context_from,
     staged_env_roots,
 };
 use crate::core::RunContext;
@@ -58,23 +58,21 @@ fn run_step(step: &run::steps::StepCommand) -> anyhow::Result<()> {
 
 /// Run the post-dispatch chain (record-runs → detect-stray-writes → grade) and
 /// stop at the judge hand-off.
-pub(crate) fn run_ingest(args: CommonArgs) -> anyhow::Result<()> {
-    let ctx = run_context_from(&args)?;
-    let iteration = resolve_iteration(&ctx, args.iteration)?;
+pub(crate) fn run_ingest(args: IngestArgs) -> anyhow::Result<()> {
+    let ctx = run_context_from(&args.common)?;
+    let iteration = resolve_iteration(&ctx, args.common.iteration)?;
     let dir = ctx
         .workspace_root
         .join(&ctx.skill_name)
         .join(format!("iteration-{iteration}"));
-    if let Some(warning) = harness_descriptor_drift_warning(&ctx, &dir) {
-        eprintln!("⚠ {warning}");
-    }
+    report_harness_descriptor_drift(&ctx, &dir, iteration, args.accept_harness_drift)?;
 
     let steps = run::steps::build_ingest_commands(&run::steps::StepParams {
-        skill_dir: args.skill_dir.as_deref(),
-        skill: args.skill.as_deref(),
+        skill_dir: args.common.skill_dir.as_deref(),
+        skill: args.common.skill.as_deref(),
         iteration,
         harness: ctx.harness,
-        workspace_dir: args.workspace_dir.as_deref(),
+        workspace_dir: args.common.workspace_dir.as_deref(),
     });
     if let Some(failed) = run::steps::run_steps(&steps, run_step) {
         bail!(

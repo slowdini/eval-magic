@@ -51,7 +51,10 @@ pub(crate) struct Cli {
     /// decide whether a comparison is valid (dispatch templates, shadow
     /// isolation). Follow those commands verbatim: `run` records the resolved
     /// descriptor's digest in conditions.json, and `dispatch`/`ingest` warn
-    /// when a follow-up resolves a different one.
+    /// when a follow-up resolves a different one. When the difference is a
+    /// deliberate descriptor edit, pass `--accept-harness-drift` to `dispatch`
+    /// or `ingest` once to record the new digest in conditions.json and
+    /// silence the warning for it.
     #[arg(long, global = true, value_name = "PATH")]
     pub harness_file: Option<String>,
     #[command(subcommand)]
@@ -366,6 +369,35 @@ pub struct DispatchArgs {
     /// fill the gaps. See `eval-magic docs byoh`.
     #[arg(long)]
     pub judges: bool,
+    /// Accept a deliberate edit to the harness descriptor since `run`.
+    ///
+    /// The drift warning appears when the descriptor this invocation resolves
+    /// differs from the one `run` recorded in `conditions.json`. After
+    /// confirming the edit was deliberate, pass this flag to record the current
+    /// digest as acknowledged for this iteration: later `dispatch` and `ingest`
+    /// invocations that resolve it stay silent, and a further edit warns again.
+    /// It does nothing when there is no drift, and fails when `conditions.json`
+    /// cannot be read.
+    #[arg(long)]
+    pub accept_harness_drift: bool,
+}
+
+/// `ingest`: the shared target flags plus `--accept-harness-drift`.
+#[derive(Debug, Args)]
+pub struct IngestArgs {
+    #[command(flatten)]
+    pub common: CommonArgs,
+    /// Accept a deliberate edit to the harness descriptor since `run`.
+    ///
+    /// The drift warning appears when the descriptor this invocation resolves
+    /// differs from the one `run` recorded in `conditions.json`. After
+    /// confirming the edit was deliberate, pass this flag to record the current
+    /// digest as acknowledged for this iteration: later `dispatch` and `ingest`
+    /// invocations that resolve it stay silent, and a further edit warns again.
+    /// It does nothing when there is no drift, and fails when `conditions.json`
+    /// cannot be read.
+    #[arg(long)]
+    pub accept_harness_drift: bool,
 }
 
 /// `teardown`: the shared target flags plus `--discard`.
@@ -567,7 +599,7 @@ pub(crate) enum Commands {
     /// under `outputs/turn-<n>/`. Dispatch the judge tasks it lists with
     /// `eval-magic dispatch --judges`.
     /// Re-running after a fix is safe — every sub-step skips work already done.
-    Ingest(CommonArgs),
+    Ingest(IngestArgs),
     #[command(about = super::compare_args::ABOUT, long_about = super::compare_args::LONG_ABOUT)]
     Compare(super::compare_args::CompareArgs),
     /// Finalize grading after judge responses are in.

@@ -199,7 +199,8 @@ with every follow-up. When the descriptor arrives via `--harness-file`, the gene
 and Next: commands re-emit the flag — follow them verbatim. Dropping it silently reverts to the
 un-overlaid descriptor while the declaration stands, the comparison-invalid state this guide exists
 to prevent. `dispatch` and `ingest` compare the resolved descriptor against the digest `run`
-records in `conditions.json` and warn when the two differ.
+records in `conditions.json` and warn when the two differ. A deliberate descriptor edit is
+accepted with `--accept-harness-drift`; see `eval-magic docs byoh`.
 
 Do not set it when:
 
