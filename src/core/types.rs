@@ -32,6 +32,20 @@ pub enum Assertion {
     DiffScope(AssertionDiffScope),
 }
 
+impl Assertion {
+    /// The authored `weight`: `None` when unset, and always `None` for `rubric_judge`,
+    /// which is scored on its own endpoint.
+    pub fn weight(&self) -> Option<f64> {
+        match self {
+            Self::TranscriptCheck(assertion) => assertion.weight,
+            Self::LlmJudge(assertion) => assertion.weight,
+            Self::RubricJudge(_) => None,
+            Self::CommandCheck(assertion) => assertion.weight,
+            Self::DiffScope(assertion) => assertion.weight,
+        }
+    }
+}
+
 /// A check evaluated against the run transcript (substring/pattern match).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssertionTranscriptCheck {
@@ -45,6 +59,10 @@ pub struct AssertionTranscriptCheck {
     /// be (`absent`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect: Option<TranscriptExpectation>,
+    /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
+    /// without counting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
 }
 
 /// Whether a `transcript_check` passes when its evidence is found or when it
@@ -67,6 +85,10 @@ pub struct AssertionLlmJudge {
     /// through the run-level default and ultimately to one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub samples: Option<u32>,
+    /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
+    /// without counting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
 }
 
 /// An assertion an LLM judge scores by choosing one point level of its own
@@ -136,6 +158,10 @@ pub struct AssertionCommandCheck {
     pub expect_exit_code: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expect_stdout: Option<String>,
+    /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
+    /// without counting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
 }
 
 /// A deterministic threshold over the final task environment's diff scope.
@@ -154,6 +180,10 @@ pub struct AssertionDiffScope {
     /// may match any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forbidden_paths: Option<Vec<String>>,
+    /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
+    /// without counting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
 }
 
 fn is_zero(value: &i32) -> bool {
@@ -1121,6 +1151,49 @@ mod tests {
             "Is it tested?\n\nScore levels (choose exactly one):\n- 2 points: Thorough tests.\n- 1 point: Some tests.\n- 0 points: No tests."
         );
         assert_eq!(serde_json::to_value(&parsed).unwrap(), raw);
+    }
+
+    /// One minimal assertion of each pass/fail type, as authored.
+    fn pass_fail_assertions() -> Vec<Value> {
+        vec![
+            json!({"id": "t", "type": "transcript_check", "check": "tool_invocation_matches"}),
+            json!({"id": "j", "type": "llm_judge", "rubric": "is correct"}),
+            json!({"id": "c", "type": "command_check", "command": "cargo test"}),
+            json!({"id": "d", "type": "diff_scope", "max_files_touched": 3}),
+        ]
+    }
+
+    #[test]
+    fn assertion_weight_round_trips_on_the_four_pass_fail_types() {
+        for authored in pass_fail_assertions() {
+            let unweighted: Assertion = serde_json::from_value(authored.clone()).unwrap();
+            assert_eq!(unweighted.weight(), None);
+            assert!(
+                serde_json::to_value(&unweighted)
+                    .unwrap()
+                    .get("weight")
+                    .is_none()
+            );
+
+            let mut weighted = authored.clone();
+            weighted["weight"] = json!(0.1);
+            let parsed: Assertion = serde_json::from_value(weighted.clone()).unwrap();
+            assert_eq!(parsed.weight(), Some(0.1), "{authored}");
+            assert_eq!(serde_json::to_value(&parsed).unwrap(), weighted);
+        }
+    }
+
+    #[test]
+    fn a_rubric_judge_has_no_weight() {
+        let parsed: Assertion = serde_json::from_value(json!({
+            "id": "quality", "type": "rubric_judge", "question": "Is it tested?",
+            "levels": [
+                {"points": 0, "criteria": "No tests."},
+                {"points": 1, "criteria": "Tests."}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(parsed.weight(), None);
     }
 
     #[test]

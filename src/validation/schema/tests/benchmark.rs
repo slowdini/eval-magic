@@ -41,3 +41,41 @@ fn assertion_counts_reject_negative_passes() {
 
     assert!(result.is_err(), "passed counts cannot be negative");
 }
+
+fn benchmark_with_cases(cases: Value) -> Value {
+    let mut benchmark = benchmark_with_assertion_count(1, 1);
+    benchmark["cases"] = cases;
+    benchmark
+}
+
+fn validates(benchmark: &Value) -> bool {
+    let result: Result<Value, _> =
+        validate_against_schema(SchemaName::Benchmark, benchmark, "benchmark.json");
+    result.is_ok()
+}
+
+#[test]
+fn cases_are_accepted_and_reject_unknown_fields() {
+    let cell = json!({ "pass_rate": { "mean": 0.75, "stddev": 0.25, "n": 2 } });
+    let benchmark = benchmark_with_cases(json!({ "e1": { "with_skill": cell } }));
+    assert!(validates(&benchmark), "a valid case cell must validate");
+
+    let mut extra = benchmark.clone();
+    extra["cases"]["e1"]["with_skill"]["vote_proportion"] =
+        json!({ "mean": 0.5, "stddev": 0.0, "n": 1 });
+    assert!(!validates(&extra), "a case cell carries pass_rate only");
+}
+
+#[test]
+fn a_case_cell_requires_pass_rate_stats() {
+    let missing = benchmark_with_cases(json!({ "e1": { "with_skill": {} } }));
+    assert!(!validates(&missing), "an empty cell has no pass_rate");
+
+    let incomplete = benchmark_with_cases(json!({
+        "e1": { "with_skill": { "pass_rate": { "mean": 0.75 } } }
+    }));
+    assert!(
+        !validates(&incomplete),
+        "pass_rate needs mean, stddev and n"
+    );
+}

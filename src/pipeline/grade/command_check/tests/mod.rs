@@ -16,6 +16,7 @@ fn check(command: &str) -> AssertionCommandCheck {
         matrix: None,
         expect_exit_code: 0,
         expect_stdout: None,
+        weight: None,
     }
 }
 
@@ -70,18 +71,28 @@ fn append_command() -> String {
 }
 
 fn evals(command: &str) -> EvalsConfig {
+    evals_with(command, json!({}))
+}
+
+/// `evals(command)` with the fields of the JSON object `extra` merged into the assertion.
+fn evals_with(command: &str, extra: serde_json::Value) -> EvalsConfig {
+    let mut assertion = json!({
+        "id": "check",
+        "type": "command_check",
+        "setup_files": ["holdout/secret.txt"],
+        "command": command
+    });
+    assertion
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
     serde_json::from_value(json!({
         "skill_name": "demo",
         "evals": [{
             "id": "e1",
             "prompt": "p",
             "expected_output": "o",
-            "assertions": [{
-                "id": "check",
-                "type": "command_check",
-                "setup_files": ["holdout/secret.txt"],
-                "command": command
-            }]
+            "assertions": [assertion]
         }]
     }))
     .unwrap()

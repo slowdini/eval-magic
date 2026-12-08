@@ -319,6 +319,12 @@
           "type": "string",
           "enum": ["completion_claim", "first_write", "any"],
           "description": "Where in the run the match must occur. 'completion_claim' = before the final assistant message; 'first_write' = before the first write: a write or patch tool call, or a shell call whose command writes a file in a form the runner recognizes (passes when no write is recognized); 'any' = anywhere in the run."
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "How much this result counts toward the run's pass_rate, as a weighted mean. 0 records the result in grading.json without counting it; it then changes no pass_rate, passed, failed or total. rubric_judge takes no weight. See `eval-magic docs assertions`."
         }
       }
     },
@@ -342,6 +348,12 @@
           "type": "integer",
           "minimum": 1,
           "description": "Independent judge verdicts requested for this assertion. Overrides run --judge-samples and defaults to 1."
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "How much this result counts toward the run's pass_rate, as a weighted mean. 0 records the result in grading.json without counting it; it then changes no pass_rate, passed, failed or total. rubric_judge takes no weight. See `eval-magic docs assertions`."
         }
       }
     },
@@ -442,6 +454,12 @@
         "expect_stdout": {
           "type": "string",
           "description": "Optional regex matched against the command's complete stdout."
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "How much this result counts toward the run's pass_rate, as a weighted mean. 0 records the result in grading.json without counting it; it then changes no pass_rate, passed, failed or total. rubric_judge takes no weight. See `eval-magic docs assertions`."
         }
       }
     },
@@ -479,6 +497,12 @@
           "minItems": 1,
           "items": { "type": "string", "minLength": 1 },
           "description": "Glob patterns, relative to the task environment root and spelled with / separators. A changed path matching any of them fails the assertion and is named in the evidence, even when allowed_paths also matches it. Matching, change kinds, pattern limits, and exclusions are as for allowed_paths."
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "How much this result counts toward the run's pass_rate, as a weighted mean. 0 records the result in grading.json without counting it; it then changes no pass_rate, passed, failed or total. rubric_judge takes no weight. See `eval-magic docs assertions`."
         }
       }
     }

@@ -17,6 +17,48 @@ so a misspelled optional field never passes silently.
 Each section below is self-contained. `id` is a string in every type; keep it unique within the
 eval. `eval-magic docs judging` covers the evidence the judge types read.
 
+## How results count
+
+Every pass/fail result carries a weight, and a run's `pass_rate` is the weighted mean of those
+results: each result's pass (1) or fail (0) times its weight, summed, over the sum of the weights.
+With every weight at 1 this is passed over total.
+
+`transcript_check`, `llm_judge`, `command_check` and `diff_scope` accept `weight`, a number of at
+least 0 that defaults to 1. `rubric_judge` takes none: its score is its own endpoint and never
+enters `pass_rate`. For an `llm_judge` with several samples, the weight applies to its vote
+proportion and its pass^k in the same weighted means.
+
+A `weight` of 0 makes an assertion informational. It is graded, written to `grading.json` with
+`"weight": 0.0`, and counted in the per-assertion counts of `benchmark.json`, but it is absent from
+`pass_rate`, `passed`, `failed` and `total`. `passed`, `failed` and `total` are plain counts of the
+results with a weight above 0, so with unequal weights `passed / total` differs from `pass_rate`.
+A run in which no result has a weight above 0 has no pass/fail endpoint and contributes no
+`pass_rate` sample to `benchmark.json`.
+
+For example, an eval with two gates and four cheap `command_check`s, each cheap check written as:
+
+```json
+{ "id": "mutant-1", "type": "command_check", "command": "cargo test --test mutant_1", "weight": 0.25 }
+```
+
+When both gates pass and one cheap check passes, `grading.json` reports:
+
+```json
+"summary": { "passed": 3, "failed": 3, "total": 6, "pass_rate": 0.75 }
+```
+
+That is `(2 * 1 + 1 * 0.25) / (2 * 1 + 4 * 0.25) = 2.25 / 3`. Without the weights the same results
+give `3 / 6 = 0.5`. A seventh check with `"weight": 0` would appear in `grading.json` and in the
+per-assertion counts and change none of these numbers.
+
+A result's weight comes from its assertion in `evals.json` when `grade --finalize` writes
+`grading.json`. Editing a weight and finalizing again re-weights the results without running
+anything again.
+
+`benchmark.json` reports each eval's own pass rate per condition under `cases`: the mean, standard
+deviation and count of that eval's per-run `pass_rate`, over the runs that have a pass/fail
+endpoint.
+
 ## `transcript_check`
 
 Matches a regex against the run's recorded tool calls or assistant messages. No model is involved.
@@ -39,6 +81,7 @@ Matches a regex against the run's recorded tool calls or assistant messages. No 
 | `pattern` | string | yes, in practice | A Rust regex. A check without one fails at grading with "requires a `pattern` field". `validate` rejects a pattern that is not a valid regex. |
 | `must_precede` | `"completion_claim"`, `"first_write"` or `"any"` | no, default `"any"` | Where in the run a match must fall. Not allowed with `expect: "absent"`. |
 | `expect` | `"present"` or `"absent"` | no, default `"present"` | `"present"` passes when `pattern` is found. `"absent"` passes when it is not found anywhere in the run. |
+| `weight` | number, at least 0 | no, default 1 | How much this result counts toward `pass_rate`. `0` records it without counting it. See How results count. |
 
 `check` values:
 
@@ -176,6 +219,7 @@ A judge model answers one question about the run with PASS or FAIL and cites evi
 | `rubric` | string | yes | The question the judge answers. Must be non-empty and answerable with PASS or FAIL plus evidence. |
 | `model` | string | no | Judge model for this assertion. Without it, the run's judge model applies, then the harness default. |
 | `samples` | integer, at least 1 | no, default 1 | Independent verdicts to collect. Overrides `run --judge-samples`. |
+| `weight` | number, at least 0 | no, default 1 | How much this result counts toward `pass_rate`. `0` records it without counting it. See How results count. |
 
 Judge tasks are dispatched with `eval-magic dispatch --judges`, and `finalize` merges the verdicts.
 With more than one sample, the results keep every verdict and report vote proportions. See
@@ -212,8 +256,9 @@ score instead of PASS or FAIL.
 
 The lowest and highest `points` become 0 and 1 when scores are normalized, so two levels worth 0 and
 1 reproduce pass or fail. Editing any level's `points` or `criteria` marks earlier verdicts stale.
-`validate` rejects duplicate point values, a single level, and blank criteria. See
-`eval-magic docs judging` for how scores are reported.
+`validate` rejects duplicate point values, a single level, and blank criteria. A `rubric_judge`
+takes no `weight`: its score is its own endpoint. See `eval-magic docs judging` for how scores are
+reported.
 
 ## `command_check`
 
@@ -239,6 +284,7 @@ when the exit code, and the stdout pattern if given, match.
 | `matrix` | object of string arrays | no | Environment variables to vary. At least one entry, and each list holds at least one distinct value. |
 | `expect_exit_code` | integer | no, default 0 | The exit code that counts as success. |
 | `expect_stdout` | string | no | A regex that must match somewhere in the command's complete stdout. |
+| `weight` | number, at least 0 | no, default 1 | How much this result counts toward `pass_rate`. `0` records it without counting it. See How results count. |
 
 ### Where it runs
 
@@ -321,7 +367,8 @@ next `grade` when all three of these match: a digest of the assertion's authored
 digest of the run's `run.json` bytes, and a digest of the content of its resolved `setup_files`
 (each file's relative path and bytes, with a directory walked in sorted order). A reused check does
 not run again, and its `setup_files` are not copied again. Editing the assertion, editing a setup
-file, or recording a different run makes the next `grade` execute it. A setup file whose source is
+file, or recording a different run makes the next `grade` execute it. The digest ignores `weight`,
+so editing only the weight reuses the stored result. A setup file whose source is
 missing fails grading even when a stored result exists. `eval-magic grade --overwrite` ignores
 every stored result and executes each check again. A result stored by an older version of
 eval-magic, without all three digests, is executed once.
@@ -354,6 +401,7 @@ model is involved.
 | `max_lines_changed` | integer, at least 0 | one of the four | The most lines the run may add plus remove. |
 | `allowed_paths` | non-empty array of glob strings | one of the four | Every changed path must match at least one pattern. |
 | `forbidden_paths` | non-empty array of glob strings | one of the four | No changed path may match any pattern. |
+| `weight` | number, at least 0 | no, default 1 | How much this result counts toward `pass_rate`. `0` records it without counting it. See How results count. |
 
 At least one of the four fields is required, and `validate` rejects the assertion without one.
 With several, the assertion passes only when all hold.

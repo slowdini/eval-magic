@@ -152,6 +152,11 @@
           "type": "string",
           "enum": ["transcript_check", "llm_judge", "rubric_judge", "command_check", "diff_scope"],
           "description": "Which grader produced this result."
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The authored weight of the assertion this result grades, stamped by finalize. Absent means 1."
         }
       }
     },
@@ -168,6 +173,11 @@
           "minItems": 2,
           "description": "Every requested verdict in sample-index order. A missing response is retained as a failed sample rather than failing the whole assertion.",
           "items": { "$ref": "#/definitions/judgeSample" }
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The authored weight of the assertion this result grades, stamped by finalize. Absent means 1."
         }
       }
     },
@@ -205,10 +215,10 @@
       "required": ["passed", "failed", "total", "pass_rate"],
       "additionalProperties": false,
       "properties": {
-        "passed": { "type": "integer", "minimum": 0 },
-        "failed": { "type": "integer", "minimum": 0 },
-        "total": { "type": "integer", "minimum": 0 },
-        "pass_rate": { "type": "number", "minimum": 0, "maximum": 1 }
+        "passed": { "type": "integer", "minimum": 0, "description": "Counts only results with a weight above 0." },
+        "failed": { "type": "integer", "minimum": 0, "description": "Counts only results with a weight above 0." },
+        "total": { "type": "integer", "minimum": 0, "description": "Counts only results with a weight above 0." },
+        "pass_rate": { "type": "number", "minimum": 0, "maximum": 1, "description": "Weighted mean of the counted results' pass (1) or fail (0); equals passed / total when every weight is 1." }
       }
     },
     "sampledGradingSummary": {
@@ -216,10 +226,10 @@
       "required": ["total", "pass_rate", "vote_proportion", "pass_power_k"],
       "additionalProperties": false,
       "properties": {
-        "total": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0, "description": "Counts only results with a weight above 0." },
         "pass_rate": { "type": "number", "minimum": 0, "maximum": 1, "description": "Compatibility alias for vote_proportion in a sampled grading." },
-        "vote_proportion": { "type": "number", "minimum": 0, "maximum": 1, "description": "Equal-weight mean of each substantive assertion's binary result or sampled vote proportion." },
-        "pass_power_k": { "type": "number", "minimum": 0, "maximum": 1, "description": "Equal-weight mean of each substantive assertion's binary result or sampled pass^k value." }
+        "vote_proportion": { "type": "number", "minimum": 0, "maximum": 1, "description": "Weighted mean of each counted assertion's binary result or sampled vote proportion." },
+        "pass_power_k": { "type": "number", "minimum": 0, "maximum": 1, "description": "Weighted mean of each counted assertion's binary result or sampled pass^k value." }
       }
     }
   }
