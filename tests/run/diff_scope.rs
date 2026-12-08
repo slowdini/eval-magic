@@ -74,7 +74,8 @@ fn ingest_writes_diff_scope_for_every_run_without_an_assertion() {
         with["diffs"][0]["files"],
         json!([
             { "path": "notes.txt", "status": "added", "lines_added": 1, "lines_removed": 0 },
-            { "path": "source.txt", "status": "modified", "lines_added": 1, "lines_removed": 1 },
+            { "path": "source.txt", "status": "modified", "lines_added": 1, "lines_removed": 1,
+              "final_content": { "bytes": 4, "text": "new\n" } },
         ])
     );
     assert_eq!(with["diffs"][0]["patch"]["path"], "diff.patch");
@@ -655,7 +656,8 @@ fn ingest_measures_from_the_overlay_commit_when_the_overlay_is_its_own_commit() 
     assert_eq!(
         with["diffs"][0]["files"],
         json!([
-            { "path": "source.txt", "status": "modified", "lines_added": 1, "lines_removed": 1 },
+            { "path": "source.txt", "status": "modified", "lines_added": 1, "lines_removed": 1,
+              "final_content": { "bytes": 4, "text": "new\n" } },
         ])
     );
     let patch = read_str(&with_dir.join("diff.patch"));
