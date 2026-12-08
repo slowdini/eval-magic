@@ -55,7 +55,7 @@ impl GradingInstrument {
     }
 
     /// The skill directory this eval's held-out `command_check.setup_files` and
-    /// `mutation_check` replacement sources resolve against: the live tree for an
+    /// `mutation_check` replacement sources and patches resolve against: the live tree for an
     /// eval whose assertions came from there, the frozen copy for one still
     /// graded by what the run captured.
     pub fn setup_root_for(&self, eval_id: &str) -> &Path {

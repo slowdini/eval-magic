@@ -169,25 +169,35 @@ pub fn setup_file_pairs(
     Ok(pairs)
 }
 
-/// Check a mutation check's `replace` sources without copying them: each must be a valid
-/// task-relative path and name an existing file under `<skill>/evals/`.
+/// Check a mutation check's `replace` sources and `patch` files without copying them: each must
+/// be a valid task-relative path and name an existing file under `<skill>/evals/`.
 pub fn check_mutation_sources(
     check: &AssertionMutationCheck,
     skill_dir: &Path,
 ) -> Result<(), RunError> {
     for change in std::iter::once(&check.mutant).chain(check.reference.as_ref()) {
-        let MutationChange::Replace { replace } = change;
-        for (destination, source) in replace {
-            validate_task_relative_path(destination)?;
-            validate_task_relative_path(source)?;
-            let path = skill_dir.join("evals").join(source);
-            if !path.is_file() {
-                return Err(RunError::msg(format!(
-                    "mutation_check source not found: {}",
-                    path.display()
-                )));
+        match change {
+            MutationChange::Replace { replace } => {
+                for (destination, source) in replace {
+                    validate_task_relative_path(destination)?;
+                    check_mutation_source(source, skill_dir)?;
+                }
             }
+            MutationChange::Patch { patch } => check_mutation_source(patch, skill_dir)?,
         }
+    }
+    Ok(())
+}
+
+/// One source of a change: a valid path to an existing file under `<skill>/evals/`.
+fn check_mutation_source(source: &str, skill_dir: &Path) -> Result<(), RunError> {
+    validate_task_relative_path(source)?;
+    let path = skill_dir.join("evals").join(source);
+    if !path.is_file() {
+        return Err(RunError::msg(format!(
+            "mutation_check source not found: {}",
+            path.display()
+        )));
     }
     Ok(())
 }
@@ -554,6 +564,47 @@ mod tests {
             assert!(
                 error.contains("relative"),
                 "{destination} {source}: {error}"
+            );
+        }
+    }
+
+    /// A patch is looked up exactly where a replacement source is: a file beneath the skill's
+    /// evals directory, on a path that stays inside it.
+    #[test]
+    fn a_patch_is_checked_like_a_replacement_source() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        fs::create_dir_all(skill_dir.join("evals/patches/a-directory")).unwrap();
+        fs::write(skill_dir.join("evals/patches/bad.patch"), "diff").unwrap();
+        let with_patch = |mutant: &str, reference: Option<&str>| {
+            let change = |path: &str| MutationChange::Patch {
+                patch: path.to_string(),
+            };
+            let mut check = mutation_check(&[], None);
+            check.mutant = change(mutant);
+            check.reference = reference.map(change);
+            check
+        };
+
+        check_mutation_sources(&with_patch("patches/bad.patch", None), &skill_dir).unwrap();
+
+        for (mutant, reference) in [
+            ("patches/gone.patch", None),
+            ("patches/bad.patch", Some("patches/gone.patch")),
+            ("patches/a-directory", None),
+        ] {
+            let error = check_mutation_sources(&with_patch(mutant, reference), &skill_dir)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("mutation_check source not found"),
+                "{mutant} {reference:?}: {error}"
+            );
+        }
+        for escaping in ["../x.patch", "/abs.patch", ".git/x.patch"] {
+            assert!(
+                check_mutation_sources(&with_patch(escaping, None), &skill_dir).is_err(),
+                "{escaping}"
             );
         }
     }

@@ -681,27 +681,42 @@ fn validate_mutation_change(
         path: source.to_string(),
         message: format!("eval '{eval_id}', mutation_check '{check_id}': {message}"),
     };
-    let MutationChange::Replace { replace } = change;
-    for (destination, origin) in replace {
-        let destination_path = normalize_relative(destination).map_err(|()| {
-            invalid(format!(
-                "{role} replace destination must be relative and stay within the task environment: {destination}"
-            ))
-        })?;
-        if crate::core::git::is_root_git_metadata(&destination_path) {
-            return Err(invalid(format!(
-                "{role} replace destination '{destination}' uses reserved runner-owned Git metadata (.git) at task root"
-            )));
+    match change {
+        MutationChange::Replace { replace } => {
+            for (destination, origin) in replace {
+                let destination_path = normalize_relative(destination).map_err(|()| {
+                    invalid(format!(
+                        "{role} replace destination must be relative and stay within the task environment: {destination}"
+                    ))
+                })?;
+                if crate::core::git::is_root_git_metadata(&destination_path) {
+                    return Err(invalid(format!(
+                        "{role} replace destination '{destination}' uses reserved runner-owned Git metadata (.git) at task root"
+                    )));
+                }
+                let origin_path = normalize_relative(origin).map_err(|()| {
+                    invalid(format!(
+                        "{role} replace source must be relative and stay within the skill's evals directory: {origin}"
+                    ))
+                })?;
+                if crate::core::git::is_root_git_metadata(&origin_path) {
+                    return Err(invalid(format!(
+                        "{role} replace source '{origin}' uses reserved Git metadata (.git) at the root of the evals directory"
+                    )));
+                }
+            }
         }
-        let origin_path = normalize_relative(origin).map_err(|()| {
-            invalid(format!(
-                "{role} replace source must be relative and stay within the skill's evals directory: {origin}"
-            ))
-        })?;
-        if crate::core::git::is_root_git_metadata(&origin_path) {
-            return Err(invalid(format!(
-                "{role} replace source '{origin}' uses reserved Git metadata (.git) at the root of the evals directory"
-            )));
+        MutationChange::Patch { patch } => {
+            let patch_path = normalize_relative(patch).map_err(|()| {
+                invalid(format!(
+                    "{role} patch must be relative and stay within the skill's evals directory: {patch}"
+                ))
+            })?;
+            if crate::core::git::is_root_git_metadata(&patch_path) {
+                return Err(invalid(format!(
+                    "{role} patch '{patch}' uses reserved Git metadata (.git) at the root of the evals directory"
+                )));
+            }
         }
     }
     Ok(())

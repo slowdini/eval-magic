@@ -1,6 +1,7 @@
 //! How a finished stage is judged, with no processes involved.
 
 use super::*;
+use crate::core::runtime::CapturedRun;
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 
@@ -49,6 +50,82 @@ fn stage_ends_are_judged_as_documented() {
             )
         );
     }
+}
+
+fn failure(text: &str) -> PipelineError {
+    PipelineError::Message(text.to_string())
+}
+
+#[test]
+fn a_command_error_and_a_failed_restore_are_both_reported_in_that_order() {
+    let eval_root = Path::new("/env");
+
+    let settled = settle_stage(
+        "catches",
+        Stage::Mutant,
+        eval_root,
+        Err(failure("could not launch the POSIX shell")),
+        Err(failure("git said no")),
+    )
+    .unwrap_err()
+    .to_string();
+
+    let command_error = settled.find("could not launch the POSIX shell").unwrap();
+    let restore_error = settled
+        .find("mutation_check 'catches' could not restore the task environment /env")
+        .unwrap();
+    assert!(command_error < restore_error, "{settled}");
+    assert!(
+        settled.contains("after its mutant run: git said no"),
+        "{settled}"
+    );
+    assert!(settled.contains("contaminated"), "{settled}");
+}
+
+#[test]
+fn a_command_error_alone_is_reported_unchanged_and_a_failed_restore_alone_is_contamination() {
+    let eval_root = Path::new("/env");
+    let finished = || CapturedRun {
+        outcome: ShellOutcome::TimedOut,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+
+    let command_only = settle_stage(
+        "catches",
+        Stage::Reference,
+        eval_root,
+        Err(failure("could not launch the POSIX shell")),
+        Ok(()),
+    )
+    .unwrap_err()
+    .to_string();
+    let restore_only = settle_stage(
+        "catches",
+        Stage::Reference,
+        eval_root,
+        Ok(finished()),
+        Err(failure("git said no")),
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert_eq!(command_only, "could not launch the POSIX shell");
+    assert!(
+        restore_only.starts_with("mutation_check 'catches' could not restore the task environment"),
+        "{restore_only}"
+    );
+    assert!(restore_only.contains("after its reference run: git said no"));
+    assert!(
+        settle_stage(
+            "catches",
+            Stage::Reference,
+            eval_root,
+            Ok(finished()),
+            Ok(())
+        )
+        .is_ok()
+    );
 }
 
 #[test]
