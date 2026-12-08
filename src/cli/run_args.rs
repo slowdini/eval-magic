@@ -192,7 +192,10 @@ pub(crate) struct RunArgs {
     /// one line gives the smallest two-sided p the stratified Mann-Whitney test
     /// of their rubric score can reach, which multiplies across evals. Only that
     /// rubric test reports an observed p-value, in `benchmark.json`; eval-magic
-    /// never applies a significance threshold.
+    /// never applies a significance threshold. With two or more evals and no
+    /// `rubric_judge` assertion, the plan also prints one hypothetical line: the
+    /// smallest two-sided p a rubric endpoint would let those evals reach, so
+    /// the run count can be chosen before the rubrics exist.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
     pub runs: u32,
     /// Agent-under-test model for CLI dispatches; otherwise recorded as

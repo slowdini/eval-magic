@@ -187,4 +187,75 @@ fn rubric_evals_print_the_stratified_rank_test_floor_instead_of_a_fisher_floor()
     assert_eq!(stdout.matches("statistical floor:").count(), 1, "{stdout}");
     assert!(stdout.contains(ONE_RUN), "{stdout}");
     assert!(!stdout.contains(THREE_RUNS), "{stdout}");
+    // A rubric eval exists, so there is no hypothetical to print.
+    assert!(!stdout.contains("if scored by rubric_judge"), "{stdout}");
+}
+
+#[test]
+fn binary_evals_also_print_the_hypothetical_rubric_floor() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = r#"{ "skill_name": "mr-review", "evals": [
+        { "id": "e1", "prompt": "review MR 1", "expected_output": "a review", "runs": 3 },
+        { "id": "e2", "prompt": "review MR 2", "expected_output": "a review", "runs": 3 },
+        { "id": "e3", "prompt": "review MR 3", "expected_output": "a review", "runs": 3 } ] }"#;
+    let (skill_dir, cwd) = setup(tmp.path(), evals);
+    let assert = skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
+
+    assert_eq!(stdout.matches(THREE_RUNS).count(), 1, "{stdout}");
+    assert!(
+        stdout.contains(
+            "statistical test (if scored by rubric_judge): 3 evals, 2 conditions × 9 runs in all"
+        ),
+        "{stdout}"
+    );
+    assert!(stdout.contains("would be 2.5e-4"), "{stdout}");
+}
+
+#[test]
+fn the_rubric_hint_counts_sampled_evals_too() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = r#"{ "skill_name": "mr-review", "evals": [
+        { "id": "e1", "prompt": "review MR 1", "expected_output": "a review", "runs": 2,
+          "assertions": [{
+            "id": "design", "type": "llm_judge", "rubric": "Is it well designed?", "samples": 3
+          }] },
+        { "id": "e2", "prompt": "review MR 2", "expected_output": "a review", "runs": 3 } ] }"#;
+    let (skill_dir, cwd) = setup(tmp.path(), evals);
+    let assert = skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
+
+    assert!(
+        stdout.contains("2 evals, 2 conditions × 5 runs in all"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("would be 0.017"), "{stdout}");
+}
+
+#[test]
+fn a_single_eval_prints_no_rubric_hint() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let assert = skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
+
+    assert!(!stdout.contains("if scored by rubric_judge"), "{stdout}");
 }
