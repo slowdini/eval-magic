@@ -145,12 +145,15 @@ what it changed:
 - run identity (eval, completion state, timing, and token counts) and codebase provenance. Timing
   and token counts come from the cell's `timing.json` and read `unavailable` only when that file is
   absent; a `timing.json` that cannot be parsed fails bundle construction instead
-- an artifact manifest pointing to `run.json`, `diff-scope.json`, and `diff.patch`, plus the raw
-  harness outputs directory when it exists; the outputs entry is omitted when that directory is
-  absent
+- an artifact manifest pointing to `run.json`, `diff-scope.json`, and each captured patch
+  (`diff.patch` is the environment's), plus the raw harness outputs directory when it exists; the
+  outputs entry is omitted when that directory is absent
 - the original task `prompt` and the agent's `final_message`
 - the approved plan, when the eval started in plan mode
-- changed-file metrics, a changed-file list, and the captured patch
+- changed-file metrics, a changed-file list, and the captured patch for each diff. When the run has
+  more than one diff, each is named above its changed files and above its patch, and the patches
+  share the space the rest of the bundle leaves, so a small patch is kept whole while a large one
+  is cut
 - the conversation transcript, including markers showing where tools were invoked
 - a tool invocation summary with bounded arguments and results
 
@@ -343,8 +346,10 @@ rubric and framing, is at most 131,072 bytes (128 KiB). Within the bundle, eval-
 - 16 KiB for the conversation, with at most 4 KiB per event
 - 8 KiB for the tool summary, with at most 512 bytes for each argument and result
 
-The patch receives the remaining bundle space, so short contextual sections leave more room for
-the implementation itself. Oversized sections retain both their beginning and end at valid UTF-8
+The patches receive the remaining bundle space, so short contextual sections leave more room for
+the implementation itself. When the run has several diffs, that space is divided by max-min
+fairness: a patch smaller than an equal share keeps everything, and the larger ones split what is
+left. Oversized sections retain both their beginning and end at valid UTF-8
 boundaries and carry an `[eval-magic] ... omitted` marker naming the full source. Markdown fences
 are chosen so evidence containing its own fences cannot escape the section that holds it.
 
@@ -354,8 +359,8 @@ bundle, plus the actual and maximum judge-prompt sizes:
 
 - `Fields truncated` is true when at least one individual field was shortened to its own limit: the
   prompt, final message, plan, changed-file list, a conversation event, or a tool argument or
-  result. It also covers a `diff.patch` that carries its own capture-time truncation marker.
-- `Bundle cap reached` is true when the bundle as a whole hit its 98,304-byte cap and the patch
+  result. It also covers a captured patch that carries its own capture-time truncation marker.
+- `Bundle cap reached` is true when the bundle as a whole hit its 98,304-byte cap and a patch
   excerpt was cut to fit the space left. A bundle can shorten many fields and still be far under
   the cap, so `Fields truncated: true` with `Bundle cap reached: false` means no content was
   dropped because of total size.
@@ -383,7 +388,7 @@ From a run directory, inspect the bounded evidence and its source records:
 ```sh
 sed -n '1,240p' judge-evidence.md
 jq '{prompt, final_message, conversation, tool_invocations}' run.json
-jq '{files_touched, lines_added, lines_removed, hunks, files, patch}' diff-scope.json
+jq '{files_touched, lines_added, lines_removed, hunks, diffs}' diff-scope.json
 ```
 
 ## Retain the evidence behind a baseline

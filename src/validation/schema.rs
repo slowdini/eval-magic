@@ -424,52 +424,88 @@ mod tests {
     }
 
     #[test]
-    fn validates_diff_scope_metrics_and_rejects_extra_fields() {
-        let metrics = json!({
-            "files_touched": 2,
+    fn validates_diff_scope_diffs_and_rejects_malformed_records() {
+        let id = "a".repeat(40);
+        let diff = json!({
+            "kind": "environment",
+            "name": ".",
+            "branch": "main",
+            "base": id,
+            "head": id,
+            "tree": id,
+            "files_touched": 1,
             "lines_added": 4,
             "lines_removed": 1,
-            "hunks": 2
+            "hunks": 2,
+            "files": [
+                { "path": "src/main.rs", "status": "modified", "lines_added": 4, "lines_removed": 1 }
+            ],
+            "patch": { "path": "diff.patch", "bytes": 512, "truncated": false }
         });
-        let valid: Result<Value, _> =
-            validate_against_schema(SchemaName::DiffScope, &metrics, "diff-scope.json");
+        let record = json!({
+            "files_touched": 1,
+            "lines_added": 4,
+            "lines_removed": 1,
+            "hunks": 2,
+            "diffs": [diff]
+        });
+        let check = |record: &Value| {
+            validate_against_schema::<Value>(SchemaName::DiffScope, record, "diff-scope.json")
+        };
+        let valid = check(&record);
         assert!(valid.is_ok(), "{valid:?}");
 
-        // The changed-file list and the patch record are additive: a record
-        // carrying them validates, and one written before they existed still
-        // does, so an older iteration stays gradeable.
-        let mut complete = metrics.clone();
-        complete["files"] = json!([
-            { "path": "src/main.rs", "status": "modified", "lines_added": 4, "lines_removed": 1 }
-        ]);
-        complete["patch"] = json!({ "path": "diff.patch", "bytes": 512, "truncated": false });
-        let valid: Result<Value, _> =
-            validate_against_schema(SchemaName::DiffScope, &complete, "diff-scope.json");
-        assert!(valid.is_ok(), "{valid:?}");
+        let mut without_diffs = record.clone();
+        without_diffs.as_object_mut().unwrap().remove("diffs");
+        assert!(check(&without_diffs).is_err(), "a record needs its diffs");
 
-        let mut unknown_status = complete.clone();
-        unknown_status["files"][0]["status"] = json!("renamed");
-        let invalid: Result<Value, _> =
-            validate_against_schema(SchemaName::DiffScope, &unknown_status, "diff-scope.json");
+        let mut unknown_kind = record.clone();
+        unknown_kind["diffs"][0]["kind"] = json!("branch");
+        assert!(check(&unknown_kind).is_err());
+
+        let mut short_id = record.clone();
+        short_id["diffs"][0]["base"] = json!("abc1234");
         assert!(
-            invalid.is_err(),
+            check(&short_id).is_err(),
+            "a base that is not a full object id cannot be handed to Git as recorded"
+        );
+
+        let mut without_patch = record.clone();
+        without_patch["diffs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("patch");
+        assert!(check(&without_patch).is_err());
+
+        let mut extra_top = record.clone();
+        extra_top["paths"] = json!(["src/main.rs"]);
+        assert!(check(&extra_top).is_err());
+
+        let mut extra_in_diff = record.clone();
+        extra_in_diff["diffs"][0]["paths"] = json!(["src/main.rs"]);
+        assert!(check(&extra_in_diff).is_err());
+
+        let mut renamed = record.clone();
+        renamed["diffs"][0]["files"][0]["status"] = json!("renamed");
+        assert!(
+            check(&renamed).is_err(),
             "renames are off, so no record may claim one"
         );
 
-        let mut partial_patch = complete;
-        partial_patch["patch"] = json!({ "path": "diff.patch" });
-        let invalid: Result<Value, _> =
-            validate_against_schema(SchemaName::DiffScope, &partial_patch, "diff-scope.json");
+        let mut partial_patch = record.clone();
+        partial_patch["diffs"][0]["patch"] = json!({ "path": "diff.patch" });
         assert!(
-            invalid.is_err(),
+            check(&partial_patch).is_err(),
             "a patch record without `truncated` cannot say whether it is whole"
         );
 
-        let mut extra = metrics;
-        extra["paths"] = json!(["src/main.rs"]);
-        let invalid: Result<Value, _> =
-            validate_against_schema(SchemaName::DiffScope, &extra, "diff-scope.json");
-        assert!(invalid.is_err());
+        let mut detached = record;
+        detached["diffs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("branch");
+        let valid = check(&detached);
+        assert!(valid.is_ok(), "a detached diff has no branch: {valid:?}");
     }
 
     #[test]

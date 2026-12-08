@@ -1,19 +1,22 @@
 //! Bounded, reusable evidence rendered once for every recorded run.
 
 mod bounds;
+mod budget;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::core::fs::artifact_path;
 use crate::core::{ConversationEvent, RunRecord, TimingRecord, ToolInvocation};
-use crate::pipeline::diff_scope::{ChangedFile, DiffScopeMetrics, PatchRecord};
+use crate::pipeline::diff_scope::{DiffKind, DiffRecord, DiffScopeRecord};
 use crate::pipeline::error::PipelineError;
+use crate::validation::{SchemaName, validate_against_schema};
 
 use bounds::{Rendered, bounded_excerpt, bounded_fenced};
+use budget::{PatchInput, render_patches};
 
 /// Maximum size of the persisted evidence bundle embedded in judge prompts.
 pub const EVIDENCE_BUNDLE_BYTE_LIMIT: usize = 98_304;
@@ -49,19 +52,9 @@ pub struct EvidenceBundle {
     pub reference: EvidenceBundleRef,
 }
 
-#[derive(Debug, Deserialize)]
-struct CapturedDiff {
-    #[serde(flatten)]
-    metrics: DiffScopeMetrics,
-    #[serde(default)]
-    files: Vec<ChangedFile>,
-    #[serde(default)]
-    patch: Option<PatchRecord>,
-}
-
 struct DiffEvidence {
     summary: Rendered,
-    patch: String,
+    patches: Vec<PatchInput>,
     source_truncated: bool,
 }
 
@@ -79,18 +72,25 @@ pub fn build_evidence_bundle(
         ))
     })?;
     let diff_scope_path = run_dir.join("diff-scope.json");
-    let captured_diff: Option<CapturedDiff> = if diff_scope_path.exists() {
-        Some(serde_json::from_str(&fs::read_to_string(
-            &diff_scope_path,
-        )?)?)
+    let captured_diff: Option<DiffScopeRecord> = if diff_scope_path.exists() {
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&diff_scope_path)?)?;
+        Some(validate_against_schema(
+            SchemaName::DiffScope,
+            &value,
+            &diff_scope_path.to_string_lossy(),
+        )?)
     } else {
         None
     };
-    let patch_path = captured_diff
-        .as_ref()
-        .and_then(|diff| diff.patch.as_ref())
-        .map(|patch| run_dir.join(&patch.path))
-        .unwrap_or_else(|| run_dir.join("diff.patch"));
+    let patch_paths: Vec<PathBuf> = match &captured_diff {
+        Some(record) => record
+            .diffs
+            .iter()
+            .map(|diff| run_dir.join(&diff.patch.path))
+            .collect(),
+        None => vec![run_dir.join("diff.patch")],
+    };
 
     let timing_path = run_dir.join("timing.json");
     let timing: Option<TimingRecord> = if timing_path.exists() {
@@ -152,8 +152,8 @@ pub fn build_evidence_bundle(
             "- Diff metrics and file list: {}",
             artifact_path(&diff_scope_path)
         ),
-        format!("- Complete captured patch: {}", artifact_path(&patch_path)),
     ]);
+    sections.extend(patch_manifest_lines(captured_diff.as_ref(), &patch_paths));
     if outputs_dir.is_dir() {
         sections.push(format!(
             "- Raw harness outputs: {}",
@@ -177,7 +177,7 @@ pub fn build_evidence_bundle(
         FINAL_MESSAGE_BYTE_LIMIT,
         &artifact_path(run_record_path),
     );
-    let diff = render_diff(captured_diff.as_ref(), &diff_scope_path, &patch_path)?;
+    let diff = render_diff(captured_diff.as_ref(), &diff_scope_path, &patch_paths)?;
     let plan = render_plan(run_record, outputs_dir);
     let conversation = render_conversation(run_record, run_record_path);
     let tools = render_tools(&run_record.tool_invocations, run_record_path);
@@ -216,14 +216,9 @@ pub fn build_evidence_bundle(
         )));
     }
     let patch_budget = EVIDENCE_BUNDLE_BYTE_LIMIT - fixed_bytes;
-    let patch = bounded_fenced(
-        "diff",
-        &diff.patch,
-        patch_budget,
-        &artifact_path(&patch_path),
-    );
-    // The patch is the only section sized by the whole bundle's remaining
-    // budget, so it alone can hit the bundle cap; every other section is
+    let patch = render_patches(&diff.patches, patch_budget);
+    // The patches are the only sections sized by the whole bundle's remaining
+    // budget, so they alone can hit the bundle cap; every other section is
     // shortened against its own limit.
     let bundle_cap_reached = patch.truncated;
     let fields_truncated = prompt.truncated
@@ -289,12 +284,76 @@ fn serialized_label(value: &impl Serialize) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+const PATCH_UNAVAILABLE: &str = "[eval-magic] captured patch is unavailable.";
+
+/// Manifest lines naming each complete captured patch: the environment's
+/// reads as it always has, every other diff is named by its source.
+fn patch_manifest_lines(
+    captured: Option<&DiffScopeRecord>,
+    patch_paths: &[PathBuf],
+) -> Vec<String> {
+    let Some(record) = captured else {
+        return vec![format!(
+            "- Complete captured patch: {}",
+            artifact_path(&patch_paths[0])
+        )];
+    };
+    record
+        .diffs
+        .iter()
+        .zip(patch_paths)
+        .map(|(diff, path)| match diff.source_label() {
+            None => format!("- Complete captured patch: {}", artifact_path(path)),
+            Some(label) => format!(
+                "- Complete captured patch, {label}: {}",
+                artifact_path(path)
+            ),
+        })
+        .collect()
+}
+
+/// What names a diff where a bundle holds more than one: above its changed
+/// files and above its patch.
+fn diff_heading(diff: &DiffRecord) -> String {
+    let mut heading = match diff.kind {
+        DiffKind::Environment => "Environment working tree".to_string(),
+        DiffKind::Worktree => format!("Worktree `{}`", diff.name),
+        DiffKind::Ref => format!("Ref `{}`", diff.name),
+    };
+    if let Some(branch) = &diff.branch {
+        heading.push_str(&format!(" (branch `{branch}`)"));
+    }
+    heading
+}
+
+fn changed_file_lines(diff: &DiffRecord) -> String {
+    if diff.files.is_empty() {
+        return "(none)".to_string();
+    }
+    diff.files
+        .iter()
+        .map(|file| {
+            format!(
+                "- {} ({}, +{}/-{})",
+                file.path,
+                serialized_label(&file.status),
+                file.lines_added,
+                file.lines_removed
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The diff section of the bundle: its summary, and the patches to fit into the
+/// space the rest of the bundle leaves. A bundle with one diff carries no
+/// per-diff headings; with several, each diff is named wherever it appears.
 fn render_diff(
-    captured: Option<&CapturedDiff>,
+    captured: Option<&DiffScopeRecord>,
     diff_scope_path: &Path,
-    patch_path: &Path,
+    patch_paths: &[PathBuf],
 ) -> Result<DiffEvidence, PipelineError> {
-    let Some(diff) = captured else {
+    let Some(record) = captured else {
         return Ok(DiffEvidence {
             summary: Rendered {
                 content: format!(
@@ -303,46 +362,57 @@ fn render_diff(
                 ),
                 truncated: false,
             },
-            patch: "[eval-magic] captured patch is unavailable.".to_string(),
+            patches: vec![PatchInput {
+                heading: None,
+                text: PATCH_UNAVAILABLE.to_string(),
+                source: artifact_path(&patch_paths[0]),
+            }],
             source_truncated: false,
         });
+    };
+    let several = record.diffs.len() > 1;
+    let source_truncated = record.diffs.iter().any(|diff| diff.patch.truncated);
+    let diff_count = if several {
+        format!(" ({} diffs)", record.diffs.len())
+    } else {
+        String::new()
+    };
+    let patch_line = if several {
+        let bytes = record
+            .diffs
+            .iter()
+            .fold(0u64, |total, diff| total.saturating_add(diff.patch.bytes));
+        format!("- Captured patches: {bytes} bytes; source truncated: {source_truncated}")
+    } else {
+        format!(
+            "- Captured patch: {} bytes; source truncated: {source_truncated}",
+            record.diffs[0].patch.bytes
+        )
     };
     let mut lines = vec![
         "## Diff evidence".to_string(),
         String::new(),
         format!(
-            "- {} files, +{}/-{} lines, {} hunks",
-            diff.metrics.files_touched,
-            diff.metrics.lines_added,
-            diff.metrics.lines_removed,
-            diff.metrics.hunks
+            "- {} files, +{}/-{} lines, {} hunks{diff_count}",
+            record.metrics.files_touched,
+            record.metrics.lines_added,
+            record.metrics.lines_removed,
+            record.metrics.hunks
         ),
+        patch_line,
+        String::new(),
+        "### Changed files".to_string(),
+        String::new(),
     ];
-    if let Some(patch) = &diff.patch {
-        lines.push(format!(
-            "- Captured patch: {} bytes; source truncated: {}",
-            patch.bytes, patch.truncated
-        ));
-    }
-    lines.push(String::new());
-    lines.push("### Changed files".to_string());
-    lines.push(String::new());
-    let files = if diff.files.is_empty() {
-        "(none)".to_string()
-    } else {
-        diff.files
+    let files = if several {
+        record
+            .diffs
             .iter()
-            .map(|file| {
-                format!(
-                    "- {} ({}, +{}/-{})",
-                    file.path,
-                    serialized_label(&file.status),
-                    file.lines_added,
-                    file.lines_removed
-                )
-            })
+            .map(|diff| format!("{}\n{}", diff_heading(diff), changed_file_lines(diff)))
             .collect::<Vec<_>>()
             .join("\n")
+    } else {
+        changed_file_lines(&record.diffs[0])
     };
     let files = bounded_fenced(
         "text",
@@ -351,18 +421,27 @@ fn render_diff(
         &artifact_path(diff_scope_path),
     );
     lines.push(files.content);
-    let patch = if patch_path.exists() {
-        String::from_utf8_lossy(&fs::read(patch_path)?).into_owned()
-    } else {
-        "[eval-magic] captured patch is unavailable.".to_string()
-    };
+
+    let mut patches = Vec::with_capacity(record.diffs.len());
+    for (diff, patch_path) in record.diffs.iter().zip(patch_paths) {
+        let text = if patch_path.exists() {
+            String::from_utf8_lossy(&fs::read(patch_path)?).into_owned()
+        } else {
+            PATCH_UNAVAILABLE.to_string()
+        };
+        patches.push(PatchInput {
+            heading: several.then(|| diff_heading(diff)),
+            text,
+            source: artifact_path(patch_path),
+        });
+    }
     Ok(DiffEvidence {
         summary: Rendered {
             content: lines.join("\n"),
             truncated: files.truncated,
         },
-        patch,
-        source_truncated: diff.patch.as_ref().is_some_and(|patch| patch.truncated),
+        patches,
+        source_truncated,
     })
 }
 
@@ -556,7 +635,7 @@ fn compact_json(value: &serde_json::Value) -> String {
 mod tests {
     use std::fs;
 
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -609,6 +688,62 @@ mod tests {
         .unwrap()
     }
 
+    fn file_json(path: &str, status: &str, added: u64, removed: u64) -> Value {
+        json!({
+            "path": path, "status": status,
+            "lines_added": added, "lines_removed": removed
+        })
+    }
+
+    /// One entry of `diffs`, with the counters of its files and placeholder ids.
+    fn diff_json(
+        kind: &str,
+        name: &str,
+        branch: Option<&str>,
+        files: Vec<Value>,
+        hunks: u64,
+        patch_path: &str,
+        patch_bytes: usize,
+    ) -> Value {
+        let sum = |key: &str| -> u64 { files.iter().map(|file| file[key].as_u64().unwrap()).sum() };
+        let zero = "0".repeat(40);
+        let mut diff = json!({
+            "kind": kind, "name": name,
+            "base": zero, "head": zero, "tree": zero,
+            "files_touched": files.len(),
+            "lines_added": sum("lines_added"),
+            "lines_removed": sum("lines_removed"),
+            "hunks": hunks,
+            "files": files,
+            "patch": {"path": patch_path, "bytes": patch_bytes, "truncated": false}
+        });
+        if let Some(branch) = branch {
+            diff["branch"] = json!(branch);
+        }
+        diff
+    }
+
+    /// A `diff-scope.json` whose totals are the sums over `diffs`.
+    fn diff_scope_json(diffs: Vec<Value>) -> Value {
+        let total =
+            |key: &str| -> u64 { diffs.iter().map(|diff| diff[key].as_u64().unwrap()).sum() };
+        json!({
+            "files_touched": total("files_touched"),
+            "lines_added": total("lines_added"),
+            "lines_removed": total("lines_removed"),
+            "hunks": total("hunks"),
+            "diffs": diffs
+        })
+    }
+
+    fn write_diff_scope(run_dir: &Path, diff_scope: &Value) {
+        fs::write(
+            run_dir.join("diff-scope.json"),
+            serde_json::to_string(diff_scope).unwrap(),
+        )
+        .unwrap();
+    }
+
     #[test]
     fn bundle_contains_task_diff_conversation_tools_and_provenance() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -618,19 +753,18 @@ mod tests {
         fs::write(run_dir.join("diff.patch"), patch).unwrap();
         fs::write(
             run_dir.join("diff-scope.json"),
-            serde_json::to_string(&json!({
-                "files_touched": 2,
-                "lines_added": 17,
-                "lines_removed": 3,
-                "hunks": 4,
-                "files": [
-                    {"path": "src/cache.rs", "status": "modified",
-                     "lines_added": 12, "lines_removed": 3},
-                    {"path": "tests/cache.rs", "status": "added",
-                     "lines_added": 5, "lines_removed": 0}
+            serde_json::to_string(&diff_scope_json(vec![diff_json(
+                "environment",
+                ".",
+                None,
+                vec![
+                    file_json("src/cache.rs", "modified", 12, 3),
+                    file_json("tests/cache.rs", "added", 5, 0),
                 ],
-                "patch": {"path": "diff.patch", "bytes": patch.len(), "truncated": false}
-            }))
+                4,
+                "diff.patch",
+                patch.len(),
+            )]))
             .unwrap(),
         )
         .unwrap();
@@ -989,19 +1123,25 @@ mod tests {
         fs::write(run_dir.join("diff.patch"), &patch).unwrap();
         let files = (0..600)
             .map(|index| {
-                json!({
-                    "path": format!("src/very-long-component-{index:04}/implementation.rs"),
-                    "status": "modified", "lines_added": 10, "lines_removed": 2
-                })
+                file_json(
+                    &format!("src/very-long-component-{index:04}/implementation.rs"),
+                    "modified",
+                    10,
+                    2,
+                )
             })
             .collect::<Vec<_>>();
         fs::write(
             run_dir.join("diff-scope.json"),
-            serde_json::to_string(&json!({
-                "files_touched": files.len(), "lines_added": 6000,
-                "lines_removed": 1200, "hunks": 600, "files": files,
-                "patch": {"path": "diff.patch", "bytes": patch.len(), "truncated": false}
-            }))
+            serde_json::to_string(&diff_scope_json(vec![diff_json(
+                "environment",
+                ".",
+                None,
+                files,
+                600,
+                "diff.patch",
+                patch.len(),
+            )]))
             .unwrap(),
         )
         .unwrap();
@@ -1143,5 +1283,182 @@ mod tests {
         assert!(rendered.truncated);
         assert!(rendered.content.len() <= 32);
         assert!(!rendered.content.contains('\u{fffd}'));
+    }
+
+    fn bundle_for(run_dir: &Path) -> Result<EvidenceBundle, PipelineError> {
+        build_evidence_bundle(
+            &realistic_record(),
+            &run_dir.join("run.json"),
+            &run_dir.join("outputs"),
+            &run_dir.join("judge-evidence.md"),
+        )
+    }
+
+    /// Each diff brings its own heading, changed-file list, and patch, in the
+    /// order the record lists them, and the manifest points at every patch.
+    #[test]
+    fn bundle_renders_each_diff_with_its_own_files_and_patch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        let env_patch = "diff --git a/NOTES.md b/NOTES.md\n+env-line\n";
+        let worktree_patch = "diff --git a/src/cache.rs b/src/cache.rs\n+wt-line\n";
+        fs::write(run_dir.join("diff.patch"), env_patch).unwrap();
+        fs::write(
+            run_dir.join("diff.worktree-add-cache.patch"),
+            worktree_patch,
+        )
+        .unwrap();
+        write_diff_scope(
+            &run_dir,
+            &diff_scope_json(vec![
+                diff_json(
+                    "environment",
+                    ".",
+                    Some("main"),
+                    vec![file_json("NOTES.md", "modified", 1, 0)],
+                    1,
+                    "diff.patch",
+                    env_patch.len(),
+                ),
+                diff_json(
+                    "worktree",
+                    ".claude/worktrees/add-cache",
+                    Some("worktree-add-cache"),
+                    vec![file_json("src/cache.rs", "added", 1, 0)],
+                    1,
+                    "diff.worktree-add-cache.patch",
+                    worktree_patch.len(),
+                ),
+            ]),
+        );
+
+        let bundle = bundle_for(&run_dir).unwrap();
+
+        let mut at = 0;
+        for expected in [
+            "(2 diffs)",
+            "Environment working tree (branch `main`)",
+            "- NOTES.md (modified",
+            "Worktree `.claude/worktrees/add-cache` (branch `worktree-add-cache`)",
+            "- src/cache.rs",
+            "#### Environment working tree",
+            "+env-line",
+            "#### Worktree `.claude/worktrees/add-cache`",
+            "+wt-line",
+        ] {
+            let found = bundle.content[at..]
+                .find(expected)
+                .unwrap_or_else(|| panic!("missing {expected:?} after byte {at}"));
+            at += found + expected.len();
+        }
+        assert!(
+            bundle
+                .content
+                .contains("Complete captured patch, worktree .claude/worktrees/add-cache:"),
+            "{}",
+            bundle.content
+        );
+        assert!(bundle.content.contains("diff.worktree-add-cache.patch"));
+        assert!(bundle.content.contains("Fields truncated: false"));
+    }
+
+    #[test]
+    fn a_single_diff_renders_without_diff_headings() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        let patch = "diff --git a/NOTES.md b/NOTES.md\n+env-line\n";
+        fs::write(run_dir.join("diff.patch"), patch).unwrap();
+        write_diff_scope(
+            &run_dir,
+            &diff_scope_json(vec![diff_json(
+                "environment",
+                ".",
+                Some("main"),
+                vec![file_json("NOTES.md", "modified", 1, 0)],
+                1,
+                "diff.patch",
+                patch.len(),
+            )]),
+        );
+
+        let bundle = bundle_for(&run_dir).unwrap();
+
+        assert!(!bundle.content.contains("#### "), "{}", bundle.content);
+        assert!(!bundle.content.contains("(1 diffs)"));
+        assert!(bundle.content.contains("- Captured patch:"));
+    }
+
+    #[test]
+    fn a_diff_scope_in_the_old_shape_fails_the_bundle() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        write_diff_scope(
+            &run_dir,
+            &json!({
+                "files_touched": 1, "lines_added": 1, "lines_removed": 0, "hunks": 1,
+                "files": [file_json("NOTES.md", "modified", 1, 0)],
+                "patch": {"path": "diff.patch", "bytes": 0, "truncated": false}
+            }),
+        );
+
+        let error = bundle_for(&run_dir)
+            .err()
+            .expect("an old-shape record is refused");
+
+        let message = error.to_string();
+        assert!(message.contains("diff-scope.json"), "{message}");
+        assert!(message.contains("schema"), "{message}");
+    }
+
+    /// The patches share the space the bundle has left, so a very large one is
+    /// cut to its fair share rather than crowding a small one out.
+    #[test]
+    fn a_large_patch_is_cut_before_a_small_one() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        let large: String = (0..15_000)
+            .map(|n| format!("+large patch line {n:06}\n"))
+            .collect();
+        assert!(large.len() >= 300_000);
+        let small = format!(
+            "{}+SMALL-PATCH-LAST-LINE\n",
+            "+small patch line\n".repeat(100)
+        );
+        fs::write(run_dir.join("diff.patch"), &large).unwrap();
+        fs::write(run_dir.join("diff.worktree-small.patch"), &small).unwrap();
+        write_diff_scope(
+            &run_dir,
+            &diff_scope_json(vec![
+                diff_json(
+                    "environment",
+                    ".",
+                    None,
+                    vec![file_json("big.txt", "added", 15_000, 0)],
+                    1,
+                    "diff.patch",
+                    large.len(),
+                ),
+                diff_json(
+                    "worktree",
+                    "small",
+                    None,
+                    vec![file_json("small.txt", "added", 101, 0)],
+                    1,
+                    "diff.worktree-small.patch",
+                    small.len(),
+                ),
+            ]),
+        );
+
+        let bundle = bundle_for(&run_dir).unwrap();
+
+        assert!(bundle.content.len() <= EVIDENCE_BUNDLE_BYTE_LIMIT);
+        assert!(bundle.content.contains("+SMALL-PATCH-LAST-LINE"));
+        assert!(bundle.content.contains("[eval-magic]"));
+        assert!(bundle.content.contains("Bundle cap reached: true"));
     }
 }
