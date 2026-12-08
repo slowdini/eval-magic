@@ -172,7 +172,8 @@ coercion — is real per-harness code behind a named capability. If a stream nee
 extract primitives, it's a code capability, not a bigger DSL.
 
 *What it unlocks:* `transcript_check` assertions, token and cost capture (a total, plus a breakdown
-where the stream reports one), historical duration fallback,
+where the stream reports one) that `aggregate` totals by role (agent, judge, responder) per
+condition, historical duration fallback,
 automatic `run.json`/`timing.json` assembly by `ingest`, and — where the transcript exposes a skill-tool
 event — a deterministic `__skill_invoked` meta-check. Paired with `[tools]`, tool patterns are
 portable: grading identifies a native tool name's role from the run's own descriptor and retries

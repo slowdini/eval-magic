@@ -11,6 +11,7 @@ mod shadow;
 mod shadow_verification;
 mod timing;
 mod unverifiable;
+mod usage;
 
 /// Create skill-dir/SKILL.md + iteration-1, returning
 /// `(skill_dir, skill_md_path, iteration_dir, cwd)`.

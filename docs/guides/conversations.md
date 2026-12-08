@@ -127,7 +127,8 @@ inside the eval-agent harness subprocess. For a multi-turn task, it is the sum o
 dispatch and every resumed round.
 
 The measurement excludes responder consultations, judge dispatches, time waiting in the task
-queue, and runner bookkeeping. A timeout retains the elapsed time spent waiting for the killed
+queue, and runner bookkeeping. Their token and cost usage is totalled separately by `aggregate`
+(see `eval-magic docs judging`). A timeout retains the elapsed time spent waiting for the killed
 harness process, while a harness command that fails writes no completion artifact.
 
 During `ingest`, `timing.json` becomes the canonical location for the measurement. New timing files
@@ -146,6 +147,7 @@ breakdown writes no `usage` at all. A multi-turn run combines its rounds the way
 resumed turns report cumulative usage. `cost_usd` is the figure the harness reports and is never
 computed by eval-magic; for Claude Code it is the CLI's list-price figure, not a subscription bill.
 A `timing.json` written without `usage` keeps no `usage` until you re-ingest with `--overwrite`.
+`aggregate` totals these figures per condition and role; see `eval-magic docs judging`.
 
 ## Cross-harness behaviour
 

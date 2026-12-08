@@ -484,7 +484,7 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
         format!("| Promoted from commit | {head} |"),
         String::new(),
         "Files:".to_string(),
-        "- `benchmark.json` — aggregate grading / duration / token deltas plus per-assertion pass or sampled-vote counts."
+        "- `benchmark.json` — aggregate grading / duration / token deltas, per-role usage and cost totals, plus per-assertion pass or sampled-vote counts."
             .to_string(),
         "- `grading/<eval-id>__<condition>.json` (multi-run cells add an `__r<k>` suffix per run) — assertion results, sampled verdicts, and judge rationales."
             .to_string(),
