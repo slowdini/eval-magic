@@ -112,6 +112,14 @@ capped and marked when a diff exceeds the cap.
 may gate `max_files_touched`, `max_lines_changed` (added plus removed), and the paths changed
 (`allowed_paths`, `forbidden_paths`), alone or together.
 
+Work an agent leaves outside the environment's working tree is measured too. Every live linked
+worktree, and every local branch or `refs/stash` that moved past the baseline and is checked out
+nowhere, becomes a diff of its own, with its patch beside `diff.patch`. Each is measured from where
+it left the environment's own history (`git merge-base <tip> HEAD`), so a branch merged by
+fast-forward adds nothing and a squash-merged one with an equal tree is dropped. A run keeps at most
+16 such diffs and names the rest under `omitted`. Tags, notes, remote-tracking refs, and deleted
+branches are never measured.
+
 **What counts is what Git counts.** The measurement runs under the same rules the baseline commit
 was built under: the codebase's own `.gitignore` holds, so a run that compiles does not report its
 build output as thousands of touched files, and the `.git/info/exclude` entry keeps framework

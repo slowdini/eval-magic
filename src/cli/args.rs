@@ -508,10 +508,12 @@ pub(crate) enum Commands {
     /// finished environment against the `eval-magic/baseline` ref it was marked
     /// with, writing always-on files/lines/hunks totals and, per diff, the
     /// changed-file list to `diff-scope.json` and the environment's diff to
-    /// `diff.patch`, grades
+    /// `diff.patch`, with one more patch beside it for each worktree or branch the
+    /// agent moved, grades
     /// `transcript_check` assertions (tool patterns match native names plus the
     /// portable spellings the descriptors declare for that tool's role), prepares
-    /// `diff_scope` grading for finalize, injects held-out
+    /// `diff_scope` grading for finalize (its counts include those worktrees and
+    /// branches), injects held-out
     /// `command_check.setup_files` (removed again after each check), and executes each
     /// runner-owned command check in its task environment, applying its
     /// environment overrides and running every environment matrix cell. Each
@@ -558,7 +560,9 @@ pub(crate) enum Commands {
     /// `summary.unverifiable`, kept out of the "substantive assertion(s) graded" count, and
     /// reported on its own line.
     /// Each run's per-diff changed-file lists and its `diff.patch` (the
-    /// environment's diff) stay beside the run rather than being rolled up. If a live
+    /// environment's diff) stay beside the run rather than being rolled up, as do
+    /// the patches of any worktree or branch the agent moved, which `diff_scope`
+    /// thresholds count with the environment's. If a live
     /// guard remains armed — the cwd guard, or any per-task Cli env guard — prints
     /// a `teardown` reminder before source edits. Requires `--iteration`.
     Finalize(CommonArgs),
@@ -615,7 +619,9 @@ pub(crate) enum Commands {
     ///
     /// Captures always-on final-environment files/lines/hunks totals plus, per
     /// diff, the changed-file list in `diff-scope.json`, writes the environment's
-    /// diff to `diff.patch` beside it (truncated with a marker past its size cap),
+    /// diff to `diff.patch` beside it (truncated with a marker past its size cap)
+    /// and one more patch for each worktree or branch the agent moved, which
+    /// `diff_scope` counts with the environment's,
     /// and evaluates `transcript_check` assertions directly: regex against
     /// tool invocations or, for scripted evals, assistant messages across rounds.
     /// Checks can require a match before the final completion claim or before the
@@ -708,8 +714,9 @@ pub(crate) enum Commands {
     /// suppresses only operator-environment findings; codebase findings require
     /// the eval's separate `codebase.exclude_skill_sources` policy. The benchmark
     /// also carries raw per-run files/lines/hunks totals from `diff-scope.json`. Each
-    /// run's per-diff changed-file lists and the environment's `diff.patch` stay in
-    /// the run directory. Shadow
+    /// run's per-diff changed-file lists, the environment's `diff.patch`, and the
+    /// patch of each worktree or branch the agent moved stay in the run directory.
+    /// Shadow
     /// findings retain their intrinsic warning or comparison-invalid severity,
     /// per-cell appearances, resolution, and remediation. A timing metric with
     /// `n: 0` is unavailable, not a measured zero. The top-level `diff_scope` field

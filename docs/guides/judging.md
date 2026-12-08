@@ -152,10 +152,11 @@ what it changed:
   outputs entry is omitted when that directory is absent
 - the original task `prompt` and the agent's `final_message`
 - the approved plan, when the eval started in plan mode
-- changed-file metrics, a changed-file list, and the captured patch for each diff. When the run has
-  more than one diff, each is named above its changed files and above its patch, and the patches
-  share the space the rest of the bundle leaves, so a small patch is kept whole while a large one
-  is cut
+- changed-file metrics, a changed-file list, and the captured patch for each diff: the environment's
+  and those of any worktree or branch the agent moved (see `eval-magic docs codebase`). When the run
+  has more than one diff, each is named under its own heading above its changed files and above its
+  patch, the manifest lists every patch, and the patches share the space the rest of the bundle
+  leaves, so a small patch is kept whole while a large one is cut
 - the conversation transcript, including markers showing where tools were invoked
 - a tool invocation summary with bounded arguments and results
 

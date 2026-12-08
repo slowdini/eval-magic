@@ -175,7 +175,8 @@ pub struct AssertionCommandCheck {
 /// seconds. Matches the default of `dispatch --timeout`.
 pub const DEFAULT_CHECK_TIMEOUT_SECONDS: u64 = 1800;
 
-/// A deterministic threshold over the final task environment's diff scope.
+/// A deterministic threshold over the diff scope of the final task environment
+/// and of any worktree or branch the run moved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssertionDiffScope {
     pub id: String,
