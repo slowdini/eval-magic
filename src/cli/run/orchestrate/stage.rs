@@ -379,6 +379,7 @@ fn stage_for(
         repo_root: root,
         assets_dir: Path::new(path).parent(),
         stage_name_override: opts.stage_name,
+        real_name: opts.neutral_prompt,
         harness: ctx.harness,
     })?;
     Ok(Some(slug))

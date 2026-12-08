@@ -17,6 +17,9 @@ pub(super) fn render_skill_block(
             return Ok(String::new());
         }
         if skills.iter().any(|skill| skill.staged_skill_slug.is_some()) {
+            if opts.neutral_prompt {
+                return Ok(String::new());
+            }
             let surface = adapter_for(opts.harness).skill_surface_phrase();
             return Ok(skills
                 .iter()
@@ -50,6 +53,9 @@ pub(super) fn render_skill_block(
     }
 
     if let Some(slug) = opts.staged_skill_slug {
+        if opts.neutral_prompt {
+            return Ok(String::new());
+        }
         // The identifier disambiguates the staged copy without implying that it
         // is a globally installed plugin.
         let adapter = adapter_for(opts.harness);
@@ -84,7 +90,7 @@ pub(super) fn render_skill_block(
         .join("\n"));
     }
 
-    if !staged_skills.is_empty() || is_truthy(opts.bootstrap_content) {
+    if opts.neutral_prompt || !staged_skills.is_empty() || is_truthy(opts.bootstrap_content) {
         // In a realistic skill-absent arm, the available-skills block already
         // communicates the environment; extra commentary would announce the eval.
         Ok(String::new())

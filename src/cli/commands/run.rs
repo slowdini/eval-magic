@@ -47,6 +47,7 @@ pub(crate) fn run_run(args: RunArgs) -> anyhow::Result<()> {
                 _ => None,
             },
             stage_name: args.stage_name.as_deref(),
+            neutral_prompt: args.neutral_prompt,
             runs: args.runs,
             agent_model: args.agent_model.as_deref(),
             agent_env,

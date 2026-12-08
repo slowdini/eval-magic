@@ -97,6 +97,7 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
         guard: false,
         no_guard: false,
         stage_name: None,
+        neutral_prompt: false,
         runs: 1,
         agent_model: None,
         agent_env: Vec::new(),

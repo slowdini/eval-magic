@@ -142,9 +142,33 @@ pub(crate) struct RunArgs {
     /// For name-confound experiments. A scalar `skill_name` and one staging
     /// condition are required; a multi-skill treatment is rejected because one
     /// override cannot name every member. Refuses to clobber an existing dir and
-    /// registers the staged name for next-run cleanup.
+    /// registers the staged name for next-run cleanup. Mutually exclusive with
+    /// --neutral-prompt, which stages every skill under test under its real name.
     #[arg(long)]
     pub stage_name: Option<String>,
+    /// Keep the dispatch prompt free of eval framing and of the subject skill's staged name.
+    ///
+    /// Omits, in both arms: the "single test case for a skill evaluation framework" opener, the
+    /// `Codebase overlay files:` list (the files are still placed in the environment, so the eval's
+    /// `prompt` must name any file the agent needs), the `No skill is loaded.` line a skill-free
+    /// arm carries when it has neither an inventory nor a `--bootstrap` file, and the sentences
+    /// that introduce `--bootstrap` content (the content itself stays inside
+    /// `<session-start-context>`). In the treatment arm it also omits the sentence naming the
+    /// staged identifier and the fallback path to the staged SKILL.md; to make that safe it stages
+    /// every skill under test under its real name (`.claude/skills/<name>/`) instead of the
+    /// `slow-powers-eval-…` slug, so the harness's own skill listing, the prompt's inventory and
+    /// the Skill tool agree. The subject still appears in the available-skills inventory: that is
+    /// the treatment. The task environment and scratch lines, the `Instructions:` block and the
+    /// path of the prompt file stay. Works in both modes, with a multi-skill treatment and with
+    /// `--no-stage`; mutually exclusive with `--stage-name`.
+    ///
+    /// A real name can collide with a live copy: a user-scope skill of the same name can shadow the
+    /// staged one, and a transcript cannot prove it absent from the treatment arm. Exclude live
+    /// copies and declare it; see `eval-magic docs isolation`. A name the harness rejects (OpenCode
+    /// and Antigravity allow lowercase letters, digits and single hyphens, up to 64 characters)
+    /// fails the run instead of being renamed. Recorded as `neutral_prompt` in `conditions.json`.
+    #[arg(long, conflicts_with = "stage_name")]
+    pub neutral_prompt: bool,
     /// Runs per condition cell, for variance reduction (default: 1).
     ///
     /// Dispatches every eval N times per condition, so an iteration needs

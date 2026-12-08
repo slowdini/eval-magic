@@ -178,6 +178,21 @@ fn golden_dispatch_prompt_per_harness() {
 }
 
 #[test]
+fn golden_neutral_dispatch_prompt_per_harness() {
+    for harness in Harness::known() {
+        let label = adapter_for(harness).label();
+        let mut opts = staged_task(harness);
+        opts.neutral_prompt = true;
+        opts.staged_skill_slug = Some("widget-skill");
+        let task = build_dispatch_task(&opts).unwrap();
+        assert_golden(
+            &format!("{label}/dispatch-prompt-neutral.golden.txt"),
+            &task.dispatch_prompt,
+        );
+    }
+}
+
+#[test]
 fn golden_skills_block_per_harness() {
     for harness in Harness::known() {
         let label = adapter_for(harness).label();

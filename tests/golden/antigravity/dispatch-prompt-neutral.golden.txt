@@ -1,0 +1,21 @@
+<session-start-context>
+Session guidelines: be concise.
+</session-start-context>
+<skills>
+If a skill seems relevant to your current task, read its `SKILL.md` instructions at the exact path below before proceeding.
+
+Available skills:
+- aux-helper (/work/staged/aux-helper/SKILL.md): Assists with auxiliary chores.
+- widget-skill (/work/staged/widget-skill/SKILL.md): Builds widgets the house way.
+</skills>
+
+Task environment: /work/task
+Task-local scratch directory: /work/task/tmp
+
+Instructions:
+- Work normally on the task: you may edit existing files and create new files inside the task environment.
+- Keep temporary and scratch files in the task-local scratch directory, not in a host temp directory.
+- Do not write outside the task environment.
+
+User request:
+Build me a widget.

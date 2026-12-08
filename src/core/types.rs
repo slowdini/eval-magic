@@ -723,6 +723,10 @@ pub struct ConditionsRecord {
     /// historical records, where the effective state is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard_armed: Option<bool>,
+    /// Whether the run used `--neutral-prompt`. Omitted when false, so a record written without the
+    /// flag (or before it existed) reads as framed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub neutral_prompt: bool,
 }
 
 /// Comparison mode for a run.
@@ -1426,6 +1430,20 @@ mod tests {
     }
 
     #[test]
+    fn conditions_record_neutral_prompt_is_omitted_when_false() {
+        let mut record: ConditionsRecord =
+            serde_json::from_str(r#"{"mode":"new-skill","conditions":[],"timestamp":"t"}"#)
+                .unwrap();
+        assert!(!record.neutral_prompt);
+        let framed = serde_json::to_value(&record).unwrap();
+        assert!(framed.get("neutral_prompt").is_none());
+
+        record.neutral_prompt = true;
+        let neutral = serde_json::to_value(&record).unwrap();
+        assert_eq!(neutral.get("neutral_prompt"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
     fn conditions_record_mode_and_harness_render() {
         let rec = ConditionsRecord {
             mode: Mode::NewSkill,
@@ -1446,6 +1464,7 @@ mod tests {
             harness_file: None,
             harness_descriptor_digest: None,
             guard_armed: None,
+            neutral_prompt: false,
         };
         let out = serde_json::to_value(&rec).unwrap();
         assert_eq!(out.get("mode"), Some(&Value::String("new-skill".into())));

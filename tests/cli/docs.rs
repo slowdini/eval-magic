@@ -194,6 +194,26 @@ fn docs_isolation_keeps_remedies_and_verification() {
 }
 
 #[test]
+fn docs_isolation_documents_the_neutral_prompt() {
+    skill_eval()
+        .args(["docs", "isolation"])
+        .assert()
+        .success()
+        .stdout(contains("## Neutral dispatch prompt"))
+        .stdout(contains("--neutral-prompt"))
+        .stdout(contains("Real names and live copies"))
+        .stdout(contains("isolates_live_sources"))
+        .stdout(contains("<session-start-context>"));
+
+    // clap wraps help text, so compare with whitespace runs collapsed.
+    let help = skill_eval().args(["run", "--help"]).assert().success();
+    let help = String::from_utf8_lossy(&help.get_output().stdout).into_owned();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("--neutral-prompt"), "{help}");
+    assert!(help.contains("real name"), "{help}");
+}
+
+#[test]
 fn docs_isolation_explains_nested_codex_sandboxes_and_remedies() {
     skill_eval()
         .args(["docs", "isolation"])
