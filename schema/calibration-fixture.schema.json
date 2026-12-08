@@ -49,6 +49,11 @@
           }
         }
       }
+    },
+    "patch_file": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A unified diff of what the agent changed, as UTF-8 text, named relative to the directory that holds this fixture file. It must not be absolute or contain `..`. Without it the judge sees an explicit empty diff (no files changed)."
     }
   }
 }

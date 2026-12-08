@@ -40,6 +40,23 @@ fn fixture_schema_accepts_the_documented_example() {
 }
 
 #[test]
+fn fixture_schema_accepts_patch_file_and_rejects_an_empty_one() {
+    let mut with_patch = documented_fixture();
+    with_patch["patch_file"] = json!("patches/level-1-partial-fix.patch");
+    let result: Result<Value, _> =
+        validate_against_schema(SchemaName::CalibrationFixture, &with_patch, "f.json");
+    assert!(result.is_ok(), "{result:?}");
+
+    for rejected in [json!(""), json!(3), json!(null)] {
+        let mut fixture = documented_fixture();
+        fixture["patch_file"] = rejected.clone();
+        let result: Result<Value, _> =
+            validate_against_schema(SchemaName::CalibrationFixture, &fixture, "f.json");
+        assert!(result.is_err(), "patch_file {rejected} must be rejected");
+    }
+}
+
+#[test]
 fn fixture_schema_rejects_malformed_fixtures() {
     let cases: [(&str, Mutation); 6] = [
         ("an unknown top-level field", |f| {

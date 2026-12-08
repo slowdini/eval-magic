@@ -162,6 +162,17 @@ fn judge_calls(log: &Path) -> usize {
     fs::read_to_string(log).map_or(0, |text| text.lines().count())
 }
 
+/// The verdict files the plan's judge tasks name.
+fn verdict_files(cwd: &Path) -> Vec<PathBuf> {
+    let tasks = read_json(&calibration_dir(cwd).join("judge-tasks.json"));
+    tasks["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| resolve_task_path(cwd, &task["response_path"]))
+        .collect()
+}
+
 /// The prompt files a plan wrote under `calibration/`.
 fn prompt_files(cwd: &Path) -> Vec<PathBuf> {
     walk_paths(&calibration_dir(cwd))
@@ -269,6 +280,56 @@ fn calibrate_dry_run_writes_the_plan_and_runs_no_judge() {
     calibrate(&cwd, &skill_dir, &["--dry-run"]).success();
     assert_eq!(fs::read(report_path(&cwd)).unwrap(), report);
     assert_eq!(judge_calls(&log), 2, "the dry run dispatched nothing");
+
+    // Even with `--overwrite`, a dry run discards no verdict that is still valid, and counts
+    // none as reused: a real `--overwrite` run would judge every fixture again.
+    let verdicts = verdict_files(&cwd);
+    assert_eq!(verdicts.len(), 2);
+    calibrate(&cwd, &skill_dir, &["--dry-run", "--overwrite"])
+        .success()
+        .stdout(contains("Judge calls: 2 (0 verdict(s) already present)"));
+    for verdict in &verdicts {
+        assert!(verdict.is_file(), "{verdict:?} was discarded by a dry run");
+    }
+    assert_eq!(judge_calls(&log), 2);
+}
+
+#[test]
+fn calibrate_dry_run_builds_the_bundle_from_a_fixture_patch() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let log = tmp.path().join("judge-calls.log");
+    let (skill_dir, cwd) = prepared(tmp.path(), RUBRIC_EVALS, &answering_stub(&log));
+    let dir = fixtures_dir(&skill_dir);
+    fs::create_dir_all(dir.join("patches")).unwrap();
+    // A string continuation would strip the context line's leading space, so join the lines.
+    let patch = [
+        "diff --git a/src/loop.rs b/src/loop.rs",
+        "--- a/src/loop.rs",
+        "+++ b/src/loop.rs",
+        "@@ -1,2 +1,4 @@",
+        " fn run() {",
+        "+    let bound = 10;",
+        "+    check(bound);",
+        " }",
+        "",
+    ]
+    .join("\n");
+    fs::write(dir.join("patches/partial-fix.patch"), &patch).unwrap();
+    let body = json!({
+        "eval": "review-loop", "assertion": "finds-defect", "expected_points": 1,
+        "final_message": "Fixed the bound.", "patch_file": "patches/partial-fix.patch"
+    });
+    fs::write(dir.join("level-1-partial-fix.json"), body.to_string()).unwrap();
+
+    calibrate(&cwd, &skill_dir, &["--dry-run"]).success();
+
+    let prompts = prompt_files(&cwd);
+    assert_eq!(prompts.len(), 1);
+    let prompt = fs::read_to_string(&prompts[0]).unwrap();
+    assert!(prompt.contains("1 files, +2/-0 lines, 1 hunks"), "{prompt}");
+    assert!(prompt.contains("src/loop.rs"), "{prompt}");
+    assert!(prompt.contains("+    check(bound);"), "{prompt}");
+    assert!(!log.exists(), "no judge ran");
 }
 
 #[test]

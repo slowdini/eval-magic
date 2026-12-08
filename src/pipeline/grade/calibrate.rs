@@ -6,10 +6,11 @@
 //! `<skill>/evals/calibration/<id>.json`.
 //!
 //! [`plan_calibration`] turns the fixtures into judge tasks under one calibration directory: per
-//! fixture a synthesized run record, an explicit empty diff, an evidence bundle, and one prompt per
-//! judge sample, plus a `judge-tasks.json` of the same shape iteration grading writes. Once judges
-//! have written their verdicts, [`report_calibration`] (in the `report` submodule) reads them,
-//! compares each against the tagged level, and writes `calibration.json`.
+//! fixture a synthesized run record, a diff (the fixture's `patch_file`, or an explicit empty one),
+//! an evidence bundle, and one prompt per judge sample, plus a `judge-tasks.json` of the same shape
+//! iteration grading writes. Once judges have written their verdicts, [`report_calibration`] (in
+//! the `report` submodule) reads them, compares each against the tagged level, and writes
+//! `calibration.json`.
 //!
 //! Nothing here touches an iteration's own cells, and nothing the judge can read carries the
 //! fixture id or the expected level. Library code never prints: warnings come back on
@@ -19,16 +20,14 @@ mod report;
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core::fs::{artifact_path, fnv1a_hex, write_json};
 use crate::core::{Assertion, AssertionRubricJudge, Eval, EvalsConfig, RunRecord, ToolInvocation};
-use crate::pipeline::diff_scope::{
-    DiffKind, DiffRecord, DiffScopeMetrics, DiffScopeRecord, PatchRecord,
-};
+use crate::pipeline::diff_scope::diff_scope_from_patch;
 use crate::pipeline::error::PipelineError;
 use crate::validation::{SchemaName, validate_against_schema};
 
@@ -44,9 +43,6 @@ pub use report::{
 
 /// The `condition` of every synthesized run record.
 pub const CALIBRATION_CONDITION: &str = "calibration";
-
-/// The patch file every cell holds. It is empty: a fixture supplies no diff.
-const EMPTY_PATCH_FILE: &str = "diff.patch";
 
 /// What [`plan_calibration`] reads.
 pub struct CalibrationInputs<'a> {
@@ -66,6 +62,9 @@ pub struct CalibrationInputs<'a> {
     pub skip: Option<&'a [String]>,
     /// Discard verdicts left by an earlier plan instead of reusing the ones still valid.
     pub overwrite: bool,
+    /// The plan will not be dispatched, so a verdict that is still valid stays on disk even with
+    /// `overwrite`.
+    pub dry_run: bool,
 }
 
 /// One fixture that will be judged.
@@ -175,6 +174,8 @@ struct CalibrationFixture {
     final_message: String,
     #[serde(default)]
     tool_invocations: Vec<FixtureToolInvocation>,
+    #[serde(default)]
+    patch_file: Option<String>,
 }
 
 /// One authored tool call. Its `ordinal` is its position, so it is not authored.
@@ -188,11 +189,13 @@ struct FixtureToolInvocation {
     result: Option<Value>,
 }
 
-/// A fixture that parsed and passed the schema, with the file it came from.
+/// A fixture that parsed and passed the schema, with the file it came from and the text of its
+/// `patch_file`, when it names one.
 struct LoadedFixture {
     id: String,
     file_name: String,
     body: CalibrationFixture,
+    patch: Option<String>,
 }
 
 /// A fixture matched to the eval and rubric it calibrates.
@@ -343,16 +346,62 @@ fn load_fixtures(paths: &[PathBuf], problems: &mut Vec<String>) -> Vec<LoadedFix
             &value,
             &path.to_string_lossy(),
         ) {
-            Ok(body) => loaded.push(LoadedFixture {
-                id,
-                file_name,
-                body,
-            }),
+            Ok(body) => {
+                // A bad patch is one more problem, and the fixture still goes on to be resolved,
+                // so its other problems are reported in the same pass.
+                let directory = path.parent().unwrap_or_else(|| Path::new("."));
+                let patch = match body
+                    .patch_file
+                    .as_deref()
+                    .map(|value| resolve_patch_file(directory, value))
+                {
+                    Some(Ok(text)) => Some(text),
+                    Some(Err(problem)) => {
+                        problems.push(format!("  - {file_name}: {problem}"));
+                        None
+                    }
+                    None => None,
+                };
+                loaded.push(LoadedFixture {
+                    id,
+                    file_name,
+                    body,
+                    patch,
+                });
+            }
             // The validation error already names the file's full path.
             Err(error) => problems.push(format!("  - {error}")),
         }
     }
     loaded
+}
+
+/// The text of a fixture's `patch_file`, or the problem with it. `directory` holds the fixture
+/// file, which is where `value` is relative to.
+///
+/// The path is checked by its components, not read first: a `..` or an absolute path is refused
+/// whether or not a file exists there, so a fixture cannot reach outside its own directory.
+fn resolve_patch_file(directory: &Path, value: &str) -> Result<String, String> {
+    let escapes = Path::new(value).components().any(|component| {
+        matches!(
+            component,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    });
+    if escapes {
+        return Err(format!(
+            "patch_file '{value}' must be a relative path inside the calibration directory (no leading / and no .. components)"
+        ));
+    }
+    let path = directory.join(value);
+    if !path.is_file() {
+        return Err(format!(
+            "patch_file '{value}' does not exist or is not a file"
+        ));
+    }
+    let bytes = fs::read(&path)
+        .map_err(|error| format!("patch_file '{value}' could not be read: {error}"))?;
+    String::from_utf8(bytes).map_err(|_| format!("patch_file '{value}' is not valid UTF-8 text"))
 }
 
 /// Match every fixture to its eval and rubric. Each miss adds a line to `problems`.
@@ -487,11 +536,13 @@ fn selects_eval(eval_id: &str, only: Option<&[String]>, skip: Option<&[String]>)
     }
 }
 
-/// Write one fixture's run record, empty diff and evidence bundle, and return the bundle.
+/// Write one fixture's run record, diff and evidence bundle, and return the bundle.
 ///
-/// The diff is written explicitly: with no `diff-scope.json` the bundle says "diff evidence is
-/// unavailable", which is not the same claim as "changed nothing". `outputs/` and `timing.json`
-/// are not written; the bundle reports timing as unavailable.
+/// The diff is always written: a fixture without a `patch_file` gets an explicit empty one, since
+/// with no `diff-scope.json` the bundle says "diff evidence is unavailable", which is not the
+/// same claim as "changed nothing". A patch is read, never applied, and no file contents come
+/// with it. `outputs/` and `timing.json` are not written; the bundle reports timing as
+/// unavailable.
 fn write_cell(fixture: &ResolvedFixture, cell_dir: &Path) -> Result<EvidenceBundle, PipelineError> {
     fs::create_dir_all(cell_dir.join("judge-responses"))?;
     fs::create_dir_all(cell_dir.join("judge-prompts"))?;
@@ -532,8 +583,8 @@ fn write_cell(fixture: &ResolvedFixture, cell_dir: &Path) -> Result<EvidenceBund
     )?;
     write_json(&run_json, &record)?;
 
-    fs::write(cell_dir.join(EMPTY_PATCH_FILE), "")?;
-    let scope = empty_diff_scope_record();
+    let (scope, patch) = diff_scope_from_patch(fixture.loaded.patch.as_deref().unwrap_or(""));
+    fs::write(cell_dir.join(&scope.diffs[0].patch.path), patch)?;
     let scope_path = cell_dir.join("diff-scope.json");
     validate_against_schema::<Value>(
         SchemaName::DiffScope,
@@ -547,27 +598,6 @@ fn write_cell(fixture: &ResolvedFixture, cell_dir: &Path) -> Result<EvidenceBund
         build_evidence_bundle(&record, &run_json, &cell_dir.join("outputs"), &bundle_path)?;
     fs::write(&bundle_path, &bundle.content)?;
     Ok(bundle)
-}
-
-/// A diff of nothing: one environment diff with zero counters, no files and an empty patch. Its
-/// ids are forty zeros, the shape the schema requires of a commit id.
-fn empty_diff_scope_record() -> DiffScopeRecord {
-    let zeros = "0".repeat(40);
-    DiffScopeRecord::from_diffs(vec![DiffRecord {
-        kind: DiffKind::Environment,
-        name: ".".to_string(),
-        branch: None,
-        base: zeros.clone(),
-        head: zeros.clone(),
-        tree: zeros,
-        metrics: DiffScopeMetrics::default(),
-        files: Vec::new(),
-        patch: PatchRecord {
-            path: EMPTY_PATCH_FILE.to_string(),
-            bytes: 0,
-            truncated: false,
-        },
-    }])
 }
 
 /// Write one sample's prompt and build its judge task. The flag says whether a verdict from an
@@ -596,6 +626,7 @@ fn plan_sample(
         })?;
     let reused = settle_verdict(
         inputs.overwrite,
+        inputs.dry_run,
         &response_path,
         &capture_dir,
         &prompt_path,
@@ -629,12 +660,17 @@ fn plan_sample(
     Ok((task, reused))
 }
 
-/// Keep an earlier verdict only while it still answers this prompt. It stays when `overwrite` is
-/// off, the verdict file is non-empty and the prompt on disk is byte-equal to `prompt`. Otherwise
-/// the verdict and its capture directory are removed, so usage later covers only the attempt that
-/// produced the report. Returns whether the verdict stayed.
+/// Keep an earlier verdict only while it still answers this prompt: the verdict file is non-empty
+/// and the prompt on disk is byte-equal to `prompt`. Such a verdict is reused when `overwrite` is
+/// off. With `overwrite` it is removed, unless `dry_run` says nothing will be dispatched: then it
+/// stays, so a plan cannot throw away a paid verdict, and it is not reported as reused because a
+/// real `--overwrite` run would judge it again. Any other verdict and its capture directory are
+/// removed, a dry run included, since the new prompt is written beside it and a stale verdict
+/// there would be reused later. Removing the capture keeps usage to the attempt that produced the
+/// report. Returns whether the verdict was reused.
 fn settle_verdict(
     overwrite: bool,
+    dry_run: bool,
     response_path: &Path,
     capture_dir: &Path,
     prompt_path: &Path,
@@ -643,8 +679,13 @@ fn settle_verdict(
     let has_verdict =
         fs::metadata(response_path).is_ok_and(|meta| meta.is_file() && meta.len() > 0);
     let prompt_unchanged = fs::read(prompt_path).is_ok_and(|old| old == prompt.as_bytes());
-    if !overwrite && has_verdict && prompt_unchanged {
-        return Ok(true);
+    if has_verdict && prompt_unchanged {
+        if !overwrite {
+            return Ok(true);
+        }
+        if dry_run {
+            return Ok(false);
+        }
     }
     for removal in [
         fs::remove_file(response_path),
