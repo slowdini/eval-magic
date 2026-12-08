@@ -11,6 +11,7 @@ mod helpers;
 
 mod agent_env;
 mod antigravity;
+mod baseline_commit;
 mod byoh;
 mod claude_cli;
 mod cline;

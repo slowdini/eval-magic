@@ -38,6 +38,21 @@ fn keeps_declaration_rules_project_choices_caveat_and_provisioning_contract() {
         .stdout(contains(".opencode/skills"));
 }
 
+/// An author recording an overlay as ordinary history has to find the key, the
+/// two-commit history it produces, and the limit that the overlay's diff stays
+/// visible, without reading the source.
+#[test]
+fn keeps_the_files_commit_contract() {
+    skill_eval()
+        .args(["docs", "codebase"])
+        .assert()
+        .success()
+        .stdout(contains("files_commit"))
+        .stdout(contains("eval-magic task baseline"))
+        .stdout(contains("still shows the overlay's diff"))
+        .stdout(contains("the same two commits"));
+}
+
 /// A codebase's own linters must not be able to see the framework's staged
 /// files, and an author has to be able to find both the detected set and the
 /// override without reading the source.

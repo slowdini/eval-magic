@@ -93,7 +93,8 @@ fresh-session fallback can preserve the meaning of a follow-up reply.
 ## Runner-owned environment checks are baseline
 
 Every canonical `(eval, condition, run)` gets a distinct `eval_root` provisioned from its effective
-codebase. After overlays, staging, and guard installation, `run` commits the task state, marks it
+codebase. After overlays, staging, and guard installation, `run` commits the task state (with
+`files_commit`, the runner's files first and the overlay as its own commit on top), marks it
 with `refs/eval-magic/baseline`, and runs shadow preflight at the resulting repository boundary.
 Git is therefore a runtime prerequisite; each task starts clean and has no remotes. Nothing writes
 into an environment after the ref is written, so it names exactly what the agent started from.

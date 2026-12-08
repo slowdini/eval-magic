@@ -99,6 +99,28 @@
         }
       }
     },
+    "filesCommit": {
+      "type": "object",
+      "required": ["message", "author", "date"],
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The whole commit message. The first line is the subject; a body may follow."
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Author and committer, spelled `Name <email>`."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Author and committer date: RFC 3339 with whole seconds and a Z or +hh:mm offset, such as 2026-03-02T16:40:00Z. Also the date of the framework commit beneath the overlay commit."
+        }
+      }
+    },
     "eval": {
       "type": "object",
       "required": ["id", "prompt", "expected_output"],
@@ -140,7 +162,7 @@
         "files": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Codebase overlay destination paths relative to the task repository. Sources use the same paths beneath the skill's evals/ directory, or beneath files_root when set. Applied after the codebase and condition skills are staged. The normalized first component may not be .git (case-insensitive) because root Git metadata is runner-owned; nested .git paths are allowed."
+          "description": "Codebase overlay destination paths relative to the task repository. Sources use the same paths beneath the skill's evals/ directory, or beneath files_root when set. Applied after the codebase and condition skills are staged. The normalized first component may not be .git (case-insensitive) because root Git metadata is runner-owned; nested .git paths are allowed. To record the overlay as its own commit, set files_commit."
         },
         "plan_source": {
           "type": "string",
@@ -151,6 +173,10 @@
           "type": "string",
           "minLength": 1,
           "description": "Optional source directory for codebase overlay files, relative to the skill's evals/ directory. Files resolve beneath this directory but retain their declared paths in the task repository. Must be relative and may not contain a parent-directory component."
+        },
+        "files_commit": {
+          "$ref": "#/definitions/filesCommit",
+          "description": "Record this eval's files overlay as its own commit, under the message, author and date given here, instead of folding it into the `eval-magic task baseline` commit. The runner's own files (staged skills, guard files, ignore-file patches) go in a separate `eval-magic task baseline` commit directly beneath it. Requires files; there is no config-level default. `git show HEAD` still shows the overlay's diff. See `eval-magic docs codebase`."
         },
         "runs": {
           "type": "integer",

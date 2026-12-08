@@ -8,7 +8,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::core::path_globs::compile_path_globs;
-use crate::core::{Assertion, DeliverWhen, EvalsConfig, TranscriptExpectation};
+use crate::core::{Assertion, DeliverWhen, Eval, EvalsConfig, TranscriptExpectation};
 use crate::sandbox::command_policy::validate_policy_syntax;
 use crate::sandbox::guard_profiles::has_profile;
 use crate::validation::error::ValidationError;
@@ -41,6 +41,7 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
         if let Some(policy) = &ev.guard {
             validate_guard_policy(policy, source, &format!("eval '{}', guard", ev.id))?;
         }
+        validate_files_commit(ev, source)?;
 
         for (turn_index, turn) in ev.turns.as_deref().unwrap_or(&[]).iter().enumerate() {
             if turn.prompt.trim().is_empty() {
@@ -245,6 +246,53 @@ fn validate_effective_codebases(config: &Value, source: &str) -> Result<(), Vali
                 "eval '{id}': no effective codebase; set top-level 'codebase' or this eval's 'codebase'"
             ),
         });
+    }
+    Ok(())
+}
+
+/// Whole-second RFC 3339 with a `Z` or numeric offset: narrower than RFC 3339
+/// itself, which also allows fractional seconds and a lowercase `t` or `z`.
+/// `[0-9]` rather than `\d`, because the `regex` crate here is built without
+/// Unicode tables. Calendar validity (month 13 and the like) is checked
+/// separately by `chrono`.
+static FILES_COMMIT_DATE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+    Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$")
+        .expect("the files_commit date pattern is valid")
+});
+
+/// What the schema leaves to code: that `files_commit` has an overlay to
+/// commit, and that its message, author and date are ones Git accepts. Missing
+/// and unknown keys are the schema's.
+fn validate_files_commit(ev: &Eval, source: &str) -> Result<(), ValidationError> {
+    let Some(files_commit) = &ev.files_commit else {
+        return Ok(());
+    };
+    let invalid = |message: String| ValidationError::InvalidConfig {
+        path: source.to_string(),
+        message,
+    };
+    let id = &ev.id;
+    if ev.files.as_deref().is_none_or(<[String]>::is_empty) {
+        return Err(invalid(format!(
+            "eval '{id}': files_commit needs files; there is no overlay to commit"
+        )));
+    }
+    if files_commit.message.trim().is_empty() || files_commit.message.contains('\0') {
+        return Err(invalid(format!(
+            "eval '{id}': files_commit.message must be non-empty text without NUL characters"
+        )));
+    }
+    if files_commit.identity().is_none() {
+        return Err(invalid(format!(
+            "eval '{id}': files_commit.author {:?} must be 'Name <email>'",
+            files_commit.author
+        )));
+    }
+    let date = &files_commit.date;
+    if !FILES_COMMIT_DATE.is_match(date) || chrono::DateTime::parse_from_rfc3339(date).is_err() {
+        return Err(invalid(format!(
+            "eval '{id}': files_commit.date {date:?} must be an RFC 3339 timestamp with whole seconds and a Z or +hh:mm offset, such as 2026-03-02T16:40:00Z"
+        )));
     }
     Ok(())
 }
@@ -1256,6 +1304,112 @@ mod tests {
             validate_evals_config(&config, "evals.json")
                 .unwrap_or_else(|error| panic!("{setup} should be accepted: {error}"));
         }
+    }
+
+    /// `base()` with an overlay file and a `files_commit` that every case below
+    /// then breaks one key of.
+    fn with_files_commit() -> Value {
+        let mut config = base();
+        config["evals"][0]["files"] = json!(["TASK.md"]);
+        config["evals"][0]["files_commit"] = json!({
+            "message": "refactor(cart): extract discount calculation",
+            "author": "Priya Raman <priya@example.com>",
+            "date": "2026-03-02T16:40:00Z"
+        });
+        config
+    }
+
+    fn files_commit_error(config: &Value) -> String {
+        validate_evals_config(config, "evals.json")
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn accepts_a_files_commit_beside_files() {
+        let parsed = validate_evals_config(&with_files_commit(), "evals.json").unwrap();
+        let files_commit = parsed.evals[0].files_commit.as_ref().unwrap();
+        assert_eq!(
+            files_commit.message,
+            "refactor(cart): extract discount calculation"
+        );
+    }
+
+    #[test]
+    fn rejects_files_commit_without_files() {
+        let mut config = with_files_commit();
+        config["evals"][0].as_object_mut().unwrap().remove("files");
+        let error = files_commit_error(&config);
+        assert!(
+            error.contains("eval 'e1': files_commit needs files"),
+            "{error}"
+        );
+
+        config["evals"][0]["files"] = json!([]);
+        let error = files_commit_error(&config);
+        assert!(error.contains("files_commit needs files"), "{error}");
+    }
+
+    #[test]
+    fn rejects_a_blank_or_nul_files_commit_message() {
+        for message in ["   ", "a\u{0}b"] {
+            let mut config = with_files_commit();
+            config["evals"][0]["files_commit"]["message"] = json!(message);
+            let error = files_commit_error(&config);
+            assert!(
+                error.contains("files_commit.message"),
+                "{message:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_files_commit_author_that_is_not_name_and_email() {
+        for author in ["Priya Raman", "Priya <p>"] {
+            let mut config = with_files_commit();
+            config["evals"][0]["files_commit"]["author"] = json!(author);
+            let error = files_commit_error(&config);
+            assert!(error.contains("files_commit.author"), "{author}: {error}");
+            assert!(error.contains("'Name <email>'"), "{author}: {error}");
+            assert!(error.contains(&format!("{author:?}")), "{author}: {error}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_files_commit_date_that_is_not_whole_second_rfc3339() {
+        for date in [
+            "2026-03-02",
+            "2026-03-02T16:40:00",
+            "2026-03-02T16:40:00.5Z",
+            "2026-13-02T16:40:00Z",
+        ] {
+            let mut config = with_files_commit();
+            config["evals"][0]["files_commit"]["date"] = json!(date);
+            let error = files_commit_error(&config);
+            assert!(error.contains("files_commit.date"), "{date}: {error}");
+            assert!(error.contains(&format!("{date:?}")), "{date}: {error}");
+        }
+    }
+
+    #[test]
+    fn accepts_a_files_commit_date_with_an_offset() {
+        let mut config = with_files_commit();
+        config["evals"][0]["files_commit"]["date"] = json!("2026-03-02T16:40:00-05:00");
+        validate_evals_config(&config, "evals.json").unwrap();
+    }
+
+    #[test]
+    fn rejects_a_files_commit_with_a_missing_or_unknown_key() {
+        let mut config = with_files_commit();
+        config["evals"][0]["files_commit"]
+            .as_object_mut()
+            .unwrap()
+            .remove("date");
+        assert!(files_commit_error(&config).contains("date"));
+
+        let mut config = with_files_commit();
+        config["evals"][0]["files_commit"]["extra"] = json!(1);
+        assert!(validate_evals_config(&config, "evals.json").is_err());
     }
 }
 

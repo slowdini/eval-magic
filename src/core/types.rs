@@ -169,6 +169,42 @@ pub enum MustPrecede {
     Any,
 }
 
+/// How an eval's `files` overlay is recorded in its task repository's history.
+///
+/// The overlay becomes one commit under this message, author and date; the
+/// runner's own files are committed separately beneath it. See
+/// `eval-magic docs codebase`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesCommit {
+    pub message: String,
+    /// `Name <email>`, as `git commit --author` spells it. Both the author and
+    /// the committer of the overlay commit.
+    pub author: String,
+    /// RFC 3339 with whole seconds. Both the author and committer date of
+    /// the overlay commit and of the framework commit beneath it.
+    pub date: String,
+}
+
+impl FilesCommit {
+    /// `(name, email)` from [`Self::author`], or `None` when it is not
+    /// `Name <email>`: a blank name, a blank or whitespace-bearing email,
+    /// an email without `@`, or `<`, `>`, newline or NUL where they cannot be.
+    pub fn identity(&self) -> Option<(&str, &str)> {
+        let (untrimmed, rest) = self.author.split_once('<')?;
+        let email = rest.strip_suffix('>')?;
+        let name = untrimmed.trim();
+        let bad = |text: &str| text.contains(['<', '>', '\n', '\0']);
+        // Checked before trimming: `trim` would otherwise swallow a newline at
+        // the edge of the name.
+        let valid = !name.is_empty()
+            && !bad(untrimmed)
+            && email.contains('@')
+            && !bad(email)
+            && !email.contains(char::is_whitespace);
+        valid.then_some((name, email))
+    }
+}
+
 /// One eval case.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Eval {
@@ -221,6 +257,12 @@ pub struct Eval {
     /// Mutually exclusive with [`Self::plan_mode`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_source: Option<String>,
+    /// Records the [`Self::files`] overlay as its own commit under this identity
+    /// instead of folding it into the `eval-magic task baseline` commit. Requires
+    /// `files`. Appended last so an eval that declares none serializes exactly as
+    /// it did before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_commit: Option<FilesCommit>,
 }
 
 /// What an eval's `plan_mode` declaration asks for.
@@ -1071,10 +1113,12 @@ mod tests {
             guard: None,
             plan_mode: PlanMode::Off,
             plan_source: None,
+            files_commit: None,
         };
         let out = serde_json::to_value(&eval).unwrap();
         assert!(out.get("files").is_none());
         assert!(out.get("files_root").is_none());
+        assert!(out.get("files_commit").is_none());
         assert!(out.get("assertions").is_none());
         assert!(out.get("skill_should_trigger").is_none());
         assert!(out.get("runs").is_none());
@@ -1083,6 +1127,41 @@ mod tests {
             out.get("plan_mode").is_none(),
             "an eval outside plan mode serializes exactly as before the field existed"
         );
+    }
+
+    fn files_commit_by(author: &str) -> FilesCommit {
+        FilesCommit {
+            message: "refactor(cart): extract discount calculation".into(),
+            author: author.into(),
+            date: "2026-03-02T16:40:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn files_commit_identity_splits_name_and_email() {
+        assert_eq!(
+            files_commit_by("Priya Raman <priya@example.com>").identity(),
+            Some(("Priya Raman", "priya@example.com"))
+        );
+        assert_eq!(
+            files_commit_by("  Priya   <p@x.io>").identity(),
+            Some(("Priya", "p@x.io"))
+        );
+    }
+
+    #[test]
+    fn files_commit_identity_rejects_what_is_not_name_and_email() {
+        for author in [
+            "Priya Raman",
+            "<p@x.io>",
+            "Priya <p>",
+            "Priya <p@x.io> extra",
+            "Priya <p @x.io>",
+            "Priya\n <p@x.io>",
+            "Priya <a<b@x.io>",
+        ] {
+            assert_eq!(files_commit_by(author).identity(), None, "{author:?}");
+        }
     }
 
     /// A turn's provenance is one of two shapes: derived by a responder, or
