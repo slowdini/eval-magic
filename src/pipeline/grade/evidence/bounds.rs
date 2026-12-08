@@ -86,6 +86,23 @@ fn clipped_prefix(content: &str, limit: usize) -> String {
     content[..end].to_string()
 }
 
+/// `content` shortened to at most `keep` bytes of its own text, head and tail, with `marker(omitted)`
+/// between them. `omitted` is the number of bytes dropped; the marker is not counted in `keep`.
+/// Returns `content` unchanged when it fits. Splits on UTF-8 boundaries and prefers line
+/// boundaries, as `bounded_excerpt` does, so the kept text can be shorter than `keep`.
+pub(super) fn excerpt_keeping(
+    content: &str,
+    keep: usize,
+    marker: impl FnOnce(usize) -> String,
+) -> String {
+    if content.len() <= keep {
+        return content.to_string();
+    }
+    let (head, tail) = middle_parts(content, keep);
+    let omitted = content.len() - head.len() - tail.len();
+    format!("{head}{}{tail}", marker(omitted))
+}
+
 fn middle_parts(content: &str, available: usize) -> (&str, &str) {
     let head_target = available / 2;
     let tail_target = available - head_target;
@@ -113,4 +130,45 @@ fn middle_parts(content: &str, available: usize) -> (&str, &str) {
         tail_start = head_end;
     }
     (&content[..head_end], &content[tail_start..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excerpt_keeping_returns_short_content_unchanged() {
+        let kept = excerpt_keeping("short text", 256, |_| unreachable!("nothing is omitted"));
+        assert_eq!(kept, "short text");
+        let exactly = "y".repeat(256);
+        assert_eq!(excerpt_keeping(&exactly, 256, |_| String::new()), exactly);
+    }
+
+    #[test]
+    fn excerpt_keeping_keeps_head_and_tail_and_reports_the_omitted_bytes() {
+        let content = "x".repeat(5_000);
+        let mut reported = None;
+        let kept = excerpt_keeping(&content, 256, |omitted| {
+            reported = Some(omitted);
+            "|m|".to_string()
+        });
+
+        assert_eq!(reported, Some(5_000 - 256));
+        assert_eq!(kept.len(), 256 + "|m|".len());
+        assert!(kept.starts_with('x') && kept.ends_with('x'));
+        assert_eq!(kept.matches('x').count(), 256);
+        assert!(kept.contains("|m|"));
+    }
+
+    #[test]
+    fn excerpt_keeping_never_splits_a_multibyte_character() {
+        let content = "é".repeat(3_000);
+        for keep in [255, 256, 257, 1_001] {
+            let kept = excerpt_keeping(&content, keep, |_| "|m|".to_string());
+            assert!(!kept.contains('\u{fffd}'), "keep {keep}");
+            let without_marker = kept.replace("|m|", "");
+            assert!(without_marker.len() <= keep, "keep {keep}");
+            assert!(without_marker.chars().all(|character| character == 'é'));
+        }
+    }
 }

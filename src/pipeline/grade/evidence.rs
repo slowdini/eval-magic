@@ -3,20 +3,19 @@
 mod bounds;
 mod budget;
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
 use crate::core::fs::artifact_path;
-use crate::core::{ConversationEvent, RunRecord, TimingRecord, ToolInvocation};
+use crate::core::{ConversationEvent, RunRecord, TimingRecord};
 use crate::pipeline::diff_scope::{DiffKind, DiffRecord, DiffScopeRecord};
 use crate::pipeline::error::PipelineError;
 use crate::validation::{SchemaName, validate_against_schema};
 
 use bounds::{Rendered, bounded_excerpt, bounded_fenced};
-use budget::{PatchInput, render_patches};
+use budget::{PatchInput, ToolLog, max_min_shares, patch_demand, render_patches};
 
 /// Maximum size of the persisted evidence bundle embedded in judge prompts.
 pub const EVIDENCE_BUNDLE_BYTE_LIMIT: usize = 98_304;
@@ -30,8 +29,6 @@ const PLAN_BYTE_LIMIT: usize = 8 * 1024;
 const CHANGED_FILES_BYTE_LIMIT: usize = 8 * 1024;
 const CONVERSATION_BYTE_LIMIT: usize = 16 * 1024;
 const CONVERSATION_EVENT_BYTE_LIMIT: usize = 4 * 1024;
-const TOOL_SUMMARY_BYTE_LIMIT: usize = 8 * 1024;
-const TOOL_FIELD_BYTE_LIMIT: usize = 512;
 
 /// The public pointer and accounting carried by every emitted judge task.
 #[derive(Debug, Clone, Serialize)]
@@ -39,10 +36,12 @@ pub struct EvidenceBundleRef {
     pub path: String,
     pub bytes: usize,
     pub byte_limit: usize,
-    /// At least one individual field (a section, tool argument or result) was
-    /// shortened to its own limit.
+    /// A capped part (the prompt, final message, plan, changed-file list, a
+    /// conversation event or the conversation) was shortened to its own limit,
+    /// or the captured source patch carries its own truncation marker.
     pub fields_truncated: bool,
-    /// The bundle as a whole reached its size cap and content was dropped.
+    /// A part that shares the bundle's remaining space (the patches, the tool
+    /// invocation summary) was shortened or omitted to fit.
     pub bundle_cap_reached: bool,
 }
 
@@ -180,7 +179,7 @@ pub fn build_evidence_bundle(
     let diff = render_diff(captured_diff.as_ref(), &diff_scope_path, &patch_paths)?;
     let plan = render_plan(run_record, outputs_dir);
     let conversation = render_conversation(run_record, run_record_path);
-    let tools = render_tools(&run_record.tool_invocations, run_record_path);
+    let tool_log = ToolLog::new(&run_record.tool_invocations);
 
     sections.extend([
         String::new(),
@@ -208,27 +207,31 @@ pub fn build_evidence_bundle(
         String::new(),
     ]);
     let prefix = sections.join("\n");
-    let suffix = format!("\n\n{}\n\n{}\n", conversation.content, tools.content);
-    let fixed_bytes = prefix.len().saturating_add(suffix.len());
+    // The bundle ends with the conversation, the tool summary and a newline; the
+    // trailing newline is the one byte added to `fixed_bytes`.
+    let between = format!("\n\n{}\n\n", conversation.content);
+    let fixed_bytes = prefix.len().saturating_add(between.len()).saturating_add(1);
     if fixed_bytes >= EVIDENCE_BUNDLE_BYTE_LIMIT {
         return Err(PipelineError::Message(format!(
-            "judge evidence metadata and bounded non-diff sections require {fixed_bytes} bytes, exceeding the {EVIDENCE_BUNDLE_BYTE_LIMIT}-byte bundle limit"
+            "judge evidence metadata and capped sections require {fixed_bytes} bytes, exceeding the {EVIDENCE_BUNDLE_BYTE_LIMIT}-byte bundle limit"
         )));
     }
-    let patch_budget = EVIDENCE_BUNDLE_BYTE_LIMIT - fixed_bytes;
-    let patch = render_patches(&diff.patches, patch_budget);
-    // The patches are the only sections sized by the whole bundle's remaining
-    // budget, so they alone can hit the bundle cap; every other section is
-    // shortened against its own limit.
-    let bundle_cap_reached = patch.truncated;
+    // The patches and the tool summary are the parts sized by what the rest of the
+    // bundle leaves. Each keeps everything up to an equal share, and the space one
+    // does not use goes to the other.
+    let shared = EVIDENCE_BUNDLE_BYTE_LIMIT - fixed_bytes;
+    let shares = max_min_shares(shared, &[patch_demand(&diff.patches), tool_log.full_len()]);
+    let patch = render_patches(&diff.patches, shares[0]);
+    let tools = tool_log.render_within(shares[1]);
+    let bundle_cap_reached = patch.truncated || tools.truncated;
+    // Every other part is shortened against its own limit.
     let fields_truncated = prompt.truncated
         || final_message.truncated
         || plan.as_ref().is_some_and(|plan| plan.truncated)
         || diff.summary.truncated
         || diff.source_truncated
-        || conversation.truncated
-        || tools.truncated;
-    let reserved_content = format!("{prefix}{}{}", patch.content, suffix);
+        || conversation.truncated;
+    let reserved_content = format!("{prefix}{}{between}{}\n", patch.content, tools.content);
     let base_bytes = reserved_content.len() - accounting_reserve.len();
     // The byte count changes its own decimal width. Iterate until the rendered
     // header and the complete file length agree (at this cap, at most twice).
@@ -564,78 +567,13 @@ fn render_conversation(run_record: &RunRecord, run_record_path: &Path) -> Render
     }
 }
 
-fn render_tools(invocations: &[ToolInvocation], run_record_path: &Path) -> Rendered {
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for invocation in invocations {
-        *counts.entry(&invocation.name).or_default() += 1;
-    }
-    let counts = counts
-        .iter()
-        .map(|(name, count)| format!("{name}: {count}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut lines = vec![
-        format!(
-            "{} invocation(s); by name: {}",
-            invocations.len(),
-            if counts.is_empty() { "(none)" } else { &counts }
-        ),
-        String::new(),
-    ];
-    let mut truncated = false;
-    for invocation in invocations {
-        lines.push(format!("{}. {}", invocation.ordinal, invocation.name));
-        if let Some(args) = &invocation.args {
-            let args = bounded_excerpt(
-                &compact_json(args),
-                TOOL_FIELD_BYTE_LIMIT,
-                &format!(
-                    "{} tool {} args",
-                    artifact_path(run_record_path),
-                    invocation.ordinal
-                ),
-            );
-            truncated |= args.truncated;
-            lines.push(format!("  args: {}", args.content));
-        }
-        if let Some(result) = &invocation.result {
-            let result = bounded_excerpt(
-                &compact_json(result),
-                TOOL_FIELD_BYTE_LIMIT,
-                &format!(
-                    "{} tool {} result",
-                    artifact_path(run_record_path),
-                    invocation.ordinal
-                ),
-            );
-            truncated |= result.truncated;
-            lines.push(format!("  result: {}", result.content));
-        }
-    }
-    let body = bounded_fenced(
-        "text",
-        &lines.join("\n"),
-        TOOL_SUMMARY_BYTE_LIMIT,
-        &artifact_path(run_record_path),
-    );
-    Rendered {
-        content: format!("## Tool invocation summary\n\n{}", body.content),
-        truncated: truncated || body.truncated,
-    }
-}
-
-fn compact_json(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(text) => text.clone(),
-        _ => serde_json::to_string(value).unwrap_or_else(|_| "<unavailable>".to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
 
     use serde_json::{Value, json};
+
+    use crate::core::ToolInvocation;
 
     use super::*;
 
@@ -1235,15 +1173,18 @@ mod tests {
         );
     }
 
+    /// A long tool argument stays whole while the bundle has room, and neither
+    /// flag reports it.
     #[test]
-    fn a_shortened_field_alone_does_not_report_the_bundle_cap() {
+    fn a_long_tool_argument_stays_whole_when_the_bundle_has_room() {
         let temp = tempfile::TempDir::new().unwrap();
         let run_dir = temp.path().join("eval-add-cache/with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        let command = "x".repeat(2_000);
         let mut record = realistic_record();
         record.tool_invocations = vec![ToolInvocation {
             name: "Bash".to_string(),
-            args: Some(json!({"command": "x".repeat(2_000)})),
+            args: Some(json!({"command": command})),
             ordinal: 0,
             result: Some(json!("ok")),
         }];
@@ -1256,10 +1197,127 @@ mod tests {
         )
         .unwrap();
 
-        assert!(bundle.content.contains("- Fields truncated: true"));
+        assert!(bundle.content.contains(&command));
+        assert!(!bundle.content.contains("Shortened to fit"));
+        assert!(bundle.content.contains("- Fields truncated: false"));
         assert!(bundle.content.contains("- Bundle cap reached: false"));
-        assert!(bundle.reference.fields_truncated);
+        assert!(!bundle.reference.fields_truncated);
         assert!(!bundle.reference.bundle_cap_reached);
+    }
+
+    fn bash_invocations(count: u32, result_bytes: usize) -> Vec<ToolInvocation> {
+        (0..count)
+            .map(|ordinal| ToolInvocation {
+                name: "Bash".to_string(),
+                args: Some(json!({"command": format!("echo {ordinal}")})),
+                ordinal,
+                result: Some(json!("x".repeat(result_bytes))),
+            })
+            .collect()
+    }
+
+    /// A tool log shortened to fit is the bundle running out of space, not a
+    /// field exceeding its own limit.
+    #[test]
+    fn a_tool_cut_reports_the_bundle_cap_but_not_fields_truncated() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        let mut record = realistic_record();
+        record.tool_invocations = bash_invocations(120, 6_000);
+
+        let bundle = bundle_with(&record, &run_dir);
+
+        assert!(bundle.reference.bundle_cap_reached);
+        assert!(!bundle.reference.fields_truncated);
+        assert!(bundle.content.contains("- Bundle cap reached: true"));
+        assert!(bundle.content.contains("- Fields truncated: false"));
+        assert!(
+            bundle
+                .content
+                .contains("Shortened to fit the bundle: results over ")
+        );
+        assert!(bundle.content.contains("echo 0"));
+        assert!(bundle.content.contains("echo 119"));
+        assert!(bundle.content.len() <= EVIDENCE_BUNDLE_BYTE_LIMIT);
+    }
+
+    /// The patches and the tool log share the space left, so a huge patch is cut
+    /// to its fair share while a log under its own fair share keeps everything.
+    #[test]
+    fn a_huge_patch_does_not_flatten_a_tool_log_that_fits_its_share() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        let huge: String = (0..30_000)
+            .map(|n| format!("+huge patch line {n:06}\n"))
+            .collect();
+        assert!(huge.len() >= 600_000);
+        fs::write(run_dir.join("diff.patch"), &huge).unwrap();
+        write_diff_scope(
+            &run_dir,
+            &diff_scope_json(vec![diff_json(
+                "environment",
+                ".",
+                None,
+                vec![file_json("huge.txt", "added", 30_000, 0)],
+                1,
+                "diff.patch",
+                huge.len(),
+            )]),
+        );
+        let mut record = realistic_record();
+        record.tool_invocations = bash_invocations(40, 900);
+
+        let bundle = bundle_with(&record, &run_dir);
+
+        let tools_at = bundle.content.find("## Tool invocation summary").unwrap();
+        let tools = &bundle.content[tools_at..];
+        assert!(!tools.contains("Shortened to fit"), "{tools}");
+        assert!(!tools.contains("[eval-magic]"));
+        assert!(tools.contains(&"x".repeat(900)));
+        assert!(tools.contains("echo 39"));
+        let patch_at = bundle.content.find("### Patch").unwrap();
+        assert!(bundle.content[patch_at..tools_at].contains("[eval-magic]"));
+        assert!(bundle.reference.bundle_cap_reached);
+        assert!(!bundle.reference.fields_truncated);
+        assert!(bundle.content.len() <= EVIDENCE_BUNDLE_BYTE_LIMIT);
+    }
+
+    /// A patch under its fair share stays whole however large the log is; the
+    /// log is what gives way.
+    #[test]
+    fn a_huge_log_does_not_hide_the_patch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        let patch = format!("PATCH-BEGIN\n{}PATCH-END\n", "+patch line\n".repeat(2_000));
+        fs::write(run_dir.join("diff.patch"), &patch).unwrap();
+        write_diff_scope(
+            &run_dir,
+            &diff_scope_json(vec![diff_json(
+                "environment",
+                ".",
+                None,
+                vec![file_json("patch.txt", "added", 2_000, 0)],
+                1,
+                "diff.patch",
+                patch.len(),
+            )]),
+        );
+        let mut record = realistic_record();
+        record.tool_invocations = bash_invocations(400, 6_000);
+
+        let bundle = bundle_with(&record, &run_dir);
+
+        assert!(bundle.content.contains("PATCH-BEGIN"));
+        assert!(bundle.content.contains("PATCH-END"));
+        assert!(
+            bundle
+                .content
+                .contains("Shortened to fit the bundle: results over ")
+        );
+        assert!(bundle.content.len() <= EVIDENCE_BUNDLE_BYTE_LIMIT);
     }
 
     #[test]
@@ -1292,6 +1350,16 @@ mod tests {
             &run_dir.join("outputs"),
             &run_dir.join("judge-evidence.md"),
         )
+    }
+
+    fn bundle_with(record: &RunRecord, run_dir: &Path) -> EvidenceBundle {
+        build_evidence_bundle(
+            record,
+            &run_dir.join("run.json"),
+            &run_dir.join("outputs"),
+            &run_dir.join("judge-evidence.md"),
+        )
+        .unwrap()
     }
 
     /// Each diff brings its own heading, changed-file list, and patch, in the

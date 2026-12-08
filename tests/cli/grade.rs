@@ -758,6 +758,93 @@ fn grade_writes_prompt_files_and_drops_inline_prompt() {
     }
 }
 
+/// A long tool log is shortened by the bundle's own rule, so the bundle says
+/// it ran out of space and not that a field exceeded its own limit.
+#[test]
+fn grade_reports_the_bundle_cap_when_a_long_tool_log_is_shortened() {
+    use serde_json::json;
+    let (_tmp, root) = canonical_root();
+    let skill_dir = root.join("skill-dir");
+    let skill_sub = skill_dir.join("mr-review");
+    write_skill(
+        &skill_sub,
+        "---\nname: mr-review\ndescription: review MRs\n---\n\nbody\n",
+        &json!({"skill_name": "mr-review", "evals": [
+            {"id": "pos-eval", "prompt": "Fix it.", "expected_output": "debugs",
+             "assertions": [{"id": "a1", "type": "llm_judge", "rubric": "Did it debug?"}]}
+        ]}),
+    );
+    let skill_md = skill_sub.join("SKILL.md").to_string_lossy().into_owned();
+
+    let cwd = root.join("work");
+    let iteration_dir = cwd
+        .join(".eval-magic")
+        .join("mr-review")
+        .join("iteration-1");
+    fs::create_dir_all(&iteration_dir).unwrap();
+    fs::write(
+        iteration_dir.join("conditions.json"),
+        serde_json::to_string(&json!({
+            "mode": "new-skill",
+            "conditions": [
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
+            ],
+            "timestamp": "2026-06-08T00:00:00.000Z",
+            "harness": "claude-code",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let tool_invocations: Vec<serde_json::Value> = (0..150)
+        .map(|ordinal| {
+            json!({
+                "name": "Bash", "args": {"command": format!("echo {ordinal}")},
+                "ordinal": ordinal, "result": "x".repeat(8_000),
+            })
+        })
+        .collect();
+    for cond in ["with_skill", "without_skill"] {
+        let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", cond);
+        fs::create_dir_all(&cond_dir).unwrap();
+        let skill_path = if cond == "with_skill" {
+            json!(skill_md)
+        } else {
+            json!(null)
+        };
+        fs::write(
+            cond_dir.join("run.json"),
+            serde_json::to_string(&json!({
+                "eval_id": "pos-eval", "condition": cond, "skill_path": skill_path,
+                "prompt": "p", "files": [], "final_message": "done",
+                "tool_invocations": tool_invocations,
+                "total_tokens": 100, "duration_ms": 1000,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    grade_cmd(&cwd, &skill_dir, None).assert().success();
+
+    let tasks: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(iteration_dir.join("judge-tasks.json")).unwrap())
+            .unwrap();
+    let tasks = tasks["tasks"].as_array().unwrap();
+    assert!(!tasks.is_empty());
+    for task in tasks {
+        let evidence = &task["evidence_bundle"];
+        assert_eq!(evidence["bundle_cap_reached"], json!(true));
+        assert_eq!(evidence["fields_truncated"], json!(false));
+        assert!(evidence["bytes"].as_u64().unwrap() <= 98_304);
+        let contents = fs::read_to_string(evidence["path"].as_str().unwrap()).unwrap();
+        assert!(contents.contains("Shortened to fit the bundle: results over "));
+        assert!(contents.contains("echo 0"));
+        assert!(contents.contains("echo 149"));
+        assert!(!contents.contains("omitted ("));
+    }
+}
+
 /// `grade --finalize`: folds a code-checked meta result + an llm_judge response
 /// into a schema-valid grading.json with the right summaries.
 #[test]
