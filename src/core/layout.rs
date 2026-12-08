@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 use crate::core::fs::fnv1a_hex;
 
+/// The workspace-level directory that holds every iteration's task environments.
+pub const ENVS_DIR_NAME: &str = ".envs";
+
 /// The skill and iteration names an iteration directory spells:
 /// `<workspace>/<skill>/iteration-N`. A missing component is the empty string.
 fn path_names(iteration_dir: &Path) -> (String, String) {
@@ -33,9 +36,31 @@ pub fn blind_key(iteration_dir: &Path, condition: &str) -> String {
     format!("c{}", &digest[..8])
 }
 
-/// The directory that holds the iteration's task environments.
+/// The directory name that scopes one iteration's task environments inside the shared envs
+/// directory: `i<N>-<8 hex>`, the iteration number and a digest of the skill name.
+///
+/// Skills and iterations that share a workspace get different scopes, and the skill name itself
+/// does not appear. The number is the iteration directory's name without its `iteration-`
+/// prefix (the whole name when there is none).
+pub fn env_scope(iteration_dir: &Path) -> String {
+    let (skill, iteration) = path_names(iteration_dir);
+    let number = iteration
+        .strip_prefix("iteration-")
+        .unwrap_or(iteration.as_str());
+    format!("i{number}-{}", &fnv1a_hex(skill.as_bytes())[..8])
+}
+
+/// The directory that holds the iteration's task environments:
+/// `<workspace>/.envs/<scope>`, outside the skill's own directory so an environment's path
+/// names neither the skill nor the iteration.
+///
+/// `<workspace>` is the iteration directory's grandparent (itself when it has none).
 pub fn envs_dir(iteration_dir: &Path) -> PathBuf {
-    iteration_dir.to_path_buf()
+    let workspace = iteration_dir
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or(iteration_dir);
+    workspace.join(ENVS_DIR_NAME).join(env_scope(iteration_dir))
 }
 
 /// The task environment for `(group, condition)`, or for run `run_index` of a multi-run task.
@@ -139,14 +164,65 @@ mod tests {
     fn env_dir_appends_group_key_and_run_suffix() {
         let iteration = Path::new("/ws/mr-review/iteration-2");
         let key = blind_key(iteration, "without_skill");
+        let envs = envs_dir(iteration);
+        assert!(envs.starts_with("/ws/.envs"), "{envs:?}");
         assert_eq!(
             env_dir(iteration, "g2", "without_skill", None),
-            iteration.join(format!("env-g2-{key}"))
+            envs.join(format!("env-g2-{key}"))
         );
         assert_eq!(
             env_dir(iteration, "g2", "without_skill", Some(3)),
-            iteration.join(format!("env-g2-{key}-run-3"))
+            envs.join(format!("env-g2-{key}-run-3"))
         );
+    }
+
+    #[test]
+    fn envs_dir_sits_in_the_workspace_and_names_neither_skill_nor_iteration() {
+        let envs = envs_dir(Path::new("/ws/mr-review/iteration-2"));
+        assert!(
+            envs.to_string_lossy().starts_with("/ws/.envs/i2-"),
+            "{envs:?}"
+        );
+        let scope = envs.file_name().unwrap().to_string_lossy().into_owned();
+        let digest = scope.strip_prefix("i2-").expect("scope starts with i2-");
+        assert_eq!(digest.len(), 8, "{scope}");
+        assert!(
+            digest
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+            "{scope}"
+        );
+        let path = envs.to_string_lossy();
+        assert!(!path.contains("mr-review"), "{path}");
+        assert!(!path.contains("iteration"), "{path}");
+    }
+
+    #[test]
+    fn env_scope_separates_skills_and_iterations() {
+        let scope = env_scope(Path::new("/ws/mr-review/iteration-1"));
+        assert_ne!(scope, env_scope(Path::new("/ws/mr-review/iteration-2")));
+        assert_ne!(scope, env_scope(Path::new("/ws/other-skill/iteration-1")));
+        assert_eq!(
+            scope,
+            env_scope(Path::new("/elsewhere/mr-review/iteration-1"))
+        );
+    }
+
+    #[test]
+    fn env_scope_is_pinned_for_a_known_input() {
+        // Changing this digest orphans every existing iteration.
+        assert_eq!(
+            env_scope(Path::new("/ws/mr-review/iteration-1")),
+            "i1-9f68a235"
+        );
+    }
+
+    #[test]
+    fn env_scope_is_total_for_degenerate_paths() {
+        for path in ["", "iteration-1"] {
+            let _ = env_scope(Path::new(path));
+            let _ = envs_dir(Path::new(path));
+        }
     }
 
     #[test]

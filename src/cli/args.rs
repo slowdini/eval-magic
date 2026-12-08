@@ -394,7 +394,9 @@ pub(crate) enum Commands {
     /// summary and obtain confirmation before spending model usage.
     ///
     /// Git is required. Every task environment is an independent, clean
-    /// repository with a deterministic baseline commit and no remotes. An eval
+    /// repository with a deterministic baseline commit and no remotes. Each is
+    /// created under `<workspace>/.envs/`, named by an opaque key, so its path
+    /// does not name the skill or the arm; `dispatch.json` lists them. An eval
     /// that declares `files_commit` has its `files` overlay committed
     /// separately, under the author, date and message the suite supplies; see
     /// `eval-magic docs codebase`. A source
@@ -486,7 +488,10 @@ pub(crate) enum Commands {
     /// Tear down a workspace.
     ///
     /// Disarms the guard, removes the staged skill set, and reclaims the workspace
-    /// artifacts that are safe to delete. Run it at the end of a run.
+    /// artifacts that are safe to delete, including an iteration's task
+    /// environments (and the shared `.envs/` directory once it is empty). An
+    /// iteration that holds unpromoted results is kept with its environments.
+    /// Run it at the end of a run.
     Teardown(CommonArgs),
     /// Disarm the write guard.
     ///

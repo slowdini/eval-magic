@@ -3,6 +3,7 @@
 //! `RUNBOOK.md` lives above them in `iteration-N/`. eval-magic meta stays above the
 //! envs in `iteration-N/`.
 
+use crate::codebase_support::{codebase_repo, evals_with_codebase};
 use crate::helpers::*;
 use serde_json::json;
 use std::collections::HashSet;
@@ -334,6 +335,101 @@ fn env_directories_are_named_by_the_blind_key_recorded_in_conditions_json() {
             name != "env-g1-with_skill" && name != "env-g1-without_skill",
             "an env directory still carries the condition name: {name}"
         );
+    }
+}
+
+/// An agent's working directory is the first thing it can read: its path, the
+/// guard files that carry it, `.git/config`, the reflog. In the control arm none
+/// of them may name the skill under test, the iteration or either arm. Run
+/// guarded, because the guard files are the main carriers of the env path.
+#[test]
+fn control_env_names_neither_the_skill_nor_the_arm_nor_the_iteration() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let origin = codebase_repo(tmp.path(), "origin", "main");
+    let source = format!(r#"{{ "url": "{}", "ref": "main" }}"#, wire_path(&origin));
+    let (skill_dir, cwd) = setup(tmp.path(), &evals_with_codebase(&source));
+    fs::write(skill_dir.join("mr-review/evals/TASK.md"), "task\n").unwrap();
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill"])
+        .assert()
+        .success();
+
+    let env = cli_env_dir(&cwd, "g1", "without_skill");
+    assert!(env.is_dir(), "{}", env.display());
+    let scope = env.parent().unwrap();
+    assert_eq!(
+        scope.parent().unwrap(),
+        cwd.join(".eval-magic").join(".envs"),
+        "environments live in the workspace's envs directory"
+    );
+    assert!(
+        scope
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("i1-"),
+        "{}",
+        scope.display()
+    );
+    assert_eq!(
+        files_naming(
+            &env,
+            &["mr-review", "iteration-", "with_skill", "without_skill"]
+        ),
+        Vec::<String>::new(),
+        "no file of the control env may name the skill, the iteration or an arm"
+    );
+}
+
+#[test]
+fn iteration_directory_holds_meta_and_no_environments() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill"])
+        .assert()
+        .success();
+
+    for entry in fs::read_dir(iteration_dir(&cwd)).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.starts_with("env"),
+            "an environment is still inside the iteration directory: {name}"
+        );
+    }
+
+    let envs_root = fs::canonicalize(cwd.join(".eval-magic").join(".envs")).unwrap();
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let mut recorded: Vec<&str> = dispatch["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["eval_root"].as_str().unwrap())
+        .collect();
+    recorded.extend(
+        dispatch["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|group| group["envs"].as_array().unwrap())
+            .map(|env| env["dir"].as_str().unwrap()),
+    );
+    assert!(!recorded.is_empty());
+    for path in recorded {
+        assert!(
+            fs::canonicalize(path).unwrap().starts_with(&envs_root),
+            "{path} is not under {}",
+            envs_root.display()
+        );
+    }
+    for condition in ["with_skill", "without_skill"] {
+        assert!(cli_env_dir(&cwd, "g1", condition).is_dir(), "{condition}");
     }
 }
 

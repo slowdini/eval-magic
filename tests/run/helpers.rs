@@ -97,8 +97,8 @@ pub fn iteration_dir(cwd: &Path) -> PathBuf {
 /// subprocess runs from. Its name carries the condition's opaque blind key, not the
 /// condition name, and the library builds it. Each holds only that condition's skill
 /// (or none, for the control arm) and its eval's overlays. Staging, overlays, and the
-/// guard marker all land under here, below `iteration_dir`; `RUNBOOK.md` lives above
-/// it in `iteration_dir`.
+/// guard marker all land under here, in the workspace's `.envs/<scope>/` directory;
+/// `RUNBOOK.md` lives in `iteration_dir`, which does not contain it.
 pub fn cli_env_dir(cwd: &Path, group: &str, condition: &str) -> PathBuf {
     eval_magic::core::layout::env_dir(&iteration_dir(cwd), group, condition, None)
 }

@@ -2,7 +2,9 @@
 //! environment directories a run stages into.
 //!
 //! A canonical run gives every `(eval, condition, run)` dispatch a private
-//! `env-<group>-<blind key>[-run-<k>]/` (named by `core::layout`). Each subprocess `cd`s into
+//! `env-<group>-<blind key>[-run-<k>]/` (named by `core::layout`), created under the
+//! workspace's `.envs/<scope>/` directory rather than inside the iteration directory, so the
+//! path names neither the skill under test nor the iteration. Each subprocess `cd`s into
 //! its own env, which holds only that condition's skill (or none) and that eval's
 //! overlay files.
 

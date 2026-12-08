@@ -305,6 +305,9 @@ against exactly these numbers. It can also bound where the changes land with `al
 Every environment a run provisions — each `(eval, condition, run)` cell — is built from one cached
 checkout per distinct codebase, materialized once per iteration under `iteration-N/.codebase/`
 when the run prepares.
+The environments themselves live under `<workspace>/.envs/`, beside the iteration directory
+rather than inside it, so an environment's path names neither the skill nor the iteration; see
+`eval-magic docs isolation`.
 Environments are provisioned from that cache with `git clone --local`: Git hard-links the object
 store instead of copying it and checks out a fresh working tree, so `--runs 10` against a large
 repository costs one clone plus a working tree per environment, not a full copy of the tree and

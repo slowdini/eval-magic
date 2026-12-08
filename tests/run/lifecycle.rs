@@ -214,6 +214,7 @@ fn teardown_preserves_iteration_with_uncommitted_results() {
         .stderr(contains("promote-baseline"));
 
     assert!(iteration_dir(&cwd).exists());
+    assert!(cli_env_dir(&cwd, "g1", "with_skill").exists());
 }
 
 #[test]

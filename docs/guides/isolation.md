@@ -388,6 +388,34 @@ tree. See `eval-magic docs codebase`.
 The two are independent. An environment can be a faithfully isolated repository while the dispatch
 still loads a live skill source, and a shadowed skill is not made safe by the repository boundary.
 
+## What an environment's path reveals
+
+A dispatch can read its own working directory, so the path must not say which arm it is in or which
+skill is under test. Each environment lives at:
+
+```text
+<workspace>/.envs/i<N>-<hash>/env-<group>-<key>[-run-<k>]/
+```
+
+`<N>` is the iteration number. `<hash>` is a short digest of the skill name that keeps skills and
+iterations sharing one workspace apart. `<key>` is the condition's `blind_key` from
+`conditions.json`. Neither the skill name, the `iteration-N` directory nor a condition name appears
+in the path. Find an environment through `tasks[].eval_root` or `groups[].envs[].dir` in
+`dispatch.json`.
+
+That closes the routes by which a path reaches the agent: `pwd`, the `Task environment:` line, the
+first message (`.eval-magic-outputs/task/dispatch-prompt.txt`), `git config` and `git reflog` name
+nothing about the arm or the skill.
+
+It does not stop the agent reading further up. The write guard blocks writes, not reads, so a
+dispatch or a judge that lists the parents of its working directory finds the skill's directory in
+the workspace root. `<workspace>/<skill>/iteration-N/` holds `conditions.json`, which maps each key
+to its condition, along with `dispatch.json` and the skill copy; a judge's working directory is that
+iteration directory. The workspace root is named for the skills directory plus a digest, so a skills
+directory named after one skill carries that name into the root. Keys are a stable digest of the
+skill, the iteration and the condition, not a secret. Closing these reads takes read denial in the
+harness sandbox, which eval-magic does not provide.
+
 ## When a source cannot be isolated
 
 Do not declare isolation. Retain the validity warning as the record of a known threat. A symmetric

@@ -607,6 +607,12 @@ fn teardown_discard_hint_names_the_workspace_the_run_used() {
         .stderr(contains(format!(
             "delete {}/ manually",
             workspace.join("mr-review").display()
+        )))
+        // The kept iteration's environments live outside its directory, so the
+        // discard hint names them too.
+        .stderr(contains(format!(
+            "environments in {}/",
+            layout::envs_dir(&kept).display()
         )));
 
     assert!(kept.exists());

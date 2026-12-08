@@ -53,6 +53,8 @@ preconditions, handoffs, and recovery commands.
   a task environment is built from and the skills under test resolve through it.
 - `src/core/layout.rs` owns every on-disk name derived from a skill, an iteration and a condition,
   task-environment and cell directories included; build such names there and nowhere else.
+  Environment directories live in `<workspace>/.envs/<scope>`, outside the iteration directory,
+  and `eval-magic teardown` removes them with their iteration.
 - `schema/` contains the JSON schemas for user input and generated artifacts.
 - `harnesses/` contains built-in descriptors, descriptor scaffolding, and embedded harness assets.
 - `guard-profiles/` contains packaged command-policy defaults discovered and embedded by `build.rs`.
