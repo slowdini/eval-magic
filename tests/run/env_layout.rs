@@ -6,7 +6,7 @@
 use crate::codebase_support::{codebase_repo, evals_with_codebase};
 use crate::helpers::*;
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -559,6 +559,91 @@ fn dispatch_outputs_live_under_env() {
             run_record.parent().unwrap(),
             "run.json and timing.json share the meta run dir"
         );
+    }
+}
+
+/// A judge reads the cell path in its verdict path and evidence, so the cell directory is
+/// named by the condition's opaque key, like the env. The operator's way back from the name is
+/// `blind_key` in `conditions.json`; where a cell lives is only ever `layout::cell_dir`.
+#[test]
+fn cell_directories_are_named_by_the_blind_key_recorded_in_conditions_json() {
+    for runs in [1u32, 2] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+        skill_eval()
+            .current_dir(&cwd)
+            .args(["run", "--skill-dir"])
+            .arg(&skill_dir)
+            .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+            .args(["--runs", &runs.to_string()])
+            .assert()
+            .success();
+
+        // dispatch.json spells the resolved path (macOS /var is /private/var).
+        let iteration = resolved(&iteration_dir(&cwd));
+        let conditions = read_json(&iteration.join("conditions.json"));
+        let keys: HashMap<String, String> = conditions["conditions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                (
+                    entry["name"].as_str().unwrap().to_string(),
+                    entry["blind_key"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(keys.len(), 2, "{keys:?}");
+
+        let mut on_disk: Vec<String> = fs::read_dir(iteration.join("eval-e1"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        on_disk.sort();
+        let mut recorded: Vec<String> = keys.values().cloned().collect();
+        recorded.sort();
+        assert_eq!(
+            on_disk, recorded,
+            "--runs {runs}: eval-e1/ holds exactly the conditions' keys"
+        );
+
+        let dispatch = read_json(&iteration.join("dispatch.json"));
+        let tasks = dispatch["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 2 * runs as usize, "--runs {runs}");
+        for task in tasks {
+            let condition = task["condition"].as_str().unwrap();
+            let cell = eval_magic::core::layout::cell_dir(&iteration, "e1", condition);
+            assert_eq!(
+                cell.file_name().unwrap().to_string_lossy(),
+                keys[condition].as_str(),
+                "--runs {runs}: the {condition} cell is named by its recorded key"
+            );
+            let (run_record, timing) = if runs == 1 {
+                assert!(task.get("run_index").is_none(), "{task}");
+                (cell.join("run.json"), cell.join("timing.json"))
+            } else {
+                let run = task["run_index"].as_u64().unwrap();
+                let run_dir = cell.join(format!("run-{run}"));
+                (run_dir.join("run.json"), run_dir.join("timing.json"))
+            };
+            assert_eq!(
+                task["run_record_path"].as_str().unwrap(),
+                wire_path(&run_record),
+                "--runs {runs}"
+            );
+            assert_eq!(
+                task["timing_path"].as_str().unwrap(),
+                wire_path(&timing),
+                "--runs {runs}"
+            );
+            for field in ["run_record_path", "timing_path"] {
+                let path = task[field].as_str().unwrap();
+                assert!(
+                    !path.contains("with_skill") && !path.contains("without_skill"),
+                    "--runs {runs}: {field} names the arm: {path}"
+                );
+            }
+        }
     }
 }
 

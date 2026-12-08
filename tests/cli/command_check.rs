@@ -230,7 +230,7 @@ fn write_weighted_iteration(cwd: &Path) -> PathBuf {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-pos-eval").join("without_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", "without_skill");
     fs::create_dir_all(cond_dir.join("command-checks")).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),
@@ -373,7 +373,7 @@ fn finalize_carries_an_unverifiable_command_check_into_grading_json() {
         .join(".eval-magic")
         .join("mr-review")
         .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-pos-eval").join("without_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir, "pos-eval", "without_skill");
     fs::create_dir_all(cond_dir.join("command-checks")).unwrap();
     fs::write(
         iteration_dir.join("conditions.json"),

@@ -69,7 +69,7 @@ fn a_timed_out_command_check_is_unverifiable_through_ingest_finalize_and_aggrega
              (missing run.json)",
         ));
     for condition in ["with_skill", "without_skill"] {
-        let run_dir = iteration_dir(&cwd).join("eval-bounded").join(condition);
+        let run_dir = layout::cell_dir(&iteration_dir(&cwd), "bounded", condition);
         let slow = read_json(&run_dir.join("command-checks/slow.json"));
         assert_eq!(slow["passed"], false, "{slow}");
         assert_eq!(slow["unverifiable"], "timed_out", "{slow}");
@@ -89,10 +89,7 @@ fn a_timed_out_command_check_is_unverifiable_through_ingest_finalize_and_aggrega
         .stdout(contains("2 command_check unverifiable"));
     for condition in ["with_skill", "without_skill"] {
         let grading = read_json(
-            &iteration_dir(&cwd)
-                .join("eval-bounded")
-                .join(condition)
-                .join("grading.json"),
+            &layout::cell_dir(&iteration_dir(&cwd), "bounded", condition).join("grading.json"),
         );
         assert_eq!(
             grading["summary"],

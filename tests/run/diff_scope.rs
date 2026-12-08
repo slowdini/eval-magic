@@ -756,7 +756,7 @@ fn a_commit_made_in_a_worktree_reaches_grading_and_the_judge_bundle() {
             .success();
     }
 
-    let with_dir = iteration_dir(&cwd).join("eval-edit/with_skill");
+    let with_dir = layout::cell_dir(&iteration_dir(&cwd), "edit", "with_skill");
     let with = read_json(&with_dir.join("diff-scope.json"));
     assert_eq!(with["diffs"].as_array().unwrap().len(), 2, "{with}");
     assert_eq!(with["files_touched"], 2);
@@ -784,7 +784,9 @@ fn a_commit_made_in_a_worktree_reaches_grading_and_the_judge_bundle() {
         "{evidence}"
     );
 
-    let without = read_json(&iteration_dir(&cwd).join("eval-edit/without_skill/grading.json"));
+    let without = read_json(
+        &layout::cell_dir(&iteration_dir(&cwd), "edit", "without_skill").join("grading.json"),
+    );
     assert_eq!(without["assertion_results"][0]["passed"], true);
 
     let bundle = read_str(&with_dir.join("judge-evidence.md"));

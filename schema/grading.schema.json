@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://slow-powers.dev/schemas/grading.schema.json",
   "title": "Grading Result",
-  "description": "Output of grading one (eval, condition) pair. Lives at <workspace>/iteration-N/eval-<id>/<condition>/grading.json.",
+  "description": "Output of grading one (eval, condition) pair. Lives at <workspace>/iteration-N/eval-<id>/<blind_key>/grading.json, where <blind_key> is the condition's blind_key in conditions.json.",
   "type": "object",
   "required": ["assertion_results", "summary"],
   "additionalProperties": false,

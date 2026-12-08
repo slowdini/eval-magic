@@ -820,9 +820,12 @@ lists them (except a declared file the codebase ignores), and the baseline ref i
 `eval-magic start state` commit on top of `HEAD` rather than `HEAD` itself. An eval that declares a
 `starting_state` `branch` is on that branch: `git branch --show-current` names it.
 
-After a dispatch and `ingest`, read what the run produced:
+After a dispatch and `ingest`, read what the run produced. Those files sit beside the run's
+`run.json`, in a cell directory named by the condition's key (inside `run-<k>/` for a task that
+ran more than once). From the iteration directory, `dispatch.json` gives the path:
 
 ```sh
+cd "$(dirname "$(jq -r '.tasks[0].run_record_path' dispatch.json)")"
 jq '{files_touched, lines_added, lines_removed, hunks, diffs}' diff-scope.json
 head -50 diff.patch
 sed -n '1,240p' judge-evidence.md
@@ -846,7 +849,7 @@ git worktree list
 
 The resolved commit and effective skill-source policy appear in `conditions.json`, each `run.json`,
 `benchmark.json`, and the `BASELINE.md` written by `promote-baseline` — alongside the skill the run
-measured, which is recorded the same way:
+measured, which is recorded the same way. Read it from the iteration directory:
 
 ```sh
 jq '.codebases, .skill_source' conditions.json
