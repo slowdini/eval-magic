@@ -65,6 +65,24 @@ fn keeps_the_per_diff_artifact_contract() {
         .stdout(contains("git diff <base> <tree>"));
 }
 
+/// A reader of `diff-scope.json` has to learn what `final_content` holds, why
+/// a file's text can be missing, and the limits that decide it.
+#[test]
+fn keeps_the_final_content_contract() {
+    skill_eval()
+        .args(["docs", "codebase"])
+        .assert()
+        .success()
+        .stdout(contains("final_content"))
+        .stdout(contains("modified regular file"))
+        .stdout(contains("too_large"))
+        .stdout(contains("not_text"))
+        .stdout(contains("run_cap"))
+        .stdout(contains("16 KiB"))
+        .stdout(contains("64 files"))
+        .stdout(contains("96 KiB"));
+}
+
 /// An author whose agent makes a worktree or a branch has to learn that its
 /// work is measured, which refs count, how attribution avoids double-counting,
 /// where the patches go, and what the cap leaves out.

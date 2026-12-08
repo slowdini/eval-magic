@@ -9,7 +9,8 @@ use serde_json::Value;
 
 use crate::core::path_globs::compile_path_globs;
 use crate::core::{
-    Assertion, DeliverWhen, Eval, EvalsConfig, MustFollow, MustPrecede, TranscriptExpectation,
+    Assertion, DeliverWhen, Eval, EvalsConfig, MustFollow, MustPrecede, MutationChange,
+    TranscriptExpectation,
 };
 use crate::sandbox::command_policy::validate_policy_syntax;
 use crate::sandbox::guard_profiles::has_profile;
@@ -199,6 +200,17 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                                 ev.id, check.id
                             ),
                         });
+                    }
+                }
+                continue;
+            }
+            if let Assertion::MutationCheck(check) = assertion {
+                for (role, change) in [
+                    ("mutant", Some(&check.mutant)),
+                    ("reference", check.reference.as_ref()),
+                ] {
+                    if let Some(change) = change {
+                        validate_mutation_change(source, &ev.id, &check.id, role, change)?;
                     }
                 }
                 continue;
@@ -650,6 +662,47 @@ fn validate_environment_value(
                 "eval '{eval_id}', command_check '{check_id}': {field} environment variable {name:?} value must not contain NUL"
             ),
         });
+    }
+    Ok(())
+}
+
+/// Check the paths of one `mutation_check` change. Destinations live in the task
+/// environment and sources under `<skill>/evals/`; both must stay inside their
+/// root and stay clear of root Git metadata. Unlike `setup_files`, a destination
+/// may overlap an agent-visible file: swapping one in is what the check is for.
+fn validate_mutation_change(
+    source: &str,
+    eval_id: &str,
+    check_id: &str,
+    role: &str,
+    change: &MutationChange,
+) -> Result<(), ValidationError> {
+    let invalid = |message: String| ValidationError::InvalidConfig {
+        path: source.to_string(),
+        message: format!("eval '{eval_id}', mutation_check '{check_id}': {message}"),
+    };
+    let MutationChange::Replace { replace } = change;
+    for (destination, origin) in replace {
+        let destination_path = normalize_relative(destination).map_err(|()| {
+            invalid(format!(
+                "{role} replace destination must be relative and stay within the task environment: {destination}"
+            ))
+        })?;
+        if crate::core::git::is_root_git_metadata(&destination_path) {
+            return Err(invalid(format!(
+                "{role} replace destination '{destination}' uses reserved runner-owned Git metadata (.git) at task root"
+            )));
+        }
+        let origin_path = normalize_relative(origin).map_err(|()| {
+            invalid(format!(
+                "{role} replace source must be relative and stay within the skill's evals directory: {origin}"
+            ))
+        })?;
+        if crate::core::git::is_root_git_metadata(&origin_path) {
+            return Err(invalid(format!(
+                "{role} replace source '{origin}' uses reserved Git metadata (.git) at the root of the evals directory"
+            )));
+        }
     }
     Ok(())
 }
@@ -1780,6 +1833,9 @@ mod env_command_tests;
 
 #[cfg(test)]
 mod multi_skill_tests;
+
+#[cfg(test)]
+mod mutation_check_tests;
 
 #[cfg(test)]
 mod starting_state_tests;

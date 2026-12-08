@@ -231,6 +231,30 @@ fn a_baselined_environment_is_measured_from_its_ref() {
     );
 }
 
+/// A mutation check swaps files in and out of the environment, so a diff
+/// captured after one has run would describe the swap, not the agent's work.
+#[test]
+fn diff_scope_capture_is_refused_once_mutation_checks_exist() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let eval_root = temp.path().join("env");
+    let iteration_dir = temp.path().join("iteration-1");
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::create_dir_all(&iteration_dir).unwrap();
+    fs::write(eval_root.join("source.txt"), "before\n").unwrap();
+    baselined_repo(&eval_root);
+    let run_dir = iteration_with_one_task(&iteration_dir, &eval_root);
+    fs::create_dir_all(run_dir.join("mutation-checks")).unwrap();
+
+    let error = measure_iteration_diff_scopes(&iteration_dir).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot capture diff scope for e1/with_skill after mutation checks have run"),
+        "{error}"
+    );
+    assert!(!run_dir.join(RESULT_FILE).exists());
+}
+
 /// A torn-down environment, or one from an iteration built before the
 /// baseline ref existed, has nothing to measure against. That is a reported
 /// gap, not a failure of the whole stage.
@@ -329,18 +353,24 @@ fn the_record_lists_every_changed_file_with_its_status() {
                 status: ChangeStatus::Modified,
                 lines_added: 1,
                 lines_removed: 1,
+                final_content: Some(FinalContent::Text {
+                    bytes: 4,
+                    text: "new\n".to_string(),
+                }),
             },
             ChangedFile {
                 path: "created.txt".to_string(),
                 status: ChangeStatus::Added,
                 lines_added: 2,
                 lines_removed: 0,
+                final_content: None,
             },
             ChangedFile {
                 path: "removed.txt".to_string(),
                 status: ChangeStatus::Deleted,
                 lines_added: 0,
                 lines_removed: 1,
+                final_content: None,
             },
         ]
     );
@@ -483,12 +513,14 @@ fn a_rename_counts_as_the_two_files_it_touches() {
                 status: ChangeStatus::Added,
                 lines_added: 4,
                 lines_removed: 0,
+                final_content: None,
             },
             ChangedFile {
                 path: "original.txt".to_string(),
                 status: ChangeStatus::Deleted,
                 lines_added: 0,
                 lines_removed: 4,
+                final_content: None,
             },
         ]
     );
@@ -606,6 +638,7 @@ fn a_commit_on_the_environment_branch_moves_head_and_leaves_base() {
             status: ChangeStatus::Added,
             lines_added: 1,
             lines_removed: 0,
+            final_content: None,
         }]
     );
 }
@@ -692,6 +725,7 @@ fn the_record_serializes_counters_flat_and_each_diff_nested() {
             status: ChangeStatus::Modified,
             lines_added: 3,
             lines_removed: 1,
+            final_content: None,
         }],
     )]);
     let zero = "0".repeat(40);
@@ -762,4 +796,191 @@ fn a_diff_scope_in_the_old_shape_is_rejected_when_reused() {
             .contains("does not match the diff-scope schema"),
         "{error}"
     );
+}
+
+/// What `measure_task_diff` reports after `edit` changed an environment that
+/// held `files` at the baseline.
+fn measure_after(files: &[(&str, &[u8])], edit: impl FnOnce(&Path)) -> DiffScopeRecord {
+    let temp = tempfile::TempDir::new().unwrap();
+    let eval_root = temp.path().join("env");
+    let run_dir = temp.path().join("run");
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
+    for (path, bytes) in files {
+        fs::write(eval_root.join(path), bytes).unwrap();
+    }
+    baselined_repo(&eval_root);
+    edit(&eval_root);
+    measure_task_diff(&eval_root, &run_dir).unwrap()
+}
+
+fn text(bytes: u64, text: &str) -> Option<FinalContent> {
+    Some(FinalContent::Text {
+        bytes,
+        text: text.to_string(),
+    })
+}
+
+fn omitted(bytes: u64, omitted: ContentOmission) -> Option<FinalContent> {
+    Some(FinalContent::Omitted { bytes, omitted })
+}
+
+fn contents(record: &DiffScopeRecord) -> Vec<Option<FinalContent>> {
+    record.diffs[0]
+        .files
+        .iter()
+        .map(|file| file.final_content.clone())
+        .collect()
+}
+
+#[test]
+fn a_modified_text_file_records_its_final_content() {
+    let record = measure_after(&[("source.txt", b"before\n")], |root| {
+        fs::write(root.join("source.txt"), "after\n").unwrap();
+    });
+
+    assert_eq!(contents(&record), vec![text(6, "after\n")]);
+}
+
+#[test]
+fn added_deleted_and_binary_files_record_no_text() {
+    let files: [(&str, &[u8]); 2] = [("deleted.txt", b"gone\n"), ("binary.dat", b"text\n")];
+    let record = measure_after(&files, |root| {
+        fs::write(root.join("added.txt"), "new\n").unwrap();
+        fs::remove_file(root.join("deleted.txt")).unwrap();
+        fs::write(root.join("binary.dat"), b"a\0b").unwrap();
+    });
+
+    // Git's path order: added.txt, binary.dat, deleted.txt.
+    assert_eq!(
+        contents(&record),
+        vec![None, omitted(3, ContentOmission::NotText), None]
+    );
+}
+
+#[test]
+fn a_modified_symlink_records_no_final_content() {
+    let temp = tempfile::TempDir::new().unwrap();
+    if crate::core::fs::skip_without_symlinks(
+        temp.path(),
+        "a_modified_symlink_records_no_final_content",
+    ) {
+        return;
+    }
+    let eval_root = temp.path().join("env");
+    let run_dir = temp.path().join("run");
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
+    crate::core::fs::create_symlink(Path::new("first.txt"), &eval_root.join("link")).unwrap();
+    baselined_repo(&eval_root);
+    fs::remove_file(eval_root.join("link")).unwrap();
+    crate::core::fs::create_symlink(Path::new("second.txt"), &eval_root.join("link")).unwrap();
+
+    let record = measure_task_diff(&eval_root, &run_dir).unwrap();
+
+    assert_eq!(record.diffs[0].files.len(), 1);
+    assert_eq!(contents(&record), vec![None]);
+}
+
+#[test]
+fn a_modified_file_over_sixteen_kib_is_recorded_as_too_large() {
+    let record = measure_after(&[("big.txt", &[b'a'; 20_000])], |root| {
+        fs::write(root.join("big.txt"), [b'b'; 20_000]).unwrap();
+    });
+
+    assert_eq!(
+        contents(&record),
+        vec![omitted(20_000, ContentOmission::TooLarge)]
+    );
+}
+
+#[test]
+fn the_file_count_cap_leaves_later_files_unread() {
+    let names: Vec<String> = (0..70).map(|n| format!("f{n:02}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .map(|name| (name.as_str(), &b"before\n"[..]))
+        .collect();
+    let record = measure_after(&files, |root| {
+        for name in &names {
+            fs::write(root.join(name), "after\n").unwrap();
+        }
+    });
+
+    let kept = contents(&record);
+    assert_eq!(kept.len(), 70);
+    assert!(
+        kept[..64]
+            .iter()
+            .all(|content| *content == text(6, "after\n"))
+    );
+    assert!(
+        kept[64..]
+            .iter()
+            .all(|content| *content == omitted(6, ContentOmission::RunCap))
+    );
+}
+
+#[test]
+fn the_byte_cap_leaves_later_files_unread() {
+    let names: Vec<String> = (0..8).map(|n| format!("f{n}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .map(|name| (name.as_str(), &[b'a'; 15_000][..]))
+        .collect();
+    let record = measure_after(&files, |root| {
+        for name in &names {
+            fs::write(root.join(name), [b'b'; 15_000]).unwrap();
+        }
+    });
+
+    let kept = contents(&record);
+    assert!(
+        kept[..6]
+            .iter()
+            .all(|content| matches!(content, Some(FinalContent::Text { bytes: 15_000, .. })))
+    );
+    assert!(
+        kept[6..]
+            .iter()
+            .all(|content| *content == omitted(15_000, ContentOmission::RunCap))
+    );
+}
+
+#[test]
+fn final_content_serializes_as_text_or_omitted() {
+    let kept = text(6, "after\n").unwrap();
+    let left_out = omitted(20_000, ContentOmission::TooLarge).unwrap();
+    assert_eq!(
+        serde_json::to_value(&kept).unwrap(),
+        serde_json::json!({"bytes": 6, "text": "after\n"})
+    );
+    assert_eq!(
+        serde_json::to_value(&left_out).unwrap(),
+        serde_json::json!({"bytes": 20_000, "omitted": "too_large"})
+    );
+    for content in [kept.clone(), left_out] {
+        let value = serde_json::to_value(&content).unwrap();
+        assert_eq!(
+            serde_json::from_value::<FinalContent>(value).unwrap(),
+            content
+        );
+    }
+
+    let mut file = ChangedFile {
+        path: "a.rs".to_string(),
+        status: ChangeStatus::Modified,
+        lines_added: 1,
+        lines_removed: 1,
+        final_content: None,
+    };
+    let key = |file: &ChangedFile| {
+        serde_json::to_value(file)
+            .unwrap()
+            .get("final_content")
+            .cloned()
+    };
+    assert_eq!(key(&file), None);
+    file.final_content = Some(kept);
+    assert_eq!(key(&file).unwrap()["text"], "after\n");
 }

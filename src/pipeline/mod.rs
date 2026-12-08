@@ -29,13 +29,13 @@ pub use detect_stray_writes::{
     detect_stray_writes_report,
 };
 pub use diff_scope::{
-    DiffKind, DiffRecord, DiffScopeMetrics, DiffScopeRecord, DiffScopeSummary, PatchRecord,
-    measure_iteration_diff_scopes,
+    ContentOmission, DiffKind, DiffRecord, DiffScopeMetrics, DiffScopeRecord, DiffScopeSummary,
+    FinalContent, PatchRecord, measure_iteration_diff_scopes,
 };
 pub use error::PipelineError;
 pub use grade::{
     GradeContext, GradingInstrument, emit_judge_tasks, finalize, grade_command_checks,
-    resolve_grading_instrument,
+    grade_mutation_checks, resolve_grading_instrument,
 };
 pub use record_runs::{RecordRunsResult, record_runs};
 pub use slots::{RunSlot, run_slots};

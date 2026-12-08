@@ -1,5 +1,5 @@
-//! Dividing the bundle's remaining bytes among the parts that share them: the patches and the tool
-//! invocation summary.
+//! Dividing the bundle's remaining bytes among the parts that share them: the patches, the final
+//! contents of modified files, and the tool invocation summary.
 
 use std::collections::BTreeMap;
 
@@ -318,6 +318,77 @@ pub(super) fn compact_json(value: &serde_json::Value) -> String {
     }
 }
 
+/// The final text of one modified file, as the diff record captured it.
+pub(super) struct FinalFile {
+    /// What names the file: its path, and the diff's source when it is not the environment's.
+    pub(super) heading: String,
+    /// The file's size, listed when the file is left out.
+    pub(super) bytes: u64,
+    pub(super) text: String,
+}
+
+/// The section for the files marked in `kept`; the others are listed with their size.
+fn final_files_section(files: &[FinalFile], kept: &[bool]) -> String {
+    let mut parts = vec!["### Final contents of modified files".to_string()];
+    let mut left_out = Vec::new();
+    for (file, kept) in files.iter().zip(kept) {
+        if *kept {
+            let fenced = bounded_fenced("text", &file.text, usize::MAX, "");
+            parts.push(format!("#### {}\n{}", file.heading, fenced.content));
+        } else {
+            left_out.push(format!(
+                "- {} ({} bytes; omitted for bundle space)",
+                file.heading, file.bytes
+            ));
+        }
+    }
+    if !left_out.is_empty() {
+        parts.push(left_out.join("\n"));
+    }
+    parts.join("\n\n")
+}
+
+/// The size of the section with every file in it; 0 when there are no files.
+pub(super) fn final_files_demand(files: &[FinalFile]) -> usize {
+    if files.is_empty() {
+        return 0;
+    }
+    final_files_section(files, &vec![true; files.len()]).len()
+}
+
+/// The section in at most `available` bytes, or `None` when there are no files. The largest
+/// files are left out first (the later one when sizes tie) and listed at the end; `truncated` is
+/// true when any was.
+pub(super) fn render_final_files(files: &[FinalFile], available: usize) -> Option<Rendered> {
+    if files.is_empty() {
+        return None;
+    }
+    let mut kept = vec![true; files.len()];
+    loop {
+        let section = final_files_section(files, &kept);
+        let truncated = kept.contains(&false);
+        if section.len() <= available {
+            return Some(Rendered {
+                content: section,
+                truncated,
+            });
+        }
+        let largest = (0..files.len())
+            .filter(|&index| kept[index])
+            .max_by_key(|&index| (files[index].bytes, index));
+        match largest {
+            Some(index) => kept[index] = false,
+            // Even the list of omissions does not fit.
+            None => {
+                return Some(Rendered {
+                    content: bounded_excerpt(&section, available, "diff-scope.json").content,
+                    truncated: true,
+                });
+            }
+        }
+    }
+}
+
 /// One patch to place in the bundle.
 pub(super) struct PatchInput {
     /// Sub-heading text above this patch; `None` when the bundle holds one diff.
@@ -490,6 +561,89 @@ mod tests {
 
         assert!(!render_patches(&inputs, demand).truncated);
         assert!(render_patches(&inputs, demand - 1).truncated);
+    }
+
+    fn final_file(heading: &str, fill: char, bytes: usize) -> FinalFile {
+        FinalFile {
+            heading: heading.to_string(),
+            bytes: bytes as u64,
+            text: fill.to_string().repeat(bytes),
+        }
+    }
+
+    fn sized_files() -> [FinalFile; 3] {
+        [
+            final_file("a.rs", 'a', 1_000),
+            final_file("big.rs", 'b', 5_000),
+            final_file("c.rs", 'c', 2_000),
+        ]
+    }
+
+    #[test]
+    fn final_files_demand_is_zero_without_files_and_none_is_rendered() {
+        assert_eq!(final_files_demand(&[]), 0);
+        assert!(render_final_files(&[], 1_000).is_none());
+    }
+
+    #[test]
+    fn final_files_render_whole_when_they_fit() {
+        let files = [final_file("a.rs", 'a', 10), final_file("b.rs", 'b', 20)];
+
+        let rendered = render_final_files(&files, final_files_demand(&files)).unwrap();
+
+        assert!(!rendered.truncated);
+        assert_eq!(rendered.content.len(), final_files_demand(&files));
+        let expected = format!(
+            "### Final contents of modified files\n\n#### a.rs\n```text\n{}\n```\n\n#### b.rs\n```text\n{}\n```",
+            "a".repeat(10),
+            "b".repeat(20)
+        );
+        assert_eq!(rendered.content, expected);
+    }
+
+    #[test]
+    fn the_largest_final_file_is_left_out_first_and_listed() {
+        let files = sized_files();
+
+        let rendered = render_final_files(&files, final_files_demand(&files) - 1).unwrap();
+
+        assert!(rendered.truncated);
+        assert!(!rendered.content.contains(&"b".repeat(100)));
+        assert!(rendered.content.contains(&"a".repeat(1_000)));
+        assert!(rendered.content.contains(&"c".repeat(2_000)));
+        assert!(
+            rendered
+                .content
+                .ends_with("- big.rs (5000 bytes; omitted for bundle space)")
+        );
+    }
+
+    #[test]
+    fn equal_sized_final_files_drop_the_later_one_first() {
+        let files = [
+            final_file("a.rs", 'a', 1_000),
+            final_file("b.rs", 'b', 1_000),
+        ];
+
+        let rendered = render_final_files(&files, final_files_demand(&files) - 1).unwrap();
+
+        assert!(rendered.content.contains(&"a".repeat(1_000)));
+        assert!(!rendered.content.contains(&"b".repeat(100)));
+        assert!(
+            rendered
+                .content
+                .contains("- b.rs (1000 bytes; omitted for bundle space)")
+        );
+    }
+
+    #[test]
+    fn a_final_files_section_never_exceeds_available() {
+        let files = sized_files();
+        for available in [40, 200, 1_000] {
+            let rendered = render_final_files(&files, available).unwrap();
+            assert!(rendered.content.len() <= available, "available {available}");
+            assert!(rendered.truncated);
+        }
     }
 
     fn invocation(ordinal: u32, name: &str, args: Value, result: Value) -> ToolInvocation {

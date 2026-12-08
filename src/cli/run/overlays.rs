@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::core::fs::copy_entry_materialized;
-use crate::core::{AssertionCommandCheck, Eval};
+use crate::core::{AssertionCommandCheck, AssertionMutationCheck, Eval, MutationChange};
 
 use super::RunError;
 
@@ -167,6 +167,29 @@ pub fn setup_file_pairs(
         pairs.push((file.clone(), source.to_string_lossy().into_owned()));
     }
     Ok(pairs)
+}
+
+/// Check a mutation check's `replace` sources without copying them: each must be a valid
+/// task-relative path and name an existing file under `<skill>/evals/`.
+pub fn check_mutation_sources(
+    check: &AssertionMutationCheck,
+    skill_dir: &Path,
+) -> Result<(), RunError> {
+    for change in std::iter::once(&check.mutant).chain(check.reference.as_ref()) {
+        let MutationChange::Replace { replace } = change;
+        for (destination, source) in replace {
+            validate_task_relative_path(destination)?;
+            validate_task_relative_path(source)?;
+            let path = skill_dir.join("evals").join(source);
+            if !path.is_file() {
+                return Err(RunError::msg(format!(
+                    "mutation_check source not found: {}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Copy an eval's overlay files into its private task environment.
@@ -456,6 +479,83 @@ mod tests {
             assert!(error.contains("reserved"), "{bad}: {error}");
         }
         validate_task_relative_path("vendor/.git/config").unwrap();
+    }
+
+    fn mutation_check(
+        mutant: &[(&str, &str)],
+        reference: Option<&[(&str, &str)]>,
+    ) -> AssertionMutationCheck {
+        let change = |pairs: &[(&str, &str)]| MutationChange::Replace {
+            replace: pairs
+                .iter()
+                .map(|(dest, source)| ((*dest).to_string(), (*source).to_string()))
+                .collect(),
+        };
+        AssertionMutationCheck {
+            id: "catches".to_string(),
+            command: "true".to_string(),
+            mutant: change(mutant),
+            reference: reference.map(change),
+            timeout_seconds: None,
+            weight: None,
+        }
+    }
+
+    /// The preflight reads the sources of both changes without touching the
+    /// environment, so a mutant or reference file that is not there stops the
+    /// run before anything is staged.
+    #[test]
+    fn mutation_sources_are_checked_for_the_mutant_and_the_reference() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        let evals = skill_dir.join("evals");
+        fs::create_dir_all(evals.join("mutants")).unwrap();
+        fs::write(evals.join("mutants/bad.txt"), "bad").unwrap();
+
+        let present = mutation_check(&[("src/lib.txt", "mutants/bad.txt")], None);
+        check_mutation_sources(&present, &skill_dir).unwrap();
+
+        let missing_mutant = mutation_check(&[("src/lib.txt", "mutants/gone.txt")], None);
+        let error = check_mutation_sources(&missing_mutant, &skill_dir)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("mutation_check source not found"), "{error}");
+        assert!(error.contains("gone.txt"), "{error}");
+
+        let missing_reference = mutation_check(
+            &[("src/lib.txt", "mutants/bad.txt")],
+            Some(&[("src/lib.txt", "reference/good.txt")]),
+        );
+        let error = check_mutation_sources(&missing_reference, &skill_dir)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("good.txt"), "{error}");
+    }
+
+    /// A source that is a directory is not a file the grader can copy, and a
+    /// destination or source path that escapes is refused before any lookup.
+    #[test]
+    fn mutation_sources_must_be_files_on_valid_paths() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        fs::create_dir_all(skill_dir.join("evals/mutants")).unwrap();
+
+        let directory = mutation_check(&[("src/lib.txt", "mutants")], None);
+        let error = check_mutation_sources(&directory, &skill_dir)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("mutation_check source not found"), "{error}");
+
+        for (destination, source) in [("../x", "mutants/bad.txt"), ("src/lib.txt", "../x")] {
+            let check = mutation_check(&[(destination, source)], None);
+            let error = check_mutation_sources(&check, &skill_dir)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("relative"),
+                "{destination} {source}: {error}"
+            );
+        }
     }
 
     #[test]

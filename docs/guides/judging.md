@@ -24,8 +24,8 @@ conditions first, then use their paired evidence to discover behavior worth meas
 3. Give the printed Markdown path to the driving agent. Ask open questions about the code,
    completion behavior, tool use, or moments of confusion in the two conditions.
 4. Turn concrete observations into `rubric_judge`, `llm_judge`, `transcript_check`,
-   `command_check`, or `diff_scope` assertions in the skill's own `evals/evals.json` — the live file, not the copy the
-   iteration froze.
+   `command_check`, `mutation_check`, or `diff_scope` assertions in the skill's own
+   `evals/evals.json` — the live file, not the copy the iteration froze.
 5. Re-run `eval-magic grade --iteration N`, or the `ingest` command that ends in it, to grade what
    you just wrote. Repeated agent runs or judge samples are what turn one observation into a
    measurement.
@@ -133,11 +133,14 @@ result, an edited check, an edited setup file, or a changed run record refreshes
 `eval-magic grade --overwrite`; that option forces even an exact match to execute again. The
 definition digest ignores `weight` and includes `timeout_seconds` and `unverifiable_exit_code`, so
 re-weighting a check reuses its result, while changing either of the other two runs it again.
+Mutation-check results work the same way: they live in `mutation-checks/` and are keyed by the
+authored definition, the exact `run.json` digest, and the content of the replacement files.
 
-A command check is eligible only after its task has a runner-owned `run.json`. Partial ingest leaves
-an incomplete task environment untouched: no held-out setup, command execution, or result write. If
-an incomplete task already carries a cached command-check result, `grade` warns that an older grader
-may have contaminated the environment. That task must not be resumed; build a fresh iteration.
+A command check or mutation check is eligible only after its task has a runner-owned `run.json`.
+Partial ingest leaves an incomplete task environment untouched: no held-out setup, file swap,
+command execution, or result write. If an incomplete task already carries a cached command-check or
+mutation-check result, `grade` warns that an older grader may have contaminated the environment.
+That task must not be resumed; build a fresh iteration.
 
 ## What the bundle contains
 
@@ -157,6 +160,13 @@ what it changed:
   has more than one diff, each is named under its own heading above its changed files and above its
   patch, the manifest lists every patch, and the patches share the space the rest of the bundle
   leaves, so a small patch is kept whole while a large one is cut
+- the final text of each modified file, under `Final contents of modified files` after the patches,
+  so a judge reads a file whole instead of rebuilding it from hunks. The text is captured when the
+  diff is measured, as the agent left the file. Each file is headed by its path, followed by its
+  source when the diff is a worktree or a branch. Only a modified regular file has final text: an
+  added file is whole in its patch, and a file whose text was not captured (see
+  `eval-magic docs codebase`) appears in the changed-file list alone. The section is absent when no
+  file qualifies
 - the conversation transcript, including markers showing where tools were invoked
 - a tool invocation summary: every argument and result in full while the bundle has room, shortened
   by the rule under "How the bounds work" when it does not
@@ -167,9 +177,9 @@ source, although artifact paths in the manifest still contain the condition name
 A one-shot run has an explicit “no conversation record” entry. Missing diff evidence is also
 explicit; it is never presented as an empty successful change.
 
-Held-out `command_check` results are not included. Diff capture happens before command-check setup
-files are injected, and keeping the bundle at that boundary prevents a judge from confusing
-runner-owned mutations with agent work. Mechanical assertion results remain runner-owned and are
+Held-out `command_check` and `mutation_check` results are not included. Diff capture happens before
+command-check setup files are injected or a mutation check swaps a file, and keeping the bundle at
+that boundary prevents a judge from confusing runner-owned mutations with agent work. Mechanical assertion results remain runner-owned and are
 merged during `finalize`.
 
 ## Sample an LLM judge
@@ -319,8 +329,8 @@ from every score and recorded as unverifiable, with the reason:
 | `off_rubric` | `points` is a number that is not one of the authored levels. |
 | `judge_unverifiable` | The judge wrote `points: null`: the evidence cannot answer the question. |
 
-`command_check` and `transcript_check` results use the same word through an `unverifiable` field
-but, unlike a rubric verdict, count as failed; see `eval-magic docs assertions`.
+`command_check`, `mutation_check` and `transcript_check` results use the same word through an
+`unverifiable` field but, unlike a rubric verdict, count as failed; see `eval-magic docs assertions`.
 
 An assertion's score in `grading.json` is the mean of its verified verdicts, under `score`, beside
 every verdict in `judge_samples`. One with no verified verdict has `points: null` and is left out of
@@ -388,15 +398,29 @@ parts at fixed sizes:
 - 16 KiB for the conversation, with at most 4 KiB per event
 
 The shared space is what the bundle has left after those parts and its fixed text (headings, the
-manifest, the run identity). The patches (all diffs together) and the tool invocation summary
-share it by max-min fairness: a part smaller than an equal share keeps everything, and the space
-it does not use goes to the other. A huge patch cannot flatten the tool log, and a huge tool log
-cannot hide the patch. When the run has several diffs, the patches divide their share the same
-way: a patch smaller than an equal share keeps everything, and the larger ones split what is left.
+manifest, the run identity). The patches (all diffs together), the final contents of modified
+files, and the tool invocation summary share it by max-min fairness: a part smaller than an equal
+share keeps everything, and the space it does not use goes to the others. A huge patch cannot
+flatten the tool log, and a huge tool log cannot hide the patch. When the run has several diffs,
+the patches divide their share the same way: a patch smaller than an equal share keeps everything,
+and the larger ones split what is left.
 
 Oversized parts retain both their beginning and end at valid UTF-8 boundaries and carry an
 `[eval-magic] ... omitted` marker naming the full source. Markdown fences are chosen so evidence
 containing its own fences cannot escape the section that holds it.
+
+The final contents of modified files are the exception: a file is kept whole or left out, never
+cut. When the files do not fit their share, whole files are left out, the largest first (the later
+one when two are the same size), until the rest fit. Each file left out is listed after the others
+with its size:
+
+```text
+- src/generated.rs (15870 bytes; omitted for bundle space)
+```
+
+What the section can hold is bounded earlier, when the diff is measured: at most 16 KiB for one
+file, and 64 files and 96 KiB for the whole run, counted across every diff. The capture is
+described in `eval-magic docs codebase`.
 
 The tool invocation summary shows every argument and result in full while it fits its share. When
 it does not, it is shortened in this order, each step used only when the one before did not fit
@@ -434,10 +458,12 @@ bundle, plus the actual and maximum judge-prompt sizes:
 
 - `Fields truncated` is true when a capped part was shortened to its own limit: the prompt, final
   message, plan, changed-file list, a conversation event, or the conversation. It also covers a
-  captured patch that carries its own capture-time truncation marker. Shortened tool arguments and
-  results do not set it.
-- `Bundle cap reached` is true when a part that shares the bundle's remaining space (the patches
-  or the tool invocation summary) was shortened or omitted to fit under the 98,304-byte cap. A
+  captured patch that carries its own capture-time truncation marker, and a modified file whose
+  final text was left out at capture for exceeding the per-file or per-run limit. A modified file
+  that is not text does not set it, and neither do shortened tool arguments and results.
+- `Bundle cap reached` is true when a part that shares the bundle's remaining space (the patches,
+  the final contents of modified files, or the tool invocation summary) was shortened or omitted to
+  fit under the 98,304-byte cap. A
   bundle can shorten many fields and still be far under the cap, so `Fields truncated: true` with
   `Bundle cap reached: false` means no content was dropped because of total size.
 

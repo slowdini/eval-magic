@@ -30,6 +30,12 @@ const PATCH_FILE: &str = "diff.patch";
 /// rewrites a whole tree, not a judging budget — a realistic task diff is far
 /// below it, and bounding evidence for a judge is a separate concern.
 const PATCH_BYTE_LIMIT: usize = 1_048_576;
+/// The largest modified file whose text is kept.
+const FINAL_CONTENT_FILE_BYTE_LIMIT: u64 = 16 * 1024;
+/// How many modified files one run keeps the text of, over all its diffs.
+const FINAL_CONTENT_MAX_FILES: usize = 64;
+/// How many bytes of modified-file text one run keeps, over all its diffs.
+const FINAL_CONTENT_RUN_BYTE_LIMIT: u64 = 96 * 1024;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffScopeMetrics {
@@ -186,6 +192,41 @@ pub struct ChangedFile {
     pub status: ChangeStatus,
     pub lines_added: u64,
     pub lines_removed: u64,
+    /// The file's final text, captured with the diff. Present only for a modified
+    /// regular file (new mode `100644` or `100755`): an added file's text is in
+    /// the patch, and a deleted file, symlink or gitlink has no text to keep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_content: Option<FinalContent>,
+}
+
+/// The final text of one modified file, or why it was not kept.
+///
+/// Captured when the diff is measured, because the environment can be gone
+/// when a judge reads the evidence, and held-out setup files have been injected
+/// into it by then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FinalContent {
+    /// The whole file, as valid UTF-8 without a NUL byte. `bytes` is its size.
+    Text { bytes: u64, text: String },
+    /// The text was not kept. `bytes` is the blob's size.
+    Omitted {
+        bytes: u64,
+        omitted: ContentOmission,
+    },
+}
+
+/// Why a modified file's text was not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentOmission {
+    /// The file is over [`FINAL_CONTENT_FILE_BYTE_LIMIT`].
+    TooLarge,
+    /// The file is not valid UTF-8, or it contains a NUL byte.
+    NotText,
+    /// The run had already kept [`FINAL_CONTENT_MAX_FILES`] files or
+    /// [`FINAL_CONTENT_RUN_BYTE_LIMIT`] bytes, so the file was not examined.
+    RunCap,
 }
 
 /// What happened to a changed file.
@@ -321,6 +362,12 @@ pub fn measure_iteration_diff_scopes(
                 task.eval_id, task.condition
             )));
         }
+        if run_dir.join("mutation-checks").exists() {
+            return Err(PipelineError::Message(format!(
+                "cannot capture diff scope for {}/{}{run_label} after mutation checks have run; rebuild the iteration",
+                task.eval_id, task.condition
+            )));
+        }
 
         let record = measure_task_diff(Path::new(eval_root), run_dir)?;
         if !record.omitted.is_empty() {
@@ -382,8 +429,33 @@ struct DiffTarget<'a> {
 /// What Git reports about one diff, before it is written anywhere.
 struct DiffOutput {
     files: Vec<ChangedFile>,
+    /// The modified regular files of `files` whose text may be kept.
+    candidates: Vec<CaptureCandidate>,
     metrics: DiffScopeMetrics,
     patch: Vec<u8>,
+}
+
+/// A modified regular file whose final text may be kept.
+struct CaptureCandidate {
+    /// Position in the diff's `files`.
+    index: usize,
+    /// The file's blob in the measured tree.
+    oid: String,
+}
+
+/// What one run has left to spend on final file text, over all its diffs.
+struct ContentBudget {
+    files_left: usize,
+    bytes_left: u64,
+}
+
+impl ContentBudget {
+    fn new() -> Self {
+        Self {
+            files_left: FINAL_CONTENT_MAX_FILES,
+            bytes_left: FINAL_CONTENT_RUN_BYTE_LIMIT,
+        }
+    }
 }
 
 /// One measured tree and what differs between it and the base.
@@ -425,7 +497,10 @@ fn measure_task_diff(eval_root: &Path, run_dir: &Path) -> Result<DiffScopeRecord
     };
     let measured = measure_working_tree(&git, &target)?;
     let environment_tree = measured.tree.clone();
-    let environment = finish_diff(run_dir, &target, PATCH_FILE, measured)?;
+    // One budget for the whole run: the environment spends first, then each
+    // worktree and ref in diff order.
+    let mut budget = ContentBudget::new();
+    let environment = finish_diff(&git, run_dir, &target, PATCH_FILE, measured, &mut budget)?;
 
     let others = other_diffs::measure_other_diffs(
         &git,
@@ -437,6 +512,7 @@ fn measure_task_diff(eval_root: &Path, run_dir: &Path) -> Result<DiffScopeRecord
             environment_tree: &environment_tree,
             listing: &listing,
         },
+        &mut budget,
     )?;
     let mut diffs = vec![environment];
     diffs.extend(others.diffs);
@@ -505,14 +581,14 @@ fn diff_output(
     env: &[(&str, &str)],
 ) -> Result<DiffOutput, PipelineError> {
     let numstat = git_checked(git, cwd, &diff_args(&["--numstat", "-z"], base, to), env)?;
-    let statuses = git_checked(
+    let raw = git_checked(
         git,
         cwd,
-        &diff_args(&["--name-status", "-z"], base, to),
+        &diff_args(&["--raw", "-z", "--no-abbrev"], base, to),
         env,
     )?;
     let zero_context = git_checked(git, cwd, &diff_args(&["--unified=0"], base, to), env)?;
-    let files = changed_files(&numstat, &statuses)?;
+    let (files, candidates) = changed_files(&numstat, &raw)?;
     let metrics = DiffScopeMetrics {
         files_touched: files.len() as u64,
         lines_added: files.iter().map(|file| file.lines_added).sum(),
@@ -522,20 +598,33 @@ fn diff_output(
     let patch = git_checked(git, cwd, &diff_args(&["--unified=3"], base, to), env)?;
     Ok(DiffOutput {
         files,
+        candidates,
         metrics,
         patch,
     })
 }
 
-/// Cap and write the patch as `run_dir/patch_name`, and assemble the record
-/// that points at it.
+/// Cap and write the patch as `run_dir/patch_name`, keep the final text of the
+/// modified files within `budget`, and assemble the record that points at them.
+///
+/// Called only for a diff the run keeps, so a dropped diff spends none of the
+/// budget.
 fn finish_diff(
+    git: &IsolatedGit,
     run_dir: &Path,
     target: &DiffTarget<'_>,
     patch_name: &str,
     measured: Measured,
+    budget: &mut ContentBudget,
 ) -> Result<DiffRecord, PipelineError> {
-    let Measured { tree, output } = measured;
+    let Measured { tree, mut output } = measured;
+    capture_final_content(
+        git,
+        target.cwd,
+        &mut output.files,
+        &output.candidates,
+        budget,
+    )?;
     let (captured, truncated) = truncate_patch(&output.patch, PATCH_BYTE_LIMIT);
     fs::write(run_dir.join(patch_name), &captured)?;
     Ok(DiffRecord {
@@ -623,28 +712,92 @@ fn diff_args<'a>(format: &[&'a str], base: &'a str, to: &'a str) -> Vec<&'a str>
     args
 }
 
-/// Every changed file, from the two views Git offers of one diff.
+/// Keep the final text of each candidate that fits what is left of `budget`.
+///
+/// The decision runs from cheap to costly. The blob's size comes first, so a
+/// file over the limit, or one past the run's cap, is never read; an agent can
+/// modify a file of any size. A blob that is read and is not text spends
+/// nothing. A file past the run's cap is recorded without being examined, so a
+/// binary one reads as `run_cap` rather than `not_text`.
+///
+/// `cwd` is the directory the diff was measured in. A repository's worktrees
+/// share one object database, so it holds every blob the diff names.
+fn capture_final_content(
+    git: &IsolatedGit,
+    cwd: &Path,
+    files: &mut [ChangedFile],
+    candidates: &[CaptureCandidate],
+    budget: &mut ContentBudget,
+) -> Result<(), PipelineError> {
+    for candidate in candidates {
+        let size = git_checked(git, cwd, &["cat-file", "-s", &candidate.oid], &[])?;
+        let bytes: u64 = String::from_utf8_lossy(&size).trim().parse().map_err(|_| {
+            PipelineError::Message(format!("could not read the size of blob {}", candidate.oid))
+        })?;
+        let omitted = |omitted| FinalContent::Omitted { bytes, omitted };
+        let content = if bytes > FINAL_CONTENT_FILE_BYTE_LIMIT {
+            omitted(ContentOmission::TooLarge)
+        } else if budget.files_left == 0 || bytes > budget.bytes_left {
+            omitted(ContentOmission::RunCap)
+        } else {
+            let blob = git_checked(git, cwd, &["cat-file", "blob", &candidate.oid], &[])?;
+            match String::from_utf8(blob) {
+                Ok(text) if !text.contains('\0') => {
+                    budget.files_left -= 1;
+                    budget.bytes_left -= bytes;
+                    FinalContent::Text { bytes, text }
+                }
+                _ => omitted(ContentOmission::NotText),
+            }
+        };
+        files[candidate.index].final_content = Some(content);
+    }
+    Ok(())
+}
+
+/// Every changed file, from the two views Git offers of one diff, and the ones
+/// whose text may be kept.
 ///
 /// `--numstat -z` carries the line counts as `added\tremoved\tpath` per record;
-/// `--name-status -z` carries the status as a `status`, `path` pair. Neither
-/// format offers both, and no single `git diff` invocation emits both, so they
-/// are joined by path here.
-fn changed_files(numstat: &[u8], name_status: &[u8]) -> Result<Vec<ChangedFile>, PipelineError> {
+/// `--raw -z --no-abbrev` carries `:old-mode new-mode old-id new-id status`
+/// and the path as a pair of fields. Neither format offers both, and no single
+/// `git diff` invocation emits both, so they are joined by path here. A
+/// candidate is a modified file (status `M`) whose new mode is a regular file;
+/// a type change, a symlink and a gitlink have no text to keep.
+fn changed_files(
+    numstat: &[u8],
+    raw: &[u8],
+) -> Result<(Vec<ChangedFile>, Vec<CaptureCandidate>), PipelineError> {
     // Keyed by the same lossy conversion the numstat side uses. A path Git spells
     // in bytes that are not UTF-8 has to reach both sides identically, or it
     // joins against nothing and loses its status.
-    let mut statuses: HashMap<String, ChangeStatus> = HashMap::new();
-    let mut fields = name_status
+    let mut entries: HashMap<String, (ChangeStatus, Option<String>)> = HashMap::new();
+    let mut fields = raw
         .split(|byte| *byte == 0)
         .filter(|field| !field.is_empty());
-    while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
-        statuses.insert(
+    while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+        let text = String::from_utf8_lossy(meta);
+        let columns: Vec<&str> = text
+            .strip_prefix(':')
+            .map(|rest| rest.split(' ').collect())
+            .unwrap_or_default();
+        let [_, new_mode, _, new_id, status] = columns[..] else {
+            return Err(PipelineError::Message(format!(
+                "could not read a diff-scope raw record: {text:?}"
+            )));
+        };
+        let regular = matches!(new_mode, "100644" | "100755");
+        entries.insert(
             String::from_utf8_lossy(path).into_owned(),
-            change_status(status),
+            (
+                change_status(status.as_bytes()),
+                (status == "M" && regular).then(|| new_id.to_string()),
+            ),
         );
     }
 
     let mut files = Vec::new();
+    let mut candidates = Vec::new();
     for record in numstat.split(|byte| *byte == 0) {
         if record.is_empty() {
             continue;
@@ -658,17 +811,22 @@ fn changed_files(numstat: &[u8], name_status: &[u8]) -> Result<Vec<ChangedFile>,
                 "could not read a diff-scope numstat record: {text:?}"
             )));
         };
+        let entry = entries.get(path);
+        if let Some((_, Some(new_id))) = entry {
+            candidates.push(CaptureCandidate {
+                index: files.len(),
+                oid: new_id.clone(),
+            });
+        }
         files.push(ChangedFile {
             path: path.to_string(),
-            status: statuses
-                .get(path)
-                .copied()
-                .unwrap_or(ChangeStatus::Modified),
+            status: entry.map_or(ChangeStatus::Modified, |(status, _)| *status),
             lines_added: parse_count(added, &text)?,
             lines_removed: parse_count(removed, &text)?,
+            final_content: None,
         });
     }
-    Ok(files)
+    Ok((files, candidates))
 }
 
 /// Git's status letter for a path. Renames and copies are off, and a tree diff
