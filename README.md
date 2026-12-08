@@ -99,8 +99,8 @@ summary before continuing — dispatch is where model usage is spent. Then read 
 `RUNBOOK.md` from beginning to end. It contains the exact dispatch, ingest, judge, finalize, and
 `eval-magic teardown` commands for that campaign and harness.
 
-After finalization, open the generated `benchmark.json` to compare pass rates, token and duration
-measurements, and validity warnings. Use `eval-magic aggregate --help` when you need to combine
+After finalization, open the generated `benchmark.json` to compare pass rates, token, duration and
+cost measurements, and validity warnings. Use `eval-magic aggregate --help` when you need to combine
 multiple campaigns.
 
 To evaluate a working-tree edit, snapshot the committed baseline and compare against it:
