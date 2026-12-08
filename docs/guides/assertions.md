@@ -13,7 +13,7 @@ so a misspelled optional field never passes silently.
 | `rubric_judge` | a judge model, one level of your rubric | a qualitative question with degrees |
 | `command_check` | the runner, running your shell command | a fact about the finished environment or the captured plan |
 | `diff_scope` | the runner, from Git | how much the run changed |
-| `mutation_check` | the runner, running your test command against a planted bug | whether the tests the agent wrote catch a known mistake |
+| `mutation_check` | the runner, running your command with known-bad files swapped in | whether a command fails when it should: most often, whether the agent's tests catch a planted bug |
 
 Each section below is self-contained. `id` is a string in every type; keep it unique within the
 eval. `eval-magic docs judging` covers the evidence the judge types read.
@@ -580,10 +580,16 @@ a `mutation_check` swaps any file.
 
 ## `mutation_check`
 
-Plants a known bug in the finished environment, runs your test command, and checks that it fails. It
-measures whether the tests the agent wrote notice a mistake. After the agent is done, the runner
+Swaps known-bad files into the finished environment, runs your command, and checks that it fails.
+Its main use is measuring whether the tests the agent wrote notice a mistake: the bad files plant a
+bug, and the command is the project's test command. After the agent is done, the runner
 overwrites files in the task environment with a bad version (the mutant), runs the command, and puts
 the files back. The assertion passes when the command fails: the mutant was killed.
+
+The command need not be a test suite. Any command that must fail once the files are swapped in
+fits: a linter the agent configured, run against a source file that breaks its rule, or a validator
+the agent wrote, run against a malformed input file. For a command that must fail with nothing
+swapped in, use a `command_check` and set `expect_exit_code` to the failing code.
 
 ```json
 {
@@ -609,7 +615,7 @@ When the command exits 101 with the mutant applied, `grading.json` records:
 |-------|------|----------|---------|
 | `id` | string | yes | Names the assertion in results. It also names the result file `mutation-checks/<id>.json`, so it must be a single path component with no separators or `..`. |
 | `type` | `"mutation_check"` | yes | Selects this assertion type. |
-| `command` | string | yes | A POSIX shell command line: the project's test command. Non-empty. You write it, and the runner trusts it. |
+| `command` | string | yes | A POSIX shell command line, usually the project's test command. Non-empty. You write it, and the runner trusts it. |
 | `mutant` | object with one key, `replace` | yes | The files to swap in for the mutant run. See How `replace` works. |
 | `reference` | object with one key, `replace` | no | The files to swap in for a control run that comes first. Same shape as `mutant`. See The reference run. |
 | `timeout_seconds` | integer, at least 1 | no, default 1800 | Longest each command run may take, in seconds. The reference run and the mutant run are bounded separately. |

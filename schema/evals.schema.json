@@ -564,7 +564,7 @@
         "command": {
           "type": "string",
           "minLength": 1,
-          "description": "Trusted eval-author POSIX shell command run by the runner with `sh -c` in the task environment: the project's test command. It runs once on the reference (when declared) and once on the mutant. The assertion passes when the command fails with the mutant applied."
+          "description": "Trusted eval-author POSIX shell command run by the runner with `sh -c` in the task environment, usually the project's test command. It runs once on the reference (when declared) and once on the mutant. The assertion passes when the command fails with the mutant applied."
         },
         "mutant": {
           "allOf": [{ "$ref": "#/definitions/mutationChange" }],
