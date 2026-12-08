@@ -132,9 +132,14 @@ pub fn fixture(args: &[&str]) -> String {
 /// Swap the dispatch `exec_template` in the frozen `dispatch.json` a run wrote.
 /// Every other field of the envelope, `agent_env` included, stays as recorded.
 pub fn set_dispatch_exec_template(cwd: &Path, template: &str) {
+    set_dispatch_field(cwd, "exec_template", template);
+}
+
+/// Swap one field of the frozen descriptor's `[dispatch]` table in `dispatch.json`.
+pub fn set_dispatch_field(cwd: &Path, field: &str, value: &str) {
     let path = iteration_dir(cwd).join("dispatch.json");
     let mut dispatch = read_json(&path);
-    dispatch["harness_descriptor"]["dispatch"]["exec_template"] = json!(template);
+    dispatch["harness_descriptor"]["dispatch"][field] = json!(value);
     fs::write(
         &path,
         format!("{}\n", serde_json::to_string_pretty(&dispatch).unwrap()),

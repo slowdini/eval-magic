@@ -92,7 +92,9 @@ invocations, and what makes a frozen `transcript_check` tool pattern grade the s
 every other harness: names sharing a role are portable spellings of one another, so
 `shell = ["cool_exec"]` is the whole opt-in. Spell only this harness's own names — cross-listing
 another harness's is neither needed nor wanted. A tool left out of every role matches by its
-native name alone. See `eval-magic docs judging`.
+native name alone. Declaring a `shell` tool whose arguments carry the command in `command` or
+`CommandLine` also lets `must_precede: "first_write"` recognize writes made through that tool. See
+`eval-magic docs judging` and `eval-magic docs assertions`.
 
 Prove both requirements before a real eval:
 
@@ -104,6 +106,65 @@ The probe renders the real command, asks for confirmation, invokes the harness C
 directory, parses the configured event capture, and checks that the normalized final response is
 nonempty. It can spend tokens and use network services. Static lint runs first, and non-interactive
 use defaults to no; `--yes` explicitly accepts the dispatch and `--probe-timeout SECONDS` bounds it.
+
+## Give judges and responders their own command
+
+`exec_template` runs every process eval-magic spawns through the harness: eval agents, judges, and
+responder consultations. A judge or responder reads one prompt file and writes one verdict file, so
+it rarely needs what an eval agent needs. A harness flag that narrows its tools or drops its skill
+inventory lowers its cost, and putting that flag in `exec_template` would narrow the eval agent too.
+
+Two optional `[dispatch]` fields give a role its own command:
+
+| Field | Used by | When absent |
+|---|---|---|
+| `judge_exec_template` | `eval-magic dispatch --judges`, once per judge task | the judge runs `exec_template` |
+| `responder_exec_template` | every responder consultation | the consultation runs `exec_template` |
+
+A harness that declares neither behaves as if the fields did not exist. A role template fills the
+same `{model_arg}` slot as `exec_template` and is wrapped the same way, so `[dispatch.env]` and the
+git environment reach the process.
+
+```toml
+[dispatch]
+exec_template = '''
+cool-cli run --cd <eval-root>{model_arg} \
+  "Read the file at <dispatch_prompt_path> and follow its instructions exactly." \
+  > <outputs_dir>/cool-events.jsonl'''
+judge_exec_template = '''
+cool-cli run --cd <eval-root>{model_arg} --only-tools read,write \
+  "Read the file at <dispatch_prompt_path> and follow its instructions exactly." \
+  > <outputs_dir>/cool-events.jsonl'''
+```
+
+The placeholders bind per role:
+
+| Placeholder | Judge | Responder |
+|---|---|---|
+| `<eval-root>` | the iteration directory | the run's `responder/turn-N/` directory |
+| `<dispatch_prompt_path>` | the judge prompt `grade` wrote | the responder prompt for that round, in the same directory |
+| `<outputs_dir>` | a per-verdict capture directory: the verdict path without `.json` | the same `responder/turn-N/` directory as `<eval-root>` |
+
+The rules, all checked when the descriptor loads:
+
+- Write the event stream to `<outputs_dir>/<events_filename>`, as `exec_template` does.
+- Reference `<eval-root>`, `<dispatch_prompt_path>`, and `<outputs_dir>`.
+- Do not reference `{guard_args}`. Judges and responders never run guarded.
+- `{mode_args}` is optional. A template that omits it owns its permission flags; one that includes
+  it receives `[plan_mode].act_args`, which requires a `[plan_mode]` table.
+- A role template requires `exec_template`: it overrides an agent command, and a descriptor with no
+  agent command is not runner-ready.
+
+Descriptor layers merge by key, so a project layer can add either field to a built-in harness. A
+layer that changes `exec_template` does not change a role template; change both. `run` freezes the
+resolved descriptor into the iteration's `dispatch.json`, and `dispatch --judges` reads that copy,
+so an iteration keeps the role templates it was created with.
+
+Check a role template by running its role after a real eval round. `eval-magic dispatch --judges
+--only <eval-id>` after `ingest` runs the judges for one eval, and a template that cannot write its
+verdict leaves `N/M verdicts present` and a nonzero exit. `harness lint --probe` renders
+`exec_template` only. Take the narrowing flags from the harness's own `--help`, and confirm that
+the verdict file is still written with them.
 
 ## Use the generated field reference
 
@@ -196,8 +257,8 @@ Multi-turn evals — scripted `turns` and `responder` alike — require
 `[conversation].resume_exec_template` plus transcript extraction of ordered assistant messages and
 the native session ID. There is no fresh-session fallback: `run` rejects the case when the harness
 cannot preserve the conversation. The responder itself needs nothing further from a descriptor; it
-reads the agent's message out of the transcript and consults its own model through the dispatch
-template you already declared, so it works on any harness that can resume. See
+reads the agent's message out of the transcript and consults its own model through `exec_template`,
+or `responder_exec_template` when declared, so it works on any harness that can resume. See
 `eval-magic docs conversations`.
 
 A harness with a native read-only planning mode declares `[plan_mode]`: `plan_args` and

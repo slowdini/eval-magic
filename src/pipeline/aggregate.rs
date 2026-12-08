@@ -3,15 +3,17 @@
 //! Compares exactly two conditions: collects
 //! grading endpoints (binary pass rate or sampled vote proportion and pass^k),
 //! `total_tokens`/`duration_ms` (from `timing.json`), per-assertion pass or vote
-//! counts, raw per-run diff scope, and the skill-invocation determination per
-//! condition; computes mean/stddev and the `a - b` delta; for rubric-scored
-//! campaigns, adds the per-run rubric score, its unverifiable counts, and a
-//! stratified rank test (see [`rubric`] and [`rank_test`]); accumulates validity
+//! counts, each eval's own pass rate per condition (`cases`), raw per-run diff
+//! scope, and the skill-invocation determination per condition; computes
+//! mean/stddev and the `a - b` delta; for rubric-scored campaigns, adds the
+//! per-run rubric score, its unverifiable counts, and a stratified rank test
+//! (see [`rubric`] and [`rank_test`]); accumulates validity
 //! warnings (mixed per-metric timing sources, sub-100% invocation rate, stray-write
 //! violations + live-source reads, guard denials, permission-denied tool calls,
 //! plugin shadows); and writes `benchmark.json`.
 
 mod assertions;
+mod cases;
 mod rank_test;
 mod rubric;
 
@@ -25,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use self::assertions::AssertionRollup;
+use self::cases::CaseRollup;
 use self::rubric::{RubricRollup, RubricTest, RubricUnverifiable};
 use crate::adapters::skill_shadow::PluginShadowArtifact;
 use crate::core::fs::write_json;
@@ -152,6 +155,10 @@ pub struct Benchmark {
     pub warnings: Vec<String>,
     pub run_summary: Value,
     pub assertions: Value,
+    /// Per-eval pass-rate statistics by condition; omitted when no run has a pass/fail
+    /// endpoint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cases: Option<Value>,
     /// Codebases the compared conditions ran against, echoed from
     /// `conditions.json` so a published benchmark names the trees it measured
     /// without a reader having to hold two artifacts side by side. Empty only
@@ -269,6 +276,7 @@ pub fn aggregate(
     let mut token_sources: HashSet<String> = HashSet::new();
     let mut duration_sources: HashSet<String> = HashSet::new();
     let mut assertion_counts = AssertionRollup::default();
+    let mut cases = CaseRollup::default();
     let mut has_sampled_gradings = false;
     let mut rubric = RubricRollup::default();
     let mut diff_scope_by_condition: HashMap<String, Vec<DiffScopeRun>> = condition_names
@@ -344,11 +352,14 @@ pub fn aggregate(
                 if let Some(score) = &grading.score_summary {
                     rubric.record(&eval_id, cond, score);
                 }
-                // A run whose only assertions are rubrics has no pass/fail
-                // endpoint; recording its empty pass rate as 0 would invent one.
-                let rubric_only = grading.summary.total() == 0 && grading.score_summary.is_some();
-                if !rubric_only {
+                // A run with no scored pass/fail assertion, whether its assertions
+                // are all rubrics or all weight 0, has no pass/fail endpoint;
+                // recording its empty pass rate as 0 would invent one.
+                let no_endpoint =
+                    grading.summary.total() == 0 && !grading.assertion_results.is_empty();
+                if !no_endpoint {
                     bucket.pass_rates.push(grading.summary.pass_rate());
+                    cases.record(&eval_id, cond, grading.summary.pass_rate());
                     let vote_proportion = grading
                         .summary
                         .vote_proportion()
@@ -582,6 +593,7 @@ pub fn aggregate(
         Value::Object(by_condition)
     });
     let assertions = assertion_counts.into_value(&eval_dirs, &condition_names);
+    let cases = cases.into_value(&eval_dirs, &condition_names);
     let rubric_test = rubric.rank_test(a, b);
 
     let benchmark = Benchmark {
@@ -597,6 +609,7 @@ pub fn aggregate(
         warnings,
         run_summary: Value::Object(run_summary),
         assertions,
+        cases,
         diff_scope,
         delta,
         rubric_test,

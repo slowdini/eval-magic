@@ -360,8 +360,10 @@ pub struct DispatchArgs {
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..))]
     pub jobs: u32,
     /// Dispatch the judge tasks `ingest` emitted instead of the eval tasks.
-    /// Skips existing nonempty responses, prints `N/M verdicts present`, and
-    /// exits nonzero while any are missing; rerun to fill the gaps.
+    /// Each judge runs the harness's `judge_exec_template` when it declares one,
+    /// else its `exec_template`. Skips existing nonempty responses, prints
+    /// `N/M verdicts present`, and exits nonzero while any are missing; rerun to
+    /// fill the gaps. See `eval-magic docs byoh`.
     #[arg(long)]
     pub judges: bool,
 }
@@ -444,8 +446,9 @@ pub(crate) enum Commands {
     /// picks it up.
     ///
     /// A responder task adds one small consultation after every round, run
-    /// through the same harness on `run --responder-model` and captured under
-    /// the run's `responder/` directory. A responder that produced no usable
+    /// on `run --responder-model` through the harness's
+    /// `responder_exec_template` when it declares one, else its `exec_template`,
+    /// and captured under the run's `responder/` directory. A responder that produced no usable
     /// reply, or that hit its `max_turns` bound, is recorded and warned about by
     /// cause: the run ended mid-task, so read its last assistant message before
     /// trusting it. See `eval-magic docs conversations`.
@@ -544,6 +547,10 @@ pub(crate) enum Commands {
     /// pass^k; `rubric_judge` assertions report per-run score means, their
     /// unverifiable counts, and the distribution of chosen levels. Raw per-run
     /// metrics come from `diff-scope.json`.
+    /// Each pass/fail result counts by its assertion's `weight` (default 1; `0`
+    /// records the result without counting it), so `pass_rate` is the weighted
+    /// mean while `passed`/`failed`/`total` stay plain counts. See
+    /// `eval-magic docs assertions`.
     /// Each run's per-diff changed-file lists and its `diff.patch` (the
     /// environment's diff) stay beside the run rather than being rolled up, as do
     /// the patches of any worktree or branch the agent moved, which `diff_scope`
@@ -610,7 +617,9 @@ pub(crate) enum Commands {
     /// and evaluates `transcript_check` assertions directly: regex against
     /// tool invocations or, for scripted evals, assistant messages across rounds.
     /// Checks can require a match before the final completion claim or before the
-    /// first write/patch tool call. Tool patterns are harness-portable: a miss on
+    /// first write — a write or patch tool call, or a shell command that writes a
+    /// file in a recognized form (redirect, `tee`, `sed -i`, `touch`, `mkdir`, `rm`,
+    /// `cp`, `mv`, `install`). Tool patterns are harness-portable: a miss on
     /// the native tool name is retried against the other spellings the harness
     /// descriptors declare for that tool's role (write/patch/shell/read), and the
     /// evidence names the alias that matched. See `eval-magic docs judging`. A `diff_scope` assertion gates the captured file count
@@ -649,6 +658,13 @@ pub(crate) enum Commands {
     /// verdict, or `points: null`, is recorded as unverifiable and excluded from
     /// the score, so 0 always means a judge chose a level worth 0. Rubric scores
     /// go in `grading.json`'s `score_summary` and never change `pass_rate`.
+    ///
+    /// Every other assertion type takes an optional `weight` (default 1): each
+    /// result counts toward `pass_rate` by its weight, and `0` records the result
+    /// in `grading.json` without counting it. `pass_rate` is the weighted mean of
+    /// the counted results, while `passed`/`failed`/`total` stay plain counts of
+    /// them. Editing a weight and re-running `--finalize` re-weights without
+    /// re-running any check. See `eval-magic docs assertions`.
     ///
     /// Injects one `__skill_invoked` meta-check per treatment member. Deterministic
     /// harnesses match each member's staged slug using the invocation signature in
@@ -700,9 +716,12 @@ pub(crate) enum Commands {
     /// per-run `rubric_score` and `rubric_unverifiable` counts, the score's
     /// delta, and `rubric_test`: a Mann-Whitney test stratified by eval, with an
     /// exact two-sided p-value and the probability that a run of the first
-    /// condition outscores a run of the second on the same eval. Runs whose
-    /// only assertions are rubrics add no `pass_rate` sample. See
-    /// `eval-magic docs judging`.
+    /// condition outscores a run of the second on the same eval. A run with no
+    /// scored pass/fail assertion, whether its assertions are all rubrics or all
+    /// weight 0, adds no `pass_rate` sample. `benchmark.json` also reports each
+    /// case's own `pass_rate` per condition under `cases`, from the same
+    /// per-run samples. See `eval-magic docs judging` and
+    /// `eval-magic docs assertions`.
     ///
     /// Read `validity_warnings` before trusting the delta. Raw `diff_scope` entries
     /// are diagnostic context rather than an optimization target: smaller is not

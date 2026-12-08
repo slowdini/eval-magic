@@ -14,6 +14,7 @@ use super::{
 
 mod conversation;
 mod plan_mode;
+mod role_templates;
 mod transcript;
 
 /// The placeholders a slug template must carry to keep cleanup prefix-scans
@@ -44,6 +45,7 @@ const CHECKS: &[Check] = &[
     plan_mode::validate,
     check_tool_roles_disjoint,
     check_template_placeholder_backing,
+    role_templates::validate,
     check_manifest_template_newline,
     check_skills_block_item,
 ];

@@ -481,6 +481,43 @@ pub(super) fn segment_is_recognized(words: &[ShellWord]) -> bool {
     package || pip || cargo
 }
 
+/// Every filesystem write the command's segments perform, with containment ignored.
+///
+/// Each recognized `touch`, `mkdir`, `rm`, `cp`, `mv`, `install` and `sed -i` is
+/// reported whether or not its target sits inside a task environment. Unlike
+/// [`classify_mutation_targets`], package installs, `pip install` and
+/// `cargo build/test` are not writes here, and a later segment is never skipped
+/// because an earlier one matched.
+pub(super) fn classify_write_segments(
+    command: &str,
+    invocation_cwd: &Path,
+) -> Vec<BashClassification> {
+    let lexed = lex_shell(command);
+    let mut writes = Vec::new();
+    let mut segment: Vec<&ShellWord> = Vec::new();
+    for token in &lexed.tokens {
+        match token {
+            ShellToken::Word(word) => segment.push(word),
+            ShellToken::Pipe | ShellToken::Separator => {
+                writes.extend(classify_write_segment(&segment, invocation_cwd));
+                segment.clear();
+            }
+            ShellToken::OutputRedirect | ShellToken::FdDuplicate | ShellToken::InputRedirect => {}
+        }
+    }
+    writes.extend(classify_write_segment(&segment, invocation_cwd));
+    writes
+}
+
+/// The writes one segment performs. An empty allowed-root list puts every
+/// recognized target out of bounds, so each recognizer reports itself.
+fn classify_write_segment(words: &[&ShellWord], cwd: &Path) -> Vec<BashClassification> {
+    filesystem::classify(words, &[], cwd)
+        .into_iter()
+        .chain(classify_sed(words, &[], cwd))
+        .collect()
+}
+
 pub(super) fn classify_mutation_targets(
     command: &str,
     allowed_roots: &[String],

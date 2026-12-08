@@ -56,6 +56,23 @@ label = "{label}"
 # [dispatch]
 # exec_template = '{label} run --cd <eval-root>{model_arg} "Read the file at <dispatch_prompt_path> and follow its instructions exactly." > <outputs_dir>/{label}-events.jsonl'
 
+## judge_exec_template and responder_exec_template are optional per-role overrides of
+## exec_template. `eval-magic dispatch --judges` runs the first for every judge task, and every
+## responder consultation runs the second; eval agents always run exec_template. Absent, the role
+## runs exec_template. A judge or responder reads one prompt file and writes one verdict file, so
+## a harness flag that narrows its tools or skills lowers its cost without touching the eval agent.
+## A role template takes the same {model_arg} slot, must reference <eval-root>,
+## <dispatch_prompt_path>, and <outputs_dir>, and must capture the event stream at
+## <outputs_dir>/<[transcript].events_filename>. It must not reference {guard_args}: these
+## commands never run guarded. {mode_args} is optional; omit it and the template owns its
+## permission flags, include it and it receives [plan_mode].act_args. A role template requires
+## exec_template. The examples below use <lean-flags>, a placeholder for the harness's own
+## verified flags.
+## VERIFY: take the narrowing flags from the harness's own --help, then run `eval-magic dispatch
+## --judges` after ingest and confirm the verdict file is still written ("N/M verdicts present").
+# judge_exec_template = '{label} run --cd <eval-root>{model_arg} <lean-flags> "Read the file at <dispatch_prompt_path> and follow its instructions exactly." > <outputs_dir>/{label}-events.jsonl'
+# responder_exec_template = '{label} run --cd <eval-root>{model_arg} <lean-flags> "Read the file at <dispatch_prompt_path> and follow its instructions exactly." > <outputs_dir>/{label}-events.jsonl'
+
 ## next_steps_template is the post-run handoff text ({exec_command}, {target_args}, {iteration},
 ## {model_note} placeholders; referencing {model_note} requires the model_note field).
 # next_steps_template = "\nNext: dispatch each task in dispatch.json with:\n{exec_command}\nThen run `ingest --harness {label}`."
@@ -81,6 +98,7 @@ label = "{label}"
 ## `transcript_check` treats every name declared for a role as a portable spelling of it, so an
 ## authored tool pattern grades the same here as on any other harness). Declare only this
 ## harness's own names — cross-listing another harness's spellings is neither needed nor wanted.
+## Shell names also let `must_precede: "first_write"` recognize writes made through the shell.
 ## Required alongside [transcript] — a parser with an empty write/shell vocabulary audits
 ## nothing. Roles must be disjoint: one name in two roles double-classifies invocations.
 ## VERIFY: capture a real transcript and copy the tool names from its events.
@@ -164,8 +182,9 @@ label = "{label}"
 ## -------------------------------------------------------------------------------------------
 ## [conversation] — native same-session continuation for multi-turn evals, both scripted `turns`
 ## and a `responder` that derives them. The responder needs nothing further from a descriptor: it
-## reads the agent's own message out of the transcript and consults its model through the
-## [dispatch].exec_template below, so declaring this table is all it takes.
+## reads the agent's own message out of the transcript and consults its model through
+## [dispatch].exec_template (or responder_exec_template, when declared), so declaring this table
+## is all it takes.
 ## This capability has no generic fallback: run rejects multi-turn evals for a harness that omits
 ## it. It requires
 ## [dispatch].exec_template plus transcript parsing that exposes both ordered assistant messages

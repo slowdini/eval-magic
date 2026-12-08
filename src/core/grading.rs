@@ -12,6 +12,9 @@ pub struct AssertionResult {
     pub confidence: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grader: Option<Grader>,
+    /// The authored weight, stamped by `finalize`; absent means 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
 }
 
 /// A framework-injected binary result. Multi-skill invocation checks name the
@@ -57,6 +60,9 @@ pub struct SampledAssertionResult {
     pub grader: Grader,
     pub votes: JudgeVotes,
     pub judge_samples: Vec<JudgeSampleResult>,
+    /// The authored weight, stamped by `finalize`; absent means 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
 }
 
 /// Why a rubric verdict carries no score. Kept apart from every point value so
@@ -213,6 +219,31 @@ impl GradedAssertionResult {
             }
         }
     }
+
+    /// The weight this result carries in `pass_rate`: its authored weight, else 1. A rubric
+    /// score has none and reads as 0; callers filter with `counts_toward_pass_rate` first.
+    pub fn weight(&self) -> f64 {
+        match self {
+            Self::Scored(_) => 0.0,
+            Self::Sampled(result) => result.weight.unwrap_or(1.0),
+            Self::Binary(result) => result.weight.unwrap_or(1.0),
+        }
+    }
+
+    /// Stamp the authored weight. A rubric score takes none, so this leaves it alone.
+    pub fn set_weight(&mut self, weight: Option<f64>) {
+        match self {
+            Self::Scored(_) => {}
+            Self::Sampled(result) => result.weight = weight,
+            Self::Binary(result) => result.weight = weight,
+        }
+    }
+
+    /// Whether this result enters the run's pass/fail summary: a pass/fail result with weight
+    /// above 0.
+    pub fn counts_toward_pass_rate(&self) -> bool {
+        self.is_pass_fail() && self.weight() > 0.0
+    }
 }
 
 /// Which grader produced an assertion result.
@@ -334,7 +365,7 @@ pub struct BinaryGradingSummary {
     pub pass_rate: f64,
 }
 
-/// Equal-assertion-weight endpoints for a grading containing sampled judges.
+/// Weighted-mean endpoints for a grading containing sampled judges.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SampledGradingSummary {
     pub total: u32,
@@ -354,6 +385,42 @@ pub enum GradingSummary {
 }
 
 impl GradingSummary {
+    /// The run's pass/fail summary over the results that count toward it (see
+    /// `counts_toward_pass_rate`). Counts are unweighted; the rates are weighted means.
+    pub fn from_results(results: &[GradedAssertionResult]) -> Self {
+        let scored: Vec<&GradedAssertionResult> = results
+            .iter()
+            .filter(|result| result.counts_toward_pass_rate())
+            .collect();
+        let total = scored.len() as u32;
+        let mean = |value: fn(&GradedAssertionResult) -> f64| {
+            weighted_mean(scored.iter().map(|result| (result.weight(), value(result))))
+        };
+        if scored
+            .iter()
+            .any(|result| matches!(result, GradedAssertionResult::Sampled(_)))
+        {
+            let vote_proportion = mean(GradedAssertionResult::vote_proportion);
+            Self::Sampled(SampledGradingSummary {
+                total,
+                pass_rate: vote_proportion,
+                vote_proportion,
+                pass_power_k: mean(GradedAssertionResult::pass_power_k),
+            })
+        } else {
+            let passed = scored
+                .iter()
+                .filter(|result| result.vote_proportion() == 1.0)
+                .count() as u32;
+            Self::Binary(BinaryGradingSummary {
+                passed,
+                failed: total - passed,
+                total,
+                pass_rate: mean(GradedAssertionResult::vote_proportion),
+            })
+        }
+    }
+
     /// Pass/fail assertions this summary covers.
     pub fn total(self) -> u32 {
         match self {
@@ -381,6 +448,21 @@ impl GradingSummary {
             Self::Sampled(summary) => Some(summary.pass_power_k),
             Self::Binary(_) => None,
         }
+    }
+}
+
+/// `sum(weight * value) / sum(weight)` over `(weight, value)` pairs; 0 for none. With every
+/// weight 1 this is the plain mean, bit for bit: `1.0 * x == x` and the sums run in order.
+fn weighted_mean(pairs: impl Iterator<Item = (f64, f64)>) -> f64 {
+    let (mut weighted, mut weights) = (0.0, 0.0);
+    for (weight, value) in pairs {
+        weighted += weight * value;
+        weights += weight;
+    }
+    if weights == 0.0 {
+        0.0
+    } else {
+        weighted / weights
     }
 }
 
@@ -425,6 +507,41 @@ mod tests {
         ))
     }
 
+    /// A binary result that passed or failed, with an authored weight.
+    fn binary(id: &str, passed: bool, weight: Option<f64>) -> GradedAssertionResult {
+        GradedAssertionResult::Binary(AssertionResult {
+            id: id.to_string(),
+            passed,
+            evidence: String::new(),
+            confidence: None,
+            grader: None,
+            weight,
+        })
+    }
+
+    /// A sampled result with `passed_votes` of `total` verdicts passing.
+    fn sampled(
+        id: &str,
+        passed_votes: u32,
+        total: u32,
+        weight: Option<f64>,
+    ) -> GradedAssertionResult {
+        let proportion = f64::from(passed_votes) / f64::from(total);
+        GradedAssertionResult::Sampled(SampledAssertionResult {
+            id: id.to_string(),
+            grader: Grader::LlmJudge,
+            votes: JudgeVotes {
+                passed: passed_votes,
+                failed: total - passed_votes,
+                total,
+                proportion,
+                pass_power_k: proportion.powf(f64::from(total)),
+            },
+            judge_samples: Vec::new(),
+            weight,
+        })
+    }
+
     fn score(result: &GradedAssertionResult) -> RubricScore {
         let GradedAssertionResult::Scored(scored) = result else {
             panic!("expected a rubric-scored result");
@@ -461,13 +578,7 @@ mod tests {
             rubric_result("defect", 0, 2, &[Some(2)]),
             rubric_result("clarity", 1, 5, &[Some(2), None]),
             rubric_result("tone", 0, 2, &[None, None]),
-            GradedAssertionResult::Binary(AssertionResult {
-                id: "compiles".to_string(),
-                passed: true,
-                evidence: String::new(),
-                confidence: None,
-                grader: None,
-            }),
+            binary("compiles", true, None),
         ];
         assert_eq!(
             ScoreSummary::from_results(&results),
@@ -482,5 +593,131 @@ mod tests {
                 normalized: Some(0.625),
             })
         );
+    }
+
+    fn binary_summary(passed: u32, failed: u32, total: u32, pass_rate: f64) -> GradingSummary {
+        GradingSummary::Binary(BinaryGradingSummary {
+            passed,
+            failed,
+            total,
+            pass_rate,
+        })
+    }
+
+    #[test]
+    fn equal_weights_give_the_plain_counts_and_rate() {
+        let results = [
+            binary("a", true, None),
+            binary("b", true, None),
+            binary("c", false, None),
+        ];
+        assert_eq!(
+            GradingSummary::from_results(&results),
+            binary_summary(2, 1, 3, 2.0 / 3.0)
+        );
+    }
+
+    #[test]
+    fn weighted_rate_counts_unweighted_but_rates_weighted() {
+        let results = [
+            binary("gate-1", true, None),
+            binary("gate-2", true, None),
+            binary("cheap-1", true, Some(0.25)),
+            binary("cheap-2", false, Some(0.25)),
+            binary("cheap-3", false, Some(0.25)),
+            binary("cheap-4", false, Some(0.25)),
+        ];
+        // (2 * 1 + 1 * 0.25) / (2 * 1 + 4 * 0.25) = 2.25 / 3
+        assert_eq!(
+            GradingSummary::from_results(&results),
+            binary_summary(3, 3, 6, 0.75)
+        );
+    }
+
+    #[test]
+    fn a_zero_weight_result_is_not_scored() {
+        let results = [
+            binary("gate", true, None),
+            binary("trivia", false, Some(0.0)),
+        ];
+        assert_eq!(
+            GradingSummary::from_results(&results),
+            binary_summary(1, 0, 1, 1.0)
+        );
+    }
+
+    #[test]
+    fn a_run_whose_results_all_have_zero_weight_has_an_empty_binary_summary() {
+        let results = [binary("a", true, Some(0.0)), binary("b", false, Some(0.0))];
+        assert_eq!(
+            GradingSummary::from_results(&results),
+            binary_summary(0, 0, 0, 0.0)
+        );
+    }
+
+    #[test]
+    fn the_sampled_summary_weights_vote_proportion_and_pass_power_k() {
+        // One of two votes: proportion 0.5, pass^k 0.25.
+        let results = [
+            sampled("judge", 1, 2, None),
+            binary("gate", true, Some(3.0)),
+        ];
+        assert_eq!(
+            GradingSummary::from_results(&results),
+            GradingSummary::Sampled(SampledGradingSummary {
+                total: 2,
+                pass_rate: 0.875,
+                vote_proportion: 0.875,
+                // (1 * 0.25 + 3 * 1) / 4
+                pass_power_k: 0.8125,
+            })
+        );
+    }
+
+    #[test]
+    fn a_zero_weight_sampled_result_does_not_make_the_summary_sampled() {
+        let results = [
+            sampled("judge", 1, 2, Some(0.0)),
+            binary("gate", true, None),
+        ];
+        assert_eq!(
+            GradingSummary::from_results(&results),
+            binary_summary(1, 0, 1, 1.0)
+        );
+    }
+
+    #[test]
+    fn rubric_results_never_count_toward_the_summary_and_take_no_weight() {
+        let mut rubric = rubric_result("defect", 0, 2, &[Some(2)]);
+        let results = [
+            rubric.clone(),
+            binary("gate", true, None),
+            binary("other", false, None),
+        ];
+        assert_eq!(
+            GradingSummary::from_results(&results),
+            binary_summary(1, 1, 2, 0.5)
+        );
+
+        rubric.set_weight(Some(2.0));
+        assert_eq!(rubric.weight(), 0.0);
+        assert!(!rubric.counts_toward_pass_rate());
+        assert_eq!(rubric, rubric_result("defect", 0, 2, &[Some(2)]));
+    }
+
+    #[test]
+    fn a_result_serializes_its_weight_only_when_authored() {
+        let unweighted = serde_json::to_value(binary("a", true, None)).unwrap();
+        assert!(unweighted.get("weight").is_none());
+
+        let informational = serde_json::to_value(binary("a", true, Some(0.0))).unwrap();
+        assert_eq!(informational["weight"], serde_json::json!(0.0));
+
+        for result in [binary("a", true, Some(0.5)), sampled("b", 1, 2, Some(0.5))] {
+            let round_trip: GradedAssertionResult =
+                serde_json::from_value(serde_json::to_value(&result).unwrap()).unwrap();
+            assert_eq!(round_trip, result);
+            assert_eq!(round_trip.weight(), 0.5);
+        }
     }
 }

@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use regex::Regex;
 
-use crate::core::{AvailableSkill, HarnessRunCapabilities, SessionMode, ToolInvocation};
+use crate::core::{
+    AvailableSkill, DispatchRole, HarnessRunCapabilities, SessionMode, ToolInvocation,
+};
 use crate::sandbox::GuardMarker;
 
 use super::cli_command::{render_agent_dispatch_command, render_cli_model_arg};
@@ -69,6 +71,19 @@ impl DescriptorAdapter {
         let Some(template) = &self.descriptor.dispatch.exec_template else {
             return String::new();
         };
+        self.render_template(template, mode, guard, agent_model, agent_env)
+    }
+
+    /// `template` with `{model_arg}` / `{guard_args}` / `{mode_args}` filled, wrapped with the
+    /// git-environment prelude and the `[dispatch.env]` exports every harness process gets.
+    fn render_template(
+        &self,
+        template: &str,
+        mode: SessionMode,
+        guard: bool,
+        agent_model: Option<&str>,
+        agent_env: &BTreeMap<String, String>,
+    ) -> String {
         let model_arg = render_cli_model_arg(self.model_flag(), agent_model);
         render_agent_dispatch_command(
             &subst(
@@ -81,6 +96,18 @@ impl DescriptorAdapter {
             ),
             agent_env,
         )
+    }
+
+    /// The command template `role` runs: its own when the descriptor declares one, else
+    /// `exec_template`. An eval agent always runs `exec_template`.
+    fn role_template(&self, role: DispatchRole) -> Option<&String> {
+        let dispatch = &self.descriptor.dispatch;
+        let own = match role {
+            DispatchRole::Agent => None,
+            DispatchRole::Judge => dispatch.judge_exec_template.as_ref(),
+            DispatchRole::Responder => dispatch.responder_exec_template.as_ref(),
+        };
+        own.or(dispatch.exec_template.as_ref())
     }
 
     fn render_resume_command(
@@ -461,6 +488,17 @@ impl HarnessAdapter for DescriptorAdapter {
         self.cli_exec_command_in_mode(SessionMode::Act, guard, agent_model, agent_env)
     }
 
+    fn cli_exec_command_for_role(
+        &self,
+        role: DispatchRole,
+        agent_model: Option<&str>,
+        agent_env: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        self.role_template(role).map(|template| {
+            self.render_template(template, SessionMode::Act, false, agent_model, agent_env)
+        })
+    }
+
     fn has_plan_mode(&self) -> bool {
         self.descriptor.plan_mode.is_some()
     }
@@ -601,6 +639,8 @@ impl HarnessAdapter for DescriptorAdapter {
 
 #[cfg(test)]
 mod tests {
+    mod role_commands;
+
     use std::collections::BTreeMap;
     use std::sync::LazyLock;
 

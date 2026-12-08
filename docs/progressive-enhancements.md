@@ -16,7 +16,9 @@ Native conversation resume remains optional; an eval that declares scripted `tur
 ## One dispatch mechanism
 
 `eval-magic dispatch` runs every task — one-shot, scripted, and judge alike — through the harness
-CLI, one subprocess per round, `--jobs` tasks at a time. A scripted eval resumes one harness-native
+CLI, one subprocess per round, `--jobs` tasks at a time. A judge or responder runs the command
+its harness declares for that role (`judge_exec_template`, `responder_exec_template`) and falls
+back to `exec_template` when it declares none. A scripted eval resumes one harness-native
 session across its rounds in one `eval_root`. The **generated artifacts are the runtime source of
 truth** for how to dispatch: `run` writes `RUNBOOK.md` and `dispatch-manifest.md` naming the exact
 command for the selected harness — hand-maintained docs never carry command recipes. Eval-agent
@@ -241,16 +243,16 @@ A scripted turn is gated by `agent_asks` (`?`) plus the optional response regex.
 *derives* each turn by consulting a small model, once after every round, and records that origin on
 the turn itself. **The responder needs no descriptor field and no named capability of its own:** it
 reads the round's last assistant message out of `final_text`, which every transcript parser already
-normalizes, and it dispatches its own consultations through the same `[dispatch].exec_template` a
-judge uses. Every harness that resolves a resume template gets it for free, and none can be
-"missing" it.
+normalizes, and it dispatches its own consultations through `[dispatch].responder_exec_template`
+when the harness declares one, else `[dispatch].exec_template`. Every harness that resolves a resume
+template gets it for free, and none can be "missing" it.
 
 That portability is not a happy accident, it is forced. A dispatch runs headless with stdin
 detached, so a harness-native question tool has no channel to be answered on; the runner can only
 send free text as the next user turn. Text is therefore the only mechanism that fits, and it is the
 one every transcript parser already normalizes into `final_text`.
 
-A consultation binds the exec template's placeholders the way a judge dispatch does — guard
+A consultation binds its template's placeholders the way a judge dispatch does — guard
 arguments off, its own capture directory, its own prompt — with one addition: `<eval-root>` is the
 run's `responder/turn-N/` directory rather than the task env. A consultation must not be able to
 write into the codebase under measurement, nor inherit that codebase's `CLAUDE.md` as instructions
@@ -501,15 +503,17 @@ runner to run, and `dispatch` fails for that harness.
 *Fallback:* none. The `run` preflight rejects a descriptor without `exec_template`, so the gap
 surfaces before a workspace is built.
 
-*Descriptor fields:* the `[dispatch]` table — `env`, `exec_template`, `next_steps_template`,
-`manifest_template`, `guard_args`, `model_note`. Templates carry
-`{model_arg}`/`{guard_args}` slots the renderer fills for eval-agent dispatches, plus `{mode_args}`
-when a `[plan_mode]` table backs it; a judge dispatch
-reuses `exec_template` with `guard_args` deliberately empty, because judges run from the iteration
-directory outside every guarded task env. `env` contains non-secret eval-agent defaults, applied
-per task when the runner spawns the command; unset keys inherit the host environment and no
-timezone default is imposed. Validation rejects a template whose placeholder has no backing
-field.
+*Descriptor fields:* the `[dispatch]` table — `env`, `exec_template`, `judge_exec_template`,
+`responder_exec_template`, `next_steps_template`, `manifest_template`, `guard_args`, `model_note`.
+Templates carry `{model_arg}`/`{guard_args}` slots the renderer fills for eval-agent dispatches,
+plus `{mode_args}` when a `[plan_mode]` table backs it. A judge or responder dispatch runs its own
+role template when the descriptor declares one and `exec_template` otherwise, always with
+`guard_args` deliberately empty, because judges and responders run outside every guarded task env.
+A role template must reference `<eval-root>`, `<dispatch_prompt_path>`, and `<outputs_dir>`, must
+not reference `{guard_args}`, and requires `exec_template`. `env` contains non-secret defaults,
+applied per task when the runner spawns an eval-agent, responder, or judge command; unset keys
+inherit the host environment and no timezone default is imposed. Validation rejects a template
+whose placeholder has no backing field.
 
 ## Current support
 
