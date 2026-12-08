@@ -65,6 +65,21 @@ fn keeps_the_per_diff_artifact_contract() {
         .stdout(contains("git diff <base> <tree>"));
 }
 
+/// An author whose agent makes a worktree or a branch has to learn that its
+/// work is measured, which refs count, how attribution avoids double-counting,
+/// where the patches go, and what the cap leaves out.
+#[test]
+fn keeps_the_per_ref_diff_contract() {
+    skill_eval()
+        .args(["docs", "codebase"])
+        .assert()
+        .success()
+        .stdout(contains("refs/stash"))
+        .stdout(contains("merge-base"))
+        .stdout(contains("omitted"))
+        .stdout(contains("diff.<kind>-<slug>.patch"));
+}
+
 /// A codebase's own linters must not be able to see the framework's staged
 /// files, and an author has to be able to find both the detected set and the
 /// override without reading the source.

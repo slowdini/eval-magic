@@ -461,24 +461,24 @@
         "max_files_touched": {
           "type": "integer",
           "minimum": 0,
-          "description": "Maximum number of changed, deleted, or newly-created files allowed in the final task environment, as Git reports them against the refs/eval-magic/baseline ref. The codebase's own .gitignore applies, so ignored build output does not count; framework files under .eval-magic-outputs and anything under a .git directory never count; a rename counts as two files."
+          "description": "Maximum number of changed, deleted, or newly-created files allowed in the final task environment, as Git reports them against the refs/eval-magic/baseline ref. The codebase's own .gitignore applies, so ignored build output does not count; framework files under .eval-magic-outputs and anything under a .git directory never count; a rename counts as two files. A worktree or branch the run moved counts too: its changes are measured like the environment's and added to the total."
         },
         "max_lines_changed": {
           "type": "integer",
           "minimum": 0,
-          "description": "Maximum total lines added plus lines removed allowed, as git diff --numstat counts them. A binary file contributes no lines. Hunks are counted at zero context."
+          "description": "Maximum total lines added plus lines removed allowed, as git diff --numstat counts them. A binary file contributes no lines. Hunks are counted at zero context. A worktree or branch the run moved counts too: its changes are measured like the environment's and added to the total."
         },
         "allowed_paths": {
           "type": "array",
           "minItems": 1,
           "items": { "type": "string", "minLength": 1 },
-          "description": "Glob patterns, relative to the task environment root and spelled with / separators. Every changed path must match at least one, or the assertion fails and names the path. Added, modified, deleted, and untracked files all count, and a rename counts under both its old and new path. * and ? stay within one path segment; ** crosses segments, so skills/** covers everything beneath skills/. A pattern must not be absolute or contain a .. segment, and must compile as a glob. The same exclusions as the count caps apply (.eval-magic-outputs, .git, the codebase's .gitignore)."
+          "description": "Glob patterns, relative to the task environment root and spelled with / separators. Every changed path must match at least one, or the assertion fails and names the path. Added, modified, deleted, and untracked files all count, and a rename counts under both its old and new path. * and ? stay within one path segment; ** crosses segments, so skills/** covers everything beneath skills/. A pattern must not be absolute or contain a .. segment, and must compile as a glob. The same exclusions as the count caps apply (.eval-magic-outputs, .git, the codebase's .gitignore). A worktree or branch the run moved counts too: its changed paths are matched relative to its own root, and a violation names it."
         },
         "forbidden_paths": {
           "type": "array",
           "minItems": 1,
           "items": { "type": "string", "minLength": 1 },
-          "description": "Glob patterns, relative to the task environment root and spelled with / separators. A changed path matching any of them fails the assertion and is named in the evidence, even when allowed_paths also matches it. Matching, change kinds, pattern limits, and exclusions are as for allowed_paths."
+          "description": "Glob patterns, relative to the task environment root and spelled with / separators. A changed path matching any of them fails the assertion and is named in the evidence, even when allowed_paths also matches it. Matching, change kinds, pattern limits, and exclusions are as for allowed_paths, including the paths changed in a worktree or branch the run moved."
         }
       }
     }
