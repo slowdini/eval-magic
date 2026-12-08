@@ -8,7 +8,7 @@
 
 use crate::adapters::transcript::{TranscriptEvent, read_jsonl, recorded_command};
 use crate::adapters::{PermissionDenial, TranscriptSummary};
-use crate::core::ToolInvocation;
+use crate::core::{ToolInvocation, UsageTotals};
 use serde_json::{Map, Value};
 use std::fs;
 use std::io;
@@ -198,6 +198,7 @@ pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
     let mut timestamp_count = 0usize;
     let mut final_text: Option<String> = None;
     let mut total_tokens: Option<i64> = None;
+    let mut usage_total = UsageTotals::default();
     let session_id = records.iter().find_map(|record| {
         (record.get("type").and_then(Value::as_str) == Some("thread.started"))
             .then(|| record.get("thread_id").and_then(Value::as_str))
@@ -237,6 +238,21 @@ pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
                 .max(0);
             total_tokens = Some(total_tokens.unwrap_or(0) + blended);
         }
+
+        if rtype == Some("turn.completed")
+            && let Some(usage) = record.get("usage").and_then(Value::as_object)
+        {
+            let figure = |key: &str| usage.get(key).and_then(Value::as_i64);
+            let cached = figure("cached_input_tokens");
+            // Codex reports `input_tokens` with the cached tokens inside it.
+            usage_total.add(&UsageTotals {
+                input_tokens: figure("input_tokens")
+                    .map(|input| input.saturating_sub(cached.unwrap_or(0)).max(0)),
+                cache_read_tokens: cached,
+                output_tokens: figure("output_tokens"),
+                ..Default::default()
+            });
+        }
     }
 
     let duration_ms = match (first_ts, last_ts) {
@@ -249,7 +265,7 @@ pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
         events: extract_events(&records),
         session_id,
         total_tokens,
-        usage: None,
+        usage: usage_total.non_empty(),
         duration_ms,
         final_text,
     })
@@ -501,5 +517,90 @@ mod tests {
         assert_eq!(full.final_text, Some("Done.".into()));
         assert_eq!(full.total_tokens, None);
         assert_eq!(full.duration_ms, None);
+    }
+
+    #[test]
+    fn usage_splits_cached_input_from_uncached_input() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("usage.jsonl");
+        write_jsonl(
+            &path,
+            &[json!({
+                "type": "turn.completed",
+                "usage": {
+                    "input_tokens": 100,
+                    "cached_input_tokens": 75,
+                    "output_tokens": 20,
+                    "reasoning_output_tokens": 5
+                }
+            })],
+        );
+
+        let full = parse_codex_events_full(&path).unwrap();
+        assert_eq!(
+            full.usage,
+            Some(UsageTotals {
+                input_tokens: Some(25),
+                cache_read_tokens: Some(75),
+                output_tokens: Some(20),
+                ..Default::default()
+            })
+        );
+        assert_eq!(full.total_tokens, Some(45));
+    }
+
+    #[test]
+    fn usage_sums_every_turn_completed_event() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("usage.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 75, "output_tokens": 20}}),
+                json!({"type": "turn.completed", "usage": {"input_tokens": 10, "cached_input_tokens": 0, "output_tokens": 5}}),
+            ],
+        );
+
+        assert_eq!(
+            parse_codex_events_full(&path).unwrap().usage,
+            Some(UsageTotals {
+                input_tokens: Some(35),
+                cache_read_tokens: Some(75),
+                output_tokens: Some(25),
+                ..Default::default()
+            })
+        );
+    }
+
+    #[test]
+    fn usage_leaves_unreported_figures_absent() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("usage.jsonl");
+        write_jsonl(
+            &path,
+            &[json!({"type": "turn.completed", "usage": {"input_tokens": 40}})],
+        );
+
+        assert_eq!(
+            parse_codex_events_full(&path).unwrap().usage,
+            Some(UsageTotals {
+                input_tokens: Some(40),
+                ..Default::default()
+            })
+        );
+    }
+
+    #[test]
+    fn usage_is_none_without_a_turn_completed_event() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("usage.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"type": "item.completed", "item": {"id": "item_1", "type": "agent_message", "text": "Done."}}),
+            ],
+        );
+
+        assert_eq!(parse_codex_events_full(&path).unwrap().usage, None);
     }
 }

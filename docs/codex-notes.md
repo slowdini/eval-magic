@@ -139,6 +139,15 @@ max(input_tokens + output_tokens - cached_input_tokens, 0)
 count reasoning. Resumed `turn.completed` usage is cumulative for the native thread; the Codex
 descriptor therefore uses the final round's total instead of summing round totals.
 
+The `usage` breakdown in `timing.json` splits the same `turn.completed` figures:
+`input_tokens` is `usage.input_tokens` minus `usage.cached_input_tokens` (clamped at zero),
+`cache_read_tokens` is `usage.cached_input_tokens`, and `output_tokens` is `usage.output_tokens`,
+which already includes reasoning. Codex reports no cache write and no cost, so those two figures are
+absent. The built-in descriptor reads the breakdown declaratively from `[transcript.extract.usage]`,
+beside `[transcript.extract.tokens]`; the `codex-items` reference parser mirrors it, and the
+differential test in `src/adapters/extract.rs` pins the two equal. Because resumed usage is
+cumulative, the breakdown also takes the last round's, not a sum.
+
 `codex exec --json` transcripts do not include a native duration or event timestamps. Runner-driven
 dispatches still have duration: `eval-magic dispatch` measures monotonic time inside each Codex
 subprocess and sums the initial and resumed rounds. `ingest` writes that measurement to

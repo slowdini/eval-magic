@@ -86,6 +86,27 @@ are summed. `ingest` carries that value into `timing.json` as `duration_source: 
 tokens retain their transcript provenance. Native transcript duration is only a fallback for
 historical or externally produced completion artifacts that have no runner measurement.
 
+A transcript reader that reports more than a token total can add a `usage` breakdown to
+`timing.json`. A declarative descriptor declares `[transcript.extract.usage]`; each figure is
+optional, and a figure the stream does not carry stays absent rather than becoming zero. A named
+parser reports its own breakdown. Without either, `ingest` records `total_tokens` only. For a
+`cool-cli` that ends each turn with a `turn.completed` record carrying its usage:
+
+```toml
+[transcript.extract.usage]
+where = { type = "turn.completed" }
+input_tokens = "usage.input_tokens"
+cache_read_tokens = "usage.cached_input_tokens"
+output_tokens = "usage.output_tokens"
+cost_usd = "usage.cost"
+input_includes_cache_read = true
+```
+
+Set `input_includes_cache_read` when the stream's input count already contains the cache reads:
+each record's input contribution is then the input figure minus the cache-read figure, clamped at
+zero, so `input_tokens` counts only uncached input. `total_tokens` keeps each harness's own
+definition of a total, so the breakdown is the portable figure.
+
 The `[tools]` table is small but load-bearing beyond the descriptor. Grouping this harness's tool
 names under `write`, `patch`, `shell`, and `read` is what lets the stray-write audit classify its
 invocations, and what makes a frozen `transcript_check` tool pattern grade the same here as on

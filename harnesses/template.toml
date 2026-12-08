@@ -110,7 +110,7 @@ label = "{label}"
 
 ## -------------------------------------------------------------------------------------------
 ## [transcript] — declaring an events file plus one primary summary reader unlocks transcript_check
-## grading, token capture, historical duration fallback, and the deterministic skill-invocation
+## grading, token and cost capture, historical duration fallback, and the deterministic skill-invocation
 ## meta-check. The runner measures eval-agent subprocess duration for every runner-ready descriptor,
 ## independently of this transcript surface. The primary reader is either parser OR the summary
 ## outputs under extract; auxiliary denial/surface readers can compose with it.
@@ -131,6 +131,11 @@ label = "{label}"
 ##   [transcript.extract.session_id]  where + field — native session id, last match wins
 ##   [transcript.extract.tokens]      where + sum + optional subtract — reduce integer fields,
 ##                                    clamping each matching record at zero
+##   [transcript.extract.usage]       where + any subset of input_tokens / cache_write_tokens /
+##                                    cache_read_tokens / output_tokens / cost_usd dotted paths,
+##                                    plus optional input_includes_cache_read — the breakdown
+##                                    timing.json records beside the total; a figure the stream
+##                                    does not carry stays absent rather than zero
 ##   [transcript.extract.duration]    field (millisecond pick) OR timestamp_spread (last minus
 ##                                    first RFC 3339 timestamp)
 ##   [transcript.extract.session_surface] where + skills_field and/or plugins_field — last matching

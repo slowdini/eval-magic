@@ -289,7 +289,8 @@ fn assembles_codex_records_from_each_tasks_events() {
             "total_tokens": 40,
             "duration_ms": 30_000,
             "token_source": "transcript",
-            "duration_source": "transcript"
+            "duration_source": "transcript",
+            "usage": {"input_tokens": 20, "cache_read_tokens": 80, "output_tokens": 20}
         })
     );
 }

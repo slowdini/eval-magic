@@ -93,6 +93,11 @@ fn assembles_multi_turn_run_using_codex_tokens_and_runner_duration() {
     assert_eq!(timing["duration_ms"], 123);
     assert_eq!(timing["token_source"], "transcript");
     assert_eq!(timing["duration_source"], "runner");
+    // Codex reports cumulative usage on a resumed turn: the last round's, not doubled.
+    assert_eq!(
+        timing["usage"],
+        json!({"input_tokens": 20, "cache_read_tokens": 80, "output_tokens": 20})
+    );
 }
 
 /// A one-shot task has no `turns` and no responder, yet ingest still rebuilds a

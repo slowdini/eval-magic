@@ -41,6 +41,11 @@ field = "text"
 where = { kind = "usage" }
 sum = ["in", "out"]
 
+[transcript.extract.usage]
+where = { kind = "usage" }
+input_tokens = "in"
+output_tokens = "out"
+
 [transcript.extract.duration]
 timestamp_spread = "at"
 
@@ -118,6 +123,11 @@ exec_template = "cool-cli run --cd <eval-root> <dispatch_prompt_path> > <outputs
 
         let timing = read_json(&resolve(&cwd, task["timing_path"].as_str().unwrap()));
         assert_eq!(timing["total_tokens"], 150, "{timing}");
+        assert_eq!(
+            timing["usage"],
+            serde_json::json!({"input_tokens": 120, "output_tokens": 30}),
+            "{timing}"
+        );
         assert_eq!(timing["duration_ms"], 10_000, "{timing}");
     }
 

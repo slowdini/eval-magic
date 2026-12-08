@@ -2,7 +2,7 @@
 //!
 //! [`ExtractSpec`] is the data half of a descriptor's `[transcript.extract]`
 //! block: equality filters, field picks, a flat tool-item mapping, a token
-//! reduction, a duration rule, and an auxiliary session-surface roster
+//! reduction, a usage breakdown, a duration rule, and an auxiliary session-surface roster
 //! interpreted by this one generic engine. A stream whose primary summary
 //! needs more (keyed cross-event joins, content coercion) is a named code
 //! capability ([`super::capabilities::TranscriptParser`]), not a bigger spec.
@@ -16,7 +16,7 @@
 
 use crate::adapters::TranscriptSummary;
 use crate::adapters::transcript::{TranscriptEvent, read_jsonl};
-use crate::core::ToolInvocation;
+use crate::core::{ToolInvocation, UsageTotals};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -48,6 +48,8 @@ pub struct ExtractSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens: Option<TokensExtract>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<UsageExtract>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<DurationExtract>,
 }
 
@@ -61,6 +63,7 @@ impl ExtractSpec {
             || self.assistant_messages.is_some()
             || self.session_id.is_some()
             || self.tokens.is_some()
+            || self.usage.is_some()
             || self.duration.is_some()
     }
 }
@@ -111,6 +114,31 @@ pub struct TokensExtract {
     pub subtract: Vec<String>,
 }
 
+/// Usage breakdown: over matching records, add up each declared figure. A figure
+/// whose path does not resolve to a number in a record contributes nothing, and a
+/// figure no record carries stays absent rather than zero. Validation requires at
+/// least one figure, and both token paths when `input_includes_cache_read` is set.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct UsageExtract {
+    #[serde(default, rename = "where", skip_serializing_if = "BTreeMap::is_empty")]
+    pub r#where: Where,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<String>,
+    /// The `input_tokens` figure already contains the cache-read tokens: each
+    /// record's input contribution is then the input figure minus the cache-read
+    /// figure, clamped at zero.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub input_includes_cache_read: bool,
+}
+
 /// Duration: either a direct millisecond field pick (last match wins) or the
 /// spread between the first and last RFC 3339 timestamps. Validation requires
 /// exactly one variant.
@@ -144,7 +172,10 @@ pub(crate) fn parse_full(spec: &ExtractSpec, path: &Path) -> io::Result<Transcri
             .tokens
             .as_ref()
             .and_then(|t| extract_tokens(t, &records)),
-        usage: None,
+        usage: spec
+            .usage
+            .as_ref()
+            .and_then(|usage| extract_usage(usage, &records)),
         duration_ms: spec
             .duration
             .as_ref()
@@ -289,6 +320,33 @@ fn extract_tokens(tokens: &TokensExtract, records: &[Value]) -> Option<i64> {
     total
 }
 
+fn extract_usage(spec: &UsageExtract, records: &[Value]) -> Option<UsageTotals> {
+    let mut total = UsageTotals::default();
+    for record in records
+        .iter()
+        .filter(|record| matches(record, &spec.r#where))
+    {
+        let value = |path: &Option<String>| path.as_deref().and_then(|path| resolve(record, path));
+        let count = |path: &Option<String>| value(path).and_then(Value::as_i64);
+        let cache_read = count(&spec.cache_read_tokens);
+        let input = count(&spec.input_tokens).map(|input| {
+            if spec.input_includes_cache_read {
+                input.saturating_sub(cache_read.unwrap_or(0)).max(0)
+            } else {
+                input
+            }
+        });
+        total.add(&UsageTotals {
+            input_tokens: input,
+            cache_write_tokens: count(&spec.cache_write_tokens),
+            cache_read_tokens: cache_read,
+            output_tokens: count(&spec.output_tokens),
+            cost_usd: value(&spec.cost_usd).and_then(Value::as_f64),
+        });
+    }
+    total.non_empty()
+}
+
 fn parse_millis(s: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(s)
         .ok()
@@ -374,11 +432,145 @@ mod tests {
             sum = ["usage.input_tokens", "usage.output_tokens"]
             subtract = ["usage.cached_input_tokens"]
 
+            [usage]
+            where = { type = "turn.completed" }
+            input_tokens = "usage.input_tokens"
+            cache_read_tokens = "usage.cached_input_tokens"
+            output_tokens = "usage.output_tokens"
+            input_includes_cache_read = true
+
             [duration]
             timestamp_spread = "timestamp"
             "#,
         )
         .unwrap()
+    }
+
+    /// Parse a one-table `[usage]` spec over `records` and return its breakdown.
+    fn usage_over(spec: &str, records: &[Value]) -> Option<UsageTotals> {
+        let spec: ExtractSpec = toml::from_str(spec).unwrap();
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("usage.jsonl");
+        write_jsonl(&path, records);
+        parse_full(&spec, &path).unwrap().usage
+    }
+
+    #[test]
+    fn usage_sums_the_declared_figures_over_matching_records() {
+        let usage = usage_over(
+            r#"
+            [usage]
+            where = { type = "step" }
+            input_tokens = "u.in"
+            cache_write_tokens = "u.write"
+            cache_read_tokens = "u.read"
+            output_tokens = "u.out"
+            "#,
+            &[
+                json!({"type": "step", "u": {"in": 10, "write": 1, "read": 2, "out": 3}}),
+                json!({"type": "other", "u": {"in": 1000, "write": 1000, "read": 1000, "out": 1000}}),
+                json!({"type": "step", "u": {"in": 20, "write": 4, "read": 5, "out": 6}}),
+            ],
+        );
+        assert_eq!(
+            usage,
+            Some(UsageTotals {
+                input_tokens: Some(30),
+                cache_write_tokens: Some(5),
+                cache_read_tokens: Some(7),
+                output_tokens: Some(9),
+                cost_usd: None,
+            })
+        );
+    }
+
+    #[test]
+    fn usage_figures_the_stream_does_not_carry_stay_absent() {
+        let usage = usage_over(
+            r#"
+            [usage]
+            input_tokens = "u.in"
+            cache_write_tokens = "u.write"
+            output_tokens = "u.out"
+            cost_usd = "u.cost"
+            "#,
+            &[
+                json!({"u": {"in": 7, "out": "unknown"}}),
+                json!({"u": {"in": 3}}),
+                json!({"other": true}),
+            ],
+        );
+        assert_eq!(
+            usage,
+            Some(UsageTotals {
+                input_tokens: Some(10),
+                ..Default::default()
+            })
+        );
+    }
+
+    #[test]
+    fn input_includes_cache_read_subtracts_and_clamps_at_zero() {
+        let spec = r#"
+            [usage]
+            input_tokens = "u.in"
+            cache_read_tokens = "u.cached"
+            input_includes_cache_read = true
+            "#;
+        assert_eq!(
+            usage_over(spec, &[json!({"u": {"in": 10, "cached": 30}})]),
+            Some(UsageTotals {
+                input_tokens: Some(0),
+                cache_read_tokens: Some(30),
+                ..Default::default()
+            })
+        );
+        assert_eq!(
+            usage_over(
+                spec,
+                &[
+                    json!({"u": {"in": 100, "cached": 75}}),
+                    json!({"u": {"in": 40}}),
+                ]
+            ),
+            Some(UsageTotals {
+                input_tokens: Some(65),
+                cache_read_tokens: Some(75),
+                ..Default::default()
+            }),
+            "a record without the cache figure keeps its input unchanged"
+        );
+    }
+
+    #[test]
+    fn usage_reads_cost_as_a_number() {
+        let usage = usage_over(
+            r#"
+            [usage]
+            cost_usd = "u.cost"
+            "#,
+            &[json!({"u": {"cost": 0.25}}), json!({"u": {"cost": 1}})],
+        );
+        assert_eq!(
+            usage,
+            Some(UsageTotals {
+                cost_usd: Some(1.25),
+                ..Default::default()
+            })
+        );
+    }
+
+    #[test]
+    fn usage_is_none_when_no_record_matches() {
+        let usage = usage_over(
+            r#"
+            [usage]
+            where = { type = "step" }
+            input_tokens = "u.in"
+            "#,
+            &[json!({"type": "other", "u": {"in": 5}}), json!({"u": {}})],
+        );
+        assert_eq!(usage, None);
     }
 
     #[test]
