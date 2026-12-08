@@ -36,6 +36,69 @@ hook-entry and `hookSpecificOutput` verdict templates) is rendered by the generi
 - Scripted follow-ups use `claude -p --resume <SESSION_ID>` from the same env; the initial
   `system.session_id` supplies the id. Verified against `claude --help` on 2026-07-24.
 
+## Lean judge and responder dispatch
+
+A judge or responder reads one prompt file and writes one file, yet `exec_template` gives it the
+full agent session: every built-in tool, the skill inventory, every configured MCP server, and
+`--permission-mode bypassPermissions`. The descriptor's `judge_exec_template` and
+`responder_exec_template` differ from `exec_template` by one line and keep the `{mode_args}` slot,
+because `Write` needs the act-mode permission flag under a detached stdin:
+
+```sh
+--tools=Read,Write --disable-slash-commands --strict-mcp-config
+```
+
+- `--tools` is variadic, so it is written with `=` and followed by another flag, never by the
+  prompt.
+- `--tools=Read,Write` alone leaves MCP tools in the session: its `init` event listed 109 tools
+  on `claude` 2.1.337. `--strict-mcp-config` with no `--mcp-config` loads no MCP server.
+  `ENABLE_CLAUDEAI_MCP_SERVERS=false` removes only claude.ai connectors.
+- No other flag changed: the system prompt, session persistence, setting sources, and `--bare`
+  are untouched, because replacing what a judge is told about itself risks shifting verdicts.
+
+Verified on `claude` 2.1.339 on 2026-12-08 with `--model haiku`. Counts describe the machine the
+run used.
+
+**Stage 1** runs one responder-shaped prompt (read a prompt file, write one JSON file) from a plain
+directory with the exact flag layout above.
+
+| Check | Result |
+|---|---|
+| (a) exit status 0 | pass: 0 |
+| (b) verdict file written, parses, `verdict` is `done` | pass |
+| (c) `init.tools` lists exactly `Read` and `Write`, no `mcp__` tool | pass: 2 entries, 0 MCP tools |
+| (d) `init.skills` lists 0 entries | pass: 0 |
+| (e) `result.is_error` false, non-empty `result.text` | pass |
+| (f) stderr has no unknown-option or missing-prompt error | pass: empty |
+
+**Stage 2** runs a two-condition campaign through `run`, `dispatch`, and `ingest`, then
+`dispatch --judges` twice over the same two judge prompts: A with the judge on `exec_template`, B
+with the lean command frozen into the iteration's `dispatch.json`. B ran only after deleting A's
+verdicts.
+
+| Check | Result |
+|---|---|
+| (g) B printed `2/2 verdicts present`, exit 0 | pass |
+| (h) A and B verdicts parse and share the boolean `passed` | pass: `true` for both tasks in both runs |
+| (i) each B capture: `is_error` false, non-empty text, tools exactly `Read` and `Write`, 0 skills | pass |
+| (j) summed tokens of B at most 75% of A | pass: 54,963 against 333,586, ratio 0.165 |
+
+| `init` event count | A (`exec_template`) | B (lean) |
+|---|---|---|
+| tools | 311 | 2 |
+| of which MCP tools | 277 | 0 |
+| MCP servers | 4 | 0 |
+| skills | 85 | 0 |
+| slash commands | 124 | 0 |
+
+Cost: stage 1 $0.0016 for one call; stage 2 $0.0181 for the two eval agents, $0.0151 for variant A,
+and $0.0037 for variant B.
+
+Two prompts, both passing, show that the flags leave a judge able to read its prompt and write its
+verdict; they do not measure verdict drift across a rubric set. The responder template is verified
+by stage 1 only, a hand-written responder-shaped prompt, because the two templates are the same
+text.
+
 ## Permission mode
 
 Every act-mode dispatch — eval agent and judge alike — carries `--permission-mode

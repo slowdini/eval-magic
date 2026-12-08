@@ -99,6 +99,27 @@ cd <eval-root> && claude -p --output-format stream-json --verbose{mode_args}{mod
   </dev/null \
   > <outputs_dir>/claude-events.jsonl \
   2> <outputs_dir>/claude-stderr.log'''
+# A judge or responder reads one prompt file and writes one file, so it does not
+# need the eval agent's session. These two templates match `exec_template` except
+# for one line: `--tools=Read,Write` removes every built-in tool but `Read` and
+# `Write`, `--disable-slash-commands` removes the skill inventory, and
+# `--strict-mcp-config` (with no `--mcp-config`) removes MCP tools. `{mode_args}`
+# stays: `Write` needs the act-mode permission flag under a detached stdin.
+# Measured in docs/claude-notes.md → "Lean judge and responder dispatch".
+judge_exec_template = '''
+cd <eval-root> && claude -p --output-format stream-json --verbose{mode_args}{model_arg} \
+  --tools=Read,Write --disable-slash-commands --strict-mcp-config \
+  "Read the file at <dispatch_prompt_path> and follow its instructions exactly. When you finish, make your final response your closing summary." \
+  </dev/null \
+  > <outputs_dir>/claude-events.jsonl \
+  2> <outputs_dir>/claude-stderr.log'''
+responder_exec_template = '''
+cd <eval-root> && claude -p --output-format stream-json --verbose{mode_args}{model_arg} \
+  --tools=Read,Write --disable-slash-commands --strict-mcp-config \
+  "Read the file at <dispatch_prompt_path> and follow its instructions exactly. When you finish, make your final response your closing summary." \
+  </dev/null \
+  > <outputs_dir>/claude-events.jsonl \
+  2> <outputs_dir>/claude-stderr.log'''
 manifest_template = '''
 Harness dispatch (Claude Code):
 

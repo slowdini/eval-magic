@@ -201,9 +201,13 @@ fn prepare(
     let rounds_arg = format!("\"{}\"", rounds.to_string_lossy());
     let dispatch_path = iteration_dir(&cwd).join("dispatch.json");
     let mut dispatch = read_json(&dispatch_path);
-    dispatch["harness_descriptor"]["dispatch"]["exec_template"] = json!(format!(
+    let exec_template = format!(
         "{stub} <outputs_dir> <dispatch_prompt_path> initial{{mode_args}} <eval-root> {rounds_arg}"
-    ));
+    );
+    // A harness may declare its own responder command (claude-code does), which would
+    // otherwise run the real CLI; the stub answers both roles.
+    dispatch["harness_descriptor"]["dispatch"]["responder_exec_template"] = json!(&exec_template);
+    dispatch["harness_descriptor"]["dispatch"]["exec_template"] = json!(exec_template);
     dispatch["harness_descriptor"]["conversation"]["resume_exec_template"] = json!(format!(
         "{stub} <outputs_dir> <dispatch_prompt_path> resume-<round>{{mode_args}} <eval-root> \
          {rounds_arg} {{session_arg}} {{prompt_arg}}"
