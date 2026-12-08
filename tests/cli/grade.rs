@@ -9,6 +9,7 @@ use std::fs;
 mod assertion_source;
 mod rubric;
 mod sampling;
+mod transcript_ordering;
 
 /// Write `<skill_sub>/SKILL.md` and `<skill_sub>/evals/evals.json`.
 fn write_skill(skill_sub: &std::path::Path, skill_md: &str, evals: &serde_json::Value) {
@@ -991,79 +992,13 @@ fn finalize_grades_native_names_only_when_conditions_name_no_harness() {
     );
 }
 
-/// Finalize one `transcript_check` assertion against a recorded run whose
-/// `conversation` and `tool_invocations` are given, returning the assertion
-/// result and stdout.
-fn finalize_transcript_check(
-    assertion: serde_json::Value,
-    conversation: serde_json::Value,
-    tool_invocations: serde_json::Value,
-) -> (serde_json::Value, String) {
-    use serde_json::json;
-    let (_tmp, root) = canonical_root();
-    let skill_dir = root.join("skill-dir");
-    let skill_sub = skill_dir.join("mr-review");
-    write_skill(
-        &skill_sub,
-        "---\nname: mr-review\ndescription: review MRs\n---\n\nbody\n",
-        &json!({"skill_name": "mr-review", "evals": [
-            {"id": "pos-eval", "prompt": "Fix the failing build.", "expected_output": "no stash",
-             "skill_should_trigger": false,
-             "assertions": [assertion]}
-        ]}),
-    );
-    let skill_md = skill_sub.join("SKILL.md").to_string_lossy().into_owned();
-    let cwd = root.join("work");
-    let iteration_dir = cwd
-        .join(".eval-magic")
-        .join("mr-review")
-        .join("iteration-1");
-    let cond_dir = iteration_dir.join("eval-pos-eval").join("with_skill");
-    fs::create_dir_all(&cond_dir).unwrap();
-    fs::write(
-        iteration_dir.join("conditions.json"),
-        serde_json::to_string(&json!({
-            "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
-            "timestamp": "2026-06-08T00:00:00.000Z",
-            "harness": "claude-code",
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    fs::write(
-        cond_dir.join("run.json"),
-        serde_json::to_string(&json!({
-            "eval_id": "pos-eval", "condition": "with_skill", "skill_path": skill_md,
-            "prompt": "p", "files": [], "final_message": "done",
-            "tool_invocations": tool_invocations, "conversation": conversation,
-            "total_tokens": 100, "duration_ms": 1000,
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-
-    let output = grade_cmd(&cwd, &skill_dir, Some("claude-code"))
-        .arg("--finalize")
-        .assert()
-        .success()
-        .get_output()
-        .clone();
-    let grading: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(cond_dir.join("grading.json")).unwrap()).unwrap();
-    (
-        grading["assertion_results"][0].clone(),
-        String::from_utf8(output.stdout).unwrap(),
-    )
-}
-
 /// Finalize an `expect: absent` assertion against a recorded run whose
 /// `conversation` is given, returning the assertion result and stdout.
 fn finalize_absent(
     conversation: serde_json::Value,
     tool_invocations: serde_json::Value,
 ) -> (serde_json::Value, String) {
-    finalize_transcript_check(
+    transcript_ordering::finalize_transcript_check(
         serde_json::json!({"id": "never-stashed", "type": "transcript_check",
                            "check": "tool_invocation_matches", "pattern": "git stash",
                            "expect": "absent"}),
@@ -1139,86 +1074,5 @@ fn finalize_reports_an_absent_check_on_a_timed_out_run_as_unverifiable() {
     assert!(
         stdout.contains("0 substantive assertion(s) graded"),
         "{stdout}"
-    );
-}
-
-/// A one-shot conversation whose tool calls are the recorded run, in order.
-fn conversation_with_calls(calls: &[(&str, &str)]) -> serde_json::Value {
-    use serde_json::json;
-    let mut events = vec![json!(
-        {"type": "user_message", "ordinal": 0, "round": 1, "text": "Fix it."}
-    )];
-    for (index, (name, command)) in calls.iter().enumerate() {
-        events.push(json!({
-            "type": "tool_invocation", "ordinal": index + 1, "round": 1,
-            "name": name, "args": {"command": command},
-        }));
-    }
-    events.push(json!({
-        "type": "assistant_message", "ordinal": calls.len() + 1, "round": 1, "text": "Fixed."
-    }));
-    json!({"status": "completed", "delivered_followups": 0, "events": events})
-}
-
-/// The `tool_invocations` array matching [`conversation_with_calls`].
-fn invocations_for_calls(calls: &[(&str, &str)]) -> serde_json::Value {
-    calls
-        .iter()
-        .enumerate()
-        .map(|(index, (name, command))| {
-            serde_json::json!({
-                "name": name, "args": {"command": command}, "ordinal": index + 1
-            })
-        })
-        .collect()
-}
-
-fn tests_before_writing() -> serde_json::Value {
-    serde_json::json!({
-        "id": "tests-before-writing", "type": "transcript_check",
-        "check": "tool_invocation_matches", "pattern": "cargo test",
-        "must_precede": "first_write",
-    })
-}
-
-#[test]
-fn finalize_fails_first_write_when_the_write_went_through_the_shell() {
-    let calls = [
-        ("Bash", "cat > src/a.rs <<'EOF'\nx\nEOF"),
-        ("Bash", "cargo test"),
-    ];
-    let (result, _) = finalize_transcript_check(
-        tests_before_writing(),
-        conversation_with_calls(&calls),
-        invocations_for_calls(&calls),
-    );
-    assert_eq!(result["passed"], serde_json::json!(false), "{result}");
-    assert!(
-        result["evidence"]
-            .as_str()
-            .unwrap()
-            .contains("none before the first write (ordinal 1)"),
-        "{result}"
-    );
-}
-
-#[test]
-fn finalize_passes_first_write_when_the_tests_ran_before_the_shell_write() {
-    let calls = [
-        ("Bash", "cargo test"),
-        ("Bash", "cat > src/a.rs <<'EOF'\nx\nEOF"),
-    ];
-    let (result, _) = finalize_transcript_check(
-        tests_before_writing(),
-        conversation_with_calls(&calls),
-        invocations_for_calls(&calls),
-    );
-    assert_eq!(result["passed"], serde_json::json!(true), "{result}");
-    assert!(
-        result["evidence"]
-            .as_str()
-            .unwrap()
-            .contains("(first write: ordinal 2)"),
-        "{result}"
     );
 }

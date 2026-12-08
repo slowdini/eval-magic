@@ -59,6 +59,12 @@ pub struct AssertionTranscriptCheck {
     /// be (`absent`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect: Option<TranscriptExpectation>,
+    /// Requires the match at or after the last write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub must_follow: Option<MustFollow>,
+    /// Regex over the path a write targets; narrows `first_write` and `last_write`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_pattern: Option<String>,
     /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
     /// without counting it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -209,6 +215,13 @@ pub enum MustPrecede {
     CompletionClaim,
     FirstWrite,
     Any,
+}
+
+/// Lower ordering bound for a transcript check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MustFollow {
+    LastWrite,
 }
 
 /// How an eval's `files` overlay is recorded in its task repository's history.
@@ -1129,6 +1142,32 @@ mod tests {
         // Absent optionals are omitted, not emitted as null.
         assert!(out.get("pattern").is_none());
         assert!(out.get("must_precede").is_none());
+    }
+
+    #[test]
+    fn transcript_check_roundtrips_must_follow_and_write_pattern() {
+        let parsed: Assertion = serde_json::from_value(json!({
+            "id": "a", "type": "transcript_check", "check": "tool_invocation_matches",
+            "pattern": "x", "must_follow": "last_write", "write_pattern": "src/"
+        }))
+        .unwrap();
+        let Assertion::TranscriptCheck(check) = &parsed else {
+            panic!("expected transcript_check variant");
+        };
+        assert_eq!(check.must_follow, Some(MustFollow::LastWrite));
+        assert_eq!(check.write_pattern.as_deref(), Some("src/"));
+        let out = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(out["must_follow"], json!("last_write"));
+        assert_eq!(out["write_pattern"], json!("src/"));
+
+        let plain: Assertion = serde_json::from_value(json!({
+            "id": "a", "type": "transcript_check", "check": "tool_invocation_matches",
+            "pattern": "x"
+        }))
+        .unwrap();
+        let out = serde_json::to_value(&plain).unwrap();
+        assert!(out.get("must_follow").is_none());
+        assert!(out.get("write_pattern").is_none());
     }
 
     #[test]

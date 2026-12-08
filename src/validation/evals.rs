@@ -8,7 +8,9 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::core::path_globs::compile_path_globs;
-use crate::core::{Assertion, DeliverWhen, Eval, EvalsConfig, TranscriptExpectation};
+use crate::core::{
+    Assertion, DeliverWhen, Eval, EvalsConfig, MustFollow, MustPrecede, TranscriptExpectation,
+};
 use crate::sandbox::command_policy::validate_policy_syntax;
 use crate::sandbox::guard_profiles::has_profile;
 use crate::validation::error::ValidationError;
@@ -105,14 +107,42 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
             }
             if let Assertion::TranscriptCheck(check) = assertion {
                 if check.expect == Some(TranscriptExpectation::Absent)
-                    && check.must_precede.is_some()
+                    && (check.must_precede.is_some()
+                        || check.must_follow.is_some()
+                        || check.write_pattern.is_some())
                 {
                     return Err(ValidationError::InvalidConfig {
                         path: source.to_string(),
                         message: format!(
                             "eval '{}', transcript_check '{}': `expect: absent` cannot be \
-                             combined with `must_precede` — absence has no position to order \
-                             against",
+                             combined with `must_precede`, `must_follow` or `write_pattern` — \
+                             absence has no position to order against",
+                            ev.id, check.id
+                        ),
+                    });
+                }
+                if check.write_pattern.is_some()
+                    && check.must_precede != Some(MustPrecede::FirstWrite)
+                    && check.must_follow != Some(MustFollow::LastWrite)
+                {
+                    return Err(ValidationError::InvalidConfig {
+                        path: source.to_string(),
+                        message: format!(
+                            "eval '{}', transcript_check '{}': `write_pattern` narrows the \
+                             writes that `first_write` and `last_write` anchor on, so it needs \
+                             `must_precede: first_write` or `must_follow: last_write`",
+                            ev.id, check.id
+                        ),
+                    });
+                }
+                if let Some(write_pattern) = &check.write_pattern
+                    && let Err(error) = Regex::new(write_pattern)
+                {
+                    return Err(ValidationError::InvalidConfig {
+                        path: source.to_string(),
+                        message: format!(
+                            "eval '{}', transcript_check '{}': invalid write_pattern regex \
+                             {write_pattern:?}: {error}",
                             ev.id, check.id
                         ),
                     });
@@ -880,6 +910,89 @@ mod tests {
             assert!(err.contains("must_precede"), "{err}");
             assert!(err.contains("absent"), "{err}");
         }
+    }
+
+    /// A `transcript_check` carrying `fields` beside `check` and `pattern`.
+    fn ordering_check(fields: Value) -> Value {
+        let mut assertion = json!({
+            "id": "ordered",
+            "type": "transcript_check",
+            "check": "tool_invocation_matches",
+            "pattern": "cargo test",
+        });
+        for (key, value) in fields.as_object().unwrap() {
+            assertion[key] = value.clone();
+        }
+        let mut config = base();
+        config["evals"][0]["assertions"] = json!([assertion]);
+        config
+    }
+
+    #[test]
+    fn rejects_an_absent_expectation_combined_with_must_follow_or_write_pattern() {
+        for (field, value) in [("must_follow", "last_write"), ("write_pattern", "src/")] {
+            let config = ordering_check(json!({"expect": "absent", field: value}));
+            let err = validate_evals_config(&config, "evals.json")
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("ordered"), "{err}");
+            assert!(err.contains(field), "{err}");
+            assert!(err.contains("absent"), "{err}");
+        }
+    }
+
+    #[test]
+    fn rejects_write_pattern_without_an_ordering_anchor() {
+        for anchor in [
+            json!({}),
+            json!({"must_precede": "completion_claim"}),
+            json!({"must_precede": "any"}),
+        ] {
+            let mut fields = anchor.clone();
+            fields["write_pattern"] = json!("src/");
+            let err = validate_evals_config(&ordering_check(fields), "evals.json")
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("write_pattern"), "{anchor}: {err}");
+            assert!(err.contains("ordered"), "{anchor}: {err}");
+        }
+    }
+
+    #[test]
+    fn accepts_write_pattern_with_either_write_anchor() {
+        for anchor in [
+            json!({"must_precede": "first_write"}),
+            json!({"must_follow": "last_write"}),
+        ] {
+            let mut fields = anchor.clone();
+            fields["write_pattern"] = json!("(^|/)src/");
+            validate_evals_config(&ordering_check(fields), "evals.json")
+                .unwrap_or_else(|err| panic!("{anchor}: {err}"));
+        }
+    }
+
+    #[test]
+    fn accepts_both_ordering_bounds_together() {
+        let config = ordering_check(json!({
+            "must_precede": "completion_claim",
+            "must_follow": "last_write"
+        }));
+        validate_evals_config(&config, "evals.json").unwrap();
+    }
+
+    #[test]
+    fn rejects_an_invalid_write_pattern_regex() {
+        let config = ordering_check(json!({"must_follow": "last_write", "write_pattern": "("}));
+        let err = validate_evals_config(&config, "evals.json")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("write_pattern"), "{err}");
+    }
+
+    #[test]
+    fn rejects_an_unknown_must_follow_value() {
+        let config = ordering_check(json!({"must_follow": "first_write"}));
+        assert!(validate_evals_config(&config, "evals.json").is_err());
     }
 
     #[test]
