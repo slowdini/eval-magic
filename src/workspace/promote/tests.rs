@@ -55,8 +55,8 @@ fn opts<'a>(f: &'a Fixture, iteration: u32) -> PromoteOptions<'a> {
 const CONDITIONS: &str = r#"{
   "mode": "new-skill",
   "conditions": [
-    { "name": "with_skill", "skill_path": "/x/SKILL.md" },
-    { "name": "without_skill", "skill_path": null }
+    { "name": "with_skill", "blind_key": "k-with_skill", "skill_path": "/x/SKILL.md" },
+    { "name": "without_skill", "blind_key": "k-without_skill", "skill_path": null }
   ],
   "timestamp": "2026-05-27T00:00:00.000Z",
   "harness": "claude-code"
@@ -240,8 +240,8 @@ fn records_agent_and_judge_models_when_provided() {
 const CONDITIONS_WITH_PROVENANCE: &str = r#"{
   "mode": "new-skill",
   "conditions": [
-    { "name": "with_skill", "skill_path": "/x/SKILL.md" },
-    { "name": "without_skill", "skill_path": null }
+    { "name": "with_skill", "blind_key": "k-with_skill", "skill_path": "/x/SKILL.md" },
+    { "name": "without_skill", "blind_key": "k-without_skill", "skill_path": null }
   ],
   "timestamp": "2026-05-27T00:00:00.000Z",
   "harness": "claude-code",

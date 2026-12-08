@@ -5,6 +5,7 @@
 //! - [`context`]      — `RunContext` detection from parsed flags / environment
 //! - [`capabilities`] — per-harness run-option capabilities
 //! - [`git`]          — git spawned with the operator's configuration held off
+//! - [`layout`]       — every on-disk name derived from a skill, an iteration or a condition
 //! - [`runtime`]      — runtime helpers (plain git spawning, POSIX shell discovery)
 //! - [`timing`]       — run timing measurements and per-metric provenance
 //!
@@ -16,6 +17,7 @@ pub mod context;
 pub mod fs;
 pub mod git;
 pub mod grading;
+pub mod layout;
 pub mod path_globs;
 pub mod runtime;
 pub mod timing;

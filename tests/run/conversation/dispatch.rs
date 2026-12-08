@@ -111,7 +111,7 @@ fn a_failing_task_is_recorded_and_the_rest_of_the_batch_still_runs() {
 outputs=$1
 eval_root=$2
 case "$eval_root" in
-  *-with_skill) exit 9 ;;
+  *WITH_SKILL_ENV) exit 9 ;;
 esac
 printf '%s
 ' '{"type":"thread.started","thread_id":"session-1"}' > "$outputs/codex-events.jsonl"
@@ -119,7 +119,8 @@ printf '%s
 ' '{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"Done."}}' >> "$outputs/codex-events.jsonl"
 printf '%s
 ' '{"type":"turn.completed","usage":{"input_tokens":2,"output_tokens":3}}' >> "$outputs/codex-events.jsonl"
-"#,
+"#
+        .replace("WITH_SKILL_ENV", &cli_env_name(&cwd, "g1", "with_skill")),
     )
     .unwrap();
     stub_exec_template(
@@ -178,7 +179,7 @@ outputs=$1
 eval_root=$2
 exe=$3
 case "$eval_root" in
-  *-with_skill) "$exe" __fixture --sleep-ms 5000 ;;
+  *WITH_SKILL_ENV) "$exe" __fixture --sleep-ms 5000 ;;
 esac
 printf '%s
 ' '{"type":"thread.started","thread_id":"session-1"}' > "$outputs/codex-events.jsonl"
@@ -186,7 +187,8 @@ printf '%s
 ' '{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"Done."}}' >> "$outputs/codex-events.jsonl"
 printf '%s
 ' '{"type":"turn.completed","usage":{"input_tokens":2,"output_tokens":3}}' >> "$outputs/codex-events.jsonl"
-"#,
+"#
+        .replace("WITH_SKILL_ENV", &cli_env_name(&cwd, "g1", "with_skill")),
     )
     .unwrap();
     stub_exec_template(

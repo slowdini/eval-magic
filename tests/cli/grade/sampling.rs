@@ -29,7 +29,7 @@ fn sampled_judge_paths_reject_colliding_authored_assertion_ids() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": null}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": null}],
             "timestamp": "2026-08-23T00:00:00Z",
             "harness": "codex"
         }))
@@ -83,7 +83,7 @@ fn grade_emits_resolved_judge_samples_with_unique_paths_and_shared_evidence() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": null}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": null}],
             "timestamp": "2026-08-23T00:00:00Z",
             "harness": "codex",
             "judge_samples": 2
@@ -197,7 +197,7 @@ fn finalize_keeps_each_sample_and_counts_a_missing_response_as_one_fail_vote() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "without_skill", "skill_path": null}],
+            "conditions": [{"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null}],
             "timestamp": "2026-08-23T00:00:00Z",
             "harness": "codex"
         }))

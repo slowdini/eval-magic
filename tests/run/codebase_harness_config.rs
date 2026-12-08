@@ -339,7 +339,7 @@ fn revision_mode_excludes_codebase_skill_sources_from_both_arms() {
         .success();
 
     for condition in ["old_skill", "new_skill"] {
-        let env = iteration_dir(&cwd).join(format!("env-g1-{condition}"));
+        let env = cli_env_dir(&cwd, "g1", condition);
         assert!(
             !env.join(".claude/skills/mr-review").exists(),
             "{condition}: the codebase subject source remained discoverable"

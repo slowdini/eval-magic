@@ -27,12 +27,12 @@ fn default_run_auto_arms_guard_in_each_env() {
         let env = cli_env_dir(&cwd, "g1", condition);
         assert!(
             env.join(".claude/settings.local.json").exists(),
-            "guard hook staged in env-g1-{condition}"
+            "guard hook staged in the {condition} env"
         );
         assert!(
             env.join(".claude/skills/.slow-powers-eval-guard.json")
                 .exists(),
-            "guard marker armed in env-g1-{condition}"
+            "guard marker armed in the {condition} env"
         );
     }
 }

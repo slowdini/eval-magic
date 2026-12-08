@@ -1,0 +1,140 @@
+//! Every on-disk name derived from a skill, an iteration or a condition.
+//!
+//! Names are built here and nowhere else, so a later change to the layout is a change to
+//! this file.
+
+use std::path::{Path, PathBuf};
+
+use crate::core::fs::fnv1a_hex;
+
+/// The skill and iteration names an iteration directory spells:
+/// `<workspace>/<skill>/iteration-N`. A missing component is the empty string.
+fn path_names(iteration_dir: &Path) -> (String, String) {
+    let name = |path: Option<&Path>| {
+        path.and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    (name(iteration_dir.parent()), name(Some(iteration_dir)))
+}
+
+/// The opaque key that names `condition` on disk for the iteration at `iteration_dir`.
+///
+/// `c` followed by eight lowercase hex digits. The key is a function of the skill name, the
+/// iteration and the condition alone, so every reader that holds the iteration directory
+/// computes the same one. It is deterministic and not secret: it keeps the condition name out
+/// of the paths an agent can see, and nothing more. `conditions.json` records each key beside
+/// its condition as the operator's way back from a directory name.
+///
+/// Takes the iteration directory itself. An env or cell directory yields a different key.
+pub fn blind_key(iteration_dir: &Path, condition: &str) -> String {
+    let (skill, iteration) = path_names(iteration_dir);
+    let digest = fnv1a_hex(format!("{skill}\0{iteration}\0{condition}").as_bytes());
+    format!("c{}", &digest[..8])
+}
+
+/// The directory that holds the iteration's task environments.
+pub fn envs_dir(iteration_dir: &Path) -> PathBuf {
+    iteration_dir.to_path_buf()
+}
+
+/// The task environment for `(group, condition)`, or for run `run_index` of a multi-run task.
+pub fn env_dir(
+    iteration_dir: &Path,
+    group_id: &str,
+    condition: &str,
+    run_index: Option<u32>,
+) -> PathBuf {
+    let base = format!("env-{group_id}-{}", blind_key(iteration_dir, condition));
+    let name = match run_index {
+        Some(k) => format!("{base}-run-{k}"),
+        None => base,
+    };
+    envs_dir(iteration_dir).join(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONDITIONS: [&str; 4] = ["with_skill", "without_skill", "old_skill", "new_skill"];
+
+    #[test]
+    fn blind_key_has_the_documented_shape() {
+        let key = blind_key(Path::new("/ws/mr-review/iteration-1"), "with_skill");
+        assert_eq!(key.len(), 9, "{key}");
+        assert!(key.starts_with('c'), "{key}");
+        assert!(
+            key[1..]
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+            "{key}"
+        );
+    }
+
+    #[test]
+    fn blind_key_is_pinned_for_a_known_input() {
+        // Changing this digest orphans every existing iteration.
+        let iteration = Path::new("/ws/mr-review/iteration-1");
+        assert_eq!(blind_key(iteration, "with_skill"), "c0786ef67");
+        assert_eq!(blind_key(iteration, "without_skill"), "c28c98902");
+    }
+
+    #[test]
+    fn blind_key_depends_only_on_skill_iteration_and_condition() {
+        let key = blind_key(Path::new("/ws/mr-review/iteration-1"), "with_skill");
+        assert_eq!(
+            key,
+            blind_key(Path::new("/elsewhere/mr-review/iteration-1"), "with_skill"),
+            "the workspace root is not part of the key"
+        );
+        assert_ne!(
+            key,
+            blind_key(Path::new("/ws/mr-review/iteration-2"), "with_skill"),
+            "a different iteration"
+        );
+        assert_ne!(
+            key,
+            blind_key(Path::new("/ws/other-skill/iteration-1"), "with_skill"),
+            "a different skill"
+        );
+        let keys: std::collections::BTreeSet<String> = CONDITIONS
+            .iter()
+            .map(|condition| blind_key(Path::new("/ws/mr-review/iteration-1"), condition))
+            .collect();
+        assert_eq!(keys.len(), 4, "each condition gets its own key: {keys:?}");
+    }
+
+    #[test]
+    fn blind_key_does_not_contain_the_condition_name() {
+        for name in CONDITIONS {
+            let key = blind_key(Path::new("/ws/mr-review/iteration-1"), name);
+            assert!(!key.contains(name), "{key} contains {name}");
+        }
+    }
+
+    #[test]
+    fn blind_key_is_total_for_degenerate_paths() {
+        for path in ["iteration-1", ""] {
+            assert_eq!(
+                blind_key(Path::new(path), "with_skill").len(),
+                9,
+                "{path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn env_dir_appends_group_key_and_run_suffix() {
+        let iteration = Path::new("/ws/mr-review/iteration-2");
+        let key = blind_key(iteration, "without_skill");
+        assert_eq!(
+            env_dir(iteration, "g2", "without_skill", None),
+            iteration.join(format!("env-g2-{key}"))
+        );
+        assert_eq!(
+            env_dir(iteration, "g2", "without_skill", Some(3)),
+            iteration.join(format!("env-g2-{key}-run-3"))
+        );
+    }
+}

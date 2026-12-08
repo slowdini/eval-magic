@@ -126,8 +126,8 @@ fn new_skill_conditions(iteration_dir: &std::path::Path, skill_md: &str) {
         serde_json::to_string(&serde_json::json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_md},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -400,8 +400,8 @@ fn aggregate_surfaces_live_source_reads() {
         serde_json::to_string(&json!({
             "mode": "revision",
             "conditions": [
-                {"name": "old_skill", "skill_path": skill_md},
-                {"name": "new_skill", "skill_path": skill_md},
+                {"name": "old_skill", "blind_key": "k-old_skill", "skill_path": skill_md},
+                {"name": "new_skill", "blind_key": "k-new_skill", "skill_path": skill_md},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z", "harness": "claude-code",
         }))

@@ -413,10 +413,12 @@ source directory is not carried into the environment; the run warns when the sou
 
 ## Verify the result
 
-From a prepared iteration directory, inspect one environment:
+Environments are named by an opaque key, recorded as `blind_key` per condition in
+`conditions.json`, so a directory name does not say which condition it holds. `dispatch.json` lists
+each task's `eval_root`. From a prepared iteration directory, inspect one environment:
 
 ```sh
-cd env-g1-with_skill
+cd "$(jq -r '.tasks[0].eval_root' dispatch.json)"
 git log --oneline | head
 git remote -v
 git rev-parse refs/eval-magic/baseline HEAD

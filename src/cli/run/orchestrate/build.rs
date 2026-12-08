@@ -22,10 +22,11 @@ use super::super::overlays::{overlay_file_pairs, plan_source_text};
 use super::super::runbook::{RunbookContext, build_runbook};
 use super::super::staging::skills_dir_for_harness;
 use super::super::util::unguarded_notice;
-use super::envs::{EnvLayoutInput, env_targets, task_env_root_for_run, task_run_indices};
+use super::envs::{EnvLayoutInput, env_targets, task_run_indices};
 use super::{Resolved, RunOptions, Staged};
 use crate::cli::command_target_args;
 use crate::core::fs::{artifact_path, write_json};
+use crate::core::layout;
 
 /// The task's outputs dir under the env's hidden outputs directory.
 ///
@@ -69,12 +70,14 @@ pub(super) fn write_dispatch(
         conditions: vec![
             ConditionEntry {
                 name: r.cond_a.to_string(),
+                blind_key: layout::blind_key(&r.iteration_dir, r.cond_a),
                 skill_path: condition_skill_path(&r.skill_path_a),
                 staged_skill_slug: Some(staged.cond_a_slug.clone()),
                 skills: multi_skill.then(|| cond_a_roster.clone()),
             },
             ConditionEntry {
                 name: r.cond_b.to_string(),
+                blind_key: layout::blind_key(&r.iteration_dir, r.cond_b),
                 skill_path: condition_skill_path(&r.skill_path_b),
                 staged_skill_slug: Some(staged.cond_b_slug.clone()),
                 skills: multi_skill.then(|| cond_b_roster.clone()),
@@ -227,12 +230,8 @@ pub(super) fn write_dispatch(
                         (cond_dir.join(format!("run-{run_idx}")), Some(run_idx))
                     };
                     let env_run_index = (group.runs > 1).then_some(run_idx);
-                    let env_root = task_env_root_for_run(
-                        &r.iteration_dir,
-                        &group.id,
-                        cond_name,
-                        env_run_index,
-                    );
+                    let env_root =
+                        layout::env_dir(&r.iteration_dir, &group.id, cond_name, env_run_index);
                     let env_root_str = env_root.to_string_lossy().into_owned();
                     let staged_path = staged_skill_path_for(&env_root, ctx.harness, cond_slug);
                     let task_roster = task_roster(condition_roster, &env_root, ctx.harness);
@@ -384,7 +383,7 @@ pub(super) fn write_dispatch(
                             // Same env, same spelling as the task's `eval_root`
                             // — the two fields are joined on by readers of
                             // dispatch.json.
-                            "dir": artifact_path(&task_env_root_for_run(
+                            "dir": artifact_path(&layout::env_dir(
                                 &r.iteration_dir,
                                 &g.id,
                                 cond,

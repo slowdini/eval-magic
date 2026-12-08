@@ -72,7 +72,7 @@ fn assertions_authored_after_the_run_are_what_grade_measures() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": staged_skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": staged_skill_md}],
             "timestamp": "2026-08-31T00:00:00.000Z",
             "harness": "claude-code",
         }))
@@ -185,7 +185,7 @@ fn a_reworded_rubric_reports_the_verdict_it_would_reuse_as_stale() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
             "timestamp": "2026-08-31T00:00:00.000Z",
             "harness": "claude-code",
         }))

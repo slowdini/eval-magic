@@ -66,7 +66,7 @@ fn grade_codex_staged_run_uses_llm_meta_check_with_skill_content() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md, "staged_skill_slug": "slow-powers-eval-1-with_skill__mr-review"}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md, "staged_skill_slug": "slow-powers-eval-1-with_skill__mr-review"}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "codex",
         }))
@@ -143,8 +143,8 @@ fn grade_omits_meta_check_for_negative_evals() {
         serde_json::to_string(&json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_md},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -219,8 +219,8 @@ fn grade_next_step_names_finalize() {
         serde_json::to_string(&json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_md},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -289,7 +289,7 @@ fn grade_warns_for_undispatched_cells_but_not_for_evals_left_out_of_the_run() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
         }))
@@ -358,7 +358,7 @@ fn diff_scope_names_each_unmeasurable_task_on_stderr() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
         }))
@@ -438,7 +438,7 @@ fn finalize_names_each_missing_judge_response_on_stderr() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
         }))
@@ -510,8 +510,8 @@ fn grade_emits_and_finalizes_per_nested_run_dir() {
         serde_json::to_string(&json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_md},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -614,8 +614,8 @@ fn grade_fails_fast_on_malformed_run_record() {
         serde_json::to_string(&json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_sub.join("SKILL.md").to_string_lossy()},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_sub.join("SKILL.md").to_string_lossy()},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -673,8 +673,8 @@ fn grade_writes_prompt_files_and_drops_inline_prompt() {
         serde_json::to_string(&json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_md},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -781,7 +781,7 @@ fn grade_finalize_folds_responses_into_grading() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md, "staged_skill_slug": slug}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md, "staged_skill_slug": slug}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
         }))
@@ -871,7 +871,7 @@ fn finalize_grades_a_shell_role_pattern_across_harness_tool_names() {
             iteration_dir.join("conditions.json"),
             serde_json::to_string(&json!({
                 "mode": "new-skill",
-                "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+                "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
                 "timestamp": "2026-06-08T00:00:00.000Z",
                 "harness": harness,
             }))
@@ -956,7 +956,7 @@ fn finalize_grades_native_names_only_when_conditions_name_no_harness() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
             "timestamp": "2026-06-08T00:00:00.000Z",
         }))
         .unwrap(),
@@ -1024,7 +1024,7 @@ fn finalize_transcript_check(
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
         }))

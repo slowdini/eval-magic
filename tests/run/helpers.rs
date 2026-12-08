@@ -94,17 +94,31 @@ pub fn iteration_dir(cwd: &Path) -> PathBuf {
 }
 
 /// A per-`(group, condition)` env dir — the cwd each `claude -p`/`codex exec`
-/// subprocess runs from: `iteration-N/env-<group>-<condition>/`. Each holds only
-/// that condition's skill (or none, for the control arm) and its eval's overlays.
-/// Staging, overlays, and the guard marker all land under here, below
-/// `iteration_dir`; `RUNBOOK.md` lives above it in `iteration_dir`.
+/// subprocess runs from. Its name carries the condition's opaque blind key, not the
+/// condition name, and the library builds it. Each holds only that condition's skill
+/// (or none, for the control arm) and its eval's overlays. Staging, overlays, and the
+/// guard marker all land under here, below `iteration_dir`; `RUNBOOK.md` lives above
+/// it in `iteration_dir`.
 pub fn cli_env_dir(cwd: &Path, group: &str, condition: &str) -> PathBuf {
-    iteration_dir(cwd).join(format!("env-{group}-{condition}"))
+    eval_magic::core::layout::env_dir(&iteration_dir(cwd), group, condition, None)
+}
+
+/// `cli_env_dir` for run `run` (1-based) of a multi-run task.
+pub fn cli_env_dir_for_run(cwd: &Path, group: &str, condition: &str, run: u32) -> PathBuf {
+    eval_magic::core::layout::env_dir(&iteration_dir(cwd), group, condition, Some(run))
+}
+
+/// The last path component of `cli_env_dir`.
+pub fn cli_env_name(cwd: &Path, group: &str, condition: &str) -> String {
+    cli_env_dir(cwd, group, condition)
+        .file_name()
+        .expect("an env dir has a name")
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Staged skill names under the default single-group `with_skill` env's harness
-/// skills dir (`env-g1-with_skill/.claude/skills`), excluding the staging
-/// manifest, sorted.
+/// skills dir, excluding the staging manifest, sorted.
 pub fn env_staged_entries(cwd: &Path) -> Vec<String> {
     staged_entries(&cli_env_dir(cwd, "g1", "with_skill").join(".claude/skills"))
 }

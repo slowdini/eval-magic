@@ -47,8 +47,8 @@ impl Fixture {
             serde_json::to_string_pretty(&json!({
                 "mode": "new-skill",
                 "conditions": [
-                    {"name": "with_skill", "skill_path": "/copied/demo/SKILL.md"},
-                    {"name": "without_skill", "skill_path": null}
+                    {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": "/copied/demo/SKILL.md"},
+                    {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null}
                 ],
                 "timestamp": "2026-08-23T12:00:00.000Z"
             }))
@@ -209,8 +209,8 @@ fn compare_preserves_revision_condition_names_and_embedded_provenance() {
             "mode": "revision",
             "baseline": "baseline",
             "conditions": [
-                {"name": "old_skill", "skill_path": "/copied/old/SKILL.md"},
-                {"name": "new_skill", "skill_path": "/copied/new/SKILL.md"}
+                {"name": "old_skill", "blind_key": "k-old_skill", "skill_path": "/copied/old/SKILL.md"},
+                {"name": "new_skill", "blind_key": "k-new_skill", "skill_path": "/copied/new/SKILL.md"}
             ],
             "timestamp": "2026-08-23T12:00:00.000Z"
         }))

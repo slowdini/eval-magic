@@ -46,7 +46,7 @@ fn finalize_folds_command_check_result_into_normal_pass_rate() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "without_skill", "skill_path": null}],
+            "conditions": [{"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code"
         }))
@@ -130,7 +130,7 @@ fn an_incomplete_task_with_a_cached_command_check_warns_not_to_resume() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": null}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": null}],
             "timestamp": "2026-08-31T00:00:00.000Z",
             "harness": "claude-code"
         }))

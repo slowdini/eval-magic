@@ -368,7 +368,7 @@ fn multi_run_envs_are_provisioned_from_one_cached_materialization() {
 
     for condition in ["with_skill", "without_skill"] {
         for run in [1, 2] {
-            let env = iteration.join(format!("env-g1-{condition}-run-{run}"));
+            let env = cli_env_dir_for_run(&cwd, "g1", condition, run);
             assert_eq!(
                 fs::read_to_string(env.join("src/main.rs")).unwrap(),
                 "fn main() {}

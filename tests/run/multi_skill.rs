@@ -106,7 +106,10 @@ fn conditions_and_dispatch_record_the_ordered_treatment_roster() {
         );
         assert!(condition_skill.get("staged_skill_path").is_none());
         let staged_path = task_skill["staged_skill_path"].as_str().unwrap();
-        assert!(staged_path.contains("/env-g1-with_skill/.claude/skills/"));
+        assert!(staged_path.contains(&format!(
+            "/{}/.claude/skills/",
+            cli_env_name(&cwd, "g1", "with_skill")
+        )));
         assert!(staged_path.ends_with("/SKILL.md"));
     }
     assert_eq!(dispatch["tasks"][1]["skills"], json!([]));

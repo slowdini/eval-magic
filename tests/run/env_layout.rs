@@ -21,7 +21,7 @@ fn stages_into_env_not_cwd() {
         .assert()
         .success();
 
-    // The staged skill lands under env-g1-with_skill/.claude/skills, not the
+    // The staged skill lands under the with_skill env's .claude/skills, not the
     // invocation cwd.
     assert_eq!(
         env_staged_entries(&cwd),
@@ -267,6 +267,76 @@ fn every_dispatch_has_a_private_env_and_a_post_guard_baseline_ref() {
     }
 }
 
+/// The env directory is the cwd the agent sees, so its name must not spell the
+/// arm. The operator's way back from the name is `blind_key` in `conditions.json`.
+#[test]
+fn env_directories_are_named_by_the_blind_key_recorded_in_conditions_json() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+
+    let conditions = read_json(&iteration_dir(&cwd).join("conditions.json"));
+    let entries = conditions["conditions"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    let mut keys = HashSet::new();
+    for entry in entries {
+        let name = entry["name"].as_str().unwrap();
+        let key = entry["blind_key"].as_str().unwrap();
+        assert_eq!(key.len(), 9, "{key}");
+        assert!(key.starts_with('c'), "{key}");
+        assert!(
+            key[1..]
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+            "the key is lowercase hex after the prefix: {key}"
+        );
+        keys.insert(key.to_string());
+        let env = cli_env_dir(&cwd, "g1", name);
+        assert!(env.is_dir(), "{}", env.display());
+        assert_eq!(
+            env.file_name().unwrap().to_string_lossy(),
+            format!("env-g1-{key}")
+        );
+    }
+    assert_eq!(keys.len(), 2, "the two conditions get different keys");
+
+    // dispatch.json is how an operator finds an env.
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    for task in dispatch["tasks"].as_array().unwrap() {
+        let condition = task["condition"].as_str().unwrap();
+        assert_eq!(
+            fs::canonicalize(task["eval_root"].as_str().unwrap()).unwrap(),
+            fs::canonicalize(cli_env_dir(&cwd, "g1", condition)).unwrap()
+        );
+    }
+    let listed: HashSet<std::path::PathBuf> = dispatch["groups"][0]["envs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|env| fs::canonicalize(env["dir"].as_str().unwrap()).unwrap())
+        .collect();
+    let expected: HashSet<std::path::PathBuf> = ["with_skill", "without_skill"]
+        .into_iter()
+        .map(|condition| fs::canonicalize(cli_env_dir(&cwd, "g1", condition)).unwrap())
+        .collect();
+    assert_eq!(listed, expected);
+
+    // No directory name spells the arm.
+    for entry in fs::read_dir(iteration_dir(&cwd)).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(
+            name != "env-g1-with_skill" && name != "env-g1-without_skill",
+            "an env directory still carries the condition name: {name}"
+        );
+    }
+}
+
 #[test]
 fn dispatch_outputs_live_under_env() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -296,7 +366,7 @@ fn dispatch_outputs_live_under_env() {
         let outputs_dir = fs::canonicalize(task["outputs_dir"].as_str().unwrap()).unwrap();
         assert!(
             outputs_dir.starts_with(&outputs_root),
-            "outputs_dir under env-g1-{cond}/.eval-magic-outputs/: {}",
+            "outputs_dir under the {cond} env's .eval-magic-outputs/: {}",
             outputs_dir.display()
         );
         // run.json / timing.json are eval-magic meta: above the env, in iteration-N/.
@@ -492,7 +562,7 @@ fn env_contains_only_the_staged_skill_no_repo_leakage() {
         .assert()
         .success();
 
-    // env-g1-with_skill/.claude/skills holds only the staged skill-under-test.
+    // The with_skill env's .claude/skills holds only the staged skill-under-test.
     assert_eq!(
         env_staged_entries(&cwd),
         vec!["slow-powers-eval-1-with_skill__mr-review"]

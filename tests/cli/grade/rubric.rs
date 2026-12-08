@@ -35,7 +35,7 @@ fn rubric_iteration_with_judge_samples(
     fs::create_dir_all(&cell).unwrap();
     let mut conditions = json!({
         "mode": "new-skill",
-        "conditions": [{"name": "without_skill", "skill_path": null}],
+        "conditions": [{"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null}],
         "timestamp": "2026-08-23T00:00:00Z",
         "harness": "codex"
     });

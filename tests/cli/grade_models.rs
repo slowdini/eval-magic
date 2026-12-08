@@ -62,7 +62,7 @@ fn grade_defaults_judge_tasks_to_recorded_judge_model() {
         iteration_dir.join("conditions.json"),
         serde_json::to_string(&json!({
             "mode": "new-skill",
-            "conditions": [{"name": "with_skill", "skill_path": skill_md, "staged_skill_slug": "slow-powers-eval-1-with_skill__mr-review"}],
+            "conditions": [{"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md, "staged_skill_slug": "slow-powers-eval-1-with_skill__mr-review"}],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "codex",
             "judge_model": "run-default-judge",

@@ -38,8 +38,8 @@ fn detect_stray_writes_reports_live_source_reads() {
         serde_json::to_string(&json!({
             "mode": "revision",
             "conditions": [
-                {"name": "old_skill", "skill_path": skill_md},
-                {"name": "new_skill", "skill_path": skill_md},
+                {"name": "old_skill", "blind_key": "k-old_skill", "skill_path": skill_md},
+                {"name": "new_skill", "blind_key": "k-new_skill", "skill_path": skill_md},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -130,8 +130,8 @@ fn detect_stray_writes_flags_unverifiable_when_nothing_was_inspected() {
         serde_json::to_string(&json!({
             "mode": "revision",
             "conditions": [
-                {"name": "old_skill", "skill_path": skill_md},
-                {"name": "new_skill", "skill_path": skill_md},
+                {"name": "old_skill", "blind_key": "k-old_skill", "skill_path": skill_md},
+                {"name": "new_skill", "blind_key": "k-new_skill", "skill_path": skill_md},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -205,8 +205,8 @@ fn detect_stray_writes_skips_write_classification_without_dispatch_eval_root() {
         serde_json::to_string(&json!({
             "mode": "revision",
             "conditions": [
-                {"name": "old_skill", "skill_path": skill_md},
-                {"name": "new_skill", "skill_path": skill_md},
+                {"name": "old_skill", "blind_key": "k-old_skill", "skill_path": skill_md},
+                {"name": "new_skill", "blind_key": "k-new_skill", "skill_path": skill_md},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -311,8 +311,8 @@ fn detect_stray_writes_uses_eval_root_boundary_from_dispatch() {
         serde_json::to_string(&json!({
             "mode": "revision",
             "conditions": [
-                {"name": "old_skill", "skill_path": skill_md},
-                {"name": "new_skill", "skill_path": skill_md},
+                {"name": "old_skill", "blind_key": "k-old_skill", "skill_path": skill_md},
+                {"name": "new_skill", "blind_key": "k-new_skill", "skill_path": skill_md},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
@@ -413,8 +413,8 @@ fn detect_stray_writes_scans_nested_run_dirs_and_reports_run_index() {
         serde_json::to_string(&json!({
             "mode": "revision",
             "conditions": [
-                {"name": "old_skill", "skill_path": skill_md},
-                {"name": "new_skill", "skill_path": skill_md},
+                {"name": "old_skill", "blind_key": "k-old_skill", "skill_path": skill_md},
+                {"name": "new_skill", "blind_key": "k-new_skill", "skill_path": skill_md},
             ],
             "timestamp": "2026-06-08T00:00:00.000Z",
             "harness": "claude-code",
