@@ -22,7 +22,8 @@ so the denial never points at a fix that cannot unblock the command:
   environment. The path is the first positional argument after `add`, or the destination (the last
   positional argument) after `move`, resolved from the effective directory (`git -C <dir>`
   included). A path outside the environment, a dynamic path (variable, command substitution, glob),
-  or a missing path is denied.
+  or a missing path is denied. A worktree created inside the environment is allowed, and its work is
+  measured as its own diff (`eval-magic docs codebase`).
 - Recognized package, build, and edit destinations must stay inside the task environment. Global
   and user installation modes are blocked unless the classifier can prove an in-task destination.
 - Recognized filesystem mutations must stay inside the task environment. The classifier reads

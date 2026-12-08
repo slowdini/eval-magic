@@ -385,6 +385,67 @@ mod tests {
         );
     }
 
+    /// A grading with one weighted binary result and one weighted sampled result.
+    fn weighted_grading(binary_weight: Value, sampled_weight: Value) -> Value {
+        json!({
+            "assertion_results": [
+                {
+                    "id": "gate",
+                    "passed": true,
+                    "evidence": "exit code matched",
+                    "confidence": 1.0,
+                    "grader": "command_check",
+                    "weight": binary_weight
+                },
+                {
+                    "id": "judged",
+                    "grader": "llm_judge",
+                    "votes": {
+                        "passed": 1,
+                        "failed": 1,
+                        "total": 2,
+                        "proportion": 0.5,
+                        "pass_power_k": 0.25
+                    },
+                    "judge_samples": [
+                        { "sample_index": 1, "passed": true, "evidence": "yes", "confidence": 0.9 },
+                        { "sample_index": 2, "passed": false, "evidence": "no", "confidence": 0.9 }
+                    ],
+                    "weight": sampled_weight
+                }
+            ],
+            "summary": {
+                "total": 2,
+                "pass_rate": 0.625,
+                "vote_proportion": 0.625,
+                "pass_power_k": 0.625
+            }
+        })
+    }
+
+    #[test]
+    fn grading_schema_accepts_weight_on_binary_and_sampled_results() {
+        for (binary, sampled) in [(json!(0.25), json!(3)), (json!(0), json!(0.0))] {
+            let data = weighted_grading(binary, sampled);
+            let result: Result<Value, _> =
+                validate_against_schema(SchemaName::Grading, &data, "grading.json");
+            assert!(
+                result.is_ok(),
+                "weighted grading should validate: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn grading_schema_rejects_a_negative_weight() {
+        for (binary, sampled) in [(json!(-0.25), json!(1)), (json!(1), json!(-1))] {
+            let data = weighted_grading(binary, sampled);
+            let result: Result<Value, _> =
+                validate_against_schema(SchemaName::Grading, &data, "grading.json");
+            assert!(result.is_err(), "a negative weight should not validate");
+        }
+    }
+
     #[test]
     fn validates_v3_plugin_shadow_artifacts() {
         let artifact = json!({
@@ -499,13 +560,29 @@ mod tests {
             "a patch record without `truncated` cannot say whether it is whole"
         );
 
-        let mut detached = record;
+        let mut detached = record.clone();
         detached["diffs"][0]
             .as_object_mut()
             .unwrap()
             .remove("branch");
         let valid = check(&detached);
         assert!(valid.is_ok(), "a detached diff has no branch: {valid:?}");
+
+        let mut omitting = record.clone();
+        omitting["omitted"] = json!(["a"]);
+        let valid = check(&omitting);
+        assert!(valid.is_ok(), "{valid:?}");
+
+        let mut empty_omitted = record.clone();
+        empty_omitted["omitted"] = json!([]);
+        assert!(
+            check(&empty_omitted).is_err(),
+            "`omitted` is absent, not empty, when nothing was left out"
+        );
+
+        let mut blank_omitted = record;
+        blank_omitted["omitted"] = json!([""]);
+        assert!(check(&blank_omitted).is_err());
     }
 
     #[test]

@@ -54,6 +54,14 @@
         }
       }
     },
+    "cases": {
+      "type": "object",
+      "description": "Per-case pass rates, keyed by eval id then condition. Each cell holds the mean, population standard deviation and count of that eval's per-run pass_rate in that condition, over the runs that have a pass/fail endpoint, so weights apply as in run_summary. Omitted when no run has an endpoint.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": { "$ref": "#/definitions/caseSummary" }
+      }
+    },
     "codebases": {
       "type": "array",
       "description": "Codebases the compared conditions ran against, echoed from conditions.json. Absent only in historical benchmarks that predate codebase provenance.",
@@ -293,14 +301,22 @@
         }
       }
     },
+    "caseSummary": {
+      "type": "object",
+      "required": ["pass_rate"],
+      "additionalProperties": false,
+      "properties": {
+        "pass_rate": { "$ref": "#/definitions/stats" }
+      }
+    },
     "conditionSummary": {
       "type": "object",
       "required": ["pass_rate", "duration_ms", "total_tokens"],
       "additionalProperties": false,
       "properties": {
         "pass_rate": { "$ref": "#/definitions/stats" },
-        "vote_proportion": { "$ref": "#/definitions/stats", "description": "Per-run equal-weight mean of substantive assertion vote proportions; present when the campaign contains sampled grading." },
-        "pass_power_k": { "$ref": "#/definitions/stats", "description": "Per-run equal-weight mean of substantive assertion pass^k values; present when the campaign contains sampled grading." },
+        "vote_proportion": { "$ref": "#/definitions/stats", "description": "Per-run weighted mean of substantive assertion vote proportions; present when the campaign contains sampled grading." },
+        "pass_power_k": { "$ref": "#/definitions/stats", "description": "Per-run weighted mean of substantive assertion pass^k values; present when the campaign contains sampled grading." },
         "rubric_score": { "$ref": "#/definitions/stats", "description": "Per-run normalized rubric score (grading.json score_summary.normalized); present when the campaign graded rubric_judge assertions. Runs with no scored rubric assertion are left out, so n counts scored runs." },
         "rubric_unverifiable": {
           "type": "object",

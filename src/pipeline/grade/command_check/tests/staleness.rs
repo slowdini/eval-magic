@@ -305,3 +305,35 @@ fn a_result_without_a_setup_digest_is_executed_once_then_reused() {
     let reused = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
     assert_eq!((reused.executed, reused.reused), (0, 1));
 }
+
+/// A weight is applied when results are folded into `grading.json`; it does not
+/// change what the command does, so editing only it must not run the command again.
+#[test]
+fn editing_only_the_weight_reuses_the_cached_result() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+
+    let first = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
+    assert_eq!(first.executed, 1);
+
+    let weighted = grade_frozen(
+        &iteration_dir,
+        evals_with(&append_command(), json!({ "weight": 0.1 })),
+        &skill_dir,
+        false,
+    );
+
+    assert_eq!(weighted.executed, 0);
+    assert_eq!(weighted.reused, 1);
+    assert_eq!(
+        fs::read_to_string(eval_root.join("command-runs.txt")).unwrap(),
+        "x",
+        "the command must not have run a second time"
+    );
+}

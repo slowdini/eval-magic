@@ -515,10 +515,12 @@ pub(crate) enum Commands {
     /// finished environment against the `eval-magic/baseline` ref it was marked
     /// with, writing always-on files/lines/hunks totals and, per diff, the
     /// changed-file list to `diff-scope.json` and the environment's diff to
-    /// `diff.patch`, grades
+    /// `diff.patch`, with one more patch beside it for each worktree or branch the
+    /// agent moved, grades
     /// `transcript_check` assertions (tool patterns match native names plus the
     /// portable spellings the descriptors declare for that tool's role), prepares
-    /// `diff_scope` grading for finalize, injects held-out
+    /// `diff_scope` grading for finalize (its counts include those worktrees and
+    /// branches), injects held-out
     /// `command_check.setup_files` (removed again after each check), and executes each
     /// runner-owned command check in its task environment, applying its
     /// environment overrides and running every environment matrix cell. Each
@@ -552,8 +554,14 @@ pub(crate) enum Commands {
     /// pass^k; `rubric_judge` assertions report per-run score means, their
     /// unverifiable counts, and the distribution of chosen levels. Raw per-run
     /// metrics come from `diff-scope.json`.
+    /// Each pass/fail result counts by its assertion's `weight` (default 1; `0`
+    /// records the result without counting it), so `pass_rate` is the weighted
+    /// mean while `passed`/`failed`/`total` stay plain counts. See
+    /// `eval-magic docs assertions`.
     /// Each run's per-diff changed-file lists and its `diff.patch` (the
-    /// environment's diff) stay beside the run rather than being rolled up. If a live
+    /// environment's diff) stay beside the run rather than being rolled up, as do
+    /// the patches of any worktree or branch the agent moved, which `diff_scope`
+    /// thresholds count with the environment's. If a live
     /// guard remains armed — the cwd guard, or any per-task Cli env guard — prints
     /// a `teardown` reminder before source edits. Requires `--iteration`.
     Finalize(CommonArgs),
@@ -610,7 +618,9 @@ pub(crate) enum Commands {
     ///
     /// Captures always-on final-environment files/lines/hunks totals plus, per
     /// diff, the changed-file list in `diff-scope.json`, writes the environment's
-    /// diff to `diff.patch` beside it (truncated with a marker past its size cap),
+    /// diff to `diff.patch` beside it (truncated with a marker past its size cap)
+    /// and one more patch for each worktree or branch the agent moved, which
+    /// `diff_scope` counts with the environment's,
     /// and evaluates `transcript_check` assertions directly: regex against
     /// tool invocations or, for scripted evals, assistant messages across rounds.
     /// Checks can require a match before the final completion claim or before the
@@ -656,6 +666,13 @@ pub(crate) enum Commands {
     /// the score, so 0 always means a judge chose a level worth 0. Rubric scores
     /// go in `grading.json`'s `score_summary` and never change `pass_rate`.
     ///
+    /// Every other assertion type takes an optional `weight` (default 1): each
+    /// result counts toward `pass_rate` by its weight, and `0` records the result
+    /// in `grading.json` without counting it. `pass_rate` is the weighted mean of
+    /// the counted results, while `passed`/`failed`/`total` stay plain counts of
+    /// them. Editing a weight and re-running `--finalize` re-weights without
+    /// re-running any check. See `eval-magic docs assertions`.
+    ///
     /// Injects one `__skill_invoked` meta-check per treatment member. Deterministic
     /// harnesses match each member's staged slug using the invocation signature in
     /// the harness descriptor; other harnesses emit one LLM fallback task per
@@ -692,8 +709,9 @@ pub(crate) enum Commands {
     /// suppresses only operator-environment findings; codebase findings require
     /// the eval's separate `codebase.exclude_skill_sources` policy. The benchmark
     /// also carries raw per-run files/lines/hunks totals from `diff-scope.json`. Each
-    /// run's per-diff changed-file lists and the environment's `diff.patch` stay in
-    /// the run directory. Shadow
+    /// run's per-diff changed-file lists, the environment's `diff.patch`, and the
+    /// patch of each worktree or branch the agent moved stay in the run directory.
+    /// Shadow
     /// findings retain their intrinsic warning or comparison-invalid severity,
     /// per-cell appearances, resolution, and remediation. A timing metric with
     /// `n: 0` is unavailable, not a measured zero. The top-level `diff_scope` field
@@ -705,9 +723,12 @@ pub(crate) enum Commands {
     /// per-run `rubric_score` and `rubric_unverifiable` counts, the score's
     /// delta, and `rubric_test`: a Mann-Whitney test stratified by eval, with an
     /// exact two-sided p-value and the probability that a run of the first
-    /// condition outscores a run of the second on the same eval. Runs whose
-    /// only assertions are rubrics add no `pass_rate` sample. See
-    /// `eval-magic docs judging`.
+    /// condition outscores a run of the second on the same eval. A run with no
+    /// scored pass/fail assertion, whether its assertions are all rubrics or all
+    /// weight 0, adds no `pass_rate` sample. `benchmark.json` also reports each
+    /// case's own `pass_rate` per condition under `cases`, from the same
+    /// per-run samples. See `eval-magic docs judging` and
+    /// `eval-magic docs assertions`.
     ///
     /// Read `validity_warnings` before trusting the delta. Raw `diff_scope` entries
     /// are diagnostic context rather than an optimization target: smaller is not

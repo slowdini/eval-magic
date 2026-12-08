@@ -17,10 +17,9 @@ use crate::adapters::{adapter_for, all_tool_vocabulary};
 use crate::core::fs::write_json;
 use crate::core::layout;
 use crate::core::{
-    Assertion, AssertionResult, BinaryGradingSummary, GradedAssertionResult, Grader, GradingResult,
-    GradingSummary, JudgeSampleResult, JudgeVotes, MetaResult, MetaSummary, RunRecord,
-    SKILL_INVOKED_META_ID, SampledAssertionResult, SampledGradingSummary, ScoreSummary,
-    ToolInvocation, TranscriptExpectation,
+    Assertion, AssertionResult, GradedAssertionResult, Grader, GradingResult, GradingSummary,
+    JudgeSampleResult, JudgeVotes, MetaResult, MetaSummary, RunRecord, SKILL_INVOKED_META_ID,
+    SampledAssertionResult, ScoreSummary, ToolInvocation, TranscriptExpectation,
 };
 use crate::pipeline::DiffScopeRecord;
 use crate::pipeline::error::PipelineError;
@@ -214,6 +213,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                                     .powf(f64::from(sample_count)),
                                             },
                                             judge_samples,
+                                            weight: None,
                                         },
                                     ));
                                     summary.total_graded += 1;
@@ -236,6 +236,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                             ),
                                             confidence: Some(0.0),
                                             grader: Some(Grader::LlmJudge),
+                                            weight: None,
                                         }
                                         .into(),
                                     );
@@ -250,6 +251,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                         evidence: response.evidence.unwrap_or_default(),
                                         confidence: Some(response.confidence.unwrap_or(0.0)),
                                         grader: Some(Grader::LlmJudge),
+                                        weight: None,
                                     }
                                     .into(),
                                 );
@@ -296,6 +298,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                         evidence: result.evidence,
                                         confidence: Some(1.0),
                                         grader: Some(Grader::CommandCheck),
+                                        weight: None,
                                     }
                                     .into(),
                                 );
@@ -318,6 +321,12 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 summary.total_graded += 1;
                             }
                         }
+                    }
+                    // Every arm above pushes exactly one result per assertion, in assertion
+                    // order, so the authored weights line up by position.
+                    debug_assert_eq!(assertions.len(), assertion_results.len());
+                    for (assertion, result) in assertions.iter().zip(assertion_results.iter_mut()) {
+                        result.set_weight(assertion.weight());
                     }
                 }
 
@@ -370,15 +379,11 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                     }
                 }
 
-                // Rubric scores are their own endpoint: the pass/fail summary
-                // covers only pass/fail results, so adding a rubric assertion
-                // never moves a run's pass rate.
-                let pass_fail: Vec<&GradedAssertionResult> = assertion_results
-                    .iter()
-                    .filter(|result| result.is_pass_fail())
-                    .collect();
+                // Rubric scores are their own endpoint, and a result at weight 0 is
+                // recorded without counting: the pass/fail summary covers only the
+                // pass/fail results that carry weight, so neither moves a run's pass rate.
+                let grading_summary = GradingSummary::from_results(&assertion_results);
                 let score_summary = ScoreSummary::from_results(&assertion_results);
-                let total = pass_fail.len() as u32;
                 let meta_len = meta_results.len() as u32;
                 let meta_passed = meta_results.iter().filter(|r| r.passed).count() as u32;
                 let has_meta = !meta_results.is_empty();
@@ -386,52 +391,6 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                 if (*multi_skill && skill_invoked == Some(false)) || scalar_meta_failed {
                     summary.meta_failures += 1;
                 }
-
-                let has_sampled = pass_fail
-                    .iter()
-                    .any(|result| matches!(result, GradedAssertionResult::Sampled(_)));
-                let grading_summary = if has_sampled {
-                    let divisor = f64::from(total);
-                    let vote_proportion = if total == 0 {
-                        0.0
-                    } else {
-                        pass_fail
-                            .iter()
-                            .map(|result| result.vote_proportion())
-                            .sum::<f64>()
-                            / divisor
-                    };
-                    let pass_power_k = if total == 0 {
-                        0.0
-                    } else {
-                        pass_fail
-                            .iter()
-                            .map(|result| result.pass_power_k())
-                            .sum::<f64>()
-                            / divisor
-                    };
-                    GradingSummary::Sampled(SampledGradingSummary {
-                        total,
-                        pass_rate: vote_proportion,
-                        vote_proportion,
-                        pass_power_k,
-                    })
-                } else {
-                    let passed = pass_fail
-                        .iter()
-                        .filter(|result| result.vote_proportion() == 1.0)
-                        .count() as u32;
-                    GradingSummary::Binary(BinaryGradingSummary {
-                        passed,
-                        failed: total - passed,
-                        total,
-                        pass_rate: if total == 0 {
-                            0.0
-                        } else {
-                            f64::from(passed) / f64::from(total)
-                        },
-                    })
-                };
 
                 let grading = GradingResult {
                     assertion_results,

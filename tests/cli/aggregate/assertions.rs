@@ -469,3 +469,109 @@ fn aggregate_keeps_the_pass_rate_of_runs_that_also_carry_a_rubric_score() {
     assert_eq!(with["rubric_score"]["mean"], 1.0);
     assert_eq!(benchmark["delta"]["rubric_score"], 1.0);
 }
+
+/// A grading whose only assertion result is an informational one: `weight: 0`
+/// records it, so the summary counts nothing and the run has no pass/fail endpoint.
+fn informational_grading() -> serde_json::Value {
+    json!({
+        "assertion_results": [{
+            "id": "trivia",
+            "passed": false,
+            "evidence": "exit status",
+            "grader": "command_check",
+            "weight": 0.0
+        }],
+        "summary": {"passed": 0, "failed": 0, "total": 0, "pass_rate": 0.0}
+    })
+}
+
+/// `aggregate`: every eval's own pass rate is reported per condition, built
+/// from the same per-run samples as `run_summary.pass_rate`.
+#[test]
+fn aggregate_reports_the_pass_rate_of_each_case_by_condition() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    let e1 = iteration_dir.join("eval-e1");
+    write_grading_in(&e1.join("with_skill/run-1"), 1.0);
+    write_grading_in(&e1.join("with_skill/run-2"), 0.5);
+    write_grading_in(&e1.join("without_skill/run-1"), 0.0);
+    let e2 = iteration_dir.join("eval-e2");
+    write_grading_in(&e2.join("with_skill"), 1.0);
+    write_grading_in(&e2.join("without_skill"), 1.0);
+
+    agg_cmd(&cwd, &skill_dir).assert().success();
+
+    let benchmark = read_benchmark(&iteration_dir);
+    assert_eq!(
+        benchmark["cases"],
+        json!({
+            "e1": {
+                "with_skill": { "pass_rate": { "mean": 0.75, "stddev": 0.25, "n": 2 } },
+                "without_skill": { "pass_rate": { "mean": 0.0, "stddev": 0.0, "n": 1 } }
+            },
+            "e2": {
+                "with_skill": { "pass_rate": { "mean": 1.0, "stddev": 0.0, "n": 1 } },
+                "without_skill": { "pass_rate": { "mean": 1.0, "stddev": 0.0, "n": 1 } }
+            }
+        })
+    );
+    // Cases sit right after the per-assertion rollup.
+    let keys: Vec<&String> = benchmark.as_object().unwrap().keys().collect();
+    let position = |name: &str| keys.iter().position(|key| *key == name).unwrap();
+    assert_eq!(position("cases"), position("assertions") + 1, "{keys:?}");
+}
+
+/// `aggregate`: a run in which every pass/fail assertion has weight 0 has no
+/// pass/fail endpoint, so it adds no pass-rate sample, though its assertion is
+/// still counted.
+#[test]
+fn aggregate_gives_an_all_informational_run_no_pass_rate_sample() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    let with_skill = iteration_dir.join("eval-e1/with_skill");
+    write_grading_json_in(&with_skill.join("run-1"), informational_grading());
+    write_grading_in(&with_skill.join("run-2"), 1.0);
+    write_grading_in(&iteration_dir.join("eval-e1/without_skill/run-1"), 0.0);
+
+    agg_cmd(&cwd, &skill_dir).assert().success();
+
+    let benchmark = read_benchmark(&iteration_dir);
+    assert_eq!(
+        benchmark["run_summary"]["with_skill"]["pass_rate"],
+        json!({ "mean": 1.0, "stddev": 0.0, "n": 1 })
+    );
+    assert_eq!(
+        benchmark["cases"]["e1"]["with_skill"]["pass_rate"]["n"],
+        json!(1)
+    );
+    assert_eq!(
+        benchmark["assertions"]["e1"]["trivia"]["with_skill"],
+        json!({ "passed": 0, "n": 1 })
+    );
+}
+
+/// `aggregate`: with no pass/fail endpoint in any run there is nothing to report
+/// per case, so `cases` is left out.
+#[test]
+fn aggregate_without_a_pass_fail_endpoint_in_any_run_omits_cases() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    for condition in ["with_skill", "without_skill"] {
+        write_grading_json_in(
+            &iteration_dir.join("eval-e1").join(condition),
+            informational_grading(),
+        );
+    }
+
+    agg_cmd(&cwd, &skill_dir).assert().success();
+
+    let benchmark = read_benchmark(&iteration_dir);
+    assert!(benchmark.get("cases").is_none(), "{benchmark}");
+    assert_eq!(
+        benchmark["run_summary"]["with_skill"]["pass_rate"]["n"],
+        json!(0)
+    );
+}

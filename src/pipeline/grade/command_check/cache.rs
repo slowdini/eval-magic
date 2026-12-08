@@ -9,8 +9,12 @@ use crate::pipeline::error::PipelineError;
 
 /// Digest of a check's authored definition, so reuse never crosses an edit.
 pub(super) fn definition_digest(check: &AssertionCommandCheck) -> String {
+    // The weight is applied when results are folded into `grading.json`; it does not change
+    // what the command does, so editing it must not re-run the command.
+    let mut hashed = check.clone();
+    hashed.weight = None;
     crate::core::fs::fnv1a_hex(
-        serde_json::to_string(check)
+        serde_json::to_string(&hashed)
             .expect("an authored command_check serializes")
             .as_bytes(),
     )
