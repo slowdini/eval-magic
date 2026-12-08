@@ -99,6 +99,39 @@ fn tree_names(env: &Path, rev: &str) -> Vec<String> {
 
 const CONDITIONS: [&str; 2] = ["with_skill", "without_skill"];
 
+/// The runner makes two commits when `files_commit` is declared; clearing the
+/// reflog must come after both, and must leave the commits themselves alone.
+#[test]
+fn a_files_commit_env_has_no_reflog_and_keeps_both_commits() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (_skill_dir, cwd) = prepared_run(tmp.path());
+
+    for condition in CONDITIONS {
+        let env = cli_env_dir(&cwd, "g1", condition);
+        assert!(
+            !env.join(".git/logs").exists(),
+            "{condition}: the env must start with no reflog"
+        );
+        assert_eq!(
+            files_naming(&env.join(".git"), &[".codebase"]),
+            Vec::<String>::new(),
+            "{condition}: nothing under .git may spell the codebase cache path"
+        );
+        assert_eq!(
+            git(&env, &["log", "-1", "--format=%s"]),
+            SUBJECT,
+            "{condition}"
+        );
+        assert!(
+            git(&env, &["rev-list", "--count", "HEAD"])
+                .parse::<u32>()
+                .unwrap()
+                >= 2,
+            "{condition}: the framework and overlay commits stay in history"
+        );
+    }
+}
+
 #[test]
 fn files_commit_makes_the_overlay_the_newest_commit_under_the_suppliers_identity() {
     let tmp = tempfile::TempDir::new().unwrap();

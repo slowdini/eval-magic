@@ -253,6 +253,8 @@ Each dispatch gets its own private environment holding:
   branch when the ref is a tag or a SHA
 - `refs/eval-magic/baseline`, marking the state the agent started from, which is `HEAD`: the overlay
   commit when the eval declares `files_commit`
+- an empty reflog: `git reflog` shows only what the agent does, and nothing about where the
+  checkout came from
 
 Every selected eval must resolve an effective codebase, either from the top-level default or an
 eval-level override. Validation rejects a configuration that supplies neither.

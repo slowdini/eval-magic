@@ -253,6 +253,50 @@ pub fn walk_paths(root: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Every file under `root` whose relative path or contents contain one of `needles`,
+/// as `"<relative path>: <needle>"`, sorted. Walks with `fs::read_dir`, never follows a
+/// symlink (use `symlink_metadata`), and skips every directory named `objects` that is a
+/// direct child of a directory named `.git`. Reads files with `fs::read` and matches on
+/// `String::from_utf8_lossy`. Never shells out to `grep`.
+///
+/// A leak can hide in any file, dotfiles and `.git/` included, and a shell `grep` may skip
+/// dot-directories.
+pub fn files_naming(root: &Path, needles: &[&str]) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, needles: &[&str], found: &mut Vec<String>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata.is_dir() {
+                let is_git_objects = path.file_name().is_some_and(|name| name == "objects")
+                    && dir.file_name().is_some_and(|name| name == ".git");
+                if !is_git_objects {
+                    walk(root, &path, needles, found);
+                }
+            } else if metadata.is_file() {
+                let relative = wire_path(path.strip_prefix(root).unwrap());
+                let contents = fs::read(&path)
+                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                    .unwrap_or_default();
+                for needle in needles {
+                    if relative.contains(needle) || contents.contains(needle) {
+                        found.push(format!("{relative}: {needle}"));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+    walk(root, root, needles, &mut found);
+    found.sort();
+    found
+}
+
 pub fn read_str(path: &Path) -> String {
     fs::read_to_string(path).unwrap()
 }

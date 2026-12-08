@@ -317,6 +317,88 @@ fn dispatch_outputs_live_under_env() {
     }
 }
 
+/// The agent reads its outputs path in its first message, so the path must not
+/// name the eval or the condition: the env already is that one (eval, condition).
+#[test]
+fn outputs_dir_is_a_fixed_task_path_naming_no_eval_or_condition() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let tasks = dispatch["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 2, "1 eval × 2 conditions");
+    for task in tasks {
+        let outputs_dir = task["outputs_dir"].as_str().unwrap();
+        assert!(
+            outputs_dir.ends_with("/.eval-magic-outputs/task"),
+            "outputs_dir must be the fixed per-env task dir: {outputs_dir}"
+        );
+        assert_eq!(
+            task["dispatch_prompt_path"].as_str().unwrap(),
+            format!("{outputs_dir}/dispatch-prompt.txt")
+        );
+        assert!(Path::new(outputs_dir).is_dir(), "{outputs_dir}");
+        let eval_root = Path::new(task["eval_root"].as_str().unwrap());
+        assert!(
+            !eval_root.join(".eval-magic-outputs/eval-e1").exists(),
+            "no eval-<id> segment may remain under the env's outputs dir"
+        );
+    }
+}
+
+#[test]
+fn multi_run_envs_each_get_the_same_fixed_outputs_leaf_in_their_own_env() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--mode",
+            "new-skill",
+            "--runs",
+            "2",
+            "--no-guard",
+        ])
+        .assert()
+        .success();
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let tasks = dispatch["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 4, "1 eval × 2 conditions × 2 runs");
+    for task in tasks {
+        let outputs_dir = task["outputs_dir"].as_str().unwrap();
+        assert!(
+            outputs_dir.ends_with("/.eval-magic-outputs/task"),
+            "every run's outputs_dir has the same leaf, with no run-<k>: {outputs_dir}"
+        );
+    }
+    let eval_roots: HashSet<&str> = tasks
+        .iter()
+        .map(|task| task["eval_root"].as_str().unwrap())
+        .collect();
+    let outputs_dirs: HashSet<&str> = tasks
+        .iter()
+        .map(|task| task["outputs_dir"].as_str().unwrap())
+        .collect();
+    assert_eq!(eval_roots.len(), 4, "each run owns its env");
+    assert_eq!(
+        outputs_dirs.len(),
+        4,
+        "the envs, not the leaf, keep the outputs apart"
+    );
+}
+
 #[test]
 fn overlay_is_applied_to_each_private_run_environment() {
     let tmp = tempfile::TempDir::new().unwrap();

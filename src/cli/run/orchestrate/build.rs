@@ -27,6 +27,13 @@ use super::{Resolved, RunOptions, Staged};
 use crate::cli::command_target_args;
 use crate::core::fs::{artifact_path, write_json};
 
+/// The task's outputs dir under the env's hidden outputs directory.
+///
+/// One env is exactly one (eval, condition, run), so the path needs no eval,
+/// condition or run segment, and none may be added: the agent reads this path in
+/// its first message, and a segment would tell it which eval and arm it is in.
+const TASK_OUTPUTS_SUBDIR: &str = "task";
+
 mod ignore;
 mod roster;
 
@@ -235,14 +242,12 @@ pub(super) fn write_dispatch(
                     // lives above the env.
                     fs::create_dir_all(&run_dir)?;
                     // The agent-under-test's cwd is its env, so its outputs land
-                    // *inside* it — never above its sandbox. A hidden,
-                    // per-(eval, condition, run) subtree keeps concurrent same-env
-                    // subagents from colliding.
-                    let outputs_rel = match run_index {
-                        None => format!("eval-{}/{cond_name}", ev.id),
-                        Some(k) => format!("eval-{}/{cond_name}/run-{k}", ev.id),
-                    };
-                    let outputs_dir = env_root.join(".eval-magic-outputs").join(outputs_rel);
+                    // *inside* it — never above its sandbox. The env already
+                    // isolates the task from every other, so the hidden subtree
+                    // under it is a fixed name.
+                    let outputs_dir = env_root
+                        .join(crate::sandbox::GUARD_DENIALS_DIR)
+                        .join(TASK_OUTPUTS_SUBDIR);
                     fs::create_dir_all(&outputs_dir)?;
 
                     let files = overlay_files_by_eval

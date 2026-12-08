@@ -402,7 +402,9 @@ pub(crate) enum Commands {
     /// codebase keeps its own branch, or the repository's default branch when
     /// its ref is a tag or commit. The runner owns its root `.git`; task outputs
     /// remain ignored, and rebuilding an explicit iteration resets prior Git
-    /// history, branches, and remotes before dispatch.
+    /// history, branches, and remotes before dispatch. The runner clears each
+    /// environment's reflog after it has made its commits, so the reflog
+    /// records only the agent's own work.
     ///
     /// Before dispatch, a shadow preflight scans every task environment for other
     /// discoverable copies of evaluated skills. Schema-v3 `plugin-shadow.json`
