@@ -416,6 +416,11 @@ directory named after one skill carries that name into the root. Keys are a stab
 skill, the iteration and the condition, not a secret. Closing these reads takes read denial in the
 harness sandbox, which eval-magic does not provide.
 
+The staged skill's directory name is built from the iteration, the condition's key and the skill's
+name, never the condition's name. Which arm an environment belongs to is still inferable from what
+is staged, because the treatment arm holds the skill under test and the control arm does not; that
+is the experiment itself, not a leak a layout can close.
+
 ## When a source cannot be isolated
 
 Do not declare isolation. Retain the validity warning as the record of a known threat. A symmetric

@@ -93,7 +93,12 @@ fn the_copy_keeps_evals_while_the_staged_skill_still_excludes_them() {
     );
     let staged = cli_env_dir(&cwd, "g1", "with_skill")
         .join(".claude/skills")
-        .join("slow-powers-eval-1-with_skill__mr-review");
+        .join(cli_staged_slug(
+            &cwd,
+            "claude-code",
+            "with_skill",
+            "mr-review",
+        ));
     assert!(staged.join("SKILL.md").exists(), "skill was not staged");
     assert!(
         !staged.join("evals").exists(),

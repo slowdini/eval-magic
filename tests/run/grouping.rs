@@ -74,15 +74,10 @@ fn cli_single_group_emits_groups_and_splits_env_per_condition() {
     // the skill, the control arm's env holds none — physical condition isolation.
     let with_env = cli_env_dir(&cwd, "g1", "with_skill");
     let without_env = cli_env_dir(&cwd, "g1", "without_skill");
+    let slug = cli_staged_slug(&cwd, "claude-code", "with_skill", "mr-review");
+    assert!(with_env.join(".claude/skills").join(&slug).exists());
     assert!(
-        with_env
-            .join(".claude/skills/slow-powers-eval-1-with_skill__mr-review")
-            .exists()
-    );
-    assert!(
-        !without_env
-            .join(".claude/skills/slow-powers-eval-1-with_skill__mr-review")
-            .exists(),
+        !without_env.join(".claude/skills").join(&slug).exists(),
         "the control arm's env contains no staged skill"
     );
 

@@ -56,7 +56,7 @@
       "properties": {
         "slug_template": {
           "type": "string",
-          "description": "Staged-slug format with {prefix}/{iteration}/{condition}/{skill_name} placeholders. Mutually exclusive with slug_capability."
+          "description": "Staged-slug format with {prefix}/{iteration}/{condition}/{skill_name} placeholders; {condition} receives the condition's opaque key, not its name. Mutually exclusive with slug_capability."
         },
         "slug_capability": {
           "enum": ["opencode"],

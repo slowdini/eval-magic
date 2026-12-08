@@ -1,7 +1,7 @@
 //! Isolated-run env builder: staging redirects into the per-`(group, condition)`
-//! `env-<group>-<condition>/` dirs, overlays are applied to each codebase, and
-//! `RUNBOOK.md` lives above them in `iteration-N/`. eval-magic meta stays above the
-//! envs in `iteration-N/`.
+//! `env-<group>-<blind key>/` dirs under the workspace's `.envs/<scope>/`, and overlays
+//! are applied to each codebase. `RUNBOOK.md` and the rest of eval-magic's meta live in
+//! `iteration-N/`, which holds no environment.
 
 use crate::codebase_support::{codebase_repo, evals_with_codebase};
 use crate::helpers::*;
@@ -26,7 +26,12 @@ fn stages_into_env_not_cwd() {
     // invocation cwd.
     assert_eq!(
         env_staged_entries(&cwd),
-        vec!["slow-powers-eval-1-with_skill__mr-review"]
+        vec![cli_staged_slug(
+            &cwd,
+            "claude-code",
+            "with_skill",
+            "mr-review"
+        )]
     );
     assert!(
         !cwd.join(".claude/skills").exists(),
@@ -338,16 +343,14 @@ fn env_directories_are_named_by_the_blind_key_recorded_in_conditions_json() {
     }
 }
 
-/// An agent's working directory is the first thing it can read: its path, the
-/// guard files that carry it, `.git/config`, the reflog. In the control arm none
-/// of them may name the skill under test, the iteration or either arm. Run
-/// guarded, because the guard files are the main carriers of the env path.
-#[test]
-fn control_env_names_neither_the_skill_nor_the_arm_nor_the_iteration() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let origin = codebase_repo(tmp.path(), "origin", "main");
+/// A guarded run over a git-sourced codebase (default flags: no `--dry-run`, no
+/// `--no-guard`), returning the run's cwd. The guard files carry each env's path, and
+/// the git-sourced checkout carries `.git/config` and a reflog, so this is the run
+/// whose environments hold the most places a name can leak from.
+fn guarded_git_sourced_run(tmp: &Path) -> std::path::PathBuf {
+    let origin = codebase_repo(tmp, "origin", "main");
     let source = format!(r#"{{ "url": "{}", "ref": "main" }}"#, wire_path(&origin));
-    let (skill_dir, cwd) = setup(tmp.path(), &evals_with_codebase(&source));
+    let (skill_dir, cwd) = setup(tmp, &evals_with_codebase(&source));
     fs::write(skill_dir.join("mr-review/evals/TASK.md"), "task\n").unwrap();
     skill_eval()
         .current_dir(&cwd)
@@ -356,6 +359,17 @@ fn control_env_names_neither_the_skill_nor_the_arm_nor_the_iteration() {
         .args(["--skill", "mr-review", "--mode", "new-skill"])
         .assert()
         .success();
+    cwd
+}
+
+/// An agent's working directory is the first thing it can read: its path, the
+/// guard files that carry it, `.git/config`, the reflog. In the control arm none
+/// of them may name the skill under test, the iteration or either arm. Run
+/// guarded, because the guard files are the main carriers of the env path.
+#[test]
+fn control_env_names_neither_the_skill_nor_the_arm_nor_the_iteration() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let cwd = guarded_git_sourced_run(tmp.path());
 
     let env = cli_env_dir(&cwd, "g1", "without_skill");
     assert!(env.is_dir(), "{}", env.display());
@@ -381,6 +395,71 @@ fn control_env_names_neither_the_skill_nor_the_arm_nor_the_iteration() {
         ),
         Vec::<String>::new(),
         "no file of the control env may name the skill, the iteration or an arm"
+    );
+}
+
+/// The treatment arm holds the skill under test by design, so `mr-review` is not a needle
+/// here: the arm and the iteration are. The staged skill's directory name used to carry
+/// the condition, and the staging manifest and the dispatch prompt repeated it.
+#[test]
+fn treatment_env_names_neither_the_arm_nor_the_iteration() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let cwd = guarded_git_sourced_run(tmp.path());
+
+    let env = cli_env_dir(&cwd, "g1", "with_skill");
+    assert!(env.is_dir(), "{}", env.display());
+    assert_eq!(
+        files_naming(&env, &["iteration-", "with_skill", "without_skill"]),
+        Vec::<String>::new(),
+        "no file of the treatment env may name the iteration or an arm"
+    );
+}
+
+/// The staged skill's directory name is a path the agent can list. It is built from the
+/// iteration, the condition's key and the skill, never the condition's name.
+#[test]
+fn staged_skill_slug_names_the_blind_key_and_never_the_condition() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+
+    let conditions = read_json(&iteration_dir(&cwd).join("conditions.json"));
+    let entries = conditions["conditions"].as_array().unwrap();
+    let entry = |name: &str| {
+        entries
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .unwrap_or_else(|| panic!("no {name} condition in {conditions}"))
+    };
+    let treatment = entry("with_skill");
+    let key = treatment["blind_key"].as_str().unwrap();
+    let slug = treatment["staged_skill_slug"].as_str().unwrap();
+    assert_eq!(slug, format!("slow-powers-eval-1-{key}__mr-review"));
+    assert!(!slug.contains("with_skill"), "{slug}");
+    assert_eq!(
+        cli_staged_slug(&cwd, "claude-code", "with_skill", "mr-review"),
+        slug
+    );
+    assert!(entry("without_skill")["staged_skill_slug"].is_null());
+    assert_eq!(env_staged_entries(&cwd), vec![slug.to_string()]);
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let task = dispatch["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["condition"] == "with_skill")
+        .unwrap();
+    let prompt = read_str(Path::new(task["dispatch_prompt_path"].as_str().unwrap()));
+    assert!(
+        prompt.contains(&format!("identifier `{slug}`")),
+        "the prompt names the staged slug: {prompt}"
     );
 }
 
@@ -661,7 +740,12 @@ fn env_contains_only_the_staged_skill_no_repo_leakage() {
     // The with_skill env's .claude/skills holds only the staged skill-under-test.
     assert_eq!(
         env_staged_entries(&cwd),
-        vec!["slow-powers-eval-1-with_skill__mr-review"]
+        vec![cli_staged_slug(
+            &cwd,
+            "claude-code",
+            "with_skill",
+            "mr-review"
+        )]
     );
     // The unrelated cwd skill is absent from the env.
     assert!(

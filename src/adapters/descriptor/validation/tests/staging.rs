@@ -1,4 +1,4 @@
-use super::{MINIMAL, err_of};
+use super::{MINIMAL, err_of, load_descriptor};
 
 #[test]
 fn rejects_slug_template_missing_a_placeholder() {
@@ -25,6 +25,20 @@ fn rejects_slug_that_fails_its_own_stage_name_rules() {
         "{MINIMAL}\n[staging]\nslug_template = \"{{prefix}}{{iteration}}-{{condition}}__{{skill_name}}\"\nstage_name_pattern = \"^[a-z0-9]+(-[a-z0-9]+)*$\"\nstage_name_max_len = 64\n"
     ));
     assert!(err.contains("stage-name rules"), "{err}");
+}
+
+#[test]
+fn slug_sample_is_rendered_with_a_blind_key_not_a_condition_name() {
+    // A hyphen-only rule accepts what the runner generates for this template
+    // (`slow-powers-eval-2-c…-my-skill`) but rejected the old sample, whose
+    // condition name carried an underscore.
+    let source = format!(
+        "{MINIMAL}\n[staging]\nslug_template = \"{{prefix}}{{iteration}}-{{condition}}-{{skill_name}}\"\n\
+         stage_name_pattern = \"^[a-z0-9]+(-[a-z0-9]+)*$\"\nstage_name_max_len = 64\n"
+    );
+    if let Err(error) = load_descriptor(&source, "test.toml") {
+        panic!("{error}");
+    }
 }
 
 #[test]
