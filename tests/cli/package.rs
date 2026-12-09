@@ -44,13 +44,16 @@ fn source_files_advertise_crates_io_publish_channel() {
     let readme = read_repo_file("README.md");
     assert!(readme.contains("cargo install eval-magic"));
 
-    // crates.io publishing is intentionally NOT wired through cargo-dist: a dist
-    // `publish-jobs` reusable workflow only receives the caller's id-token/packages
-    // permissions, so its checkout can't get `contents: read` and the whole release
-    // workflow fails at startup. Publishing lives in a standalone Trusted Publishing
-    // workflow instead — guard against accidentally re-coupling.
+    // crates.io publishing is intentionally NOT wired through cargo-dist: a custom
+    // dist `publish-jobs` entry (`./publish-crates`) runs as a reusable workflow that
+    // only receives the caller's id-token/packages permissions, so its checkout can't
+    // get `contents: read` and the whole release workflow fails at startup.
+    // Publishing lives in a standalone Trusted Publishing workflow instead — guard
+    // against accidentally re-coupling. The built-in `homebrew` publish job runs
+    // inline in release.yml, so it doesn't have that problem.
     let dist_config = read_repo_file("dist-workspace.toml");
-    assert!(!dist_config.contains("publish-jobs"));
+    assert!(dist_config.contains(r#"publish-jobs = ["homebrew"]"#));
+    assert!(!dist_config.contains("./publish-crates"));
 
     // Trusted Publishing: the version tag triggers an OIDC-authenticated
     // `cargo publish` (no long-lived CARGO_REGISTRY_TOKEN secret). The trigger is
@@ -63,6 +66,32 @@ fn source_files_advertise_crates_io_publish_channel() {
     assert!(workflow.contains("rust-lang/crates-io-auth-action"));
     assert!(workflow.contains("id-token: write"));
     assert!(workflow.contains("cargo publish --locked"));
+}
+
+#[test]
+fn release_workflow_publishes_homebrew_formula_to_tap() {
+    let dist_config = read_repo_file("dist-workspace.toml");
+    assert!(dist_config.contains(r#"installers = ["shell", "homebrew"]"#));
+    assert!(dist_config.contains(r#"tap = "slowdini/homebrew-tap""#));
+
+    // `allow-dirty = ["ci"]` stops dist from checking release.yml against the
+    // config, so the hand-ported Homebrew job can drift without dist noticing.
+    let release = read_repo_file(".github/workflows/release.yml");
+    let (_, homebrew_job) = release
+        .split_once("\n  publish-homebrew-formula:\n")
+        .expect("release.yml should define the publish-homebrew-formula job");
+    assert!(homebrew_job.contains(r#"repository: "slowdini/homebrew-tap""#));
+    assert!(homebrew_job.contains("token: ${{ secrets.HOMEBREW_TAP_TOKEN }}"));
+
+    // The announce job runs only after the formula is published.
+    let (_, announce_job) = release
+        .split_once("\n  announce:\n")
+        .expect("release.yml should define the announce job");
+    let (announce_header, _) = announce_job
+        .split_once("    steps:\n")
+        .expect("the announce job should have steps");
+    assert!(announce_header.contains("      - publish-homebrew-formula\n"));
+    assert!(announce_header.contains("needs.publish-homebrew-formula.result"));
 }
 
 #[test]
@@ -162,7 +191,7 @@ fn native_windows_runtime_and_release_surfaces_are_absent() {
     }
 
     let dist = read_repo_file("dist-workspace.toml");
-    assert!(dist.contains(r#"installers = ["shell"]"#));
+    assert!(dist.contains(r#"installers = ["shell", "homebrew"]"#));
     assert!(
         dist.contains(r#"allow-dirty = ["ci"]"#),
         "cargo-dist must allow the release workflow to omit its unconditional Windows setup"
