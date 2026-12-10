@@ -27,7 +27,7 @@ jobs:
           ref: dev
           token: ${{ secrets.RELEASE_PR_TOKEN }}
 
-      - uses: slowdini/solo-developer-toolkit/actions/open-release-pr@v0
+      - uses: slowdini/developer-toolkit/actions/open-release-pr@v0
         with:
           version: ${{ inputs.version }}
           version-command: grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/'

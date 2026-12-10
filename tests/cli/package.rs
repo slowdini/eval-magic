@@ -131,7 +131,7 @@ fn ci_reports_the_checks_the_rulesets_require() {
         "if: always()",
         "needs: [test]",
         "if: github.base_ref == 'main'",
-        "slowdini/solo-developer-toolkit/actions/release-guard@v0",
+        "slowdini/developer-toolkit/actions/release-guard@v0",
     ] {
         assert!(workflow.contains(expected), "CI is missing {expected}");
     }
@@ -140,7 +140,7 @@ fn ci_reports_the_checks_the_rulesets_require() {
 #[test]
 fn release_pr_body_carries_the_marker_the_tagging_workflow_reads() {
     let release_pr = read_repo_file(".github/workflows/release-pr.yml");
-    assert!(release_pr.contains("slowdini/solo-developer-toolkit/actions/open-release-pr@v0"));
+    assert!(release_pr.contains("slowdini/developer-toolkit/actions/open-release-pr@v0"));
     assert!(release_pr.contains("body-file: .github/release-pr-body.md"));
 
     // While the marker is in the release pull request's body, nobody has
