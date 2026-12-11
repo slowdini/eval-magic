@@ -1,6 +1,7 @@
 //! Verdict reuse, `--only` / `--skip`, isolation from the iteration, and plan warnings.
 
 use super::*;
+use crate::core::layout;
 
 /// A verdict file and a dispatcher capture directory for each of `tidy`'s two samples.
 fn leave_attempts(fixture: &PlannedFixture) {
@@ -195,7 +196,7 @@ fn selection_does_not_hide_problems_in_unselected_fixtures() {
 fn plan_never_writes_outside_the_calibration_dir() {
     let env = Env::new();
     let iteration = env.temp.path().join("iteration-1");
-    let cell = iteration.join("eval-a/with_skill");
+    let cell = layout::cell_dir(&iteration, "a", "with_skill");
     fs::create_dir_all(&cell).unwrap();
     fs::write(cell.join("run.json"), "{\"eval_id\": \"a\"}\n").unwrap();
     fs::write(cell.join("grading.json"), "{\"graded\": true}\n").unwrap();

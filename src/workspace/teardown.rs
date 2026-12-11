@@ -214,6 +214,7 @@ fn snapshot_source(snap_dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::layout;
     use std::path::PathBuf;
     use tempfile::TempDir;
 
@@ -248,25 +249,25 @@ mod tests {
         }
         if opts.run_record {
             write(
-                &dir.join("eval-e1/with_skill/run.json"),
+                &layout::cell_dir(&dir, "e1", "with_skill").join("run.json"),
                 "{\"eval_id\":\"e1\"}\n",
             );
         }
         if opts.grading {
             write(
-                &dir.join("eval-e1/with_skill/grading.json"),
+                &layout::cell_dir(&dir, "e1", "with_skill").join("grading.json"),
                 "{\"summary\":{\"pass_rate\":1}}\n",
             );
         }
         if opts.multi_run_record {
             write(
-                &dir.join("eval-e1/with_skill/run-1/run.json"),
+                &layout::cell_dir(&dir, "e1", "with_skill").join("run-1/run.json"),
                 "{\"eval_id\":\"e1\"}\n",
             );
         }
         if opts.multi_run_grading {
             write(
-                &dir.join("eval-e1/with_skill/run-2/grading.json"),
+                &layout::cell_dir(&dir, "e1", "with_skill").join("run-2/grading.json"),
                 "{\"summary\":{\"pass_rate\":1}}\n",
             );
         }

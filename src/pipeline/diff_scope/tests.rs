@@ -5,6 +5,7 @@
 //! assumptions.
 
 use super::*;
+use crate::core::layout;
 use std::fs;
 
 /// Invoke git in `root`, failing the test with git's own diagnostic.
@@ -181,7 +182,7 @@ pub(super) fn iteration_with_one_task(
     iteration_dir: &Path,
     eval_root: &Path,
 ) -> std::path::PathBuf {
-    let run_dir = iteration_dir.join("eval-e1/with_skill");
+    let run_dir = layout::cell_dir(iteration_dir, "e1", "with_skill");
     fs::create_dir_all(&run_dir).unwrap();
     let run_record_path = run_dir.join("run.json");
     fs::write(&run_record_path, "{}").unwrap();
