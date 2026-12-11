@@ -19,6 +19,9 @@ jobs:
   open-release-pr:
     name: Bump version and open release PR
     runs-on: ubuntu-latest
+    # The token is a secret of this environment, which only the default branch may
+    # deploy to, so a workflow pushed to any other branch can't read it.
+    environment: release-pr
     steps:
       # The token is a personal access token, so that the pushed commit and the
       # pull request trigger CI. Those made with the workflow's own token don't.

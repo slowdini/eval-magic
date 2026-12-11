@@ -15,6 +15,9 @@ jobs:
   release:
     name: Tag and draft GitHub release
     runs-on: ubuntu-latest
+    # The token is a secret of this environment, which only `main` may deploy to, so a
+    # workflow pushed to any other branch can't read it.
+    environment: release-tag
     permissions:
       contents: write
     steps:
