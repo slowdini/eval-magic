@@ -46,9 +46,10 @@ workspace artifacts. Use descriptive test names that state the behavior, for exa
 formatting and clippy checks when touching Rust code.
 
 **Where unit tests live.** An inline `#[cfg(test)] mod tests` at the bottom of the file it exercises
-is the default — most modules use it. Extract only when that module outgrows its file: either to a
-`<module>/tests/` directory of themed submodules (as `pipeline/record_runs/` and `cli/run/staging/`
-do) or to a single `<topic>_tests.rs` sibling (as `adapters/guard/guard_denial_tests.rs` does).
+is the default — most modules use it. Extract a module's inline tests once its file passes about 800
+lines: either to a flat `<module>/tests.rs` (as `workspace/promote/` does), to a `<module>/tests/`
+directory of themed submodules (as `pipeline/record_runs/` and `cli/run/staging/` do) or to a single
+`<topic>_tests.rs` sibling (as `adapters/guard/guard_denial_tests.rs` does).
 Extraction is a size decision, not a style preference; don't split a small inline module.
 
 **Spawning a child process from a test.** Use the hidden `__fixture` subcommand, never `sh`, `true`,

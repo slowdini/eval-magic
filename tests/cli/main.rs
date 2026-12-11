@@ -2,9 +2,10 @@
 //! binary. These pin the command tree and dispatch behavior; per-command
 //! behavior lives with each subcommand's submodule.
 //!
-//! Split by subcommand into submodules (file-length guideline); shared helpers
-//! ([`skill_eval`](helpers::skill_eval), [`canonical_root`](helpers::canonical_root))
-//! live in [`helpers`], single-use helpers stay with their group.
+//! Split by subcommand into submodules (the file-size guideline in `AGENTS.md`);
+//! shared helpers ([`skill_eval`](helpers::skill_eval),
+//! [`canonical_root`](helpers::canonical_root)) live in [`helpers`], single-use
+//! helpers stay with their group.
 
 mod helpers;
 
