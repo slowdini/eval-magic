@@ -239,7 +239,8 @@ A shell call counts as a write when its command writes a file in one of these fo
 - an output redirect (`>`, `>>`, `&>`) to a file, including a heredoc-fed `cat > f <<'EOF'`. A
   redirect to `/dev/null`, `/dev/stdout`, `/dev/stderr`, or `/dev/fd/N` is not a write;
 - `tee`;
-- `sed -i` or `sed --in-place`;
+- `sed -i` or `sed --in-place`, where `sed` is the command run (after any leading `NAME=value`
+  assignments and the wrappers below), so `echo sed -i a b` is not a write;
 - `touch`, `mkdir`, `rm`, `cp`, `mv`, or `install`.
 
 The commands are recognized behind `sudo`, `env`, `command`, `exec`, `nohup`, `nice`, `time`,
@@ -256,8 +257,8 @@ A write in one of these forms is not seen, so a check that depends on it can pas
   `prettier --write`, `eslint --fix`, `gofmt -w`;
 - `git apply`, `patch`, `git checkout -- f`, `git restore`, `git stash pop`, `curl -o`, `wget -O`,
   `dd of=`, `ln`, and archive extraction;
-- `touch`, `mkdir`, `rm`, `cp`, `mv`, or `install` inside a `for`, `while`, or `if` body. A redirect
-  or `sed -i` in the same body is still seen.
+- `touch`, `mkdir`, `rm`, `cp`, `mv`, `install`, or `sed -i` inside a `for`, `while`, or `if` body.
+  A redirect in the same body is still seen.
 
 The target paths of a shell write are resolved without a task-environment root, because a run
 record does not carry one:

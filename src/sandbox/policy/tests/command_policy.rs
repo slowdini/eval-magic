@@ -124,6 +124,12 @@ fn in_place_sed_is_judged_by_containment_not_by_allowance() {
         verdict("sed -i 's/old/new/' /outside/lib.rs"),
         Some("in-place file edit (sed -i)"),
     );
+    // The guard deliberately matches `sed` anywhere in the segment, so a
+    // command-position anchor must not leak into it.
+    assert_eq!(
+        verdict("echo sed -i 's/old/new/' /outside/lib.rs"),
+        Some("in-place file edit (sed -i)"),
+    );
 }
 
 #[test]
