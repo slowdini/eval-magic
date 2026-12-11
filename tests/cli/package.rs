@@ -83,6 +83,14 @@ fn release_workflow_publishes_homebrew_formula_to_tap() {
     assert!(homebrew_job.contains(r#"repository: "slowdini/homebrew-tap""#));
     assert!(homebrew_job.contains("token: ${{ secrets.HOMEBREW_TAP_TOKEN }}"));
 
+    // The tap token is a secret of the homebrew-tap environment, which only release
+    // tags may deploy to. A job that doesn't name the environment can only use the
+    // token as a repository secret, which a workflow pushed to any branch can read.
+    let (homebrew_header, _) = homebrew_job
+        .split_once("    steps:\n")
+        .expect("the publish-homebrew-formula job should have steps");
+    assert!(homebrew_header.contains("    environment: homebrew-tap\n"));
+
     // The announce job runs only after the formula is published.
     let (_, announce_job) = release
         .split_once("\n  announce:\n")
