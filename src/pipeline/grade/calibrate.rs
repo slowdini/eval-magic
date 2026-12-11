@@ -380,7 +380,8 @@ fn load_fixtures(paths: &[PathBuf], problems: &mut Vec<String>) -> Vec<LoadedFix
 /// file, which is where `value` is relative to.
 ///
 /// The path is checked by its components, not read first: a `..` or an absolute path is refused
-/// whether or not a file exists there, so a fixture cannot reach outside its own directory.
+/// whether or not a file exists there, so a fixture cannot reach outside its own directory. A
+/// path that resolves outside through a link is refused too; a link that stays inside is followed.
 fn resolve_patch_file(directory: &Path, value: &str) -> Result<String, String> {
     let escapes = Path::new(value).components().any(|component| {
         matches!(
@@ -397,6 +398,17 @@ fn resolve_patch_file(directory: &Path, value: &str) -> Result<String, String> {
     if !path.is_file() {
         return Err(format!(
             "patch_file '{value}' does not exist or is not a file"
+        ));
+    }
+    // Canonicalize both sides: the directory may itself sit behind an alias, such as macOS's
+    // /var -> /private/var, and a path that cannot be resolved counts as outside.
+    let inside = match (fs::canonicalize(&path), fs::canonicalize(directory)) {
+        (Ok(path), Ok(directory)) => path.starts_with(directory),
+        _ => false,
+    };
+    if !inside {
+        return Err(format!(
+            "patch_file '{value}' resolves outside the calibration directory"
         ));
     }
     let bytes = fs::read(&path)

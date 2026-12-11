@@ -128,6 +128,76 @@ fn a_patch_path_that_escapes_is_rejected_before_it_is_read() {
 }
 
 #[test]
+fn a_patch_file_linked_outside_the_fixture_directory_is_refused() {
+    let env = Env::new();
+    if crate::core::fs::skip_without_symlinks(
+        env.temp.path(),
+        "a_patch_file_linked_outside_the_fixture_directory_is_refused",
+    ) {
+        return;
+    }
+    let outside = env.temp.path().join("outside.patch");
+    fs::write(&outside, PATCH).unwrap();
+    std::os::unix::fs::symlink(&outside, env.fixtures.join("linked.patch")).unwrap();
+    env.write(FIXTURE_ID, patch_fixture("linked.patch"));
+
+    let error = plan_error(&env, &standard_evals());
+
+    assert!(
+        error.contains("resolves outside the calibration directory"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_patch_file_under_a_linked_directory_outside_is_refused() {
+    let env = Env::new();
+    if crate::core::fs::skip_without_symlinks(
+        env.temp.path(),
+        "a_patch_file_under_a_linked_directory_outside_is_refused",
+    ) {
+        return;
+    }
+    let elsewhere = env.temp.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::write(elsewhere.join("p.patch"), PATCH).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, env.fixtures.join("patches")).unwrap();
+    env.write(FIXTURE_ID, patch_fixture("patches/p.patch"));
+
+    let error = plan_error(&env, &standard_evals());
+
+    assert!(
+        error.contains("resolves outside the calibration directory"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_patch_file_linked_inside_the_fixture_directory_is_accepted() {
+    let env = Env::new();
+    if crate::core::fs::skip_without_symlinks(
+        env.temp.path(),
+        "a_patch_file_linked_inside_the_fixture_directory_is_accepted",
+    ) {
+        return;
+    }
+    fs::write(env.fixtures.join("inside.patch"), PATCH).unwrap();
+    std::os::unix::fs::symlink(
+        env.fixtures.join("inside.patch"),
+        env.fixtures.join("linked-inside.patch"),
+    )
+    .unwrap();
+    env.write(FIXTURE_ID, patch_fixture("linked-inside.patch"));
+
+    let plan = env.plan(&standard_evals());
+
+    assert_eq!(
+        fs::read(planned(&plan, FIXTURE_ID).cell_dir.join("diff.patch")).unwrap(),
+        PATCH.as_bytes()
+    );
+}
+
+#[test]
 fn patch_file_resolves_relative_to_the_fixture_file_directory() {
     let env = Env::new();
     fs::create_dir_all(env.fixtures.join("patches")).unwrap();

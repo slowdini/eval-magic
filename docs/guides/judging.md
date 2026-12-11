@@ -470,7 +470,7 @@ award level 1:
 | `expected_points` | integer | yes | The level the judge should award: the `points` of one of that rubric's levels. |
 | `final_message` | string | yes | The agent's final message, as the judge reads it. It may be empty. |
 | `tool_invocations` | array | no | The agent's tool calls in order, each numbered by its position from 0. Omit for a run with none. |
-| `patch_file` | string | no | A unified diff of what the agent changed, as a path relative to the directory that holds the fixture. Without it the judge sees an empty diff. See "A fixture with a patch". |
+| `patch_file` | string | no | A unified diff of what the agent changed, as a path relative to the directory that holds the fixture. A symlink is followed only when it resolves inside that directory. Without it the judge sees an empty diff. See "A fixture with a patch". |
 
 Each `tool_invocations` entry has these fields:
 
@@ -502,9 +502,10 @@ rubric:
 ```
 
 The patch is a unified diff in the form `git diff` prints, read as UTF-8 text. It is read and never
-applied. A subdirectory works (`patches/level-1-partial-fix.patch`); an absolute path, a `..`
-component, a path that is not an existing file and text that is not UTF-8 are each reported as a
-fixture problem. An empty file is an empty diff. A `.patch` file is not a fixture and is read only
+applied. A subdirectory works (`patches/level-1-partial-fix.patch`), and so does a symlink that
+resolves inside the fixture's directory; a link that resolves outside it is refused. An absolute
+path, a `..` component, a path that is not an existing file, a path that resolves outside through a
+link, and text that is not UTF-8 are each reported as a fixture problem. An empty file is an empty diff. A `.patch` file is not a fixture and is read only
 when a fixture names it.
 
 ### What the judge sees
