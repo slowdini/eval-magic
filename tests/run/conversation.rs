@@ -189,6 +189,29 @@ fn the_driver_runs_a_task_that_declares_no_scripted_turns() {
     assert!(!outputs.join("final-message.md").exists());
 }
 
+/// A test that forgets to stub its harness reaches the stand-in `skill_eval()` puts first on
+/// `PATH`, never a real CLI.
+#[test]
+fn dispatch_without_a_stub_reaches_the_harness_standin_not_the_real_cli() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), ONE_SHOT_EVALS);
+    prepare_one_shot_run(&skill_dir, &cwd, "claude-code");
+
+    dispatch_one(&skill_dir, &cwd, "claude-code", 0, false)
+        .assert()
+        .failure();
+
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let outputs = Path::new(dispatch["tasks"][0]["outputs_dir"].as_str().unwrap());
+    let log = fs::read_to_string(outputs.join("turn-1").join("claude-stderr.log"))
+        .expect("the built-in template redirects claude's stderr under turn-1");
+    assert!(
+        log.contains("eval-magic test stand-in"),
+        "stderr log: {log}"
+    );
+    assert!(log.contains("`claude`"), "stderr log: {log}");
+}
+
 const ONE_SHOT_EVALS: &str = r#"{
   "skill_name": "mr-review",
   "evals": [{
