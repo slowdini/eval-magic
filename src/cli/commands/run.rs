@@ -100,7 +100,7 @@ pub(crate) fn run_dispatch(args: DispatchArgs) -> anyhow::Result<()> {
         &args.task_index,
         only.as_deref(),
         skip.as_deref(),
-        args.common.overwrite,
+        args.overwrite,
         timeout,
         args.jobs as usize,
     )?;
@@ -135,7 +135,7 @@ fn dispatch_judges(
         iteration_dir,
         only,
         skip,
-        args.common.overwrite,
+        args.overwrite,
         timeout,
         args.jobs as usize,
     )?;

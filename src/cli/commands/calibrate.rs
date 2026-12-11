@@ -63,7 +63,7 @@ pub(crate) fn run_calibrate(args: CalibrateArgs) -> anyhow::Result<()> {
         judge_samples: conditions.judge_samples,
         only: only.as_deref(),
         skip: skip.as_deref(),
-        overwrite: args.common.overwrite,
+        overwrite: args.overwrite,
         dry_run: args.dry_run,
     })?;
 

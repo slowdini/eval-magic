@@ -136,7 +136,9 @@ record provenance per metric: transcript-normalized tokens use `token_source: "t
 runner duration uses `duration_source: "runner"`. `run.json` does not duplicate the runner timing.
 Historical or externally produced completion artifacts without `duration_ms` fall back to a native
 transcript duration when the harness exposes one; existing `timing.json` files are preserved unless
-you pass `--overwrite`.
+you pass `--overwrite` to `ingest` or `record-runs`, which regenerates `run.json` and `timing.json`
+for every task. `ingest --overwrite` does not rerun command or mutation checks; use
+`grade --overwrite` for those.
 
 `timing.json` also carries a `usage` object when the harness's transcript reports a breakdown
 beneath the token total: `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, and
@@ -146,7 +148,8 @@ breakdown writes no `usage` at all. A multi-turn run combines its rounds the way
 `total_tokens`: the rounds are summed, or the last round's figures are used for a harness whose
 resumed turns report cumulative usage. `cost_usd` is the figure the harness reports and is never
 computed by eval-magic; for Claude Code it is the CLI's list-price figure, not a subscription bill.
-A `timing.json` written without `usage` keeps no `usage` until you re-ingest with `--overwrite`.
+A `timing.json` written without `usage` keeps no `usage` until you re-ingest with
+`ingest --overwrite`.
 `aggregate` totals these figures per condition and role; see `eval-magic docs judging`.
 
 ## Cross-harness behaviour

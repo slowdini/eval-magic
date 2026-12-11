@@ -89,7 +89,6 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
             workspace_dir: None,
             only: None,
             skip: None,
-            overwrite: false,
         },
         baseline: None,
         bootstrap: None,

@@ -4,7 +4,7 @@
 
 use anyhow::bail;
 
-use crate::cli::args::{CommonArgs, GradeArgs, IngestArgs};
+use crate::cli::args::{CommonArgs, GradeArgs, IngestArgs, RecordRunsArgs};
 use crate::cli::command_target_args;
 use crate::cli::run;
 use crate::cli::{
@@ -42,12 +42,15 @@ fn run_step(step: &run::steps::StepCommand) -> anyhow::Result<()> {
         workspace_dir: step.workspace_dir.clone(),
         only: None,
         skip: None,
-        overwrite: false,
     };
     let result = match step.kind {
-        StepKind::RecordRuns => run_record_runs(common),
+        StepKind::RecordRuns { overwrite } => run_record_runs(RecordRunsArgs { common, overwrite }),
         StepKind::DetectStrayWrites => run_detect_stray_writes(common),
-        StepKind::Grade { finalize } => run_grade(GradeArgs { common, finalize }),
+        StepKind::Grade { finalize } => run_grade(GradeArgs {
+            common,
+            finalize,
+            overwrite: false,
+        }),
         StepKind::Aggregate => run_aggregate(common),
     };
     if let Err(e) = &result {
@@ -73,6 +76,7 @@ pub(crate) fn run_ingest(args: IngestArgs) -> anyhow::Result<()> {
         iteration,
         harness: ctx.harness,
         workspace_dir: args.common.workspace_dir.as_deref(),
+        overwrite_records: args.overwrite,
     });
     if let Some(failed) = run::steps::run_steps(&steps, run_step) {
         bail!(
@@ -112,6 +116,7 @@ pub(crate) fn run_finalize(args: CommonArgs) -> anyhow::Result<()> {
         iteration,
         harness: ctx.harness,
         workspace_dir: args.workspace_dir.as_deref(),
+        ..Default::default()
     });
     if let Some(failed) = run::steps::run_steps(&steps, run_step) {
         bail!("finalize stopped at '{failed}'. Fix the failure and re-run finalize.");
@@ -140,9 +145,9 @@ pub(crate) fn run_finalize(args: CommonArgs) -> anyhow::Result<()> {
 
 /// Assemble `run.json` + `timing.json` for every task in the iteration's
 /// `dispatch.json`.
-pub(crate) fn run_record_runs(args: CommonArgs) -> anyhow::Result<()> {
-    let ctx = run_context_from(&args)?;
-    let iteration = resolve_iteration(&ctx, args.iteration)?;
+pub(crate) fn run_record_runs(args: RecordRunsArgs) -> anyhow::Result<()> {
+    let ctx = run_context_from(&args.common)?;
+    let iteration = resolve_iteration(&ctx, args.common.iteration)?;
     let dir = iteration_dir(&ctx, Some(iteration))?;
     let result = pipeline::record_runs(&dir, iteration, ctx.harness, args.overwrite)?;
 
@@ -287,6 +292,7 @@ fn assertion_source_summary(instrument: &pipeline::GradingInstrument) -> String 
 /// meta-check); `--finalize` folds judge responses into `grading.json`.
 pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
     let common = args.common;
+    let overwrite = args.overwrite;
     let ctx = run_context_from(&common)?;
     let iteration = resolve_iteration(&ctx, common.iteration)?;
     let dir = iteration_dir(&ctx, Some(iteration))?;
@@ -372,7 +378,7 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
             "Diff scope: {} measured, {} reused, {} missing baseline, {} shared environment",
             diffs.measured, diffs.reused, diffs.missing_baseline, diffs.shared_environment
         );
-        let commands = pipeline::grade_command_checks(&dir, &instrument, common.overwrite)?;
+        let commands = pipeline::grade_command_checks(&dir, &instrument, overwrite)?;
         if commands.executed + commands.reused + commands.skipped_incomplete > 0 {
             // Named only when there is one, so a run with none reads exactly as before.
             let unverifiable = if commands.unverifiable > 0 {
@@ -388,7 +394,7 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
         for w in &commands.warnings {
             eprintln!("⚠ {w}");
         }
-        let mutations = pipeline::grade_mutation_checks(&dir, &instrument, common.overwrite)?;
+        let mutations = pipeline::grade_mutation_checks(&dir, &instrument, overwrite)?;
         if mutations.executed + mutations.reused + mutations.skipped_incomplete > 0 {
             println!(
                 "Mutation checks: {} executed, {} reused, {} failed, {} unverifiable, {} skipped (missing run.json)",
