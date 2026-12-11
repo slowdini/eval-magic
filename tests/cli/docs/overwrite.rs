@@ -3,7 +3,7 @@
 use crate::helpers::skill_eval;
 use predicates::str::contains;
 
-const ALL_COMMANDS: [&str; 14] = [
+const ALL_COMMANDS: &[&str] = &[
     "run",
     "dispatch",
     "ingest",
@@ -39,7 +39,7 @@ fn each_command_that_takes_overwrite_explains_it_in_its_own_words() {
 
 #[test]
 fn no_command_shows_the_old_shared_overwrite_line() {
-    for command in ALL_COMMANDS {
+    for &command in ALL_COMMANDS {
         let output = skill_eval().args([command, "-h"]).output().unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(

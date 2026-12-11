@@ -148,7 +148,8 @@ breakdown writes no `usage` at all. A multi-turn run combines its rounds the way
 `total_tokens`: the rounds are summed, or the last round's figures are used for a harness whose
 resumed turns report cumulative usage. `cost_usd` is the figure the harness reports and is never
 computed by eval-magic; for Claude Code it is the CLI's list-price figure, not a subscription bill.
-A `timing.json` written without `usage` keeps no `usage` until you re-ingest with `ingest --overwrite`.
+A `timing.json` written without `usage` keeps no `usage` until you re-ingest with
+`ingest --overwrite`.
 `aggregate` totals these figures per condition and role; see `eval-magic docs judging`.
 
 ## Cross-harness behaviour

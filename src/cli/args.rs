@@ -300,7 +300,8 @@ pub struct RecordRunsArgs {
 pub struct GradeArgs {
     #[command(flatten)]
     pub common: CommonArgs,
-    /// Run every command check and mutation check again, even one whose cached result still matches.
+    /// Run every command check and mutation check again, even one whose cached result still
+    /// matches.
     ///
     /// Judge verdicts are not affected (re-judge with `dispatch --judges --overwrite`);
     /// not accepted with --finalize.
@@ -381,7 +382,8 @@ pub struct DispatchArgs {
     /// so they are independent.
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..))]
     pub jobs: u32,
-    /// Dispatch a task again even though it has a completion artifact; with --judges, judge an assertion again even though it has a verdict.
+    /// Dispatch a task again even though it has a completion artifact; with --judges, judge an
+    /// assertion again even though it has a verdict.
     ///
     /// The existing completion artifact is deleted before the task reruns; a
     /// cached judge verdict is replaced.
