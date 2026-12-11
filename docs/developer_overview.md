@@ -121,7 +121,8 @@ boundaries unless the evidence requires a named harness capability.
 Development requires Linux or macOS with a POSIX shell. Windows contributors clone the repository
 and run the complete toolchain inside WSL; native Windows development is unsupported. The dispatch
 tests spawn `#!/bin/sh` harness stubs through the resolved shell and do not skip, so the suite
-cannot pass without one. Tests needing symlink creation report a skip instead;
+cannot pass without one. A dispatch test that forgets to stub its harness reaches a failing
+stand-in for the CLI, not the real one. Tests needing symlink creation report a skip instead;
 `EVAL_MAGIC_REQUIRE_POSIX_TOOLS=1` turns those skips into failures in CI.
 
 Before handing work off, run:

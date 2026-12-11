@@ -17,6 +17,34 @@ fn write_evals(root: &std::path::Path, skill: &str, contents: &str) {
     fs::write(dir.join("evals.json"), contents).unwrap();
 }
 
+/// `skill_eval()` puts a failing stand-in for every built-in harness CLI first on `PATH`, so a test
+/// that reaches a harness command line can never run a real one.
+#[test]
+fn skill_eval_puts_a_failing_standin_first_on_path_for_every_harness_cli() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for name in crate::helpers::HARNESS_CLIS {
+        let path = crate::helpers::harness_standins().join(name);
+        let mode = fs::metadata(&path)
+            .unwrap_or_else(|e| panic!("stand-in for `{name}` should exist: {e}"))
+            .permissions()
+            .mode();
+        assert!(mode & 0o111 != 0, "stand-in for `{name}` is not executable");
+
+        let output = std::process::Command::new(&path)
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(97), "stand-in for `{name}`");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("eval-magic test stand-in"),
+            "{name}: {stderr}"
+        );
+        assert!(stderr.contains(&format!("`{name}`")), "{name}: {stderr}");
+    }
+}
+
 /// The hidden `__fixture` subcommand is the suite's stand-in for `sh`, `true`,
 /// and `printf`, so its wiring — parsing, effects, exit code, and stream
 /// flushing before `process::exit` — has to hold end to end, not just in the

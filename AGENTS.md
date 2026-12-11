@@ -57,8 +57,13 @@ file, or checks a file or variable — see `FixtureArgs` in `src/cli/args.rs`. O
 predictably under `sh -c`, which keeps `command_check` tests focused on runner behavior instead of
 the host's utility implementations. Build the command with the `fixture` helper
 (`tests/run/helpers.rs` for integration tests, the one in
-`src/pipeline/grade/command_check/tests.rs` for unit tests). Because the fixture is the binary,
+`src/pipeline/grade/command_check/tests/mod.rs` for unit tests). Because the fixture is the binary,
 `cargo test --lib` alone does not build it — run `cargo test`, or `cargo build` first.
+Both integration crates put a stand-in for every built-in harness CLI first on `PATH`
+(`harness_standins()` in each `helpers.rs`); each is a one-line `#!/bin/sh` trampoline into
+`__fixture` that exits 97, the one shell script the rule allows, because a stand-in must be an
+executable with the CLI's name. A test that needs a harness stubs its template or puts its own
+directory first on `PATH`.
 
 **Never let a test inherit git's repository-local variables.** Git exports `GIT_DIR`,
 `GIT_INDEX_FILE` and friends to hooks run from a linked worktree (the pre-push hook runs
