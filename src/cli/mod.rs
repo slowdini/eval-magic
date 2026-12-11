@@ -34,10 +34,14 @@ mod args;
 mod calibrate_args;
 mod commands;
 mod compare_args;
+mod fixture_args;
+mod harness_args;
 mod help;
 mod init_args;
+mod pipeline_args;
 mod run;
 mod run_args;
+mod workspace_args;
 
 use args::{Cli, Commands, CommonArgs, RunArgs};
 use commands::*;
