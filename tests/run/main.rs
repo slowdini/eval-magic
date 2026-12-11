@@ -4,8 +4,8 @@
 //! clap owns dispatch, so a flagged invocation names the `run` subcommand
 //! explicitly; a bare `eval-magic` with no args still defaults to `run`.
 //!
-//! Split into submodules (file-length guideline); shared fixtures and helpers
-//! live in [`helpers`].
+//! Split into submodules (the file-size guideline in `AGENTS.md`); shared
+//! fixtures and helpers live in [`helpers`].
 
 mod helpers;
 

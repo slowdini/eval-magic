@@ -1,6 +1,6 @@
-//! Unit tests for the staged-skill lifecycle, split by concern (file-length
-//! guideline). Shared fixtures live here; each submodule covers one area:
-//! [`stage`] (single-skill staging + registration), [`sibling`] (sibling
+//! Unit tests for the staged-skill lifecycle, split by concern (the file-size
+//! guideline in `AGENTS.md`). Shared fixtures live here; each submodule covers
+//! one area: [`stage`] (single-skill staging + registration), [`sibling`] (sibling
 //! staging), [`cleanup`] (teardown + restore).
 
 use super::*;
