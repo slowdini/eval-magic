@@ -1,4 +1,5 @@
-//! What `grade` and `grade --finalize` report on stdout and stderr: next steps and per-task warnings.
+//! What `grade` and `grade --finalize` report on stdout and stderr: next steps and per-task
+//! warnings.
 
 use super::*;
 
