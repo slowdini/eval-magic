@@ -25,7 +25,8 @@ fn persisted_results_are_reused_and_overwrite_reruns_in_declaration_order() {
         !eval_root.join("holdout").exists(),
         "the injected file and the directory injection created are removed"
     );
-    let result_path = iteration_dir.join("eval-e1/with_skill/command-checks/check.json");
+    let result_path =
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json");
     assert!(result_path.exists());
     assert!(
         serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&result_path).unwrap())
@@ -84,7 +85,8 @@ fn persisted_matrix_results_are_schema_gated_and_reused() {
         fs::read_to_string(eval_root.join("command-runs.txt")).unwrap(),
         "xx"
     );
-    let result_path = iteration_dir.join("eval-e1/with_skill/command-checks/check.json");
+    let result_path =
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json");
     let result: CommandCheckResult =
         serde_json::from_str(&fs::read_to_string(&result_path).unwrap()).unwrap();
     assert_eq!(result.cells.as_ref().unwrap().len(), 2);
@@ -164,7 +166,8 @@ fn multiple_checks_execute_in_declaration_order_against_one_env() {
     for id in ["first", "second"] {
         let result: CommandCheckResult = serde_json::from_str(
             &fs::read_to_string(
-                iteration_dir.join(format!("eval-e1/with_skill/command-checks/{id}.json")),
+                layout::cell_dir(&iteration_dir, "e1", "with_skill")
+                    .join(format!("command-checks/{id}.json")),
             )
             .unwrap(),
         )
@@ -183,7 +186,8 @@ fn result_files_for_removed_assertion_ids_are_deleted_when_the_cell_is_graded() 
     fs::create_dir_all(&eval_root).unwrap();
     fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
     write_dispatch(&iteration_dir, &eval_root, false);
-    let command_checks = iteration_dir.join("eval-e1/with_skill/command-checks");
+    let command_checks =
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks");
     fs::create_dir_all(&command_checks).unwrap();
     fs::write(command_checks.join("renamed-away.json"), "{}").unwrap();
     fs::write(command_checks.join("notes.txt"), "keep").unwrap();
@@ -447,7 +451,7 @@ fn a_task_without_an_eval_root_is_rejected_with_fresh_iteration_guidance() {
     let root = tempfile::TempDir::new().unwrap();
     let skill_dir = root.path().join("skill");
     let iteration_dir = root.path().join("iteration-1");
-    let run_record = iteration_dir.join("eval-e1/with_skill/run.json");
+    let run_record = layout::cell_dir(&iteration_dir, "e1", "with_skill").join("run.json");
     fs::create_dir_all(run_record.parent().unwrap()).unwrap();
     fs::write(&run_record, "{}").unwrap();
     fs::write(
@@ -485,7 +489,7 @@ fn a_task_without_an_eval_root_is_rejected_with_fresh_iteration_guidance() {
 fn an_assertion_id_that_is_not_one_path_component_is_rejected() {
     let root = tempfile::TempDir::new().unwrap();
     let (skill_dir, iteration_dir, eval_root) = setup_env(root.path());
-    let run_dir = iteration_dir.join("eval-e1/with_skill");
+    let run_dir = layout::cell_dir(&iteration_dir, "e1", "with_skill");
     let results_dir = run_dir.join("command-checks");
     fs::create_dir_all(&results_dir).unwrap();
     fs::write(run_dir.join("escape.json"), "{}").unwrap();
