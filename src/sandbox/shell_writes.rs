@@ -117,6 +117,27 @@ mod tests {
     }
 
     #[test]
+    fn sees_in_place_sed_behind_assignments_and_wrappers() {
+        for command in [
+            "sed -i s/a/b/ f",
+            "/usr/bin/sed -i s/a/b/ f",
+            "LC_ALL=C sed -i s/a/b/ f",
+            "sudo -u build sed -i s/a/b/ f",
+            "env X=1 sed -i s/a/b/ f",
+            "timeout 5 sed -i s/a/b/ f",
+            "nice -n 5 sed -i s/a/b/ f",
+        ] {
+            let writes = shell_writes(command);
+            assert_eq!(writes.len(), 1, "{command}: {writes:?}");
+            assert!(
+                writes[0].targets.contains(&"/f".to_string()),
+                "{command}: {:?}",
+                writes[0].targets
+            );
+        }
+    }
+
+    #[test]
     fn sees_writes_behind_wrappers_and_shell_scripts() {
         assert_eq!(shell_writes("sudo -u build cp a b").len(), 1);
         assert_eq!(shell_writes("timeout 5 touch x").len(), 1);
@@ -155,10 +176,16 @@ mod tests {
             "ls > /dev/null",
             "cmd 2>&1",
             "cmd 2>/dev/null",
-            // The next two document limits: an interpreter writing a file, and a
-            // mutator inside a loop body, are not recognized.
+            // `sed` is an argument here, not the command run.
+            "echo sed -i a b",
+            "printf '%s' sed -i x y",
+            // The next four document limits: an interpreter writing a file, and a
+            // mutator (`sed -i` included) inside a loop or `if` body, are not
+            // recognized.
             "python -c \"open('f', 'w').write('x')\"",
             "for f in *.rs; do cp $f x; done",
+            "for f in a; do sed -i s/x/y/ $f; done",
+            "if t; then sed -i s/x/y/ f; fi",
         ] {
             assert!(
                 shell_writes(command).is_empty(),

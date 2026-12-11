@@ -393,12 +393,25 @@ fn classify_cargo(
     .err()
 }
 
+/// Judges an in-place `sed` found anywhere in the segment. The guard relies on
+/// this to err toward denying: `echo sed -i a /outside/x` is still refused.
 fn classify_sed(
     words: &[&ShellWord],
     allowed_roots: &[String],
     invocation_cwd: &Path,
 ) -> Option<BashClassification> {
     let command = command_position(words, &["sed"])?;
+    classify_sed_from(words, command, allowed_roots, invocation_cwd)
+}
+
+/// Judges an in-place `sed` whose command word is `words[command]`, parsing
+/// its options and operands from the next word on.
+fn classify_sed_from(
+    words: &[&ShellWord],
+    command: usize,
+    allowed_roots: &[String],
+    invocation_cwd: &Path,
+) -> Option<BashClassification> {
     let mut in_place = false;
     let mut expression_option = false;
     let mut positionals = Vec::new();
@@ -510,11 +523,16 @@ pub(super) fn classify_write_segments(
 }
 
 /// The writes one segment performs. An empty allowed-root list puts every
-/// recognized target out of bounds, so each recognizer reports itself.
+/// recognized target out of bounds, so each recognizer reports itself. Writes
+/// are counted only for the command the segment runs, so `echo sed -i a b` is
+/// not an in-place edit.
 fn classify_write_segment(words: &[&ShellWord], cwd: &Path) -> Vec<BashClassification> {
     filesystem::classify(words, &[], cwd)
         .into_iter()
-        .chain(classify_sed(words, &[], cwd))
+        .chain(
+            filesystem::mutator_command_index(words, &["sed"])
+                .and_then(|command| classify_sed_from(words, command, &[], cwd)),
+        )
         .collect()
 }
 
