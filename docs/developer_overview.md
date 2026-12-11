@@ -142,8 +142,9 @@ changed surface calls for them.
 
 Documentation is a shipped feature. Put each fact on the surface where its audience will look:
 
-1. **CLI help** (`src/cli/args.rs` and `src/cli/help.rs`) is the primary discovery surface. Every
-   command and flag needs enough context to use it correctly and find the next handoff.
+1. **CLI help** (`src/cli/args.rs`, the `*_args.rs` files beside it, and `src/cli/help.rs`) is the
+   primary discovery surface. Every command and flag needs enough context to use it correctly and
+   find the next handoff.
 2. **Shipped guides** are Markdown files directly under `docs/guides/`. `build.rs` discovers every
    `.md` file at compile time: the filename stem is the `eval-magic docs <topic>` name, the first H1
    is its listing title, and the complete file is embedded verbatim. Guide names must be ASCII

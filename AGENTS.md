@@ -53,9 +53,9 @@ Extraction is a size decision, not a style preference; don't split a small inlin
 
 **Spawning a child process from a test.** Use the hidden `__fixture` subcommand, never `sh`, `true`,
 `printf`, or a `#!/bin/sh` stub. It exits with a chosen code, emits chosen bytes, writes a chosen
-file, or checks a file or variable — see `FixtureArgs` in `src/cli/args.rs`. One invocation parses
-predictably under `sh -c`, which keeps `command_check` tests focused on runner behavior instead of
-the host's utility implementations. Build the command with the `fixture` helper
+file, or checks a file or variable — see `FixtureArgs` in `src/cli/fixture_args.rs`. One invocation
+parses predictably under `sh -c`, which keeps `command_check` tests focused on runner behavior
+instead of the host's utility implementations. Build the command with the `fixture` helper
 (`tests/run/helpers.rs` for integration tests, the one in
 `src/pipeline/grade/command_check/tests/mod.rs` for unit tests). Because the fixture is the binary,
 `cargo test --lib` alone does not build it — run `cargo test`, or `cargo build` first.
