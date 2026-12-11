@@ -324,7 +324,8 @@ contributes either 0 or 1; a sampled assertion contributes its vote proportion t
 `vote_proportion` and its `p^N` value to `pass_power_k`. `benchmark.json` reports both endpoints by
 condition, their deltas, and pooled per-assertion vote counts. The run plan prints these
 non-binary endpoints instead of a Fisher exact floor. Fully binary campaigns retain the Fisher
-sample-size line.
+sample-size line. An eval whose assertions all have `weight` 0 has no pass/fail endpoint, so the
+run plan prints no Fisher line for it.
 
 An effective sample count of one preserves the binary artifact contract: the legacy response
 filename, assertion-level `passed`, `evidence`, and `confidence`, binary grading summary, and
