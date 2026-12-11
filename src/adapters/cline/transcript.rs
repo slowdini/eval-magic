@@ -309,7 +309,8 @@ pub fn parse_cline_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
         }
         if let Some(usage) = record.get("usage").and_then(Value::as_object) {
             let get = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
-            total_tokens = Some(get("inputTokens") + get("outputTokens") - get("cacheReadTokens"));
+            total_tokens =
+                Some((get("inputTokens") + get("outputTokens") - get("cacheReadTokens")).max(0));
             usage_totals = usage_totals_of(usage);
         }
         if let Some(ms) = record.get("durationMs").and_then(Value::as_i64) {
@@ -670,6 +671,21 @@ mod tests {
             })
         );
         assert_eq!(summary.total_tokens, Some(80));
+    }
+
+    #[test]
+    fn total_tokens_is_clamped_at_zero_when_cache_reads_exceed_the_sum() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"ts": "2026-08-13T02:59:06.000Z", "type": "run_result", "finishReason": "completed", "usage": {"inputTokens": 10, "outputTokens": 5, "cacheReadTokens": 40, "cacheWriteTokens": 0, "totalCost": 0.0}, "durationMs": 1, "text": "Done."}),
+            ],
+        );
+
+        let summary = parse_cline_events_full(&path).unwrap();
+        assert_eq!(summary.total_tokens, Some(0));
     }
 
     #[test]

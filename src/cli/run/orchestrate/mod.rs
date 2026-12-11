@@ -427,6 +427,10 @@ fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) {
             rubric_runs.push(runs);
             continue;
         }
+        // An eval whose assertions all weigh 0 has no pass/fail endpoint to test.
+        if !assertions.is_empty() && !assertions.iter().any(Assertion::counts_toward_pass_rate) {
+            continue;
+        }
         let sample_counts: BTreeSet<u32> = eval
             .assertions
             .as_deref()

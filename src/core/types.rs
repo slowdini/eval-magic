@@ -50,6 +50,14 @@ impl Assertion {
             Self::MutationCheck(assertion) => assertion.weight,
         }
     }
+
+    /// Whether this authored assertion counts toward the pass rate. A `rubric_judge` never does,
+    /// and a weight of 0 records the result without counting it. An unset weight defaults to 1.
+    /// This is the authored-assertion counterpart of `counts_toward_pass_rate` on graded results
+    /// in `src/core/grading.rs`; both default an unset weight to 1.
+    pub fn counts_toward_pass_rate(&self) -> bool {
+        !matches!(self, Self::RubricJudge(_)) && self.weight().unwrap_or(1.0) > 0.0
+    }
 }
 
 /// A check evaluated against the run transcript (substring/pattern match).
@@ -1387,6 +1395,38 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(parsed.weight(), None);
+    }
+
+    #[test]
+    fn counts_toward_pass_rate_follows_the_authored_weight() {
+        let counts = |value: Value| {
+            let parsed: Assertion = serde_json::from_value(value).unwrap();
+            parsed.counts_toward_pass_rate()
+        };
+        let check = |weight: Option<Value>| {
+            let mut value = json!({"id": "a", "type": "transcript_check", "check": "ran tests"});
+            if let Some(weight) = weight {
+                value["weight"] = weight;
+            }
+            value
+        };
+        assert!(
+            counts(check(None)),
+            "an unset weight defaults to 1 and counts"
+        );
+        assert!(counts(check(Some(json!(0.5)))));
+        assert!(
+            !counts(check(Some(json!(0)))),
+            "weight 0 records without counting"
+        );
+        let rubric = json!({
+            "id": "quality", "type": "rubric_judge", "question": "Is it tested?",
+            "levels": [{"points": 0, "criteria": "No tests."}, {"points": 1, "criteria": "Tests."}]
+        });
+        assert!(
+            !counts(rubric),
+            "a rubric_judge is scored on its own endpoint"
+        );
     }
 
     #[test]

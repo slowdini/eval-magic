@@ -185,8 +185,10 @@ fn segment_reads_staged(words: &[ShellWord], staged: &str) -> bool {
 
 /// Whether `word` is a spelling of `staged`: the path itself, a relative
 /// suffix of it, or a glob that matches it. A bare file name (no `/`) never
-/// counts, nor does anything that climbs out with `..` or still has an
-/// expansion to resolve.
+/// counts, nor does anything that still has an expansion to resolve. The `..`
+/// refusal is defensive: a staged path never has a `..` segment, so the
+/// comparisons below could not match such a word anyway, and the early return
+/// keeps that true if staged paths ever change.
 fn word_names_staged_path(word: &ShellWord, staged: &str) -> bool {
     let normalized = crate::core::fs::normalize_separators(&word.value);
     let candidate = normalized.strip_prefix("./").unwrap_or(&normalized);

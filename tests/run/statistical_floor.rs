@@ -118,6 +118,28 @@ fn sampled_judging_prints_the_non_binary_endpoint_instead_of_a_fisher_floor() {
 }
 
 #[test]
+fn an_eval_whose_assertions_all_weigh_zero_prints_no_fisher_floor() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = r#"{ "skill_name": "mr-review", "evals": [{
+        "id": "recorded", "prompt": "review it", "expected_output": "a review",
+        "assertions": [{
+            "id": "seen", "type": "transcript_check", "check": "ran tests", "weight": 0
+        }]
+    }] }"#;
+    let (skill_dir, cwd) = setup(tmp.path(), evals);
+    let assert = skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
+
+    assert!(!stdout.contains("statistical floor:"), "{stdout}");
+}
+
+#[test]
 fn sampled_endpoint_resolves_run_default_and_assertion_overrides() {
     let tmp = tempfile::TempDir::new().unwrap();
     let evals = r#"{ "skill_name": "mr-review", "evals": [{
