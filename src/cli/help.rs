@@ -46,7 +46,7 @@ EXAMPLES:
   # Check a rubric's lower levels against hand-written outputs
   eval-magic calibrate --dry-run
   eval-magic calibrate
-  # Fixtures live in <skill>/evals/calibration/. See: eval-magic docs judging
+  # Fixtures live in <skill>/evals/calibration/. See: eval-magic docs calibration
 
   # Select a built-in harness; `run --help` documents models and environment options
   eval-magic run --harness codex

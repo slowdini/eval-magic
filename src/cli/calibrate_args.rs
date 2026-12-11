@@ -16,7 +16,7 @@ A fixture matches when every sample's verdict is verified and equals the expecte
 
 `--dry-run` writes the prompts and `judge-tasks.json`, prints the plan, and stops before any judge runs. It removes no verdict that is still valid, also with `--overwrite`. Every verdict is a judge call and is billed like one.
 
-Results live only in `iteration-N/calibration/`; `calibration.json` is the report. Nothing is written to the iteration's `eval-*` directories, `judge-tasks.json`, `grading.json` or `benchmark.json`, and `promote-baseline` never copies it. `teardown` deletes it. Fixtures are one-shot: no conversation, no plan, no timing, and no file contents beyond what `diff.patch` shows. See `eval-magic docs judging` for the fixture format and the comparison rule.";
+Results live only in `iteration-N/calibration/`; `calibration.json` is the report. Nothing is written to the iteration's `eval-*` directories, `judge-tasks.json`, `grading.json` or `benchmark.json`, and `promote-baseline` never copies it. `teardown` deletes it. Fixtures are one-shot: no conversation, no plan, no timing, and no file contents beyond what `diff.patch` shows. See `eval-magic docs calibration` for the fixture format and the comparison rule.";
 
 /// `calibrate` adds a plan-only mode and the judge-dispatch limits to the shared workspace
 /// coordinates.

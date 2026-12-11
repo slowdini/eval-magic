@@ -217,7 +217,7 @@ pub fn plan_calibration(inputs: &CalibrationInputs) -> Result<CalibrationPlan, P
     let paths = fixture_paths(inputs.fixtures_dir)?;
     if paths.is_empty() {
         return Err(PipelineError::Message(format!(
-            "no calibration fixtures found in {}. Add one <id>.json file per fixture there; see eval-magic docs judging.",
+            "no calibration fixtures found in {}. Add one <id>.json file per fixture there; see eval-magic docs calibration.",
             inputs.fixtures_dir.display()
         )));
     }
