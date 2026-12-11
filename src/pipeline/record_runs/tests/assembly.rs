@@ -39,7 +39,8 @@ fn assembles_run_and_timing_for_every_task_from_disk() {
     assert_eq!(run.tool_invocations[0].name, "Bash");
     assert_eq!(run.tool_invocations[0].ordinal, 1);
     let run_json: Value = serde_json::from_str(
-        &fs::read_to_string(iter.join("eval-crash/with_skill/run.json")).unwrap(),
+        &fs::read_to_string(layout::cell_dir(&iter, "crash", "with_skill").join("run.json"))
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -96,7 +97,7 @@ fn historical_codex_completion_without_runner_or_timestamps_keeps_duration_missi
 fn carries_the_codebase_from_dispatch_task_into_each_run_record() {
     let root = TempDir::new().unwrap();
     let iter = dirs(&root);
-    let cond_dir = iter.join("eval-crash").join("with_skill");
+    let cond_dir = layout::cell_dir(&iter, "crash", "with_skill");
     let outputs_dir = cond_dir.join("outputs");
     fs::create_dir_all(&outputs_dir).unwrap();
     let conversation_path = outputs_dir.join("conversation.json");
@@ -145,7 +146,7 @@ fn carries_the_codebase_from_dispatch_task_into_each_run_record() {
 fn carries_the_skill_source_from_dispatch_task_into_each_run_record() {
     let root = TempDir::new().unwrap();
     let iter = dirs(&root);
-    let cond_dir = iter.join("eval-crash").join("with_skill");
+    let cond_dir = layout::cell_dir(&iter, "crash", "with_skill");
     let outputs_dir = cond_dir.join("outputs");
     fs::create_dir_all(&outputs_dir).unwrap();
     let conversation_path = outputs_dir.join("conversation.json");
@@ -208,7 +209,8 @@ fn omits_the_codebase_key_when_a_task_declares_none() {
     record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), false).unwrap();
 
     let recorded: Value = serde_json::from_str(
-        &fs::read_to_string(iter.join("eval-crash").join("with_skill").join("run.json")).unwrap(),
+        &fs::read_to_string(layout::cell_dir(&iter, "crash", "with_skill").join("run.json"))
+            .unwrap(),
     )
     .unwrap();
     assert!(recorded.get("codebase").is_none());
@@ -218,7 +220,7 @@ fn omits_the_codebase_key_when_a_task_declares_none() {
 fn carries_run_index_from_dispatch_task_into_each_run_record() {
     let root = TempDir::new().unwrap();
     let iter = dirs(&root);
-    let cond_dir = iter.join("eval-crash").join("with_skill");
+    let cond_dir = layout::cell_dir(&iter, "crash", "with_skill");
     let mut serialized = Vec::new();
     for k in [1u32, 2] {
         let run_dir = cond_dir.join(format!("run-{k}"));

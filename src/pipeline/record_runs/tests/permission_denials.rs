@@ -375,10 +375,7 @@ fn permission_denials_survive_a_dispatch_skipped_as_prompt_unread() {
             condition: "with_skill",
         }],
     );
-    let prompt_path = iter
-        .join("eval-e1")
-        .join("with_skill")
-        .join("dispatch-prompt.txt");
+    let prompt_path = layout::cell_dir(&iter, "e1", "with_skill").join("dispatch-prompt.txt");
     fs::write(
         &prompt_path,
         format!("{PROMPT_SENTINEL}\n\nUser request:\ndo it"),
@@ -425,10 +422,8 @@ fn permission_denials_accumulate_across_every_scripted_round() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -481,10 +476,8 @@ fn codex_permission_denials_accumulate_across_every_scripted_round() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -539,10 +532,8 @@ fn opencode_permission_denials_accumulate_across_every_scripted_round() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -615,10 +606,8 @@ fn a_write_refused_in_a_planning_round_is_attributed_to_plan_mode() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-plan-first")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "plan-first", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({

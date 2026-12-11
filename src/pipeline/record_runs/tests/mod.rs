@@ -3,6 +3,7 @@
 //! writers, the `dispatch.json` builder, and the artifact readers.
 
 use super::*;
+use crate::core::layout;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -146,9 +147,7 @@ fn write_iteration(iteration_dir: &Path, tasks: &[FixtureTask]) -> Vec<TaskPaths
     let mut serialized = Vec::new();
     let mut paths = Vec::new();
     for t in tasks {
-        let cond_dir = iteration_dir
-            .join(format!("eval-{}", t.eval_id))
-            .join(t.condition);
+        let cond_dir = layout::cell_dir(iteration_dir, t.eval_id, t.condition);
         let outputs_dir = cond_dir.join("outputs");
         fs::create_dir_all(&outputs_dir).unwrap();
         let conversation_path = outputs_dir.join("conversation.json");
@@ -186,39 +185,27 @@ fn write_iteration(iteration_dir: &Path, tasks: &[FixtureTask]) -> Vec<TaskPaths
 }
 
 fn read_run(iteration_dir: &Path, eval_id: &str, condition: &str) -> RunRecord {
-    let raw = fs::read_to_string(
-        iteration_dir
-            .join(format!("eval-{eval_id}"))
-            .join(condition)
-            .join("run.json"),
-    )
-    .unwrap();
+    let raw =
+        fs::read_to_string(layout::cell_dir(iteration_dir, eval_id, condition).join("run.json"))
+            .unwrap();
     serde_json::from_str(&raw).unwrap()
 }
 
 fn read_timing_value(iteration_dir: &Path, eval_id: &str, condition: &str) -> Value {
-    let raw = fs::read_to_string(
-        iteration_dir
-            .join(format!("eval-{eval_id}"))
-            .join(condition)
-            .join("timing.json"),
-    )
-    .unwrap();
+    let raw =
+        fs::read_to_string(layout::cell_dir(iteration_dir, eval_id, condition).join("timing.json"))
+            .unwrap();
     serde_json::from_str(&raw).unwrap()
 }
 
 fn timing_exists(iteration_dir: &Path, eval_id: &str, condition: &str) -> bool {
-    iteration_dir
-        .join(format!("eval-{eval_id}"))
-        .join(condition)
+    layout::cell_dir(iteration_dir, eval_id, condition)
         .join("timing.json")
         .exists()
 }
 
 fn run_exists(iteration_dir: &Path, eval_id: &str, condition: &str) -> bool {
-    iteration_dir
-        .join(format!("eval-{eval_id}"))
-        .join(condition)
+    layout::cell_dir(iteration_dir, eval_id, condition)
         .join("run.json")
         .exists()
 }

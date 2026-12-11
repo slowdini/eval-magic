@@ -71,10 +71,7 @@ fn flags_dispatch_whose_prompt_read_failed() {
             condition: "with_skill",
         }],
     );
-    let prompt_path = iter
-        .join("eval-e1")
-        .join("with_skill")
-        .join("dispatch-prompt.txt");
+    let prompt_path = layout::cell_dir(iter, "e1", "with_skill").join("dispatch-prompt.txt");
     fs::write(
         &prompt_path,
         format!("{PROMPT_SENTINEL}\n\nUser request:\ndo it"),
@@ -109,10 +106,7 @@ fn records_dispatch_when_prompt_read_succeeded() {
             condition: "with_skill",
         }],
     );
-    let prompt_path = iter
-        .join("eval-e1")
-        .join("with_skill")
-        .join("dispatch-prompt.txt");
+    let prompt_path = layout::cell_dir(iter, "e1", "with_skill").join("dispatch-prompt.txt");
     fs::write(
         &prompt_path,
         format!("{PROMPT_SENTINEL}\n\nUser request:\ndo it"),
@@ -142,10 +136,7 @@ fn records_codex_prompt_read_from_aggregated_output() {
             condition: "with_skill",
         }],
     );
-    let prompt_path = iter
-        .join("eval-e1")
-        .join("with_skill")
-        .join("dispatch-prompt.txt");
+    let prompt_path = layout::cell_dir(iter, "e1", "with_skill").join("dispatch-prompt.txt");
     fs::write(
         &prompt_path,
         format!("{PROMPT_SENTINEL}\n\nUser request:\ndo it"),
@@ -193,10 +184,7 @@ fn records_dispatch_when_prompt_read_has_no_result_evidence() {
             condition: "with_skill",
         }],
     );
-    let prompt_path = iter
-        .join("eval-e1")
-        .join("with_skill")
-        .join("dispatch-prompt.txt");
+    let prompt_path = layout::cell_dir(iter, "e1", "with_skill").join("dispatch-prompt.txt");
     fs::write(
         &prompt_path,
         format!("{PROMPT_SENTINEL}\n\nUser request:\ndo it"),
