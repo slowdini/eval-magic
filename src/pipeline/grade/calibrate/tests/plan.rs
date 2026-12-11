@@ -98,7 +98,7 @@ fn plan_without_fixtures_names_the_directory() {
     let missing = env.temp.path().join("never-created");
     let expected = |dir: &Path| {
         format!(
-            "no calibration fixtures found in {}. Add one <id>.json file per fixture there; see eval-magic docs judging.",
+            "no calibration fixtures found in {}. Add one <id>.json file per fixture there; see eval-magic docs calibration.",
             dir.display()
         )
     };

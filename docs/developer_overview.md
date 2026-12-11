@@ -183,3 +183,5 @@ implementation evidence in an internal note.
   `eval-magic docs conversations`.
 - [Shipped judging guide](guides/judging.md) is the repository source for
   `eval-magic docs judging`.
+- [Shipped calibration guide](guides/calibration.md) is the repository source for
+  `eval-magic docs calibration`.

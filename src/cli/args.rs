@@ -538,7 +538,7 @@ pub(crate) enum Commands {
     /// the score, so 0 always means a judge chose a level worth 0. Rubric scores
     /// go in `grading.json`'s `score_summary` and never change `pass_rate`. To
     /// test a rubric's lower levels against hand-written outputs, see
-    /// `eval-magic calibrate`.
+    /// `eval-magic calibrate` and `eval-magic docs calibration`.
     ///
     /// Every other assertion type takes an optional `weight` (default 1): each
     /// result counts toward `pass_rate` by its weight, and `0` records the result
