@@ -131,8 +131,15 @@ These are in place. They're listed so they can be checked or rebuilt.
   doesn't show a secret's expiry, so this is what warns before the release workflows stop working.
   Set it again whenever the token is renewed.
 - **crates.io trusted publisher:** crates.io trusts this repository's `publish-crates.yml` by its
-  file name, so no registry token is stored as a secret. Renaming that file stops publishing until
-  the trusted publisher on crates.io names the new file.
+  file name and the **`crates-io`** environment, so no registry token is stored as a secret.
+  Renaming the file or the environment stops publishing until the trusted publisher on crates.io
+  names the new one.
+
+  crates.io accepts the file from any branch or tag. The environment is what limits publishing to
+  releases: crates.io issues a token only to a job that names it, and the environment accepts only
+  tags that match `v*`, which the ruleset on `v*` tags leaves to the release flow. The environment
+  holds no secrets. Keep this the crate's only trusted publisher: one without an environment would
+  accept the file from any branch.
 - **`slowdini/homebrew-tap` repository:** public, and holds `Formula/eval-magic.rb`. Homebrew
   finds a tap by its `homebrew-` prefix, so users install with
   `brew install slowdini/tap/eval-magic`. The **Release** workflow pushes the formula straight to

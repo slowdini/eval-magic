@@ -9,6 +9,10 @@ jobs:
   publish:
     name: cargo publish
     runs-on: ubuntu-latest
+    # crates.io matches the trusted publisher on this file's name, whatever the ref.
+    # The publisher also requires this environment, which only `v*` tags may deploy
+    # to, so the same file pushed to a branch can't publish.
+    environment: crates-io
     # Skip prerelease tags (e.g. v0.1.0-prerelease.1); cargo publish is
     # irreversible, so only full releases land on crates.io.
     if: ${{ !contains(github.ref_name, '-') }}
