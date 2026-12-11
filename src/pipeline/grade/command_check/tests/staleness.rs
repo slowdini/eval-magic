@@ -95,7 +95,7 @@ fn a_result_for_another_run_record_is_executed_once_then_reused() {
     let skill_dir = root.path().join("skill");
     let iteration_dir = root.path().join("iteration-1");
     let eval_root = iteration_dir.join("env-g1-with_skill");
-    let run_record = iteration_dir.join("eval-e1/with_skill/run.json");
+    let run_record = layout::cell_dir(&iteration_dir, "e1", "with_skill").join("run.json");
     fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
     fs::create_dir_all(&eval_root).unwrap();
     fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
@@ -103,9 +103,10 @@ fn a_result_for_another_run_record_is_executed_once_then_reused() {
 
     let first = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
     assert_eq!(first.executed, 1);
-    let first_result =
-        fs::read_to_string(iteration_dir.join("eval-e1/with_skill/command-checks/check.json"))
-            .unwrap();
+    let first_result = fs::read_to_string(
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json"),
+    )
+    .unwrap();
     let first_digest =
         serde_json::from_str::<serde_json::Value>(&first_result).unwrap()["run_record_digest"]
             .as_str()
@@ -120,9 +121,10 @@ fn a_result_for_another_run_record_is_executed_once_then_reused() {
         fs::read_to_string(eval_root.join("command-runs.txt")).unwrap(),
         "xx"
     );
-    let replacement_result =
-        fs::read_to_string(iteration_dir.join("eval-e1/with_skill/command-checks/check.json"))
-            .unwrap();
+    let replacement_result = fs::read_to_string(
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json"),
+    )
+    .unwrap();
     let replacement_digest = serde_json::from_str::<serde_json::Value>(&replacement_result)
         .unwrap()["run_record_digest"]
         .as_str()
@@ -152,7 +154,8 @@ fn a_legacy_result_without_run_identity_is_executed_once_then_reused() {
 
     let legacy = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
     assert_eq!(legacy.executed, 1);
-    let result_path = iteration_dir.join("eval-e1/with_skill/command-checks/check.json");
+    let result_path =
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json");
     let mut legacy_value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&result_path).unwrap()).unwrap();
     legacy_value
@@ -184,8 +187,9 @@ fn an_incomplete_task_with_a_cached_result_is_never_touched_and_warns() {
     let skill_dir = root.path().join("skill");
     let iteration_dir = root.path().join("iteration-1");
     let eval_root = iteration_dir.join("env-g1-with_skill");
-    let run_record = iteration_dir.join("eval-e1/with_skill/run.json");
-    let result_path = iteration_dir.join("eval-e1/with_skill/command-checks/check.json");
+    let run_record = layout::cell_dir(&iteration_dir, "e1", "with_skill").join("run.json");
+    let result_path =
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json");
     fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
     fs::create_dir_all(&eval_root).unwrap();
     fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
@@ -293,7 +297,8 @@ fn a_result_without_a_setup_digest_is_executed_once_then_reused() {
     write_dispatch(&iteration_dir, &eval_root, false);
 
     grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
-    let result_path = iteration_dir.join("eval-e1/with_skill/command-checks/check.json");
+    let result_path =
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json");
     let mut value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&result_path).unwrap()).unwrap();
     assert!(value.get("setup_digest").is_some(), "the result records it");

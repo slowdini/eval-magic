@@ -1,5 +1,6 @@
 use super::*;
 use crate::core::EvalsConfig;
+use crate::core::layout;
 use serde_json::{Value, json};
 
 mod judging;
@@ -41,7 +42,7 @@ impl World {
     }
 
     fn run_dir(&self) -> PathBuf {
-        self.iteration_dir.join("eval-e1/with_skill")
+        layout::cell_dir(&self.iteration_dir, "e1", "with_skill")
     }
 
     fn outputs(&self) -> PathBuf {
@@ -74,9 +75,8 @@ fn world(root: &Path) -> World {
 /// One task `e1/with_skill` with a `run.json`; with `shared`, a second task on the same root.
 fn write_dispatch(world: &World, shared: bool) {
     let task = |eval: &str| {
-        let run_record = world
-            .iteration_dir
-            .join(format!("eval-{eval}/with_skill/run.json"));
+        let run_record =
+            layout::cell_dir(&world.iteration_dir, eval, "with_skill").join("run.json");
         fs::create_dir_all(run_record.parent().unwrap()).unwrap();
         fs::write(&run_record, format!("{{\"run\":\"{eval}\"}}")).unwrap();
         json!({

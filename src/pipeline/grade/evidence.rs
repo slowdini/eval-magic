@@ -640,6 +640,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::core::ToolInvocation;
+    use crate::core::layout;
 
     use super::*;
 
@@ -751,7 +752,7 @@ mod tests {
     #[test]
     fn bundle_contains_task_diff_conversation_tools_and_provenance() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs/turn-1")).unwrap();
         let patch = "diff --git a/src/cache.rs b/src/cache.rs\n+pub struct Cache;\n";
         fs::write(run_dir.join("diff.patch"), patch).unwrap();
@@ -819,7 +820,7 @@ mod tests {
     #[test]
     fn bundle_does_not_state_the_condition_or_the_skill_source() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs/turn-1")).unwrap();
         let bundle = build_evidence_bundle(
             &realistic_record(),
@@ -853,7 +854,7 @@ mod tests {
     #[test]
     fn timing_line_reports_the_values_in_timing_json() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
         fs::write(
             run_dir.join("timing.json"),
@@ -878,7 +879,7 @@ mod tests {
     #[test]
     fn timing_line_is_unavailable_only_when_timing_json_is_absent() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
 
         let bundle = build_evidence_bundle(
@@ -898,7 +899,7 @@ mod tests {
     #[test]
     fn an_unparseable_timing_json_is_an_error_not_unavailable() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
         fs::write(run_dir.join("timing.json"), "{not json").unwrap();
 
@@ -921,7 +922,7 @@ mod tests {
     #[test]
     fn manifest_names_the_real_outputs_directory() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         let outputs_dir = run_dir.join("outputs");
         fs::create_dir_all(&outputs_dir).unwrap();
 
@@ -942,7 +943,7 @@ mod tests {
     #[test]
     fn manifest_omits_the_outputs_entry_when_the_directory_is_missing() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(&run_dir).unwrap();
 
         let bundle = build_evidence_bundle(
@@ -961,7 +962,7 @@ mod tests {
     #[test]
     fn a_plan_mode_run_renders_its_plan_section() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         let outputs_dir = run_dir.join("outputs");
         fs::create_dir_all(outputs_dir.join("turn-1")).unwrap();
         fs::write(
@@ -1013,7 +1014,7 @@ mod tests {
     #[test]
     fn a_plan_only_run_renders_its_plan_without_an_approval_round() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         let outputs_dir = run_dir.join("outputs");
         fs::create_dir_all(&outputs_dir).unwrap();
         fs::write(outputs_dir.join("plan.md"), "1. Add an LRU\n").unwrap();
@@ -1064,7 +1065,7 @@ mod tests {
     #[test]
     fn the_plan_is_read_from_the_path_the_record_names() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         let outputs_dir = run_dir.join("outputs");
         fs::create_dir_all(&outputs_dir).unwrap();
         let elsewhere = temp.path().join("env-g1-with_skill/.eval-magic-outputs");
@@ -1103,7 +1104,7 @@ mod tests {
     #[test]
     fn a_run_without_a_plan_omits_the_section() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         let outputs_dir = run_dir.join("outputs");
         fs::create_dir_all(outputs_dir.join("turn-1")).unwrap();
 
@@ -1121,7 +1122,7 @@ mod tests {
     #[test]
     fn oversized_bundle_is_bounded_marked_utf8_safe_and_keeps_each_sections_tail() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-large/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "large", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
 
         let patch = format!(
@@ -1248,7 +1249,7 @@ mod tests {
     #[test]
     fn a_long_tool_argument_stays_whole_when_the_bundle_has_room() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
         let command = "x".repeat(2_000);
         let mut record = realistic_record();
@@ -1291,7 +1292,7 @@ mod tests {
     #[test]
     fn a_tool_cut_reports_the_bundle_cap_but_not_fields_truncated() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
         let mut record = realistic_record();
         record.tool_invocations = bash_invocations(120, 6_000);
@@ -1317,7 +1318,7 @@ mod tests {
     #[test]
     fn a_huge_patch_does_not_flatten_a_tool_log_that_fits_its_share() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
         let huge: String = (0..30_000)
             .map(|n| format!("+huge patch line {n:06}\n"))
@@ -1359,7 +1360,7 @@ mod tests {
     #[test]
     fn a_huge_log_does_not_hide_the_patch() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
         let patch = format!("PATCH-BEGIN\n{}PATCH-END\n", "+patch line\n".repeat(2_000));
         fs::write(run_dir.join("diff.patch"), &patch).unwrap();
@@ -1437,7 +1438,7 @@ mod tests {
     #[test]
     fn bundle_renders_each_diff_with_its_own_files_and_patch() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
         let env_patch = "diff --git a/NOTES.md b/NOTES.md\n+env-line\n";
         let worktree_patch = "diff --git a/src/cache.rs b/src/cache.rs\n+wt-line\n";
@@ -1504,7 +1505,7 @@ mod tests {
     #[test]
     fn a_single_diff_renders_without_diff_headings() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
         let patch = "diff --git a/NOTES.md b/NOTES.md\n+env-line\n";
         fs::write(run_dir.join("diff.patch"), patch).unwrap();
@@ -1531,7 +1532,7 @@ mod tests {
     #[test]
     fn a_diff_scope_in_the_old_shape_fails_the_bundle() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
         write_diff_scope(
             &run_dir,
@@ -1556,7 +1557,7 @@ mod tests {
     #[test]
     fn a_large_patch_is_cut_before_a_small_one() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
         let large: String = (0..15_000)
             .map(|n| format!("+large patch line {n:06}\n"))

@@ -4,6 +4,8 @@ use std::fs;
 
 use serde_json::{Value, json};
 
+use crate::core::layout;
+
 use super::tests::{
     bundle_with, diff_json, diff_scope_json, file_json, realistic_record, write_diff_scope,
 };
@@ -38,7 +40,7 @@ fn bundle_for_files(files: Vec<Value>, patch: &str, record: &RunRecord) -> Evide
 
 fn bundle_for_diffs(diffs: Vec<Value>, patch: &str, record: &RunRecord) -> EvidenceBundle {
     let temp = tempfile::TempDir::new().unwrap();
-    let run_dir = temp.path().join("eval-add-cache/with_skill");
+    let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
     fs::create_dir_all(run_dir.join("outputs")).unwrap();
     fs::write(run_dir.join("diff.patch"), patch).unwrap();
     write_diff_scope(&run_dir, &diff_scope_json(diffs));

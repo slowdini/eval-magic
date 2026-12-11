@@ -12,10 +12,8 @@ fn assembles_multi_turn_run_using_codex_tokens_and_runner_duration() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -181,8 +179,7 @@ fn one_shot_task_without_its_completion_artifact_is_skipped_as_incomplete() {
     let mut dispatch: Value =
         serde_json::from_str(&fs::read_to_string(&dispatch_path).unwrap()).unwrap();
     dispatch["tasks"][0]["conversation_path"] = json!(
-        iter.join("eval-one-shot")
-            .join("with_skill")
+        layout::cell_dir(&iter, "one-shot", "with_skill")
             .join("conversation.json")
             .to_string_lossy()
     );
@@ -215,10 +212,8 @@ fn assembles_multi_turn_run_by_summing_independent_claude_round_timing() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -281,10 +276,8 @@ fn sums_claude_round_costs_across_resumed_rounds() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -334,19 +327,14 @@ fn skips_multi_turn_run_when_conversation_shows_failed_prompt_read() {
             condition: "with_skill",
         }],
     );
-    let prompt_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("dispatch-prompt.txt");
+    let prompt_path = layout::cell_dir(&iter, "clarify", "with_skill").join("dispatch-prompt.txt");
     fs::write(
         &prompt_path,
         format!("{PROMPT_SENTINEL}\n\nUser request:\nFix it."),
     )
     .unwrap();
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -399,10 +387,8 @@ fn records_runner_duration_without_partial_tokens_when_a_round_transcript_is_mis
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -471,8 +457,7 @@ fn a_responder_task_without_its_completion_artifact_is_skipped_as_incomplete() {
         serde_json::from_str(&fs::read_to_string(&dispatch_path).unwrap()).unwrap();
     dispatch["tasks"][0]["responder"] = json!({ "type": "llm" });
     dispatch["tasks"][0]["conversation_path"] = json!(
-        iter.join("eval-clarify")
-            .join("with_skill")
+        layout::cell_dir(&iter, "clarify", "with_skill")
             .join("conversation.json")
             .to_string_lossy()
     );
@@ -504,10 +489,8 @@ fn records_a_run_whose_conversation_timed_out_in_a_later_round() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -567,10 +550,8 @@ fn plan_mode_rounds_keep_their_mode_through_ingest() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-plan-first")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "plan-first", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({

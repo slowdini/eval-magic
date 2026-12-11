@@ -207,7 +207,8 @@ fn unverifiable_results_are_counted_separately_and_cached() {
     assert_eq!(first.unverifiable, 1);
     assert_eq!(first.failed, 0);
 
-    let result_path = iteration_dir.join("eval-e1/with_skill/command-checks/check.json");
+    let result_path =
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json");
     let written: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&result_path).unwrap()).unwrap();
     validate_against_schema::<CommandCheckResult>(

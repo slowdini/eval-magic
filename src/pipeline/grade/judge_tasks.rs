@@ -852,7 +852,7 @@ mod tests {
     #[test]
     fn judge_prompt_built_from_a_bundle_omits_the_condition_and_skill_source() {
         let temp = tempfile::TempDir::new().unwrap();
-        let run_dir = temp.path().join("eval-add-cache/with_skill");
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
         fs::create_dir_all(run_dir.join("outputs")).unwrap();
         let record: RunRecord = serde_json::from_value(json!({
             "eval_id": "add-cache",

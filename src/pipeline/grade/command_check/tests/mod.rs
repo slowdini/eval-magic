@@ -1,5 +1,6 @@
 use super::*;
 use crate::core::EvalsConfig;
+use crate::core::layout;
 use crate::pipeline::grade::instrument::GradingInstrument;
 use serde_json::json;
 use std::fs;
@@ -119,7 +120,7 @@ fn grade_frozen(
 
 fn write_dispatch(iteration_dir: &Path, eval_root: &Path, shared: bool) {
     fs::create_dir_all(iteration_dir).unwrap();
-    let first_run = iteration_dir.join("eval-e1/with_skill/run.json");
+    let first_run = layout::cell_dir(iteration_dir, "e1", "with_skill").join("run.json");
     let mut tasks = vec![json!({
         "eval_id": "e1",
         "condition": "with_skill",
@@ -129,7 +130,7 @@ fn write_dispatch(iteration_dir: &Path, eval_root: &Path, shared: bool) {
     })];
     let mut run_records = vec![(first_run, json!({"run": "first"}))];
     if shared {
-        let second_run = iteration_dir.join("eval-e2/with_skill/run.json");
+        let second_run = layout::cell_dir(iteration_dir, "e2", "with_skill").join("run.json");
         tasks.push(json!({
             "eval_id": "e2",
             "condition": "with_skill",
