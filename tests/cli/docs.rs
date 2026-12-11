@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 mod calibration;
 mod codebase;
+mod overwrite;
 
 fn repo_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))

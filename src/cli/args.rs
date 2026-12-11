@@ -138,9 +138,6 @@ pub struct CommonArgs {
     /// calibration fixtures.
     #[arg(long)]
     pub skip: Option<String>,
-    /// Replace existing records and rerun completed command and mutation checks.
-    #[arg(long)]
-    pub overwrite: bool,
 }
 
 /// `harness` groups the descriptor-inspection subcommands.
@@ -285,11 +282,30 @@ pub struct ValidateArgs {
     pub skill: Option<String>,
 }
 
-/// `grade` adds a finalize flag on top of the common set.
+/// `record-runs`: the shared target flags plus `--overwrite`.
+#[derive(Debug, Args)]
+pub struct RecordRunsArgs {
+    #[command(flatten)]
+    pub common: CommonArgs,
+    /// Regenerate run.json and timing.json for every task, replacing existing ones.
+    ///
+    /// Without it, an existing `run.json` is kept and `timing.json` is only backfilled
+    /// where missing.
+    #[arg(long)]
+    pub overwrite: bool,
+}
+
+/// `grade` adds a finalize flag and `--overwrite` on top of the common set.
 #[derive(Debug, Args)]
 pub struct GradeArgs {
     #[command(flatten)]
     pub common: CommonArgs,
+    /// Run every command check and mutation check again, even one whose cached result still matches.
+    ///
+    /// Judge verdicts are not affected (re-judge with `dispatch --judges --overwrite`);
+    /// not accepted with --finalize.
+    #[arg(long, conflicts_with = "finalize")]
+    pub overwrite: bool,
     /// Merge judge responses instead of emitting judge tasks.
     #[arg(long)]
     pub finalize: bool,
@@ -365,6 +381,12 @@ pub struct DispatchArgs {
     /// so they are independent.
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..))]
     pub jobs: u32,
+    /// Dispatch a task again even though it has a completion artifact; with --judges, judge an assertion again even though it has a verdict.
+    ///
+    /// The existing completion artifact is deleted before the task reruns; a
+    /// cached judge verdict is replaced.
+    #[arg(long)]
+    pub overwrite: bool,
     /// Dispatch the judge tasks `ingest` emitted instead of the eval tasks.
     /// Each judge runs the harness's `judge_exec_template` when it declares one,
     /// else its `exec_template`. Skips existing nonempty responses, prints
@@ -385,11 +407,17 @@ pub struct DispatchArgs {
     pub accept_harness_drift: bool,
 }
 
-/// `ingest`: the shared target flags plus `--accept-harness-drift`.
+/// `ingest`: the shared target flags plus `--overwrite` and `--accept-harness-drift`.
 #[derive(Debug, Args)]
 pub struct IngestArgs {
     #[command(flatten)]
     pub common: CommonArgs,
+    /// Regenerate run.json and timing.json for every task, replacing existing ones.
+    ///
+    /// The flag is forwarded to the record-runs step only; command and mutation
+    /// checks are not rerun (use `grade --overwrite`).
+    #[arg(long)]
+    pub overwrite: bool,
     /// Accept a deliberate edit to the harness descriptor since `run`.
     ///
     /// The drift warning appears when the descriptor this invocation resolves
@@ -515,7 +543,7 @@ pub(crate) enum Commands {
     /// summed across resumed rounds; responder consultations, judges, queueing,
     /// and runner bookkeeping are excluded. A task that already has an artifact
     /// is skipped, so rerunning after a failure retries only what did not finish;
-    /// `--overwrite` redispatches regardless.
+    /// `--overwrite` redispatches regardless, deleting the old artifact first.
     ///
     /// A task that fails is recorded and the batch continues — one bad dispatch
     /// does not abandon the campaign. The command exits nonzero if any task
@@ -686,12 +714,13 @@ pub(crate) enum Commands {
     /// task in a runner-built iteration, from `dispatch.json`,
     /// `conversation.json`, and each task's
     /// `outputs/turn-<n>/<harness>-events.jsonl`.
-    /// Never clobbers existing records without `--overwrite`. New timing records
+    /// An existing `run.json` is kept, and `timing.json` is only backfilled where
+    /// missing, unless `--overwrite` regenerates both. New timing records
     /// carry independent `token_source` and `duration_source` fields: runner
     /// dispatches normally pair transcript-normalized tokens with runner-measured
     /// duration. Historical completion artifacts fall back to transcript duration
-    /// when available. Use `--overwrite` to regenerate records and timing after
-    /// accounting changes. Folded into `ingest`.
+    /// when available. Regenerate records and timing after accounting changes
+    /// with `--overwrite`, here or on `ingest`, which runs this step first.
     ///
     /// When the harness's transcript reports a breakdown beneath the token
     /// total, `timing.json` also records a `usage` object beside `total_tokens`:
@@ -723,7 +752,7 @@ pub(crate) enum Commands {
     /// (from the `init` and `commands_changed` events), and warns when a dispatch
     /// had one an agent could call. That list is a lower bound, so an empty one
     /// never proves that none loaded. See `eval-magic docs isolation`.
-    RecordRuns(CommonArgs),
+    RecordRuns(RecordRunsArgs),
     /// Detect writes outside each private task environment.
     ///
     /// Scans each run's `tool_invocations` and writes `stray-writes.json`: write

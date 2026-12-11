@@ -19,9 +19,14 @@ use crate::core::Harness;
 /// matches on this to call the corresponding handler; tests assert on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepKind {
-    RecordRuns,
+    /// `overwrite` regenerates `run.json` and `timing.json` instead of keeping them.
+    RecordRuns {
+        overwrite: bool,
+    },
     DetectStrayWrites,
-    Grade { finalize: bool },
+    Grade {
+        finalize: bool,
+    },
     Aggregate,
 }
 
@@ -47,6 +52,8 @@ pub struct StepParams<'a> {
     pub iteration: u32,
     pub harness: Harness,
     pub workspace_dir: Option<&'a str>,
+    /// Regenerate `run.json` and `timing.json` in the record-runs step; no other step reads it.
+    pub overwrite_records: bool,
 }
 
 impl StepParams<'_> {
@@ -67,7 +74,12 @@ impl StepParams<'_> {
 /// reads the artifacts written by its predecessor.
 pub fn build_ingest_commands(p: &StepParams) -> Vec<StepCommand> {
     vec![
-        p.step("record-runs", StepKind::RecordRuns),
+        p.step(
+            "record-runs",
+            StepKind::RecordRuns {
+                overwrite: p.overwrite_records,
+            },
+        ),
         p.step("detect-stray-writes", StepKind::DetectStrayWrites),
         p.step("grade", StepKind::Grade { finalize: false }),
     ]
@@ -122,7 +134,7 @@ mod tests {
         assert_eq!(
             steps.iter().map(|s| s.kind).collect::<Vec<_>>(),
             vec![
-                StepKind::RecordRuns,
+                StepKind::RecordRuns { overwrite: false },
                 StepKind::DetectStrayWrites,
                 StepKind::Grade { finalize: false },
             ]
@@ -133,6 +145,26 @@ mod tests {
             assert_eq!(s.skill.as_deref(), Some("mr-review"));
             assert_eq!(s.iteration, 2);
         }
+    }
+
+    #[test]
+    fn ingest_forwards_overwrite_to_the_record_runs_step_only() {
+        let steps = build_ingest_commands(&StepParams {
+            overwrite_records: true,
+            ..params()
+        });
+        assert!(matches!(
+            steps[0].kind,
+            StepKind::RecordRuns { overwrite: true }
+        ));
+        assert!(matches!(steps[1].kind, StepKind::DetectStrayWrites));
+        assert!(matches!(steps[2].kind, StepKind::Grade { finalize: false }));
+
+        let steps = build_ingest_commands(&params());
+        assert!(matches!(
+            steps[0].kind,
+            StepKind::RecordRuns { overwrite: false }
+        ));
     }
 
     #[test]
