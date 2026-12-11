@@ -61,7 +61,12 @@ To ship a fix without releasing everything on `dev`:
 2. Make the fix, and raise the version in `Cargo.toml` and `Cargo.lock` in the same branch.
 3. Open a pull request into `main` and merge it. Its body becomes the release notes, and the
    release runs as described in [How it works](#how-it-works).
-4. Merge `main` into `dev`, so `dev` has the fix and the new version.
+4. Bring the fix and the new version back into `dev`: branch from `main`, open a pull request from
+   that branch into `dev`, and merge it with a merge commit, so the next release pull request
+   doesn't conflict. The ruleset on `dev` wants an approval from someone other than whoever pushed
+   the branch. Where an agent works as a GitHub App bot, have the bot push the branch and open the
+   pull request, and approve it yourself. Where nobody else can approve it, merge it past the rules
+   yourself: `gh pr merge <number> --merge --admin`.
 
 ## Repair a release that stopped halfway
 
@@ -106,6 +111,22 @@ These are in place. They're listed so they can be checked or rebuilt.
     CI runs on both.
   - `tag-release.yml` pushes the tag with it, so that the tag starts `release.yml` and
     `publish-crates.yml`.
+
+  The token is a secret of two environments, not of the repository. Any workflow pushed to any
+  branch can read a repository secret, including one the bot pushes. GitHub gives an
+  environment's secret only to a job that names the environment and runs from a branch the
+  environment allows:
+  - **`release-pr`**, which only `dev` may deploy to, holds it for the Release PR workflow.
+  - **`release-tag`**, which only `main` may deploy to, holds it for `tag-release.yml`.
+
+  Both hold the same token, so a renewed token is set in each. Run these in your own terminal;
+  each prompts for the value:
+
+  ```bash
+  gh secret set RELEASE_PR_TOKEN --env release-pr --repo slowdini/eval-magic
+  gh secret set RELEASE_PR_TOKEN --env release-tag --repo slowdini/eval-magic
+  ```
+
 - **`RELEASE_PR_TOKEN_EXPIRES` variable:** the date the token runs out, as `YYYY-MM-DD`. GitHub
   doesn't show a secret's expiry, so this is what warns before the release workflows stop working.
   Set it again whenever the token is renewed.
