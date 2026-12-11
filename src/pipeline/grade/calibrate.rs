@@ -44,6 +44,9 @@ pub use report::{
 /// The `condition` of every synthesized run record.
 pub const CALIBRATION_CONDITION: &str = "calibration";
 
+/// Where a skill keeps its calibration fixtures, relative to the skill directory.
+pub const CALIBRATION_FIXTURES_DIR: &str = "evals/calibration";
+
 /// What [`plan_calibration`] reads.
 pub struct CalibrationInputs<'a> {
     /// The live `evals.json`, already validated.

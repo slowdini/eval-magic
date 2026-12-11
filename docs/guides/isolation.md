@@ -419,7 +419,7 @@ key: `eval-<id>/<key>/`. To open one by hand, take its path from `dispatch.json`
 It does not stop the agent reading further up. The write guard blocks writes, not reads, so a
 dispatch or a judge that lists the parents of its working directory finds the skill's directory in
 the workspace root. `<workspace>/<skill>/iteration-N/` holds `conditions.json`, which maps each key
-to its condition, along with `dispatch.json` and the skill copy; a judge's working directory is that
+to its condition, along with `dispatch.json` and the skill copy (without its calibration fixtures); a judge's working directory is that
 iteration directory. The workspace root is named for the skills directory plus a digest, so a skills
 directory named after one skill carries that name into the root. Keys are a stable digest of the
 skill, the iteration and the condition, not a secret. Closing these reads takes read denial in the

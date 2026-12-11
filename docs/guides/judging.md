@@ -176,7 +176,7 @@ The bundle and the judge prompt that inlines it do not state the condition or th
 source. The paths do not name it either: a cell's directory is named by the condition's opaque key
 (`blind_key` in `conditions.json`), so the verdict path and the manifest's artifact paths read
 `eval-<id>/<key>/...`. A judge starts in the iteration directory, where `conditions.json` holds the
-mapping; see `eval-magic docs isolation`.
+mapping; see "What a judge can read" below.
 
 A one-shot run has an explicit “no conversation record” entry. Missing diff evidence is also
 explicit; it is never presented as an empty successful change.
@@ -185,6 +185,27 @@ Held-out `command_check` and `mutation_check` results are not included. Diff cap
 command-check setup files are injected or a mutation check swaps a file, and keeping the bundle at
 that boundary prevents a judge from confusing runner-owned mutations with agent work. Mechanical assertion results remain runner-owned and are
 merged during `finalize`.
+
+### What a judge can read
+
+A judge runs from the iteration directory. The Claude Code judge template allows only its `Read`
+and `Write` tools. The other built-in harnesses declare no judge template, so their judges run the
+agent template with every tool the agent has.
+
+From the iteration directory a judge can read:
+
+- `conditions.json`, which maps each cell key to its condition
+- `dispatch.json`
+- every cell's evidence and verdicts
+- the skill copy `.skills/<skill>/`, including `evals/evals.json` with every assertion and rubric
+  of the suite. The calibration fixtures are not in the copy.
+
+The write guard blocks writes, not reads, and an absolute path reaches anything the user can read.
+
+During `calibrate`, a judge that looks can tell it is being calibrated: its cell is under
+`calibration/` with a `fixture-<hash>` name, and its run record has `condition: "calibration"`.
+
+See `eval-magic docs isolation` for what an agent can read.
 
 ## Negative evals
 
@@ -617,10 +638,9 @@ prompts and verdicts. Nothing is written to the iteration's `eval-*` directories
 keeps. A removed or renamed fixture leaves its old cell there until `teardown`; nothing reads it.
 
 Cell names are opaque hashes, so a path a judge can see never carries a fixture name; the report
-maps each fixture to its cell. One leak remains. `run` copies the whole skill directory into the
-iteration (`.skills/<skill>/`), so a fixture that existed then, `expected_points` included, is
-readable by a judge that goes looking in the iteration directory, as `evals.json` already is. A
-fixture added after `run` is not in that copy.
+maps each fixture to its cell. `run` leaves `evals/calibration/` out of the skill copy it puts in
+the iteration (`.skills/<skill>/`), so no fixture and no `expected_points` is in the iteration
+directory. An iteration made by an older eval-magic still holds them until `teardown`.
 
 ### Reuse, limits and cost
 

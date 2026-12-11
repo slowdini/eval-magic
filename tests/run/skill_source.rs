@@ -50,6 +50,33 @@ fn a_condition_stages_the_copy_in_the_eval_home_not_the_live_tree() {
     );
 }
 
+/// A judge can read the iteration's skill copy, and nothing reads the
+/// calibration fixtures from it: `calibrate` takes them from the live tree.
+#[test]
+fn the_skill_copy_leaves_out_calibration_fixtures() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let fixtures = skill_dir
+        .join("mr-review")
+        .join("evals")
+        .join("calibration");
+    fs::create_dir_all(&fixtures).unwrap();
+    fs::write(fixtures.join("f1.json"), r#"{"expected_points": 1}"#).unwrap();
+
+    let iteration = prepare(&cwd, &skill_dir, &["--mode", "new-skill"]);
+
+    let evals = iteration.join(".skills").join("mr-review").join("evals");
+    assert!(
+        !evals.join("calibration").exists(),
+        "the calibration fixtures were copied into {}",
+        evals.display()
+    );
+    assert!(
+        evals.join("evals.json").exists(),
+        "evals.json was not copied"
+    );
+}
+
 /// The copy is taken from the working tree, not from a commit. Mode B's new arm
 /// *is* the uncommitted edit under test, and Mode A's ordinary loop is
 /// edit-then-run; a committed-state copy would measure the wrong bytes.

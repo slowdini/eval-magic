@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::adapters::adapter_for;
 use crate::core::RunContext;
 use crate::core::fs::copy_entry_materialized;
+use crate::pipeline::CALIBRATION_FIXTURES_DIR;
 use crate::sandbox::guard_profiles::{detect_profiles, expand_policy};
 use crate::sandbox::teardown_guard;
 
@@ -306,7 +307,12 @@ fn materialize_skills(ctx: &RunContext, r: &Resolved) -> Result<PathBuf, RunErro
     Ok(root)
 }
 
-/// Copy one skill directory, minus its `.git` and minus whatever holds `root`.
+/// Copy one skill directory, minus its `.git`, its calibration fixtures and
+/// whatever holds `root`.
+///
+/// The fixtures carry every `expected_points` a calibration judge is measured
+/// against. A judge can read this copy and nothing reads the fixtures from it
+/// (`calibrate` takes them from the live skill tree), so they stay out.
 ///
 /// A skill can be a repository root of its own; carrying the object store would
 /// copy a history nothing here reads and that staging would then have to filter
@@ -327,6 +333,12 @@ fn copy_skill_dir(source: &Path, dest: &Path, root: &Path) -> Result<(), RunErro
             continue;
         }
         copy_entry_materialized(&path, &dest.join(entry.file_name()))?;
+    }
+    let fixtures = dest.join(CALIBRATION_FIXTURES_DIR);
+    match fs::symlink_metadata(&fixtures) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(&fixtures)?,
+        Ok(_) => fs::remove_file(&fixtures)?,
+        Err(_) => {}
     }
     Ok(())
 }
