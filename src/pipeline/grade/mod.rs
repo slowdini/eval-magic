@@ -32,9 +32,9 @@ use std::path::Path;
 use crate::core::{AssertionSource, ConditionsRecord, EvalsConfig};
 
 pub use calibrate::{
-    CALIBRATION_CONDITION, CalibrationInputs, CalibrationPlan, CalibrationReport, FixtureResult,
-    FixtureStatus, PlannedFixture, ReportMeta, ReportSummary, RubricCoverage, plan_calibration,
-    report_calibration,
+    CALIBRATION_CONDITION, CALIBRATION_FIXTURES_DIR, CalibrationInputs, CalibrationPlan,
+    CalibrationReport, FixtureResult, FixtureStatus, PlannedFixture, ReportMeta, ReportSummary,
+    RubricCoverage, plan_calibration, report_calibration,
 };
 pub use command_check::grade_command_checks;
 pub use finalize::{FinalizeSummary, finalize};

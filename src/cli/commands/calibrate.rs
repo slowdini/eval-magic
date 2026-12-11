@@ -13,7 +13,9 @@ use crate::cli::{
     run_context_from,
 };
 use crate::core::{ConditionsRecord, Harness, layout};
-use crate::pipeline::{CalibrationInputs, ReportMeta, plan_calibration, report_calibration};
+use crate::pipeline::{
+    CALIBRATION_FIXTURES_DIR, CalibrationInputs, ReportMeta, plan_calibration, report_calibration,
+};
 use crate::validation::validate_evals_config;
 
 /// Plan the fixtures, dispatch one judge call per verdict, and report how each compared with its
@@ -48,7 +50,7 @@ pub(crate) fn run_calibrate(args: CalibrateArgs) -> anyhow::Result<()> {
     )
     .with_context(|| format!("failed to parse {}", evals_path.display()))?;
     let evals = validate_evals_config(&evals_value, &evals_path.to_string_lossy())?;
-    let fixtures_dir = ctx.skill_subdir.join("evals").join("calibration");
+    let fixtures_dir = ctx.skill_subdir.join(CALIBRATION_FIXTURES_DIR);
     let calibration_dir = layout::calibration_dir(&iteration_dir);
 
     let only = parse_id_list(args.common.only.as_deref());
