@@ -503,10 +503,10 @@ rubric:
 
 The patch is a unified diff in the form `git diff` prints, read as UTF-8 text. It is read and never
 applied. A subdirectory works (`patches/level-1-partial-fix.patch`), and so does a symlink that
-resolves inside the fixture's directory; a link that resolves outside it is refused. An absolute
-path, a `..` component, a path that is not an existing file, a path that resolves outside through a
-link, and text that is not UTF-8 are each reported as a fixture problem. An empty file is an empty diff. A `.patch` file is not a fixture and is read only
-when a fixture names it.
+resolves inside the fixture's directory. An absolute path, a `..` component, a link that resolves
+outside that directory, a path that is not an existing file, and text that is not UTF-8 are each
+reported as a fixture problem. An empty file is an empty diff. A `.patch` file is not a fixture and
+is read only when a fixture names it.
 
 ### What the judge sees
 
