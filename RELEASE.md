@@ -84,8 +84,8 @@ finish.
 - **Only the `publish-homebrew-formula` job failed:** the GitHub release and the crate are already
   out, but `brew` still installs the previous version. Rerun the failed jobs of that tag's
   **Release** run. If the job failed to check out or push to `slowdini/homebrew-tap`, check the
-  `HOMEBREW_TAP_TOKEN` secret first: an expired token fails this way. A rerun reads the secret's
-  current value, so renewing it doesn't need a new release.
+  `HOMEBREW_TAP_TOKEN` secret of the `homebrew-tap` environment first: an expired token fails this
+  way. A rerun reads the secret's current value, so renewing it doesn't need a new release.
 
 ## One-time setup
 
@@ -103,7 +103,13 @@ These are in place. They're listed so they can be checked or rebuilt.
     with the owner's token, and nobody can approve their own pull request.
   - Blocks force pushes and deletion.
   - Nobody can bypass it.
-- Neither ruleset requires a branch to be up to date before merging.
+- Neither branch ruleset requires a branch to be up to date before merging.
+- **Ruleset on `v*` tags:** only repository admins can create, move, or delete a tag that matches
+  `v*`. A `vX.Y.Z` tag starts the release workflows, and `v*` tags are the only refs the
+  `homebrew-tap` environment accepts. Without this ruleset, anyone who can push could tag any
+  commit and run that commit's `release.yml` with `HOMEBREW_TAP_TOKEN`. `tag-release.yml` pushes
+  the tag with `RELEASE_PR_TOKEN`, which belongs to a repository admin, so the ruleset lets it
+  through.
 - **`RELEASE_PR_TOKEN` secret:** a fine-grained personal access token limited to this repository,
   with read and write access to Contents and Pull requests. Two workflows use it, because pushes
   made with the default `GITHUB_TOKEN` don't start other workflows:
@@ -142,10 +148,23 @@ These are in place. They're listed so they can be checked or rebuilt.
   `RELEASE_PR_TOKEN`, which belongs to a repository admin and can push past the `dev` ruleset; the
   Homebrew job doesn't need that access. Give it the same expiry date as `RELEASE_PR_TOKEN`, so
   `RELEASE_PR_TOKEN_EXPIRES` warns for both, and renew the two together.
+
+  The token is a secret of the **`homebrew-tap`** environment, not of the repository. As a
+  repository secret, any workflow pushed to any branch could read it and change the formula that
+  `brew install slowdini/tap/eval-magic` installs from. The environment accepts only tags that
+  match `v*`, which the tag ruleset leaves to the release flow, and only the
+  `publish-homebrew-formula` job in `release.yml` names it. Set a renewed token in your own
+  terminal; the command prompts for the value:
+
+  ```bash
+  gh secret set HOMEBREW_TAP_TOKEN --env homebrew-tap --repo slowdini/eval-magic
+  ```
+
 - **cargo-dist:** `release.yml` comes from cargo-dist and the settings in `dist-workspace.toml`.
   That file sets `create-release = false`, because `tag-release.yml` creates the draft that
   cargo-dist uploads into. It also sets `allow-dirty = ["ci"]`, so cargo-dist neither regenerates
   `release.yml` nor checks it against the settings. A settings change that affects CI, such as a
   publish job, is copied into `release.yml` by hand: in a scratch clone, delete the `allow-dirty`
   line, run `dist generate --mode ci`, and copy over only the jobs that changed. Regenerating the
-  whole file would add native-Windows setup and undo the action-version updates.
+  whole file would add native-Windows setup and undo the action-version updates. A copied
+  `publish-homebrew-formula` job keeps the departures from dist's output that its comment lists.
