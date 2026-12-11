@@ -167,6 +167,78 @@ fn guard_blocked_calls_are_attributed_and_not_counted_as_harness_refusals() {
 }
 
 #[test]
+fn a_hook_error_wrapped_guard_block_adds_no_harness_refusal_warning() {
+    // Claude Code wraps the guard's message as `PreToolUse:<Tool> hook error:
+    // ...`. The same event is already in guard-denials.json, which `aggregate`
+    // warns on once per task; ingest must not add a second warning for it.
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "tz-bug",
+            condition: "with_skill",
+        }],
+    );
+    write_claude_events_with_denial(
+        &paths[0].outputs_dir,
+        "PreToolUse:Bash hook error: eval guard: blocked Bash (writes outside)",
+    );
+
+    let result = record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), false).unwrap();
+    assert_eq!(result.permission_denials, 0);
+    assert_eq!(result.permission_denial_warning(), None);
+
+    let report = read_permission_denials(&iter);
+    assert_eq!(report["tasks"][0]["guard_attributed_count"], 1);
+    assert_eq!(report["tasks"][0]["denials"][0]["guard_attributed"], true);
+}
+
+#[test]
+fn collects_the_refused_command_into_the_report() {
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "tz-bug",
+            condition: "with_skill",
+        }],
+    );
+    write_claude_events_with_denial(&paths[0].outputs_dir, "This command requires approval");
+
+    record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), false).unwrap();
+
+    let denial = &read_permission_denials(&iter)["tasks"][0]["denials"][0];
+    assert_eq!(denial["command"], "bun run repro.ts");
+    // `reason` stays the harness's own text; the command never leaks into it.
+    assert_eq!(denial["reason"], "This command requires approval");
+}
+
+#[test]
+fn a_guard_attributed_denial_also_carries_its_command() {
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "tz-bug",
+            condition: "with_skill",
+        }],
+    );
+    write_claude_events_with_denial(
+        &paths[0].outputs_dir,
+        "eval guard: blocked Bash (writes outside)",
+    );
+
+    record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), false).unwrap();
+
+    let denial = &read_permission_denials(&iter)["tasks"][0]["denials"][0];
+    assert_eq!(denial["guard_attributed"], true);
+    assert_eq!(denial["command"], "bun run repro.ts");
+}
+
+#[test]
 fn codex_guard_blocks_are_attributed_and_not_counted_as_harness_refusals() {
     let root = TempDir::new().unwrap();
     let iter = dirs(&root);
@@ -303,10 +375,7 @@ fn permission_denials_survive_a_dispatch_skipped_as_prompt_unread() {
             condition: "with_skill",
         }],
     );
-    let prompt_path = iter
-        .join("eval-e1")
-        .join("with_skill")
-        .join("dispatch-prompt.txt");
+    let prompt_path = layout::cell_dir(&iter, "e1", "with_skill").join("dispatch-prompt.txt");
     fs::write(
         &prompt_path,
         format!("{PROMPT_SENTINEL}\n\nUser request:\ndo it"),
@@ -353,10 +422,8 @@ fn permission_denials_accumulate_across_every_scripted_round() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -409,10 +476,8 @@ fn codex_permission_denials_accumulate_across_every_scripted_round() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -467,10 +532,8 @@ fn opencode_permission_denials_accumulate_across_every_scripted_round() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -543,10 +606,8 @@ fn a_write_refused_in_a_planning_round_is_attributed_to_plan_mode() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-plan-first")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "plan-first", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({

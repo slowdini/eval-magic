@@ -1,11 +1,11 @@
 //! Runner-driven judge dispatch: the `--judges` half of `eval-magic dispatch`.
 //!
-//! A judge task is a one-shot dispatch like any other, so it reuses the
-//! harness's `exec_template` with its placeholders bound differently — the
-//! iteration directory instead of a private task env, the judge prompt instead
-//! of the task prompt, and a per-task capture directory derived from the
-//! response path. A harness therefore needs no judge-specific template: what
-//! makes a judge a judge is the prompt `grade` wrote, not the command line.
+//! A judge task is a one-shot dispatch like any other: the harness's
+//! `judge_exec_template`, or its `exec_template` when none is declared, with the
+//! placeholders bound differently — the iteration directory instead of a private
+//! task env, the judge prompt instead of the task prompt, and a per-task capture
+//! directory derived from the response path. What makes a judge a judge is the
+//! prompt `grade` wrote, not the command line.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,8 +17,9 @@ use serde::Deserialize;
 use crate::adapters::descriptor_adapter::DescriptorAdapter;
 use crate::adapters::harness::HarnessAdapter;
 use crate::cli::run::conversation::render_dispatch_command;
-use crate::cli::run::drive::DispatchEnvelope;
-use crate::core::{ShellOutcome, posix_shell, run_in_posix_shell};
+use crate::cli::run::drive::{DispatchEnvelope, check_plan_selection};
+use crate::cli::run::eval_selection::selects_eval;
+use crate::core::{DispatchRole, ShellOutcome, posix_shell, run_in_posix_shell};
 
 use super::{Describe, run_pool};
 
@@ -108,9 +109,12 @@ impl JudgeSummary {
     }
 }
 
-/// Dispatch every judge task that has no verdict yet.
+/// Dispatch every judge task that has no verdict yet, for the evals `--only` /
+/// `--skip` select. The totals and the completion check cover that selection.
 pub fn command_dispatch_judges(
     iteration_dir: &Path,
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
     overwrite: bool,
     timeout: Option<Duration>,
     jobs: usize,
@@ -129,24 +133,83 @@ pub fn command_dispatch_judges(
     // descriptor comes from the same frozen envelope the eval tasks used.
     let dispatch_path = iteration_dir.join("dispatch.json");
     let envelope = DispatchEnvelope::load(&dispatch_path)?;
-    // Both fail once, here, rather than identically inside every worker.
-    posix_shell().map_err(|message| anyhow::anyhow!("{message}"))?;
-    envelope.adapter(&dispatch_path)?;
+    check_plan_selection(&envelope, only, skip)?;
 
-    let pending: Vec<&JudgeTask> = file
+    let selected: Vec<&JudgeTask> = file
         .tasks
         .iter()
+        .filter(|task| selects_eval(&task.eval_id, only, skip))
+        .collect();
+    run_judge_batch(
+        iteration_dir,
+        &dispatch_path,
+        &envelope,
+        selected,
+        overwrite,
+        timeout,
+        jobs,
+    )
+}
+
+/// Dispatch the judge tasks a calibration plan wrote to `tasks_path`, through the
+/// harness the iteration in `iteration_dir` was prepared with.
+///
+/// Plan selection is not checked: the plan holds only the fixtures `--only` /
+/// `--skip` kept, and an iteration prepared with `--only` would otherwise reject
+/// evals outside its own plan. Every task is selected and none is overwritten,
+/// because the plan already removed each verdict whose prompt changed.
+pub fn dispatch_calibration_judges(
+    iteration_dir: &Path,
+    tasks_path: &Path,
+    timeout: Option<Duration>,
+    jobs: usize,
+) -> anyhow::Result<JudgeSummary> {
+    let raw = std::fs::read_to_string(tasks_path)
+        .with_context(|| format!("failed to read {}", tasks_path.display()))?;
+    let file: JudgeTasksFile = serde_json::from_str(&raw)
+        .with_context(|| format!("failed to parse {}", tasks_path.display()))?;
+    let dispatch_path = iteration_dir.join("dispatch.json");
+    let envelope = DispatchEnvelope::load(&dispatch_path)?;
+    run_judge_batch(
+        iteration_dir,
+        &dispatch_path,
+        &envelope,
+        file.tasks.iter().collect(),
+        false,
+        timeout,
+        jobs,
+    )
+}
+
+/// Dispatch the `selected` tasks that lack a verdict (every one, with
+/// `overwrite`) and count what is on disk afterwards.
+fn run_judge_batch(
+    iteration_dir: &Path,
+    dispatch_path: &Path,
+    envelope: &DispatchEnvelope,
+    selected: Vec<&JudgeTask>,
+    overwrite: bool,
+    timeout: Option<Duration>,
+    jobs: usize,
+) -> anyhow::Result<JudgeSummary> {
+    // Both fail once, here, rather than identically inside every worker.
+    posix_shell().map_err(|message| anyhow::anyhow!("{message}"))?;
+    envelope.adapter(dispatch_path)?;
+
+    let pending: Vec<&JudgeTask> = selected
+        .iter()
+        .copied()
         .filter(|task| overwrite || !task.verdict_present())
         .collect();
     let mut summary = JudgeSummary {
-        total: file.tasks.len(),
-        skipped: file.tasks.len() - pending.len(),
+        total: selected.len(),
+        skipped: selected.len() - pending.len(),
         ..JudgeSummary::default()
     };
 
     let reports = run_pool(jobs, pending.len(), |slot| {
         let task = pending[slot];
-        let adapter = envelope.adapter(&dispatch_path)?;
+        let adapter = envelope.adapter(dispatch_path)?;
         Ok(JudgeReport {
             description: task.description(),
             result: dispatch_judge(&adapter, task, iteration_dir, &envelope.agent_env, timeout),
@@ -165,15 +228,14 @@ pub fn command_dispatch_judges(
         .collect();
     // Counted from disk rather than from what was dispatched: a judge that ran
     // without writing its verdict has not produced one.
-    summary.present = file
-        .tasks
+    summary.present = selected
         .iter()
         .filter(|task| task.verdict_present())
         .count();
     Ok(summary)
 }
 
-/// Run one judge task through the harness's exec template.
+/// Run one judge task through the harness's judge command.
 fn dispatch_judge(
     adapter: &DescriptorAdapter,
     task: &JudgeTask,
@@ -185,7 +247,7 @@ fn dispatch_judge(
     // task env, and the hook-trust bypass exists only for eval-agent dispatches
     // whose cwd actually contains the vetted guard hook.
     let template = adapter
-        .cli_exec_command(false, task.model.as_deref(), agent_env)
+        .cli_exec_command_for_role(DispatchRole::Judge, task.model.as_deref(), agent_env)
         .ok_or_else(|| "harness declares no dispatch exec command".to_string())?;
 
     let capture_dir = task.capture_dir();

@@ -88,6 +88,7 @@ fn denial(reason: &'static str, resolved_targets: Vec<String>) -> BashClassifica
     BashClassification {
         reason,
         resolved_targets,
+        detail: None,
     }
 }
 
@@ -117,7 +118,7 @@ fn glob_directory(target: &ShellWord) -> Option<&str> {
     (!component.starts_with('.')).then_some(directory)
 }
 
-fn target_denial(
+pub(super) fn target_denial(
     reason: &'static str,
     target: &ShellWord,
     allowed_roots: &[String],
@@ -392,12 +393,25 @@ fn classify_cargo(
     .err()
 }
 
+/// Judges an in-place `sed` found anywhere in the segment. The guard relies on
+/// this to err toward denying: `echo sed -i a /outside/x` is still refused.
 fn classify_sed(
     words: &[&ShellWord],
     allowed_roots: &[String],
     invocation_cwd: &Path,
 ) -> Option<BashClassification> {
     let command = command_position(words, &["sed"])?;
+    classify_sed_from(words, command, allowed_roots, invocation_cwd)
+}
+
+/// Judges an in-place `sed` whose command word is `words[command]`, parsing
+/// its options and operands from the next word on.
+fn classify_sed_from(
+    words: &[&ShellWord],
+    command: usize,
+    allowed_roots: &[String],
+    invocation_cwd: &Path,
+) -> Option<BashClassification> {
     let mut in_place = false;
     let mut expression_option = false;
     let mut positionals = Vec::new();
@@ -477,15 +491,49 @@ pub(super) fn segment_is_recognized(words: &[ShellWord]) -> bool {
         .is_some_and(|command| has_word(&words, command + 1, &["install"]));
     let cargo = command_position(&words, &["cargo"])
         .is_some_and(|command| has_word(&words, command + 1, &["build", "test"]));
-    let sed = command_position(&words, &["sed"]).is_some_and(|command| {
-        words.iter().skip(command + 1).any(|word| {
-            matches!(word.value.as_str(), "-i" | "--in-place")
-                || word.value.starts_with("--in-place=")
-                || word.value.starts_with("-i") && word.value.len() > 2
-        })
-    });
+    package || pip || cargo
+}
 
-    package || pip || cargo || sed
+/// Every filesystem write the command's segments perform, with containment ignored.
+///
+/// Each recognized `touch`, `mkdir`, `rm`, `cp`, `mv`, `install` and `sed -i` is
+/// reported whether or not its target sits inside a task environment. Unlike
+/// [`classify_mutation_targets`], package installs, `pip install` and
+/// `cargo build/test` are not writes here, and a later segment is never skipped
+/// because an earlier one matched.
+pub(super) fn classify_write_segments(
+    command: &str,
+    invocation_cwd: &Path,
+) -> Vec<BashClassification> {
+    let lexed = lex_shell(command);
+    let mut writes = Vec::new();
+    let mut segment: Vec<&ShellWord> = Vec::new();
+    for token in &lexed.tokens {
+        match token {
+            ShellToken::Word(word) => segment.push(word),
+            ShellToken::Pipe | ShellToken::Separator => {
+                writes.extend(classify_write_segment(&segment, invocation_cwd));
+                segment.clear();
+            }
+            ShellToken::OutputRedirect | ShellToken::FdDuplicate | ShellToken::InputRedirect => {}
+        }
+    }
+    writes.extend(classify_write_segment(&segment, invocation_cwd));
+    writes
+}
+
+/// The writes one segment performs. An empty allowed-root list puts every
+/// recognized target out of bounds, so each recognizer reports itself. Writes
+/// are counted only for the command the segment runs, so `echo sed -i a b` is
+/// not an in-place edit.
+fn classify_write_segment(words: &[&ShellWord], cwd: &Path) -> Vec<BashClassification> {
+    filesystem::classify(words, &[], cwd)
+        .into_iter()
+        .chain(
+            filesystem::mutator_command_index(words, &["sed"])
+                .and_then(|command| classify_sed_from(words, command, &[], cwd)),
+        )
+        .collect()
 }
 
 pub(super) fn classify_mutation_targets(

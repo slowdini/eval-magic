@@ -7,6 +7,9 @@
 use std::fs;
 use std::path::Path;
 
+use crate::core::layout;
+use crate::pipeline::run_slots;
+
 /// Marker `promote-baseline` drops into an iteration dir once that iteration's
 /// durable results (benchmark + gradings) are committed under the skill's
 /// `evals/baseline/`. Teardown treats its presence as "safe to delete".
@@ -27,8 +30,11 @@ pub struct KeptIteration {
 /// What [`cleanup_workspace`] removed and kept.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WorkspaceCleanupSummary {
-    /// Iteration dir names removed (promoted, or pure scaffolding).
+    /// Iteration dir names removed (promoted, or pure scaffolding, or discarded).
     pub removed_iterations: Vec<String>,
+    /// Iterations removed because `--discard` named them while they held results that were
+    /// never promoted. Also listed in `removed_iterations`.
+    pub discarded_iterations: Vec<String>,
     /// Iterations kept because they hold uncommitted results, with the reason.
     pub kept_iterations: Vec<KeptIteration>,
     /// Snapshot labels removed (reproducible from a git ref).
@@ -45,11 +51,21 @@ const UNCOMMITTED_REASON: &str = "uncommitted results — not promoted to evals/
 /// End-of-run cleanup of a skill's `.eval-magic/<skill>/` subtree.
 ///
 /// Per iteration: promoted (marker present) → removed; unpromoted but holding
-/// captured results → kept and reported; unpromoted scaffolding → removed. Per
-/// snapshot: ref-sourced → removed; working-tree or legacy → kept. Empty parents
-/// (`snapshots/`, the skill dir, the workspace root) are pruned, but a non-empty
-/// one — e.g. another skill's artifacts — is never touched.
-pub fn cleanup_workspace(workspace_root: &Path, skill_name: &str) -> WorkspaceCleanupSummary {
+/// captured results → kept and reported; unpromoted scaffolding → removed. A
+/// removed iteration takes its task environments with it; a kept one keeps them.
+/// `discard` names one iteration number whose unpromoted results are removed
+/// instead of kept, and recorded in `discarded_iterations`; every other
+/// iteration follows the rules above. A number that names no iteration changes
+/// nothing.
+/// Per snapshot: ref-sourced → removed; working-tree or legacy → kept. Empty
+/// parents (`snapshots/`, the skill dir, the workspace's `.envs/`, the workspace
+/// root) are pruned, but a non-empty one — e.g. another skill's artifacts — is
+/// never touched.
+pub fn cleanup_workspace(
+    workspace_root: &Path,
+    skill_name: &str,
+    discard: Option<u32>,
+) -> WorkspaceCleanupSummary {
     let mut summary = WorkspaceCleanupSummary::default();
 
     let skill_dir = workspace_root.join(skill_name);
@@ -65,19 +81,27 @@ pub fn cleanup_workspace(workspace_root: &Path, skill_name: &str) -> WorkspaceCl
         if !iter_dir.is_dir() {
             continue;
         }
-        if iter_dir.join(PROMOTED_MARKER).exists() {
-            let _ = fs::remove_dir_all(&iter_dir);
+        let holds_unpromoted_results =
+            !iter_dir.join(PROMOTED_MARKER).exists() && iteration_has_results(&iter_dir);
+        if !holds_unpromoted_results {
+            remove_iteration(&iter_dir);
             summary.removed_iterations.push(name);
-        } else if iteration_has_results(&iter_dir) {
+        } else if is_discard_target(&name, discard) {
+            remove_iteration(&iter_dir);
+            summary.removed_iterations.push(name.clone());
+            summary.discarded_iterations.push(name);
+        } else {
+            // Calibration is scratch for a rubric, not a result of this iteration.
+            let _ = fs::remove_dir_all(layout::calibration_dir(&iter_dir));
             summary.kept_iterations.push(KeptIteration {
                 iteration: name,
                 reason: UNCOMMITTED_REASON.to_string(),
             });
-        } else {
-            let _ = fs::remove_dir_all(&iter_dir);
-            summary.removed_iterations.push(name);
         }
     }
+    // The envs directory is shared by every skill in the workspace; it goes only
+    // once the last iteration's environments are gone.
+    prune_if_empty(&workspace_root.join(layout::ENVS_DIR_NAME));
 
     let snapshots_dir = skill_dir.join("snapshots");
     if snapshots_dir.exists() {
@@ -101,6 +125,18 @@ pub fn cleanup_workspace(workspace_root: &Path, skill_name: &str) -> WorkspaceCl
     prune_if_empty(workspace_root);
 
     summary
+}
+
+/// Whether the iteration directory `name` is the one `--discard` named.
+fn is_discard_target(name: &str, discard: Option<u32>) -> bool {
+    discard.is_some_and(|n| name == format!("iteration-{n}"))
+}
+
+/// Remove an iteration directory together with its task environments, which live
+/// outside it (see `core::layout::envs_dir`).
+fn remove_iteration(iter_dir: &Path) {
+    let _ = fs::remove_dir_all(layout::envs_dir(iter_dir));
+    let _ = fs::remove_dir_all(iter_dir);
 }
 
 /// Directory entry names, sorted, so summary vectors are deterministic
@@ -128,7 +164,8 @@ fn prune_if_empty(dir: &Path) {
 
 /// An iteration carries "captured results" worth preserving if it reached the
 /// point of producing an aggregate (`benchmark.json`) or any per-run record or
-/// grading. Anything short of that is reproducible scaffolding.
+/// grading. A cell holds those records directly, or in `run-<k>/` slots when the
+/// task ran more than once. Anything short of that is reproducible scaffolding.
 fn iteration_has_results(iter_dir: &Path) -> bool {
     if iter_dir.join("benchmark.json").exists() {
         return true;
@@ -153,8 +190,10 @@ fn iteration_has_results(iter_dir: &Path) -> bool {
             if !cond_dir.is_dir() {
                 continue;
             }
-            if cond_dir.join("run.json").exists() || cond_dir.join("grading.json").exists() {
-                return true;
+            for slot in run_slots(&cond_dir) {
+                if slot.dir.join("run.json").exists() || slot.dir.join("grading.json").exists() {
+                    return true;
+                }
             }
         }
     }
@@ -173,264 +212,4 @@ fn snapshot_source(snap_dir: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-    use tempfile::TempDir;
-
-    /// Write `body` to `path`, creating parent dirs.
-    fn write(path: &Path, body: &str) {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, body).unwrap();
-    }
-
-    #[derive(Default)]
-    struct IterOpts {
-        promoted: bool,
-        benchmark: bool,
-        run_record: bool,
-        grading: bool,
-        scaffolding_only: bool,
-    }
-
-    fn make_iteration(ws: &Path, skill: &str, iteration: &str, opts: IterOpts) -> PathBuf {
-        let dir = ws.join(skill).join(iteration);
-        fs::create_dir_all(&dir).unwrap();
-        if opts.scaffolding_only {
-            write(&dir.join("dispatch.json"), "[]\n");
-        }
-        if opts.benchmark {
-            write(
-                &dir.join("benchmark.json"),
-                "{\"delta\":{\"pass_rate\":0.5}}\n",
-            );
-        }
-        if opts.run_record {
-            write(
-                &dir.join("eval-e1/with_skill/run.json"),
-                "{\"eval_id\":\"e1\"}\n",
-            );
-        }
-        if opts.grading {
-            write(
-                &dir.join("eval-e1/with_skill/grading.json"),
-                "{\"summary\":{\"pass_rate\":1}}\n",
-            );
-        }
-        if opts.promoted {
-            write(&dir.join(PROMOTED_MARKER), "{\"commit\":\"abc1234\"}\n");
-        }
-        dir
-    }
-
-    fn make_snapshot(ws: &Path, skill: &str, label: &str, source: Option<&str>) -> PathBuf {
-        let dir = ws.join(skill).join("snapshots").join(label);
-        fs::create_dir_all(&dir).unwrap();
-        write(&dir.join("SKILL.md"), "snapshot body\n");
-        match source {
-            Some("ref") => write(
-                &dir.join(SNAPSHOT_META),
-                "{\"source\":\"ref\",\"ref\":\"HEAD~1\"}\n",
-            ),
-            Some(s) => write(
-                &dir.join(SNAPSHOT_META),
-                &format!("{{\"source\":\"{s}\"}}\n"),
-            ),
-            None => {}
-        }
-        dir
-    }
-
-    fn kept_names(s: &WorkspaceCleanupSummary) -> Vec<String> {
-        s.kept_iterations
-            .iter()
-            .map(|k| k.iteration.clone())
-            .collect()
-    }
-
-    #[test]
-    fn removes_promoted_iteration_and_prunes_workspace() {
-        let tmp = TempDir::new().unwrap();
-        let ws = tmp.path().join(".eval-magic");
-        fs::create_dir_all(&ws).unwrap();
-        let iter = make_iteration(
-            &ws,
-            "mr-review",
-            "iteration-1",
-            IterOpts {
-                promoted: true,
-                benchmark: true,
-                grading: true,
-                ..Default::default()
-            },
-        );
-
-        let summary = cleanup_workspace(&ws, "mr-review");
-
-        assert!(!iter.exists());
-        assert_eq!(summary.removed_iterations, vec!["iteration-1"]);
-        assert!(summary.workspace_removed);
-        assert!(!ws.join("mr-review").exists());
-        assert!(!ws.exists());
-    }
-
-    #[test]
-    fn keeps_unpromoted_iteration_with_benchmark_and_reports_it() {
-        let tmp = TempDir::new().unwrap();
-        let ws = tmp.path().join(".eval-magic");
-        fs::create_dir_all(&ws).unwrap();
-        let iter = make_iteration(
-            &ws,
-            "mr-review",
-            "iteration-1",
-            IterOpts {
-                benchmark: true,
-                ..Default::default()
-            },
-        );
-
-        let summary = cleanup_workspace(&ws, "mr-review");
-
-        assert!(iter.exists());
-        assert_eq!(summary.removed_iterations, Vec::<String>::new());
-        assert_eq!(kept_names(&summary), vec!["iteration-1"]);
-        assert!(ws.exists());
-    }
-
-    #[test]
-    fn keeps_unpromoted_iteration_with_only_a_run_record() {
-        let tmp = TempDir::new().unwrap();
-        let ws = tmp.path().join(".eval-magic");
-        fs::create_dir_all(&ws).unwrap();
-        let iter = make_iteration(
-            &ws,
-            "mr-review",
-            "iteration-1",
-            IterOpts {
-                run_record: true,
-                ..Default::default()
-            },
-        );
-
-        let summary = cleanup_workspace(&ws, "mr-review");
-
-        assert!(iter.exists());
-        assert_eq!(kept_names(&summary), vec!["iteration-1"]);
-    }
-
-    #[test]
-    fn removes_unpromoted_scaffolding_only_iteration() {
-        let tmp = TempDir::new().unwrap();
-        let ws = tmp.path().join(".eval-magic");
-        fs::create_dir_all(&ws).unwrap();
-        let iter = make_iteration(
-            &ws,
-            "mr-review",
-            "iteration-1",
-            IterOpts {
-                scaffolding_only: true,
-                ..Default::default()
-            },
-        );
-
-        let summary = cleanup_workspace(&ws, "mr-review");
-
-        assert!(!iter.exists());
-        assert_eq!(summary.removed_iterations, vec!["iteration-1"]);
-    }
-
-    #[test]
-    fn mixed_promoted_removed_kept_with_results_skill_dir_not_pruned() {
-        let tmp = TempDir::new().unwrap();
-        let ws = tmp.path().join(".eval-magic");
-        fs::create_dir_all(&ws).unwrap();
-        let promoted = make_iteration(
-            &ws,
-            "mr-review",
-            "iteration-1",
-            IterOpts {
-                promoted: true,
-                benchmark: true,
-                ..Default::default()
-            },
-        );
-        let kept = make_iteration(
-            &ws,
-            "mr-review",
-            "iteration-2",
-            IterOpts {
-                benchmark: true,
-                ..Default::default()
-            },
-        );
-
-        let summary = cleanup_workspace(&ws, "mr-review");
-
-        assert!(!promoted.exists());
-        assert!(kept.exists());
-        assert_eq!(summary.removed_iterations, vec!["iteration-1"]);
-        assert_eq!(kept_names(&summary), vec!["iteration-2"]);
-        assert!(!summary.workspace_removed);
-        assert!(ws.join("mr-review").exists());
-    }
-
-    #[test]
-    fn removes_ref_snapshots_keeps_working_tree_and_legacy() {
-        let tmp = TempDir::new().unwrap();
-        let ws = tmp.path().join(".eval-magic");
-        fs::create_dir_all(&ws).unwrap();
-        let ref_snap = make_snapshot(&ws, "mr-review", "old-ref", Some("ref"));
-        let wt_snap = make_snapshot(&ws, "mr-review", "wt", Some("working-tree"));
-        let legacy_snap = make_snapshot(&ws, "mr-review", "legacy", None);
-
-        let summary = cleanup_workspace(&ws, "mr-review");
-
-        assert!(!ref_snap.exists());
-        assert!(wt_snap.exists());
-        assert!(legacy_snap.exists());
-        assert_eq!(summary.removed_snapshots, vec!["old-ref"]);
-        assert_eq!(summary.kept_snapshots, vec!["legacy", "wt"]);
-    }
-
-    #[test]
-    fn never_touches_another_skill_and_leaves_workspace_root_intact() {
-        let tmp = TempDir::new().unwrap();
-        let ws = tmp.path().join(".eval-magic");
-        fs::create_dir_all(&ws).unwrap();
-        make_iteration(
-            &ws,
-            "mr-review",
-            "iteration-1",
-            IterOpts {
-                promoted: true,
-                ..Default::default()
-            },
-        );
-        let other_iter = make_iteration(
-            &ws,
-            "other-skill",
-            "iteration-1",
-            IterOpts {
-                benchmark: true,
-                ..Default::default()
-            },
-        );
-
-        cleanup_workspace(&ws, "mr-review");
-
-        assert!(!ws.join("mr-review").exists());
-        assert!(other_iter.exists());
-        assert!(ws.exists());
-    }
-
-    #[test]
-    fn empty_summary_when_skill_has_no_workspace() {
-        let tmp = TempDir::new().unwrap();
-        let ws = tmp.path().join(".eval-magic");
-        fs::create_dir_all(&ws).unwrap();
-
-        let summary = cleanup_workspace(&ws, "never-ran");
-
-        assert_eq!(summary, WorkspaceCleanupSummary::default());
-    }
-}
+mod tests;

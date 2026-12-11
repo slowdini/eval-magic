@@ -19,7 +19,7 @@ const PLAN_MODE_EVALS: &str = r#"{
   ]
 }"#;
 
-fn run_dry(
+fn run_unguarded(
     skill_dir: &std::path::Path,
     cwd: &std::path::Path,
     harness: &str,
@@ -35,7 +35,7 @@ fn run_dry(
             "new-skill",
             "--harness",
             harness,
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
 }
@@ -48,7 +48,7 @@ fn a_plan_mode_eval_rejects_a_harness_without_native_plan_mode() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (skill_dir, cwd) = setup(tmp.path(), PLAN_MODE_EVALS);
 
-    run_dry(&skill_dir, &cwd, "codex").failure().stderr(
+    run_unguarded(&skill_dir, &cwd, "codex").failure().stderr(
         contains("[plan_mode]")
             .and(contains("plan-first"))
             .and(contains("codex"))
@@ -71,7 +71,7 @@ fn a_plan_mode_eval_rejects_a_harness_without_native_plan_mode() {
 fn a_plan_mode_eval_needs_no_responder_on_a_harness_without_a_plan_file() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (skill_dir, cwd) = setup(tmp.path(), PLAN_MODE_EVALS);
-    run_dry(&skill_dir, &cwd, "opencode").success();
+    run_unguarded(&skill_dir, &cwd, "opencode").success();
 
     let with_responder = PLAN_MODE_EVALS.replace(
         "\"plan_mode\": true",
@@ -79,7 +79,7 @@ fn a_plan_mode_eval_needs_no_responder_on_a_harness_without_a_plan_file() {
     );
     let tmp = tempfile::TempDir::new().unwrap();
     let (skill_dir, cwd) = setup(tmp.path(), &with_responder);
-    run_dry(&skill_dir, &cwd, "opencode").success();
+    run_unguarded(&skill_dir, &cwd, "opencode").success();
 }
 
 /// Claude Code declares a plan file, so a responder is optional there; the
@@ -89,7 +89,7 @@ fn a_plan_mode_eval_needs_no_responder_on_a_harness_without_a_plan_file() {
 fn a_plan_mode_eval_is_announced_and_recorded_per_task() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (skill_dir, cwd) = setup(tmp.path(), PLAN_MODE_EVALS);
-    run_dry(&skill_dir, &cwd, "claude-code")
+    run_unguarded(&skill_dir, &cwd, "claude-code")
         .success()
         .stdout(contains("plan mode: 1 plan-then-act eval"));
 
@@ -117,7 +117,7 @@ fn the_run_plan_names_each_plan_mode_shape() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (skill_dir, cwd) = setup(tmp.path(), &both_shapes);
 
-    run_dry(&skill_dir, &cwd, "claude-code")
+    run_unguarded(&skill_dir, &cwd, "claude-code")
         .success()
         .stdout(contains("1 plan-then-act").and(contains("1 plan-only")));
 }
@@ -201,9 +201,13 @@ fn prepare(
     let rounds_arg = format!("\"{}\"", rounds.to_string_lossy());
     let dispatch_path = iteration_dir(&cwd).join("dispatch.json");
     let mut dispatch = read_json(&dispatch_path);
-    dispatch["harness_descriptor"]["dispatch"]["exec_template"] = json!(format!(
+    let exec_template = format!(
         "{stub} <outputs_dir> <dispatch_prompt_path> initial{{mode_args}} <eval-root> {rounds_arg}"
-    ));
+    );
+    // A harness may declare its own responder command (claude-code does), which would
+    // otherwise run the real CLI; the stub answers both roles.
+    dispatch["harness_descriptor"]["dispatch"]["responder_exec_template"] = json!(&exec_template);
+    dispatch["harness_descriptor"]["dispatch"]["exec_template"] = json!(exec_template);
     dispatch["harness_descriptor"]["conversation"]["resume_exec_template"] = json!(format!(
         "{stub} <outputs_dir> <dispatch_prompt_path> resume-<round>{{mode_args}} <eval-root> \
          {rounds_arg} {{session_arg}} {{prompt_arg}}"
@@ -810,7 +814,7 @@ fn a_supplied_plan_reaches_a_harness_without_plan_mode() {
     fs::create_dir_all(&plans).unwrap();
     fs::write(plans.join("add-cache.md"), plan).unwrap();
 
-    run_dry(&skill_dir, &cwd, "codex").success();
+    run_unguarded(&skill_dir, &cwd, "codex").success();
 
     let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
     let tasks = dispatch["tasks"].as_array().unwrap();
@@ -834,7 +838,7 @@ fn a_missing_plan_source_fails_the_run() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (skill_dir, cwd) = setup(tmp.path(), SUPPLIED_PLAN);
 
-    run_dry(&skill_dir, &cwd, "codex")
+    run_unguarded(&skill_dir, &cwd, "codex")
         .failure()
         .stderr(contains("plan source").and(contains("add-cache.md")));
 }

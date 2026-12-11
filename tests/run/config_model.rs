@@ -12,7 +12,7 @@ fn missing_effective_codebase_fails_before_creating_an_iteration() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .failure()
         .stderr(contains(
@@ -34,7 +34,7 @@ fn retired_isolation_field_fails_with_migration_guidance() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .failure()
         .stderr(contains(

@@ -24,8 +24,10 @@ use super::RunError;
 use crate::core::fs::{copy_entry_materialized, write_json};
 
 mod codebase;
+mod links;
 pub use codebase::exclude_codebase_skill_sources;
 use codebase::{ExcludedRoot, is_managed_backup_path};
+pub use links::sibling_links_into_subject;
 
 /// Prefix for the conspicuous staged-skill slug. The prefix scan in
 /// [`cleanup_staged_skills`] keys on it to remove staged dirs.
@@ -48,7 +50,6 @@ pub struct CreatedEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SiblingManifest {
     pub created_at: String,
-    pub staged_under_test: String,
     /// Whether the harness skills dir already existed when staging began. `false`
     /// → the runner created it, so cleanup may remove the whole tree and prune an
     /// emptied parent; `true`/absent → surgical per-entry restore.
@@ -65,6 +66,8 @@ pub struct SiblingManifest {
 pub struct StageSkillOpts<'a> {
     pub content: &'a str,
     pub iteration: u32,
+    /// Label embedded in the generated slug. The runner passes the condition's blind key,
+    /// never the condition name (`core::layout::blind_key`).
     pub condition: &'a str,
     pub skill_name: &'a str,
     pub repo_root: &'a Path,
@@ -75,6 +78,10 @@ pub struct StageSkillOpts<'a> {
     /// slug. Not caught by the prefix scan, so the caller must also call
     /// [`register_staged_skill_for_cleanup`].
     pub stage_name_override: Option<&'a str>,
+    /// Stage under `skill_name` itself instead of the generated slug (`run --neutral-prompt`).
+    /// Unlike `stage_name_override` this does not refuse to clobber: a pre-existing directory is
+    /// backed up and replaced like a generated slug, and restored at cleanup.
+    pub real_name: bool,
     pub harness: Harness,
 }
 
@@ -88,6 +95,7 @@ impl Default for StageSkillOpts<'_> {
             repo_root: Path::new(""),
             assets_dir: None,
             stage_name_override: None,
+            real_name: false,
             harness: Harness::default(),
         }
     }
@@ -159,19 +167,23 @@ fn prune_if_empty(dir: &Path) -> Result<(), RunError> {
     Ok(())
 }
 
-/// Stage one skill under the harness's skills dir and return its slug. For
-/// harnesses whose adapter opts in, the frontmatter `name:` is rewritten to the
-/// slug.
+/// Stage one skill under the harness's skills dir and return its slug (the skill's own name
+/// under [`StageSkillOpts::real_name`]). For harnesses whose adapter opts in, the frontmatter
+/// `name:` is rewritten to the slug.
 pub fn stage_skill_for_harness(opts: &StageSkillOpts) -> Result<String, RunError> {
     let adapter = adapter_for(opts.harness);
-    let slug = match opts.stage_name_override {
-        Some(name) => name.to_string(),
-        None => adapter.staged_slug(
-            STAGED_SKILL_PREFIX,
-            opts.iteration,
-            opts.condition,
-            opts.skill_name,
-        ),
+    let slug = if opts.real_name {
+        opts.skill_name.to_string()
+    } else {
+        match opts.stage_name_override {
+            Some(name) => name.to_string(),
+            None => adapter.staged_slug(
+                STAGED_SKILL_PREFIX,
+                opts.iteration,
+                opts.condition,
+                opts.skill_name,
+            ),
+        }
     };
     adapter.validate_stage_name(&slug).map_err(RunError::msg)?;
     let skills_dir = skills_dir_for_harness(opts.repo_root, opts.harness);
@@ -182,7 +194,7 @@ pub fn stage_skill_for_harness(opts: &StageSkillOpts) -> Result<String, RunError
             skill_dir.display()
         )));
     }
-    let mut manifest = load_or_create_manifest(&skills_dir, opts.skill_name)?;
+    let mut manifest = load_or_create_manifest(&skills_dir)?;
     prepare_created_entry(&skills_dir, &slug, &mut manifest)?;
     fs::create_dir_all(&skill_dir)?;
 
@@ -234,7 +246,7 @@ pub fn register_staged_skill_for_cleanup(
 ) -> Result<(), RunError> {
     let skills_dir = skills_dir_for_harness(repo_root, harness);
     let manifest_path = skills_dir.join(STAGED_SIBLING_MANIFEST);
-    let mut manifest = load_or_create_manifest(&skills_dir, name)?;
+    let mut manifest = load_or_create_manifest(&skills_dir)?;
     if manifest.created_entries.iter().any(|e| e.name == name) {
         return Ok(());
     }
@@ -260,8 +272,7 @@ pub fn stage_sibling_skills_excluding(
     skills_under_test: &[String],
 ) -> Result<SiblingManifest, RunError> {
     let skills_dir = skills_dir_for_harness(opts.repo_root, opts.harness);
-    let staged_label = skills_under_test.join(",");
-    let mut manifest = load_or_create_manifest(&skills_dir, &staged_label)?;
+    let mut manifest = load_or_create_manifest(&skills_dir)?;
     fs::create_dir_all(&skills_dir)?;
     write_json(&skills_dir.join(STAGED_SIBLING_MANIFEST), &manifest)?;
 
@@ -303,17 +314,13 @@ pub fn stage_sibling_skills_excluding(
 /// Load this run's staging manifest, or initialize one before the runner creates
 /// the skills directory. Capturing preexistence here lets cleanup distinguish a
 /// user/codebase-owned root from one created solely for staging.
-fn load_or_create_manifest(
-    skills_dir: &Path,
-    staged_under_test: &str,
-) -> Result<SiblingManifest, RunError> {
+fn load_or_create_manifest(skills_dir: &Path) -> Result<SiblingManifest, RunError> {
     let manifest_path = skills_dir.join(STAGED_SIBLING_MANIFEST);
     if manifest_path.exists() {
         return Ok(serde_json::from_str(&fs::read_to_string(manifest_path)?)?);
     }
     Ok(SiblingManifest {
         created_at: now_iso8601(),
-        staged_under_test: staged_under_test.to_string(),
         skills_dir_preexisting: Some(skills_dir.exists()),
         created_entries: Vec::new(),
         excluded_roots: Vec::new(),

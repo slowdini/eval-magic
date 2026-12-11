@@ -2,8 +2,8 @@
 
 > **Audience:** developers working on the eval-magic codebase. CLI help and the shipped guides are
 > the user-facing docs; this file explains how harness support is structured in code and what
-> wiring more of it buys. Per-harness implementation notes live in [claude-notes.md](claude-notes.md),
-> [codex-notes.md](codex-notes.md), and [opencode-notes.md](opencode-notes.md). Pointing eval-magic
+> wiring more of it buys. Per-harness implementation notes live in [antigravity-notes.md](antigravity-notes.md),
+> [claude-notes.md](claude-notes.md), [codex-notes.md](codex-notes.md), and [opencode-notes.md](opencode-notes.md). Pointing eval-magic
 > at a harness it doesn't know — user-supplied descriptor files, layering, `harness
 > list`/`show`/`lint` — is the user-facing [BYOH guide](guides/byoh.md).
 
@@ -16,14 +16,17 @@ Native conversation resume remains optional; an eval that declares scripted `tur
 ## One dispatch mechanism
 
 `eval-magic dispatch` runs every task — one-shot, scripted, and judge alike — through the harness
-CLI, one subprocess per round, `--jobs` tasks at a time. A scripted eval resumes one harness-native
+CLI, one subprocess per round, `--jobs` tasks at a time. A judge or responder runs the command
+its harness declares for that role (`judge_exec_template`, `responder_exec_template`) and falls
+back to `exec_template` when it declares none. A scripted eval resumes one harness-native
 session across its rounds in one `eval_root`. The **generated artifacts are the runtime source of
 truth** for how to dispatch: `run` writes `RUNBOOK.md` and `dispatch-manifest.md` naming the exact
 command for the selected harness — hand-maintained docs never carry command recipes. Eval-agent
 environment defaults are harness-independent: `[dispatch.env]` layers merge by key and repeatable
 `run --agent-env KEY=VALUE` entries override them. The resolved map is recorded in
-`conditions.json` / `dispatch.json` and applied by the runner when it spawns each task; judges and
-runner-owned `command_check` subprocesses remain separate.
+`conditions.json` / `dispatch.json` and applied by the runner when it spawns each eval-agent,
+responder, or judge command; runner-owned `command_check` and `mutation_check` subprocesses do not
+receive it.
 
 ## The baseline contract
 
@@ -37,8 +40,8 @@ A harness qualifies at baseline when its descriptor provides:
    prompt instead of staged for native discovery.
 
 That baseline already yields a working eval: `llm_judge` assertions grade soft behavior,
-runner-owned `command_check` assertions can inject held-out files and execute deterministically,
-runner-owned final-environment metrics land in `diff-scope.json` with the diff itself in
+runner-owned `command_check` and `mutation_check` assertions can inject held-out files or swap
+planted bugs in and execute deterministically, runner-owned final-environment metrics land in `diff-scope.json` with the environment's diff in
 `diff.patch`, `diff_scope` assertions gate files/lines deterministically, and the
 `detect-stray-writes` post-pass (folded into `ingest`) audits
 writes that leave the private task environment. `dispatch` records monotonic eval-agent subprocess
@@ -93,19 +96,33 @@ fresh-session fallback can preserve the meaning of a follow-up reply.
 ## Runner-owned environment checks are baseline
 
 Every canonical `(eval, condition, run)` gets a distinct `eval_root` provisioned from its effective
-codebase. After overlays, staging, and guard installation, `run` commits the task state, marks it
+codebase. After overlays, staging, and guard installation, `run` commits the task state (with
+`files_commit`, the runner's files first and the overlay as its own commit on top), marks it
 with `refs/eval-magic/baseline`, and runs shadow preflight at the resulting repository boundary.
-Git is therefore a runtime prerequisite; each task starts clean and has no remotes. Nothing writes
-into an environment after the ref is written, so it names exactly what the agent started from.
+Git is therefore a runtime prerequisite; each task starts clean (unless the eval declares
+`starting_state` or a declared preparation command left files behind) and has no remotes. Nothing
+writes into an environment after the ref is last moved, at most once per environment at the end of
+preparation, so it names exactly what the agent started from.
 
 During `ingest`, before any held-out setup is injected, Git measures the final environment against
 that ref. The runner seeds a scratch index from the baseline, brings it up to the working tree with
 one `git add`, and diffs the two trees — so creations, modifications, and deletions all fall out of
 one pass, and an untracked creation is not missed. Raw `files_touched`, `lines_added`,
-`lines_removed`, and zero-context `hunks` go to `diff-scope.json`, alongside the changed-file list;
-the diff itself goes to `diff.patch` beside it, capped and marked when a diff exceeds the cap.
+`lines_removed`, and zero-context `hunks` go to `diff-scope.json` as totals plus one entry per diff,
+each with its own changed-file list and patch; the environment's patch is `diff.patch`, beside it,
+capped and marked when a diff exceeds the cap. A modified file in that list also carries its final
+text (`final_content`), bounded per file and per run, so the judge evidence can show the file whole.
 `benchmark.json` preserves the metrics per run even without a `diff_scope` assertion. An assertion
-may gate `max_files_touched`, `max_lines_changed` (added plus removed), or both.
+may gate `max_files_touched`, `max_lines_changed` (added plus removed), and the paths changed
+(`allowed_paths`, `forbidden_paths`), alone or together.
+
+Work an agent leaves outside the environment's working tree is measured too. Every live linked
+worktree, and every local branch or `refs/stash` that moved past the baseline and is checked out
+nowhere, becomes a diff of its own, with its patch beside `diff.patch`. Each is measured from where
+it left the environment's own history (`git merge-base <tip> HEAD`), so a branch merged by
+fast-forward adds nothing and a squash-merged one with an equal tree is dropped. A run keeps at most
+16 such diffs and names the rest under `omitted`. Tags, notes, remote-tracking refs, and deleted
+branches are never measured.
 
 **What counts is what Git counts.** The measurement runs under the same rules the baseline commit
 was built under: the codebase's own `.gitignore` holds, so a run that compiles does not report its
@@ -118,24 +135,34 @@ two touched files, one created and one deleted, which is what the metric has alw
 file counts as one touched file with no countable lines.
 
 This is deliberately a secondary signal: a smaller diff can be focused, but it can also be
-incomplete. Pair a scope gate with a correctness assertion. The patch is the evidence that closes
-that gap — it is what a judge reads to answer whether the work was any good.
+incomplete. Pair a scope gate with a correctness assertion. The patch, with the final text of each
+modified file, is the evidence that closes that gap — it is what a judge reads to answer whether
+the work was any good.
 
 `command_check` is intentionally not a harness enhancement. `run` detects the assertion before
 dispatch so it can validate held-out sources before building. After diff-scope capture, `ingest`
 grades only tasks with a runner-owned `run.json`, copies the assertion's held-out `setup_files` from
-the skill's `evals/` directory into that root, and executes the trusted command through the platform
-shell. Root `.git` paths are reserved for both
+the skill's `evals/` directory into that root, and executes the trusted command through the same
+POSIX shell as `dispatch`. The command is bounded by `timeout_seconds` (1800 by default); a timeout,
+or a command that could not run, is recorded as an unverifiable result that counts as failed.
+Root `.git` paths are reserved for both
 visible overlays and held-out setup files, while nested repositories remain valid. The runner clears
 inherited Git routing variables before optional `env` values override the environment; optional
 `matrix` values execute every Cartesian-product cell and persist per-cell results. The files are
-never staged or mentioned to the agent, and therefore never inflate scope metrics.
+never staged or mentioned to the agent, and therefore never inflate scope metrics. They are injected
+once per assertion and removed (overwritten files restored) when it finishes, and their content is
+part of the result's cache identity.
 
 Beyond the runner-ready dispatch and transcript baseline, this path needs no additional parser
 signals, tool vocabulary, or model flag, so it behaves the same for built-ins and descriptor-only
 harnesses. It also does not use harness tools: an armed agent write guard can remain installed while
 the runner executes the command. `finalize` converts the schema-gated intermediate result into an
 ordinary grading result, leaving aggregation harness-agnostic.
+
+`mutation_check` is likewise not a harness enhancement. It runs after the command checks of a task,
+swaps files in and out of the environment, restores them, and needs no parser signal or tool
+vocabulary. Like `command_check`, it executes a trusted command bounded by `timeout_seconds`, and a
+timeout or a command that could not run is an unverifiable result that counts as failed.
 
 ## The enhancements
 
@@ -154,12 +181,23 @@ stream needing cross-event state — keyed `tool_use`/`tool_result` joins, shape
 coercion — is real per-harness code behind a named capability. If a stream needs more than the
 extract primitives, it's a code capability, not a bigger DSL.
 
-*What it unlocks:* `transcript_check` assertions, token capture, historical duration fallback,
+*What it unlocks:* `transcript_check` assertions, token and cost capture (a total, plus a breakdown
+where the stream reports one) that `aggregate` totals by role (agent, judge, responder) per
+condition, historical duration fallback,
 automatic `run.json`/`timing.json` assembly by `ingest`, and — where the transcript exposes a skill-tool
 event — a deterministic `__skill_invoked` meta-check. Paired with `[tools]`, tool patterns are
 portable: grading identifies a native tool name's role from the run's own descriptor and retries
 the pattern against every spelling `all_tool_vocabulary()` declares for that role, so one authored
 assertion measures the same behavior on every harness (#308).
+
+Where the descriptor declares a deterministic skill signature, `__skill_invoked` also credits a
+best-effort read of the staged `SKILL.md` (`via: staged_read`) when the declared signal did not
+match. The run's own `[tools]` shell and read roles pick the calls scanned, and a read is judged on
+its command or path alone: the Claude Code and OpenCode transcript parsers drop the tool result's
+error flag, so a failed `cat` there credits the same as a successful one. Codex's exact-path form
+stays strict and reports `via: signature`. An eval marked `skill_should_trigger: false` is graded
+for non-invocation (`__skill_not_invoked`) from the same evidence; a descriptor that declares no
+skill signature leaves those runs unverifiable rather than judged.
 
 **Sub-capability: permission-denied tool results.** A refused tool call can be reported in the
 event stream or a paired harness capture while the overall dispatch still exits 0. On its own that
@@ -174,12 +212,14 @@ authors at its permission layer (a fixed `PermissionDeniedError`/`PermissionReje
 or the shared `eval guard: ` reason for a guard block). Each denial reader recognizes only its
 harness's own refusal strings; ordinary failed tool calls — including ambiguous DNS and OS-process
 failures, and OpenCode tool-body errors like `oldString not found` — remain unclassified rather
-than creating false positives. *Fallback:* no report and no warning — a run that degraded to static
+than creating false positives. Each reader also records the refused shell command, bounded to 300
+bytes, so a denial can be classified without reopening the transcript; a reader that cannot find
+the command still records the denial. *Fallback:* no report and no warning — a run that degraded to static
 reasoning is only visible in the raw captures, which `run` preflight states once naming that
 fallback.
 *Capability:* `transcript.permission_denials_parser` names the reader independently of the primary
 summary tier. It may accompany a named `parser` or declarative `[transcript.extract]` summary;
-`claude-stream-json`, `cline-json`, `codex-items`, and `opencode-events` surface denials. For compatibility, a
+`antigravity-stream-json`, `claude-stream-json`, `cline-json`, `codex-items`, and `opencode-events` surface denials. For compatibility, a
 descriptor with only `transcript.parser` still uses that parser's bundled denial support. The eval
 write guard denies through the same permission mechanism, so its blocks land in the report as well;
 they are attributed by the `eval guard: ` reason prefix and excluded from the warning so one denial
@@ -193,15 +233,17 @@ or use their documented grading fallback.
 *Descriptor fields:* the `[transcript]` table — `events_filename` (gate: an absent table means the
 ingest pipeline never reads a transcript), one primary summary reader, and
 `surfaces_skill_invocation`. A deterministic native skill event uses `skill_tool` / `skill_arg`;
-a successful exact-path shell read uses the mutually exclusive `skill_access` table with its tool,
-command argument, exit-code argument, and declared read-command basenames. The primary reader is
+a successful exact-path shell read uses `[transcript.skill_access]` (tool, command argument,
+exit-code argument, and declared read-command basenames); a direct read-tool open uses
+`[transcript.skill_read]` (`tools` from `[tools.read]`) — all three forms are mutually exclusive. The primary reader is
 either `parser` or the summary outputs under
 `extract`; validation rejects both, neither, and a surface-only extract. The `extract` sub-table is
 the declarative tier: equality `where` filters, final and ordered assistant-text picks, a session-id
-pick, flat tool-item mapping, token sum/subtract reduction, duration rule, and the auxiliary
-session-surface mapping represented in the descriptor schema and visible in resolved descriptors.
+pick, flat tool-item mapping, token sum/subtract reduction, a usage breakdown, duration rule, and
+the auxiliary session-surface mapping represented in the descriptor schema and visible in resolved
+descriptors.
 *Capability:* `transcript.parser` names the code that stitches a non-flat stream
-(`claude-stream-json`, `cline-json`, `codex-items`, `opencode-events`) — a new harness emitting compatible
+(`antigravity-stream-json`, `claude-stream-json`, `cline-json`, `codex-items`, `opencode-events`) — a harness emitting compatible
 captures reuses one with zero code. The built-in Codex descriptor uses declarative summary
 extraction plus `permission_denials_parser = "codex-items"`; the named parser remains available as
 a compatibility/reference implementation and is covered by a differential summary test.
@@ -225,16 +267,16 @@ A scripted turn is gated by `agent_asks` (`?`) plus the optional response regex.
 *derives* each turn by consulting a small model, once after every round, and records that origin on
 the turn itself. **The responder needs no descriptor field and no named capability of its own:** it
 reads the round's last assistant message out of `final_text`, which every transcript parser already
-normalizes, and it dispatches its own consultations through the same `[dispatch].exec_template` a
-judge uses. Every harness that resolves a resume template gets it for free, and none can be
-"missing" it.
+normalizes, and it dispatches its own consultations through `[dispatch].responder_exec_template`
+when the harness declares one, else `[dispatch].exec_template`. Every harness that resolves a resume
+template gets it for free, and none can be "missing" it.
 
 That portability is not a happy accident, it is forced. A dispatch runs headless with stdin
 detached, so a harness-native question tool has no channel to be answered on; the runner can only
 send free text as the next user turn. Text is therefore the only mechanism that fits, and it is the
 one every transcript parser already normalizes into `final_text`.
 
-A consultation binds the exec template's placeholders the way a judge dispatch does — guard
+A consultation binds its template's placeholders the way a judge dispatch does — guard
 arguments off, its own capture directory, its own prompt — with one addition: `<eval-root>` is the
 run's `responder/turn-N/` directory rather than the task env. A consultation must not be able to
 write into the codebase under measurement, nor inherit that codebase's `CLAUDE.md` as instructions
@@ -245,7 +287,8 @@ harness omits this capability; silently starting a fresh session would make the 
 
 *Descriptor fields:* `[conversation].resume_exec_template`, with required
 `<eval-root>`, `<outputs_dir>`, `{session_arg}`, and `{prompt_arg}` placeholders, plus optional
-`token_usage_aggregation` (`sum` by default, `last` for cumulative session reports). It requires
+`token_usage_aggregation` (`sum` by default, `last` for cumulative session reports; it governs the
+`usage` breakdown as well as the total). It requires
 `dispatch.exec_template` and transcript parsing. Declarative transcript extraction must include
 `assistant_messages` and `session_id`; named built-in parsers provide the same normalized fields.
 
@@ -286,14 +329,15 @@ templates).
 
 *Why harness-specific:* the guard arms a *native pre-tool hook* — hook surface, blocking
 mechanism, trust model, and deny-verdict shape are all harness-native (Claude Code's
-`settings.local.json` + `hookSpecificOutput`, Codex's `hooks.json` + `{"decision": "block"}`,
-OpenCode's auto-loaded project plugin that blocks by throwing the reason).
+`settings.local.json` + `hookSpecificOutput`, Antigravity's `.agents/hooks.json` under `hooks_key`
++ `{"decision":"deny"}`, Codex's `hooks.json` + `{"decision": "block"}`, OpenCode's auto-loaded
+project plugin that blocks by throwing the reason).
 
 *What it unlocks:* out-of-bounds writes are *blocked before they happen* instead of detected
 afterwards. The guard is provided automatically: every staged run of a guard-declaring built-in
 arms it unless `--no-guard` opts out (`--guard` makes the request explicit, turning silent
-can't-arm cases into a warning or error). Every block is also recorded as privacy-safe metadata
-under the task env and collected into `guard-denials.json`; `aggregate` emits one validity warning
+can't-arm cases into a warning or error). Every block is also recorded as metadata (plus a bounded
+command for shell tools) under the task env and collected into `guard-denials.json`; `aggregate` emits one validity warning
 per affected task because even an intentional boundary block changed agent behavior.
 
 *Fallback:* `detect-stray-writes` audits after the fact. (It also flags **live-source reads** — an
@@ -302,10 +346,13 @@ arm; fatal in revision mode, where the `old_skill` arm then sees new-skill conte
 
 *Descriptor fields:* the `[guard]` table — `verdict_template` and `armed_message` for every
 engine, `engine` (the install-mechanism discriminator, default `json-hooks`), and the per-engine
-fields: `json-hooks` (Claude Code, Codex) declares `hooks_file`, `matcher`, `command_template`,
-and `hook_entry`; `opencode-plugin` and `cline-plugin` declare `plugin_file` instead — plus `[tools]` (the
-write/patch/shell/read vocabulary) and `run.supports_guard` (validated to stay in lockstep with
-the `[guard]` table). There is no guard code capability: one engine module
+fields: `json-hooks` (Antigravity, Claude Code, Codex) declares `hooks_file`, optional `hooks_key`
+(defaults to `"hooks"`), `matcher`, `command_template`, and `hook_entry`; `opencode-plugin` and
+`cline-plugin` declare `plugin_file` instead — plus `[tools]` (the write/patch/shell/read vocabulary) and `run.supports_guard` (validated to stay in lockstep with
+the `[guard]` table). Every engine may also declare `worktree_tools` (tools that enter a linked
+working tree; the arbiter checks their `path`) and `mcp_tool_prefixes` (tool-name prefixes that mark
+MCP tools; denied unless the eval's `allow_tools` names them). Under `json-hooks` each entry must
+also be a `matcher` token. There is no guard code capability: one engine module
 (`src/adapters/guard.rs`) holds three install arms selected by `engine` and a single shared verdict
 path. `json-hooks` merges the rendered hook entry into `hooks_file`; `opencode-plugin` stages an
 embedded JS project plugin (`harnesses/opencode-guard-plugin.js`, `{exe}`/`{marker}` substituted
@@ -318,20 +365,26 @@ array into one `command` string first — and returns `{skip: true, reason}` to 
 auto-loads project plugin dirs in headless dispatches too. The templates' authored JSON key order is
 serialized verbatim — the verdict bytes are the harness's on-disk contract. Validation proves the
 per-engine shape (the schema's conditional requiredness, plus load-time checks barring the other
-engine's fields), that every hooked `matcher` tool is declared in `[tools]` (json-hooks), that
-the templates parse as JSON, and that their `{command}`/`{matcher}`/`{reason}` placeholders sit
-in string values. Patch payload extraction accepts structured `files` plus raw
-`command`/`patch`/`input`/`content`/`patchText` bodies and validates every source and destination.
+engine's fields), that every hooked `matcher` token is declared in `[tools]`, `worktree_tools` or
+`mcp_tool_prefixes`, and that every `worktree_tools` or `mcp_tool_prefixes` entry is a `matcher`
+token (json-hooks), that the templates parse as JSON, and that their
+`{command}`/`{matcher}`/`{reason}` placeholders sit in string values. Patch payload extraction
+accepts structured `files` plus raw `command`/`patch`/`input`/`content`/`patchText` bodies and
+validates every source and destination.
 The quote-aware Bash scanner resolves literal redirect and `tee` targets from the invocation cwd;
-dynamic, malformed, or outside targets remain denied. It allows local Git inspection, staging,
+dynamic, malformed, or outside targets remain denied. It reads unquoted `( … )` groups and `$( … )`
+bodies as commands of their own and unwraps `sh`, `bash`, `dash`, `ksh`, and `zsh` run with `-c` or
+a flag cluster containing `c`. It allows local Git inspection, staging,
 commits, and branching within the task boundary, but denies outside/dynamic repository routing,
-`git worktree add`, remote-capable subcommands, mutating `git remote`, and remote/url config writes.
+`git worktree add` or `git worktree move` whose working-tree path is outside the task boundary, dynamic, or missing,
+remote-capable subcommands, mutating `git remote`, and remote/url config writes.
 Read-only `git remote`, `git remote -v`, `git remote get-url`, and config reads remain available.
 `--no-guard` opts out of these blocks, though the task repository still begins without remotes. The
 guard arbiter and
 `detect-stray-writes` classify tool names against the cross-harness vocabulary union
 (`all_tool_vocabulary`), so wiring a guard or transcript ingest without declaring the harness's
-tool names is rejected at descriptor load. The hidden `guard` /
+tool names is rejected at descriptor load. The arbiter's worktree and MCP rules read the same kind
+of union (`all_guard_native_tools`). The hidden `guard` /
 `guard-codex` subcommands are frozen hook entry-point aliases (a stable on-disk contract); a new
 guard-capable built-in uses the generic `guard-hook --harness <label>` entry point (OpenCode's
 plugin spawns exactly that) — a descriptor `[guard]` block is all it takes, no bespoke
@@ -371,7 +424,8 @@ remain warnings when preserved. Schema-v2 and historical unversioned artifacts r
 
 *Why harness-specific:* only some CLIs announce what a session could discover. Claude Code's
 stream-json opens with a `system`/`init` event carrying `skills` and `plugins`; Codex announces a
-bare `thread_id` on `thread.started` and OpenCode's envelope carries no roster at all.
+bare `thread_id` on `thread.started` and OpenCode's envelope carries no roster at all. Only Claude
+Code announces MCP servers.
 
 *What it unlocks:* verified shadow findings. `record-runs` collects each dispatch's reported
 roster — per round, so resumed turns are covered — into `session-surface.json`, then resolves every
@@ -397,8 +451,19 @@ it is authoritative, even if a named parser also has legacy surface support.
 
 *Capability:* session-surface extraction is generic descriptor data. Parser-only descriptors retain
 named-parser fallback for compatibility; the built-in Claude descriptor uses the declarative
-mapping. This is additive descriptor schema surface, so it does not change the
-version or shape of `session-surface.json`.
+mapping. The descriptor schema is unchanged; `session-surface.json` gains an optional
+`mcp_servers` array per round surface.
+
+*MCP evidence:* Claude Code's capture also carries the MCP servers a dispatch showed, from the
+`init` event's `mcp_servers` and from `mcp__<server>__<prompt>` commands in later
+`commands_changed` events. The named parser `claude-stream-json` supplies it and
+`TranscriptSection::parse_session_surface` overlays it onto whichever surface the declarative mapping
+or the parser produced, so a descriptor with only declarative extraction gets none. The overlay never
+turns an unreported surface into a reported one. Unlike the skill and plugin rosters, the list is a
+lower bound: `init` is written before account connectors attach and `commands_changed` shows only
+servers that expose prompts, so an empty or absent `mcp_servers` never proves that none loaded.
+`record-runs` counts the dispatches that had a server an agent could call (not `failed`,
+`needs-auth` or `disabled`) and `ingest` warns about them.
 
 *Fallback:* no preflight — the run proceeds with no shadow report. This does not prove the live
 environment is clean; the operator must check any harness-native global discovery sources.
@@ -412,7 +477,7 @@ resolve to a preflight. It must not be used for partial isolation, and eval-magi
 parsing shell templates — the operator-facing recipes and verification procedure are
 `eval-magic docs isolation`.
 
-*Capability:* `shadow.preflight` names the scan (`claude-plugins`, `cline-skills`, `codex-skills`, or
+*Capability:* `shadow.preflight` names the scan (`antigravity-skills`, `claude-plugins`, `cline-skills`, `codex-skills`, or
 `opencode-skills`). It returns the harness-neutral `PluginShadowReport` from
 `src/adapters/skill_shadow.rs`. Harness modules emit discovery/root/remediation facts; grouping,
 severity, artifact serialization, the banner, and aggregate warnings are shared. The capability
@@ -456,8 +521,8 @@ table names the file the harness writes its plan to (`root`, `~`-expanded, and t
 Requires `[conversation]`. Validation rejects a table without the slot in both templates, and a
 slot with no table to fill it.
 
-*Capability:* `plan-mode` in `harness list`. Claude Code and OpenCode declare it; Codex `exec` has
-no plan-mode flag and Cline cannot resume a session, so neither does.
+*Capability:* `plan-mode` in `harness list`. Antigravity, Claude Code, and OpenCode declare it;
+Codex `exec` has no plan-mode flag and Cline cannot resume a session, so neither does.
 
 ### Dispatch commands
 
@@ -469,15 +534,17 @@ runner to run, and `dispatch` fails for that harness.
 *Fallback:* none. The `run` preflight rejects a descriptor without `exec_template`, so the gap
 surfaces before a workspace is built.
 
-*Descriptor fields:* the `[dispatch]` table — `env`, `exec_template`, `next_steps_template`,
-`manifest_template`, `guard_args`, `model_note`. Templates carry
-`{model_arg}`/`{guard_args}` slots the renderer fills for eval-agent dispatches, plus `{mode_args}`
-when a `[plan_mode]` table backs it; a judge dispatch
-reuses `exec_template` with `guard_args` deliberately empty, because judges run from the iteration
-directory outside every guarded task env. `env` contains non-secret eval-agent defaults, applied
-per task when the runner spawns the command; unset keys inherit the host environment and no
-timezone default is imposed. Validation rejects a template whose placeholder has no backing
-field.
+*Descriptor fields:* the `[dispatch]` table — `env`, `exec_template`, `judge_exec_template`,
+`responder_exec_template`, `next_steps_template`, `manifest_template`, `guard_args`, `model_note`.
+Templates carry `{model_arg}`/`{guard_args}` slots the renderer fills for eval-agent dispatches,
+plus `{mode_args}` when a `[plan_mode]` table backs it. A judge or responder dispatch runs its own
+role template when the descriptor declares one and `exec_template` otherwise, always with
+`guard_args` deliberately empty, because judges and responders run outside every guarded task env.
+A role template must reference `<eval-root>`, `<dispatch_prompt_path>`, and `<outputs_dir>`, must
+not reference `{guard_args}`, and requires `exec_template`. `env` contains non-secret defaults,
+applied per task when the runner spawns an eval-agent, responder, or judge command; unset keys
+inherit the host environment and no timezone default is imposed. Validation rejects a template
+whose placeholder has no backing field.
 
 ## Current support
 

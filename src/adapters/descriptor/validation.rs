@@ -14,6 +14,7 @@ use super::{
 
 mod conversation;
 mod plan_mode;
+mod role_templates;
 mod transcript;
 
 /// The placeholders a slug template must carry to keep cleanup prefix-scans
@@ -44,6 +45,7 @@ const CHECKS: &[Check] = &[
     plan_mode::validate,
     check_tool_roles_disjoint,
     check_template_placeholder_backing,
+    role_templates::validate,
     check_manifest_template_newline,
     check_skills_block_item,
 ];
@@ -189,7 +191,13 @@ fn check_slug_shape(d: &HarnessDescriptor) -> Result<(), String> {
         },
         None => None,
     };
-    let sample = render_staged_slug(&d.staging, "slow-powers-eval-", 2, "with_skill", "my-skill");
+    // Render the sample the way the runner renders a real slug, with the condition's blind
+    // key, so the check judges what will be generated.
+    let sample_key = crate::core::layout::blind_key(
+        std::path::Path::new("sample-skill/iteration-2"),
+        "with_skill",
+    );
+    let sample = render_staged_slug(&d.staging, "slow-powers-eval-", 2, &sample_key, "my-skill");
     if !sample.starts_with("slow-powers-eval-") {
         return Err(format!(
             "the staged slug must preserve the prefix (cleanup prefix-scans rely on it); \
@@ -266,7 +274,8 @@ fn check_guard_relative_path(field: &str, path: &str) -> Result<(), String> {
 
 /// The json-hooks engine merges a rendered hook entry into the harness's hook
 /// config, so its four fields must be present, the matcher must stay inside
-/// the tool vocabulary, and both templates must carry their placeholders.
+/// the declared tools (the vocabulary plus `worktree_tools` and
+/// `mcp_tool_prefixes`), and both templates must carry their placeholders.
 fn check_json_hooks_guard(d: &HarnessDescriptor, guard: &GuardSection) -> Result<(), String> {
     if guard.plugin_file.is_some() {
         return Err(
@@ -289,8 +298,9 @@ fn check_json_hooks_guard(d: &HarnessDescriptor, guard: &GuardSection) -> Result
         }
     };
 
-    // Every tool the guard hooks must be declared in the vocabulary, or
-    // the write-guard arbiter would silently wave it through.
+    // Every tool the guard hooks must be declared in the vocabulary or in the
+    // native-tool lists, or the write-guard arbiter would silently wave it
+    // through.
     let vocabulary: Vec<&str> = d
         .tools
         .write
@@ -299,14 +309,35 @@ fn check_json_hooks_guard(d: &HarnessDescriptor, guard: &GuardSection) -> Result
         .chain(&d.tools.shell)
         .map(String::as_str)
         .collect();
-    for token in matcher.split('|') {
-        let token = token.trim_matches(['^', '$']);
-        if !vocabulary.contains(&token) {
+    let hooked: Vec<&str> = matcher
+        .split('|')
+        .map(|token| token.trim_matches(['^', '$']))
+        .collect();
+    for token in &hooked {
+        let declared = vocabulary.contains(token)
+            || guard.worktree_tools.iter().any(|tool| tool == token)
+            || guard.mcp_tool_prefixes.iter().any(|prefix| prefix == token);
+        if !declared {
             return Err(format!(
                 "the guard matcher hooks tool \"{token}\" but [tools] does not \
-                 declare it in write/patch/shell — the write-guard arbiter would \
-                 not recognize it"
+                 declare it in write/patch/shell and guard.worktree_tools / \
+                 guard.mcp_tool_prefixes do not list it — the write-guard arbiter \
+                 would not recognize it"
             ));
+        }
+    }
+    // The converse: native-tool data the matcher never hooks is silently inert.
+    for (field, entries) in [
+        ("worktree_tools", &guard.worktree_tools),
+        ("mcp_tool_prefixes", &guard.mcp_tool_prefixes),
+    ] {
+        for entry in entries {
+            if !hooked.contains(&entry.as_str()) {
+                return Err(format!(
+                    "guard.{field} lists \"{entry}\" but the guard matcher does \
+                     not hook it — the hook would never fire for it"
+                ));
+            }
         }
     }
 
@@ -354,6 +385,7 @@ fn check_json_hooks_guard(d: &HarnessDescriptor, guard: &GuardSection) -> Result
 fn check_plugin_guard(guard: &GuardSection, engine: &str) -> Result<(), String> {
     for (field, present) in [
         ("hooks_file", guard.hooks_file.is_some()),
+        ("hooks_key", guard.hooks_key.is_some()),
         ("matcher", guard.matcher.is_some()),
         ("command_template", guard.command_template.is_some()),
         ("hook_entry", guard.hook_entry.is_some()),

@@ -2,10 +2,11 @@
 //!
 //! [`decide`] is the single decision point the armed PreToolUse hook consults:
 //! given a tool call and the on-disk guard marker, it allows or denies. Writes
-//! outside every allowed root and recognized Bash targets that escape those roots
-//! are denied; everything else — all read tools, and the orchestrator's own
-//! in-sandbox writes — is allowed. When the guard is not armed, every call is
-//! allowed.
+//! outside every allowed root, recognized Bash targets that escape those roots,
+//! `EnterWorktree`-style paths outside them, and MCP tools the policy does not
+//! allow are denied; everything else — all read tools, and the orchestrator's
+//! own in-sandbox writes — is allowed. When the guard is not armed, every call
+//! is allowed.
 
 use chrono::DateTime;
 use serde::Deserialize;
@@ -17,8 +18,9 @@ use crate::core::fs::artifact_path;
 
 use super::command_policy::COMMAND_POLICY_REASON;
 use super::policy::{
-    apply_patch_paths, classify_bash_denials, is_misplaced_write, is_patch_tool, is_shell_tool,
-    is_under_any, is_write_tool, path_arg, resolve_path,
+    BashClassification, apply_patch_paths, classify_bash_denials, command_arg, is_mcp_tool,
+    is_misplaced_write, is_patch_tool, is_shell_tool, is_under_any, is_worktree_tool,
+    is_write_tool, mcp_tool_allowed, path_arg, resolve_path,
 };
 
 /// Prefix every guard denial reason carries. Harnesses surface the reason back
@@ -167,6 +169,37 @@ pub(crate) fn decide_with_cwd(
         .and_then(|m| m.guard_policy.as_ref())
         .unwrap_or(&default_policy);
 
+    if is_mcp_tool(tool_name) {
+        if mcp_tool_allowed(tool_name, &guard_policy.allow_tools) {
+            return GuardEvaluation::allow();
+        }
+        return GuardEvaluation::deny(
+            format!(
+                "{GUARD_REASON_PREFIX}blocked {tool_name} (MCP tools are not permitted in this \
+                 environment)"
+            ),
+            Vec::new(),
+        );
+    }
+
+    if is_worktree_tool(tool_name) {
+        // A `name` call creates `.claude/worktrees/<name>` inside the env's own
+        // repository, so only a `path` call can name a location outside it.
+        if let Some(p) = path_arg(tool_input)
+            && !is_under_any(p, &roots, invocation_cwd)
+        {
+            return GuardEvaluation::deny(
+                format!(
+                    "{GUARD_REASON_PREFIX}{tool_name} path {p} is outside the eval sandbox \
+                     (allowed: {})",
+                    allowed_roots_hint(&roots),
+                ),
+                vec![artifact_path(&resolve_path(p, invocation_cwd))],
+            );
+        }
+        return GuardEvaluation::allow();
+    }
+
     if is_write_tool(tool_name) {
         if let Some(p) = path_arg(tool_input)
             && !is_under_any(p, &roots, invocation_cwd)
@@ -216,36 +249,28 @@ pub(crate) fn decide_with_cwd(
     }
 
     if is_shell_tool(tool_name) {
-        let command = tool_input
-            .get("command")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let command = command_arg(tool_input).unwrap_or("");
         let denials = classify_bash_denials(command, &roots, invocation_cwd, guard_policy);
         if !denials.is_empty() {
             // A containment denial stays a self-contained clause when the
             // command policy also denies, so one verdict can name every
             // blocking layer instead of sending the agent to fix a problem
             // that cannot unblock the command.
-            let clause = |reason: &str| {
-                if reason == COMMAND_POLICY_REASON {
-                    reason.to_string()
+            let clause = |denial: &BashClassification| {
+                if denial.reason == COMMAND_POLICY_REASON {
+                    policy_clause(denial)
                 } else {
-                    format!("{reason} — runs outside the eval sandbox")
+                    format!("{} — runs outside the eval sandbox", denial.reason)
                 }
             };
             let verdict = if let [only] = denials.as_slice() {
-                let boundary = if only.reason == COMMAND_POLICY_REASON {
-                    ""
+                if only.reason == COMMAND_POLICY_REASON {
+                    format!("({})", policy_clause(only))
                 } else {
-                    " — runs outside the eval sandbox"
-                };
-                format!("({}){boundary}", only.reason)
+                    format!("({}) — runs outside the eval sandbox", only.reason)
+                }
             } else {
-                let clauses = denials
-                    .iter()
-                    .map(|denial| clause(denial.reason))
-                    .collect::<Vec<_>>()
-                    .join("; ");
+                let clauses = denials.iter().map(clause).collect::<Vec<_>>().join("; ");
                 format!("({clauses})")
             };
             let hint = if denials
@@ -269,6 +294,33 @@ pub(crate) fn decide_with_cwd(
 
     GuardEvaluation::allow()
 }
+
+/// Longest refused segment quoted in a denial message, in bytes.
+const MAX_DENIED_SEGMENT_BYTES: usize = 120;
+
+/// The command-policy reason, followed by the refused segment when the
+/// classifier recorded one. The segment is cut on a UTF-8 boundary so the
+/// quoted text, marker included, stays within [`MAX_DENIED_SEGMENT_BYTES`].
+fn policy_clause(denial: &BashClassification) -> String {
+    let Some(segment) = denial.detail.as_deref() else {
+        return denial.reason.to_string();
+    };
+    let shown = if segment.len() <= MAX_DENIED_SEGMENT_BYTES {
+        segment.to_string()
+    } else {
+        const MARKER: &str = "…";
+        let mut end = MAX_DENIED_SEGMENT_BYTES - MARKER.len();
+        while !segment.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}{MARKER}", &segment[..end])
+    };
+    format!("{}: `{shown}`", denial.reason)
+}
+
+#[cfg(test)]
+#[path = "decide_native_tools_tests.rs"]
+mod native_tools_tests;
 
 #[cfg(test)]
 mod tests {
@@ -427,7 +479,9 @@ mod tests {
         .decision;
         assert_eq!(
             denied.reason.as_deref(),
-            Some("eval guard: blocked Bash (command not allowed by eval guard policy)")
+            Some(
+                "eval guard: blocked Bash (command not allowed by eval guard policy: `npm install`)"
+            )
         );
     }
 
@@ -470,6 +524,64 @@ mod tests {
     }
 
     #[test]
+    fn a_policy_denial_names_only_the_refused_segment() {
+        let marker: GuardMarker = serde_json::from_value(json!({
+            "active": true,
+            "allowedRoots": ["/work/.eval-magic/task"],
+            "guardPolicy": { "allow_tools": ["cargo"] }
+        }))
+        .unwrap();
+
+        let denied = decide_with_cwd(
+            "Bash",
+            &json!({ "command": "cargo build && npm install left-pad | tee out.log" }),
+            Some(&marker),
+            now_ms(),
+            Path::new("/work/.eval-magic/task"),
+        );
+
+        assert_eq!(
+            denied.decision.reason.as_deref(),
+            Some(
+                "eval guard: blocked Bash (command not allowed by eval guard policy: \
+                 `npm install left-pad`)"
+            )
+        );
+    }
+
+    #[test]
+    fn a_long_denied_segment_is_cut_on_a_char_boundary_with_a_marker() {
+        let marker: GuardMarker = serde_json::from_value(json!({
+            "active": true,
+            "allowedRoots": ["/work/.eval-magic/task"],
+            "guardPolicy": { "allow_tools": ["cargo"] }
+        }))
+        .unwrap();
+        // 3-byte characters put the 120-byte cap inside a character for any
+        // prefix length that is not a multiple of three.
+        let command = format!("npm install {}", "é".repeat(100));
+
+        let reason = decide_with_cwd(
+            "Bash",
+            &json!({ "command": command }),
+            Some(&marker),
+            now_ms(),
+            Path::new("/work/.eval-magic/task"),
+        )
+        .decision
+        .reason
+        .unwrap();
+
+        let shown = reason
+            .split_once("policy: `")
+            .and_then(|(_, rest)| rest.split_once("…`)"))
+            .map(|(shown, _)| shown)
+            .unwrap_or_else(|| panic!("no truncation marker: {reason}"));
+        assert!(shown.len() <= 120, "{} bytes", shown.len());
+        assert!(shown.starts_with("npm install é"), "{shown}");
+    }
+
+    #[test]
     fn a_bash_denial_from_containment_alone_keeps_the_single_reason_verdict() {
         let d = decide_now(
             "Bash",
@@ -506,7 +618,7 @@ mod tests {
                     const handlers: [string, (body: unknown) => Response][] = [];\n\
                     git push origin main\n\
                     EOF\n\
-                    bun run tmp/verify.ts"
+                    node tmp/verify.ts"
             }),
             Some(&marker()),
             now_ms(),
@@ -774,5 +886,18 @@ mod tests {
             Some(&codex_marker),
         );
         assert!(d.allow);
+    }
+
+    #[test]
+    fn decide_with_cwd_checks_antigravity_command_line_field() {
+        let denied = decide_now(
+            "Bash",
+            json!({ "CommandLine": "npm install --prefix /outside foo" }),
+            Some(&marker()),
+        );
+        assert!(!denied.allow, "out-of-bounds CommandLine should deny");
+
+        let allowed = decide_now("Bash", json!({ "CommandLine": "ls" }), Some(&marker()));
+        assert!(allowed.allow, "in-bounds CommandLine should allow");
     }
 }

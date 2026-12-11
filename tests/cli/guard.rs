@@ -182,6 +182,51 @@ fn guard_deny_verdict_bytes_are_stable() {
         );
 }
 
+/// `guard --check` is the dry run for testing a policy by hand: it prints the
+/// same verdict and exits with the same code as a live call, but appends
+/// nothing to the denial log the marker names.
+#[test]
+fn guard_check_prints_the_same_verdict_without_recording_a_denial() {
+    let tmp = TempDir::new().unwrap();
+    let log = tmp.path().join("guard-denials.jsonl");
+    fs::write(&log, "").unwrap();
+    let marker = tmp.path().join("marker.json");
+    fs::write(
+        &marker,
+        serde_json::to_string(&serde_json::json!({
+            "active": true,
+            "allowedRoots": ["/work/env"],
+            "expiresAt": "2999-01-01T00:00:00.000Z",
+            "denialLogPath": log.to_string_lossy(),
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let payload = r#"{ "tool_name": "Bash", "tool_input": { "command": "echo x > /etc/out" } }"#;
+
+    let live = skill_eval()
+        .arg("guard")
+        .arg(&marker)
+        .write_stdin(payload)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    assert!(!live.is_empty());
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+
+    fs::write(&log, "").unwrap();
+    skill_eval()
+        .args(["guard", "--check"])
+        .arg(&marker)
+        .write_stdin(payload)
+        .assert()
+        .success()
+        .stdout(live);
+    assert_eq!(fs::read_to_string(&log).unwrap(), "");
+}
+
 /// Byte-pin of the Codex block verdict — same compatibility contract as the
 /// Claude pin above.
 #[test]
@@ -204,7 +249,7 @@ fn guard_codex_block_verdict_bytes_are_stable() {
         .success()
         .stdout(
             "{\"decision\":\"block\",\"reason\":\"eval guard: blocked Bash \
-             (package install/add — runs outside the eval sandbox; command not allowed by eval guard policy)\"}",
+             (package install/add — runs outside the eval sandbox; command not allowed by eval guard policy: `npm install --prefix /outside left-pad`)\"}",
         );
 }
 
@@ -494,5 +539,11 @@ fn teardown_guard_says_when_it_could_not_check_the_env_guards() {
         .success()
         .stdout(contains("invocation cwd"))
         .stderr(contains("Task env guards were not checked"))
+        .stderr(contains(
+            "this directory is not inside a run's task envs or iteration directory",
+        ))
+        .stderr(contains(
+            "Run it from inside a task env or its iteration directory",
+        ))
         .stderr(contains("eval-magic teardown"));
 }

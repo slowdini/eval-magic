@@ -19,6 +19,9 @@
 //! iteration-level `permission-denials.json` written here (see
 //! [`crate::pipeline::permission_denials`]); harnesses that cannot detect a
 //! refusal get no file at all, so its absence never reads as "nothing refused".
+//! Harnesses that report a session surface also get `session-surface.json`,
+//! which lists the MCP servers each dispatch showed; [`RecordRunsResult`] counts
+//! the dispatches that had one an agent could call and warns about them.
 //!
 //! Two sub-concerns live beside this module: [`conversation`] assembles a
 //! task's ordered rounds, and [`prompt_read`] decides whether a
@@ -108,7 +111,17 @@ pub struct RecordRunsResult {
     /// Dispatches whose transcripts left the surface unknown for at least one
     /// round. Shadow findings covering those cells stay unverified.
     pub dispatches_without_surface: usize,
+    /// Dispatches with at least one MCP server an agent could call. Always 0
+    /// for a harness that cannot report a session surface.
+    pub dispatches_with_mcp_servers: usize,
+    /// Distinct, sorted names of those servers across all dispatches. Always
+    /// empty for a harness that cannot report a session surface.
+    pub mcp_server_names: Vec<String>,
 }
+
+/// How many server names [`RecordRunsResult::mcp_server_warning`] lists before
+/// summarizing the rest.
+const MCP_WARNING_NAME_LIMIT: usize = 5;
 
 impl RecordRunsResult {
     /// A loud, actionable warning when a task lacks one or more raw round
@@ -168,6 +181,41 @@ impl RecordRunsResult {
              agent's attempt was refused, so its behavior changed and the run may have degraded to \
              static reasoning. Inspect permission-denials.json before trusting those data points; \
              `aggregate` also flags them in validity_warnings."
+        ))
+    }
+
+    /// Warn when a dispatch had an MCP server an agent could call. Such servers
+    /// add tools the eval agent can use and change the tool surface and token
+    /// counts. The evidence is a lower bound, so the absence of a warning does not
+    /// show that no server loaded. `None` when no dispatch showed a callable
+    /// server.
+    pub fn mcp_server_warning(&self) -> Option<String> {
+        if self.dispatches_with_mcp_servers == 0 {
+            return None;
+        }
+        let n = self.dispatches_with_mcp_servers;
+        let plural = if n == 1 { "dispatch" } else { "dispatches" };
+        let shown = self
+            .mcp_server_names
+            .iter()
+            .take(MCP_WARNING_NAME_LIMIT)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rest = self
+            .mcp_server_names
+            .len()
+            .saturating_sub(MCP_WARNING_NAME_LIMIT);
+        let names = if rest == 0 {
+            shown
+        } else {
+            format!("{shown}, and {rest} more")
+        };
+        Some(format!(
+            "⚠ {n} {plural} had MCP servers attached: {names}. An eval agent can call their \
+             tools, and they change the tool surface and token counts. See mcp_servers in \
+             session-surface.json; `eval-magic docs isolation` covers keeping claude.ai \
+             connectors out."
         ))
     }
 
@@ -334,6 +382,15 @@ pub fn record_runs(
         let report = session_surface::write_report(iteration_dir, iteration, surface_tasks)?;
         result.dispatches_with_surface = report.tasks_with_evidence;
         result.dispatches_without_surface = report.tasks_without_evidence;
+        let mut names = std::collections::BTreeSet::new();
+        for task in &report.tasks {
+            let mut callable = task.callable_mcp_servers().peekable();
+            if callable.peek().is_some() {
+                result.dispatches_with_mcp_servers += 1;
+            }
+            names.extend(callable.map(|server| server.name.clone()));
+        }
+        result.mcp_server_names = names.into_iter().collect();
         // Resolve the preflight's findings now that there is evidence to resolve
         // them against, so the verdict is persisted rather than recomputed.
         shadow_verification::verify_iteration(iteration_dir)?;
@@ -363,6 +420,7 @@ fn timing_for_task(
         duration_ms,
         token_source,
         duration_source,
+        usage: complete_summary.and_then(|summary| summary.usage),
     })
 }
 

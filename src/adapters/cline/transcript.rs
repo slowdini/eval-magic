@@ -14,12 +14,14 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::adapters::TranscriptSummary;
-use crate::adapters::transcript::{PermissionDenial, TranscriptEvent, read_jsonl};
-use crate::core::ToolInvocation;
-use crate::sandbox::GUARD_REASON_PREFIX;
+use crate::adapters::transcript::{
+    PermissionDenial, TranscriptEvent, read_jsonl, recorded_command,
+};
+use crate::core::{ToolInvocation, UsageTotals};
+use crate::sandbox::{GUARD_REASON_PREFIX, command_arg};
 
 /// Flatten a `content_start` tool event's nested `input` into the canonical
 /// top-level arg shape the pipeline consumes. Everything hoists verbatim
@@ -194,8 +196,9 @@ fn refusal_reason(error: &str) -> Option<String> {
 /// `{"error": "<reason>"}` instead of a result payload (observed in the
 /// 3.0.53 guard-plugin spike; the same shape carries the policy gate's
 /// refusals). The refused input's *keys* come from the paired
-/// `content_start` — values never surface. A missing events file yields an
-/// empty vec (no evidence), matching the other readers.
+/// `content_start`; the one value that surfaces is a shell tool's bounded
+/// command (`run_commands` joins its `commands` with newlines). A missing
+/// events file yields an empty vec (no evidence), matching the other readers.
 pub fn parse_cline_permission_denials(jsonl_path: &Path) -> io::Result<Vec<PermissionDenial>> {
     let records = match read_jsonl::<Value>(jsonl_path) {
         Ok(records) => records,
@@ -203,9 +206,9 @@ pub fn parse_cline_permission_denials(jsonl_path: &Path) -> io::Result<Vec<Permi
         Err(error) => return Err(error),
     };
 
-    // Index each call's start record so the denial can name the tool and its
-    // input keys; the `content_end` carries neither.
-    let mut starts: HashMap<String, (String, Vec<String>)> = HashMap::new();
+    // Index each call's start record so the denial can name the tool, its
+    // input keys and its command; the `content_end` carries none of them.
+    let mut starts: HashMap<String, (String, Vec<String>, Option<String>)> = HashMap::new();
     let mut denials = Vec::new();
     for record in &records {
         if record.get("type").and_then(Value::as_str) != Some("agent_event") {
@@ -231,7 +234,11 @@ pub fn parse_cline_permission_denials(jsonl_path: &Path) -> io::Result<Vec<Permi
                     .map(|input| input.keys().cloned().collect())
                     .unwrap_or_default();
                 keys.sort();
-                starts.insert(id.to_string(), (name.to_string(), keys));
+                let command = event
+                    .get("input")
+                    .and_then(|input| flatten_args(name, input))
+                    .and_then(|args| recorded_command(name, command_arg(&args)));
+                starts.insert(id.to_string(), (name.to_string(), keys, command));
             }
             Some("content_end") => {
                 let Some(error) = event
@@ -245,13 +252,14 @@ pub fn parse_cline_permission_denials(jsonl_path: &Path) -> io::Result<Vec<Permi
                 let Some(reason) = refusal_reason(error) else {
                     continue;
                 };
-                let Some((tool, input_keys)) = starts.get(id) else {
+                let Some((tool, input_keys, command)) = starts.get(id) else {
                     continue;
                 };
                 denials.push(PermissionDenial {
                     tool: tool.clone(),
                     reason: Some(reason),
                     input_keys: input_keys.clone(),
+                    command: command.clone(),
                 });
             }
             _ => {}
@@ -260,18 +268,37 @@ pub fn parse_cline_permission_denials(jsonl_path: &Path) -> io::Result<Vec<Permi
     Ok(denials)
 }
 
+/// The usage breakdown of a `run_result`'s `usage` object. `inputTokens` is
+/// reported with the cache reads inside it, so the uncached input is the
+/// difference (clamped at zero); an absent cache figure leaves the input as
+/// reported. `aggregateUsage` is not read.
+fn usage_totals_of(usage: &Map<String, Value>) -> Option<UsageTotals> {
+    let figure = |key: &str| usage.get(key).and_then(Value::as_i64);
+    let cache_read = figure("cacheReadTokens");
+    UsageTotals {
+        input_tokens: figure("inputTokens")
+            .map(|input| input.saturating_sub(cache_read.unwrap_or(0)).max(0)),
+        cache_write_tokens: figure("cacheWriteTokens"),
+        cache_read_tokens: cache_read,
+        output_tokens: figure("outputTokens"),
+        cost_usd: usage.get("totalCost").and_then(Value::as_f64),
+    }
+    .non_empty()
+}
+
 /// Parse a `cline --json` event stream into a full [`TranscriptSummary`].
 ///
 /// The terminal `run_result` line carries the final text, the run's token
-/// usage (cache reads subtracted, matching the codex parser's accounting),
-/// and `durationMs`. There is no session id anywhere in the stream, so
-/// `session_id` is always `None`.
+/// usage (cache reads subtracted, matching the codex parser's accounting)
+/// with the breakdown beneath it, and `durationMs`. There is no session id
+/// anywhere in the stream, so `session_id` is always `None`.
 pub fn parse_cline_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummary> {
     let records = read_jsonl::<Value>(jsonl_path)?;
     let (invocations, items) = parse_items(&records);
 
     let mut final_text = None;
     let mut total_tokens = None;
+    let mut usage_totals = None;
     let mut duration_ms = None;
     for record in &records {
         if record.get("type").and_then(Value::as_str) != Some("run_result") {
@@ -282,7 +309,9 @@ pub fn parse_cline_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
         }
         if let Some(usage) = record.get("usage").and_then(Value::as_object) {
             let get = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
-            total_tokens = Some(get("inputTokens") + get("outputTokens") - get("cacheReadTokens"));
+            total_tokens =
+                Some((get("inputTokens") + get("outputTokens") - get("cacheReadTokens")).max(0));
+            usage_totals = usage_totals_of(usage);
         }
         if let Some(ms) = record.get("durationMs").and_then(Value::as_i64) {
             duration_ms = Some(ms);
@@ -294,6 +323,7 @@ pub fn parse_cline_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
         tool_invocations: invocations,
         session_id: None,
         total_tokens,
+        usage: usage_totals,
         duration_ms,
         final_text,
     })
@@ -308,7 +338,7 @@ mod tests {
 
     use super::{parse_cline_events, parse_cline_events_full, parse_cline_permission_denials};
     use crate::adapters::PermissionDenial;
-    use crate::core::ToolInvocation;
+    use crate::core::{ToolInvocation, UsageTotals};
 
     fn write_jsonl(path: &Path, lines: &[Value]) {
         let body = lines
@@ -550,19 +580,47 @@ mod tests {
                         "eval guard: editor to /etc/passwd is outside the eval sandbox (allowed: /work/.eval-magic)".into()
                     ),
                     input_keys: vec!["new_text".into(), "path".into()],
+                    command: None,
                 },
                 PermissionDenial {
                     tool: "run_commands".into(),
                     reason: Some("Tool \"run_commands\" is disabled by policy".into()),
                     input_keys: vec!["commands".into()],
+                    command: Some("rm -rf /".into()),
                 },
                 PermissionDenial {
                     tool: "editor".into(),
                     reason: Some("Tool \"editor\" was not approved".into()),
                     input_keys: vec!["path".into()],
+                    command: None,
                 },
             ]
         );
+    }
+
+    /// A refused `run_commands` call records its `commands` array joined with
+    /// newlines, the same single command string the invocation args carry,
+    /// while `input_keys` stay the raw keys (`commands`).
+    #[test]
+    fn a_refused_run_commands_call_records_its_joined_commands() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                content_start(
+                    "run_commands_0",
+                    "run_commands",
+                    json!({"commands": ["ls", "pwd"]}),
+                ),
+                json!({"ts": "2026-08-13T03:00:01.000Z", "type": "agent_event", "event": {"type": "content_end", "contentType": "tool", "toolCallId": "run_commands_0", "toolName": "run_commands", "output": {"error": "Tool \"run_commands\" was not approved"}}}),
+            ],
+        );
+
+        let denials = parse_cline_permission_denials(&path).unwrap();
+        assert_eq!(denials.len(), 1);
+        assert_eq!(denials[0].command.as_deref(), Some("ls\npwd"));
+        assert_eq!(denials[0].input_keys, vec!["commands".to_string()]);
     }
 
     /// The error payload of a refused call still surfaces as the invocation's
@@ -588,5 +646,61 @@ mod tests {
             invocations[0].result,
             Some(Value::String("eval guard: blocked".into()))
         );
+    }
+
+    #[test]
+    fn usage_subtracts_cache_reads_from_input_and_carries_cache_writes_and_cost() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"ts": "2026-08-13T02:59:06.000Z", "type": "run_result", "finishReason": "completed", "usage": {"inputTokens": 100, "outputTokens": 20, "cacheReadTokens": 40, "cacheWriteTokens": 7, "totalCost": 0.25}, "aggregateUsage": {"inputTokens": 900, "outputTokens": 900, "cacheReadTokens": 900, "cacheWriteTokens": 900, "totalCost": 9.0}, "durationMs": 1, "text": "Done."}),
+            ],
+        );
+
+        let summary = parse_cline_events_full(&path).unwrap();
+        assert_eq!(
+            summary.usage,
+            Some(UsageTotals {
+                input_tokens: Some(60),
+                cache_write_tokens: Some(7),
+                cache_read_tokens: Some(40),
+                output_tokens: Some(20),
+                cost_usd: Some(0.25),
+            })
+        );
+        assert_eq!(summary.total_tokens, Some(80));
+    }
+
+    #[test]
+    fn total_tokens_is_clamped_at_zero_when_cache_reads_exceed_the_sum() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"ts": "2026-08-13T02:59:06.000Z", "type": "run_result", "finishReason": "completed", "usage": {"inputTokens": 10, "outputTokens": 5, "cacheReadTokens": 40, "cacheWriteTokens": 0, "totalCost": 0.0}, "durationMs": 1, "text": "Done."}),
+            ],
+        );
+
+        let summary = parse_cline_events_full(&path).unwrap();
+        assert_eq!(summary.total_tokens, Some(0));
+    }
+
+    #[test]
+    fn usage_is_none_without_a_usage_object() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("events.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"ts": "2026-08-13T02:59:06.000Z", "type": "run_result", "finishReason": "completed", "aggregateUsage": {"inputTokens": 100, "outputTokens": 20}, "durationMs": 1, "text": "Done."}),
+            ],
+        );
+
+        let summary = parse_cline_events_full(&path).unwrap();
+        assert_eq!(summary.usage, None);
+        assert_eq!(summary.total_tokens, None);
     }
 }

@@ -29,6 +29,8 @@ use super::{PermissionDenial, TranscriptSummary};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TranscriptParser {
+    /// `agy -p --output-format stream-json` NDJSON events.
+    AntigravityStreamJson,
     /// `claude -p --output-format stream-json` events.
     ClaudeStreamJson,
     /// `cline --json` `agent_event`/`run_result` NDJSON.
@@ -43,6 +45,9 @@ impl TranscriptParser {
     /// Parse the captured events file into ordered tool invocations.
     pub(crate) fn parse(self, path: &Path) -> io::Result<Vec<ToolInvocation>> {
         match self {
+            TranscriptParser::AntigravityStreamJson => {
+                super::antigravity::transcript::parse_antigravity_events(path)
+            }
             TranscriptParser::ClaudeStreamJson => {
                 super::claude_code::stream_json::parse_claude_stream_json(path)
             }
@@ -57,6 +62,9 @@ impl TranscriptParser {
     /// The full-summary counterpart of [`parse`](Self::parse).
     pub(crate) fn parse_full(self, path: &Path) -> io::Result<TranscriptSummary> {
         match self {
+            TranscriptParser::AntigravityStreamJson => {
+                super::antigravity::transcript::parse_antigravity_events_full(path)
+            }
             TranscriptParser::ClaudeStreamJson => {
                 super::claude_code::stream_json::parse_claude_stream_json_full(path)
             }
@@ -74,7 +82,8 @@ impl TranscriptParser {
     pub(crate) fn surfaces_permission_denials(self) -> bool {
         matches!(
             self,
-            TranscriptParser::ClaudeStreamJson
+            TranscriptParser::AntigravityStreamJson
+                | TranscriptParser::ClaudeStreamJson
                 | TranscriptParser::ClineJson
                 | TranscriptParser::CodexItems
                 | TranscriptParser::OpencodeEvents
@@ -87,6 +96,9 @@ impl TranscriptParser {
     /// [`surfaces_permission_denials`](Self::surfaces_permission_denials).
     pub(crate) fn parse_permission_denials(self, path: &Path) -> io::Result<Vec<PermissionDenial>> {
         match self {
+            TranscriptParser::AntigravityStreamJson => {
+                super::antigravity::transcript::parse_antigravity_permission_denials(path)
+            }
             TranscriptParser::ClaudeStreamJson => {
                 super::claude_code::stream_json::parse_claude_permission_denials(path)
             }
@@ -120,9 +132,25 @@ impl TranscriptParser {
             TranscriptParser::ClaudeStreamJson => {
                 super::claude_code::stream_json::parse_claude_session_surface(path)
             }
-            TranscriptParser::ClineJson
+            TranscriptParser::AntigravityStreamJson
+            | TranscriptParser::ClineJson
             | TranscriptParser::CodexItems
             | TranscriptParser::OpencodeEvents => Ok(None),
+        }
+    }
+
+    /// Parse the MCP servers the session showed. Empty for parsers whose streams
+    /// announce none. Always a lower bound: an empty result never shows that no
+    /// server loaded.
+    pub(crate) fn parse_mcp_servers(self, path: &Path) -> io::Result<Vec<super::McpServer>> {
+        match self {
+            TranscriptParser::ClaudeStreamJson => {
+                super::claude_code::stream_json::parse_claude_mcp_servers(path)
+            }
+            TranscriptParser::AntigravityStreamJson
+            | TranscriptParser::ClineJson
+            | TranscriptParser::CodexItems
+            | TranscriptParser::OpencodeEvents => Ok(Vec::new()),
         }
     }
 }
@@ -157,6 +185,9 @@ impl SlugCapability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ShadowPreflight {
+    /// Antigravity project `.agents`/`.agent`/`_agents`/`_agent` + global
+    /// `~/.gemini/config` / `~/.agents` skill & plugin scan.
+    AntigravitySkills,
     /// Claude Code plugin/skill scan rooted at the user config dir.
     ClaudePlugins,
     /// Cline global `$CLINE_DIR/skills` + cross-harness `~/.agents/skills` scan.
@@ -176,6 +207,9 @@ impl ShadowPreflight {
         staged_skill_names: &[&str],
     ) -> Option<PluginShadowReport> {
         match self {
+            ShadowPreflight::AntigravitySkills => {
+                super::antigravity::skill_shadow::shadow_preflight(scan_root, staged_skill_names)
+            }
             ShadowPreflight::ClaudePlugins => super::claude_code::plugin_shadow::shadow_preflight(
                 &super::claude_code::plugin_shadow::config_dir_from_env(),
                 scan_root,
@@ -197,6 +231,9 @@ impl ShadowPreflight {
     /// capability. Report grouping and severity remain harness-neutral.
     pub(crate) fn resolve(self, scan_root: &Path, sources: &mut [ShadowSource]) {
         match self {
+            ShadowPreflight::AntigravitySkills => {
+                super::antigravity::skill_shadow::resolve_sources(sources)
+            }
             ShadowPreflight::ClaudePlugins => super::skill_shadow::resolve_by_precedence(sources),
             ShadowPreflight::ClineSkills => super::skill_shadow::resolve_as_coexisting(sources),
             ShadowPreflight::CodexSkills => super::skill_shadow::resolve_as_coexisting(sources),

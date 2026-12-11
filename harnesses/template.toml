@@ -56,6 +56,23 @@ label = "{label}"
 # [dispatch]
 # exec_template = '{label} run --cd <eval-root>{model_arg} "Read the file at <dispatch_prompt_path> and follow its instructions exactly." > <outputs_dir>/{label}-events.jsonl'
 
+## judge_exec_template and responder_exec_template are optional per-role overrides of
+## exec_template. `eval-magic dispatch --judges` runs the first for every judge task, and every
+## responder consultation runs the second; eval agents always run exec_template. Absent, the role
+## runs exec_template. A judge or responder reads one prompt file and writes one verdict file, so
+## a harness flag that narrows its tools or skills lowers its cost without touching the eval agent.
+## A role template takes the same {model_arg} slot, must reference <eval-root>,
+## <dispatch_prompt_path>, and <outputs_dir>, and must capture the event stream at
+## <outputs_dir>/<[transcript].events_filename>. It must not reference {guard_args}: these
+## commands never run guarded. {mode_args} is optional; omit it and the template owns its
+## permission flags, include it and it receives [plan_mode].act_args. A role template requires
+## exec_template. The examples below use <lean-flags>, a placeholder for the harness's own
+## verified flags.
+## VERIFY: take the narrowing flags from the harness's own --help, then run `eval-magic dispatch
+## --judges` after ingest and confirm the verdict file is still written ("N/M verdicts present").
+# judge_exec_template = '{label} run --cd <eval-root>{model_arg} <lean-flags> "Read the file at <dispatch_prompt_path> and follow its instructions exactly." > <outputs_dir>/{label}-events.jsonl'
+# responder_exec_template = '{label} run --cd <eval-root>{model_arg} <lean-flags> "Read the file at <dispatch_prompt_path> and follow its instructions exactly." > <outputs_dir>/{label}-events.jsonl'
+
 ## next_steps_template is the post-run handoff text ({exec_command}, {target_args}, {iteration},
 ## {model_note} placeholders; referencing {model_note} requires the model_note field).
 # next_steps_template = "\nNext: dispatch each task in dispatch.json with:\n{exec_command}\nThen run `ingest --harness {label}`."
@@ -67,9 +84,10 @@ label = "{label}"
 ## guard_args (guard-only args spliced at {guard_args}) and model_note (sentence spliced at
 ## {model_note}) are niche — see the schema; guard_args only matters to guarded built-ins.
 
-## [dispatch.env] declares non-secret defaults for eval-agent subprocesses. Descriptor layers
-## merge keys; repeatable run --agent-env KEY=VALUE flags override them. Resolved values are
-## recorded in conditions.json and dispatch.json, and do not affect judges or command_check.
+## [dispatch.env] declares non-secret defaults for the commands eval-magic spawns for eval-agent,
+## responder, and judge dispatches. Descriptor layers merge keys; repeatable run --agent-env
+## KEY=VALUE flags override them. Resolved values are recorded in conditions.json and
+## dispatch.json. Runner-owned command_check and mutation_check assertions do not receive them.
 ## Unset keys inherit the operator environment; eval-magic supplies no timezone default.
 # [dispatch.env]
 # TZ = "UTC"
@@ -80,6 +98,10 @@ label = "{label}"
 ## `transcript_check` treats every name declared for a role as a portable spelling of it, so an
 ## authored tool pattern grades the same here as on any other harness). Declare only this
 ## harness's own names — cross-listing another harness's spellings is neither needed nor wanted.
+## Shell names also let the `first_write` and `last_write` ordering checks recognize shell writes.
+## When the descriptor also declares a deterministic skill signature (see [transcript] below), the
+## shell and read names pick the tool calls scanned for a best-effort read of the staged SKILL.md,
+## so that check needs no field of its own.
 ## Required alongside [transcript] — a parser with an empty write/shell vocabulary audits
 ## nothing. Roles must be disjoint: one name in two roles double-classifies invocations.
 ## VERIFY: capture a real transcript and copy the tool names from its events.
@@ -91,11 +113,12 @@ label = "{label}"
 
 ## -------------------------------------------------------------------------------------------
 ## [transcript] — declaring an events file plus one primary summary reader unlocks transcript_check
-## grading, token capture, historical duration fallback, and the deterministic skill-invocation
+## grading, token and cost capture, historical duration fallback, and the deterministic skill-invocation
 ## meta-check. The runner measures eval-agent subprocess duration for every runner-ready descriptor,
 ## independently of this transcript surface. The primary reader is either parser OR the summary
 ## outputs under extract; auxiliary denial/surface readers can compose with it.
 ## parser is a NAMED SUMMARY CAPABILITY — real parsing code reused from configuration alone:
+##   parser = "antigravity-stream-json" Antigravity `agy -p --output-format stream-json` NDJSON
 ##   parser = "claude-stream-json"   Claude Code `-p --output-format stream-json` events
 ##   parser = "cline-json"           Cline `--json` agent_event/run_result NDJSON
 ##   parser = "codex-items"          Codex `item.started`/`item.completed` JSONL
@@ -111,6 +134,11 @@ label = "{label}"
 ##   [transcript.extract.session_id]  where + field — native session id, last match wins
 ##   [transcript.extract.tokens]      where + sum + optional subtract — reduce integer fields,
 ##                                    clamping each matching record at zero
+##   [transcript.extract.usage]       where + any subset of input_tokens / cache_write_tokens /
+##                                    cache_read_tokens / output_tokens / cost_usd dotted paths,
+##                                    plus optional input_includes_cache_read — the breakdown
+##                                    timing.json records beside the total; a figure the stream
+##                                    does not carry stays absent rather than zero
 ##   [transcript.extract.duration]    field (millisecond pick) OR timestamp_spread (last minus
 ##                                    first RFC 3339 timestamp)
 ##   [transcript.extract.session_surface] where + skills_field and/or plugins_field — last matching
@@ -145,7 +173,9 @@ label = "{label}"
 # exit_code_arg = "exit_code"
 # read_commands = ["cat", "sed"]
 #
-## Native-tool alternative to [transcript.skill_access]:
+## A harness whose native read tools open the exact staged SKILL.md path directly may
+## instead declare [transcript.skill_read]: tools lists read tool names from [tools.read].
+## Native-tool alternative to [transcript.skill_access] / [transcript.skill_read]:
 ##   skill_tool = "Skill"
 ##   skill_arg = "skill"
 #
@@ -160,8 +190,9 @@ label = "{label}"
 ## -------------------------------------------------------------------------------------------
 ## [conversation] — native same-session continuation for multi-turn evals, both scripted `turns`
 ## and a `responder` that derives them. The responder needs nothing further from a descriptor: it
-## reads the agent's own message out of the transcript and consults its model through the
-## [dispatch].exec_template below, so declaring this table is all it takes.
+## reads the agent's own message out of the transcript and consults its model through
+## [dispatch].exec_template (or responder_exec_template, when declared), so declaring this table
+## is all it takes.
 ## This capability has no generic fallback: run rejects multi-turn evals for a harness that omits
 ## it. It requires
 ## [dispatch].exec_template plus transcript parsing that exposes both ordered assistant messages
@@ -172,7 +203,8 @@ label = "{label}"
 ## <eval-root>/<outputs_dir> per round. The command must resume (not fork) the named session and
 ## write a fresh events file under the round's <outputs_dir>.
 ## token_usage_aggregation is "sum" by default. Set it to "last" only when each resumed turn's
-## transcript reports cumulative native-session usage rather than independent per-turn usage.
+## transcript reports cumulative native-session usage rather than independent per-turn usage. It
+## governs the `usage` breakdown in timing.json as well as the token total.
 ## VERIFY: start one session, recover its id, resume it with a second prompt, and confirm the
 ## second transcript identifies the same session; compare the two usage reports before choosing
 ## an aggregation mode.
@@ -219,10 +251,12 @@ label = "{label}"
 ## and how dispatch prompts phrase skill availability.
 ## slug_template must keep all four placeholders — {prefix}{iteration}-{condition}__{skill_name}
 ## — cleanup prefix-scans and per-cell uniqueness rely on them, and the rendered slug must
-## satisfy the stage-name rules declared below. If the harness enforces naming rules a format
-## string cannot express (sanitization, truncation), use the named capability instead:
-## slug_capability = "opencode" (OpenCode's sanitizing slug rules; mutually exclusive with
-## slug_template — declare one or the other, never both).
+## satisfy the stage-name rules declared below. {condition} is replaced by the condition's
+## opaque key (nine characters: "c" and eight lowercase hex digits, for example c9b2e7d41),
+## never by the condition's name, so a naming rule only has to accept that shape. If the
+## harness enforces naming rules a format string cannot express (sanitization, truncation),
+## use the named capability instead: slug_capability = "opencode" (OpenCode's sanitizing
+## slug rules; mutually exclusive with slug_template — declare one or the other, never both).
 ## VERIFY: stage a skill by hand and confirm which name the harness actually discovers;
 ## rewrites_frontmatter_name / advertises_staged_slug_name pin what you observed.
 # [staging]
@@ -245,8 +279,9 @@ label = "{label}"
 
 ## -------------------------------------------------------------------------------------------
 ## [shadow] — preflight scan for globally-installed plugins/skills that could shadow the eval's
-## staged skills. Named capabilities: preflight = "claude-plugins" (Claude plugin/global-skills
-## scan), preflight = "cline-skills" (Cline global $CLINE_DIR/skills + ~/.agents/skills scan),
+## staged skills. Named capabilities: preflight = "antigravity-skills" (Antigravity project
+## .agents/.agent/_agents/_agent skills & plugins + global ~/.gemini/config/{skills,plugins} +
+## ~/.agents/skills scan), preflight = "claude-plugins" (Claude plugin/global-skills scan), preflight = "cline-skills" (Cline global $CLINE_DIR/skills + ~/.agents/skills scan),
 ## preflight = "codex-skills" (Codex repo/user/admin/plugin scan), and
 ## preflight = "opencode-skills" (OpenCode project/global .opencode/.claude/.agents scan).
 ## Reuse one only when the harness has compatible discovery semantics. Most harnesses leave

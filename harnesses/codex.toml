@@ -77,6 +77,13 @@ where = { type = "turn.completed" }
 sum = ["usage.input_tokens", "usage.output_tokens"]
 subtract = ["usage.cached_input_tokens"]
 
+[transcript.extract.usage]
+where = { type = "turn.completed" }
+input_tokens = "usage.input_tokens"
+cache_read_tokens = "usage.cached_input_tokens"
+output_tokens = "usage.output_tokens"
+input_includes_cache_read = true
+
 [transcript.extract.duration]
 timestamp_spread = "timestamp"
 

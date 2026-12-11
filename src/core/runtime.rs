@@ -7,15 +7,22 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-/// Inherited Git routing variables that can redirect repository discovery or
-/// object/index access away from a command's current working directory.
-pub(crate) const GIT_ROUTING_ENV_VARS: &[&str] = &[
+/// Git's repository-local environment variables: the set
+/// `git rev-parse --local-env-vars` prints. Git exports them to hooks run from a
+/// linked worktree, and they redirect repository discovery, the index, objects,
+/// configuration and replacement state away from a command's current directory.
+/// `GIT_CEILING_DIRECTORIES` is not repository-local but bounds upward
+/// discovery, so it is scrubbed too. A unit test keeps the rest of the list in
+/// step with the installed git.
+pub const GIT_ROUTING_ENV_VARS: &[&str] = &[
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
@@ -23,11 +30,20 @@ pub(crate) const GIT_ROUTING_ENV_VARS: &[&str] = &[
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
     "GIT_CEILING_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
 ];
 
 /// Remove inherited repository-routing state before running a command whose
 /// current directory is intended to define its Git boundary.
-pub(crate) fn clear_git_environment(command: &mut Command) {
+pub fn clear_git_environment(command: &mut Command) {
     for name in GIT_ROUTING_ENV_VARS {
         command.env_remove(name);
     }
@@ -162,10 +178,40 @@ pub(crate) enum ShellOutcome {
     TimedOut,
 }
 
-/// How often [`run_in_posix_shell`] re-checks a child it is timing. Short
-/// enough that a deadline is honored promptly, long enough that waiting on a
-/// half-hour dispatch costs nothing measurable.
+/// How often a timed child is re-checked. Short enough that a deadline is
+/// honored promptly, long enough that waiting on a half-hour dispatch costs
+/// nothing measurable.
 const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Wait for `child`, or kill it once `timeout` elapses. `kill` runs on expiry; the child is
+/// then reaped and reported as `TimedOut`. Without a timeout this simply waits.
+fn wait_with_deadline(
+    child: &mut Child,
+    timeout: Option<Duration>,
+    kill: impl FnOnce(&mut Child),
+) -> Result<ShellOutcome, String> {
+    let Some(timeout) = timeout else {
+        return child
+            .wait()
+            .map(ShellOutcome::Exited)
+            .map_err(|error| error.to_string());
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(ShellOutcome::Exited(status)),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    kill(child);
+                    let _ = child.wait();
+                    return Ok(ShellOutcome::TimedOut);
+                }
+                sleep(CHILD_POLL_INTERVAL);
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+}
 
 /// Run `command` through the resolved POSIX shell with `cwd` as the child's
 /// working directory and `env` layered onto the inherited environment. With a
@@ -192,37 +238,97 @@ pub(crate) fn run_in_posix_shell(
     timeout: Option<Duration>,
 ) -> Result<ShellOutcome, String> {
     let shell = posix_shell().map_err(str::to_string)?;
-    let mut child = Command::new(shell)
-        .arg("-c")
-        .arg(command)
-        .current_dir(cwd)
+    let mut process = Command::new(shell);
+    process.arg("-c").arg(command).current_dir(cwd);
+    // The recipe runs agents and checks inside a task repository, so the
+    // caller's own repository routing must not reach it; `env` is applied after.
+    clear_git_environment(&mut process);
+    let mut child = process
         .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|error| format!("failed to start {}: {error}", shell.display()))?;
-    let Some(timeout) = timeout else {
-        return child
-            .wait()
-            .map(ShellOutcome::Exited)
-            .map_err(|error| error.to_string());
+    wait_with_deadline(&mut child, timeout, |child| {
+        let _ = child.kill();
+    })
+}
+
+/// What a captured run produced: how it ended and everything it wrote to either stream.
+#[derive(Debug)]
+pub(crate) struct CapturedRun {
+    pub outcome: ShellOutcome,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Run `command` through the resolved POSIX shell like [`run_in_posix_shell`], but keep what
+/// it writes.
+///
+/// stdin is `null`. stdout and stderr go to unlinked temporary files, not pipes, so a
+/// grandchild that outlives the shell cannot hold a pipe open and stall the read. The child
+/// leads its own process group, and a timeout kills that whole group, so a test runner the
+/// command started dies with it. Output written before the kill is returned along with
+/// [`ShellOutcome::TimedOut`]. Every I/O failure is reported as a message; the caller decides
+/// whether that is a setup error.
+pub(crate) fn run_captured_in_posix_shell(
+    command: &str,
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    timeout: Option<Duration>,
+) -> Result<CapturedRun, String> {
+    let shell = posix_shell().map_err(str::to_string)?;
+    let capture = |what: &str| {
+        tempfile::tempfile().map_err(|error| format!("could not create a file for {what}: {error}"))
     };
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(ShellOutcome::Exited(status)),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Ok(ShellOutcome::TimedOut);
-                }
-                sleep(CHILD_POLL_INTERVAL);
-            }
-            Err(error) => return Err(error.to_string()),
-        }
-    }
+    let mut stdout_file = capture("the command's stdout")?;
+    let mut stderr_file = capture("the command's stderr")?;
+    let duplicate = |file: &std::fs::File| {
+        file.try_clone()
+            .map_err(|error| format!("could not share a capture file with the command: {error}"))
+    };
+
+    let mut process = Command::new(shell);
+    process.arg("-c").arg(command).current_dir(cwd);
+    clear_git_environment(&mut process);
+    let mut child = process
+        .envs(env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(duplicate(&stdout_file)?))
+        .stderr(Stdio::from(duplicate(&stderr_file)?))
+        .process_group(0)
+        .spawn()
+        .map_err(|error| format!("failed to start {}: {error}", shell.display()))?;
+    let pid = child.id();
+    let outcome = wait_with_deadline(&mut child, timeout, |child| {
+        kill_process_group(shell, pid);
+        let _ = child.kill();
+    })?;
+
+    let read_back = |file: &mut std::fs::File, what: &str| {
+        let mut bytes = Vec::new();
+        file.seek(SeekFrom::Start(0))
+            .and_then(|_| file.read_to_end(&mut bytes))
+            .map_err(|error| format!("could not read back the command's {what}: {error}"))?;
+        Ok::<_, String>(bytes)
+    };
+    Ok(CapturedRun {
+        outcome,
+        stdout: read_back(&mut stdout_file, "stdout")?,
+        stderr: read_back(&mut stderr_file, "stderr")?,
+    })
+}
+
+/// SIGKILL every process in the group `pgid` leads. Best effort: the group may already be gone.
+fn kill_process_group(shell: &Path, pgid: u32) {
+    let _ = Command::new(shell)
+        .arg("-c")
+        .arg(format!("kill -s KILL -- -{pgid}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// Announce that `test` is being skipped, `reason` explaining what the host
@@ -471,6 +577,141 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(dir.path().join("marker.txt")).unwrap(),
             "here"
+        );
+    }
+
+    /// The status and both streams of a captured run reach the caller intact.
+    #[test]
+    fn a_captured_command_reports_its_status_and_both_streams() {
+        let run = run_captured_in_posix_shell(
+            &fixture(&["--text", "out", "--stderr", "err", "--exit", "3"]),
+            Path::new("."),
+            &BTreeMap::new(),
+            None,
+        )
+        .expect("the fixture runs");
+        match run.outcome {
+            ShellOutcome::Exited(status) => assert_eq!(status.code(), Some(3)),
+            ShellOutcome::TimedOut => panic!("an untimed command cannot time out"),
+        }
+        assert_eq!(run.stdout, b"out");
+        assert_eq!(run.stderr, b"err");
+    }
+
+    /// A captured run keeps the per-call environment and working directory,
+    /// like [`run_in_posix_shell`].
+    #[test]
+    fn a_captured_command_carries_its_environment_and_directory() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let env = BTreeMap::from([("EVAL_MAGIC_PROBE".to_string(), "carried".to_string())]);
+        let run = run_captured_in_posix_shell(
+            &fixture(&[
+                "--require-env",
+                "EVAL_MAGIC_PROBE=carried",
+                "--text",
+                "here",
+                "--write",
+                "marker.txt",
+            ]),
+            dir.path(),
+            &env,
+            None,
+        )
+        .expect("the fixture runs");
+        match run.outcome {
+            ShellOutcome::Exited(status) => assert!(status.success(), "{status}"),
+            ShellOutcome::TimedOut => panic!("an untimed command cannot time out"),
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("marker.txt")).unwrap(),
+            "here"
+        );
+    }
+
+    /// A timeout still returns what the command had written, and returns
+    /// promptly even though the command would have slept far longer.
+    #[test]
+    fn a_captured_command_that_outruns_its_timeout_returns_the_output_it_had_written() {
+        let command = format!(
+            "{} ; {}",
+            fixture(&["--text", "before"]),
+            fixture(&["--sleep-ms", "20000"])
+        );
+        let started = Instant::now();
+        // Long enough for a loaded host to start the first fixture and let it write; far
+        // shorter than the second fixture's sleep.
+        let run = run_captured_in_posix_shell(
+            &command,
+            Path::new("."),
+            &BTreeMap::new(),
+            Some(Duration::from_secs(2)),
+        )
+        .expect("the fixture spawns");
+        assert!(
+            matches!(run.outcome, ShellOutcome::TimedOut),
+            "expected a timeout, got {:?}",
+            run.outcome
+        );
+        assert_eq!(run.stdout, b"before");
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "the timeout must not wait for the command: {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// A timeout kills everything the shell started, not only the shell: a
+    /// backgrounded process that would write its marker after the deadline never does.
+    #[test]
+    fn a_timed_out_command_takes_its_whole_process_group_with_it() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let command = format!(
+            "{} & {}",
+            fixture(&[
+                "--sleep-ms",
+                "3000",
+                "--text",
+                "done",
+                "--write",
+                "marker.txt"
+            ]),
+            fixture(&["--sleep-ms", "20000"])
+        );
+        let run = run_captured_in_posix_shell(
+            &command,
+            dir.path(),
+            &BTreeMap::new(),
+            Some(Duration::from_millis(200)),
+        )
+        .expect("the fixture spawns");
+        assert!(
+            matches!(run.outcome, ShellOutcome::TimedOut),
+            "expected a timeout, got {:?}",
+            run.outcome
+        );
+        // Past the survivor's own delay, so a process that outlived the kill has written by now.
+        std::thread::sleep(Duration::from_millis(3500));
+        assert!(
+            !dir.path().join("marker.txt").exists(),
+            "the backgrounded process outlived the timeout"
+        );
+    }
+
+    #[test]
+    fn git_routing_vars_cover_everything_git_calls_repository_local() {
+        let output = Command::new("git")
+            .args(["rev-parse", "--local-env-vars"])
+            .output()
+            .expect("git runs");
+        assert!(output.status.success());
+        let missing: Vec<String> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|name| !name.is_empty() && !GIT_ROUTING_ENV_VARS.contains(name))
+            .map(str::to_string)
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "git-local variables not scrubbed by clear_git_environment: {missing:?}"
         );
     }
 

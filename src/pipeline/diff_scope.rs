@@ -7,6 +7,9 @@
 //! codebase's own `.gitignore` and the runner's exclusion of what the framework
 //! itself owns (its outputs dir and the task-local scratch directory dispatch
 //! prompts designate — see [`crate::sandbox::framework_owned_entries`]).
+//!
+//! Worktrees and branches the agent moved are not in that working tree; they are
+//! measured as diffs of their own (see `other_diffs`).
 
 use std::collections::HashMap;
 use std::fs;
@@ -27,6 +30,12 @@ const PATCH_FILE: &str = "diff.patch";
 /// rewrites a whole tree, not a judging budget — a realistic task diff is far
 /// below it, and bounding evidence for a judge is a separate concern.
 const PATCH_BYTE_LIMIT: usize = 1_048_576;
+/// The largest modified file whose text is kept.
+const FINAL_CONTENT_FILE_BYTE_LIMIT: u64 = 16 * 1024;
+/// How many modified files one run keeps the text of, over all its diffs.
+const FINAL_CONTENT_MAX_FILES: usize = 64;
+/// How many bytes of modified-file text one run keeps, over all its diffs.
+const FINAL_CONTENT_RUN_BYTE_LIMIT: u64 = 96 * 1024;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffScopeMetrics {
@@ -36,7 +45,7 @@ pub struct DiffScopeMetrics {
     pub hunks: u64,
 }
 
-/// One run's complete diff evidence: the counters, and where the patch is.
+/// One run's complete diff evidence: the totals, and one entry per diff.
 ///
 /// Written as `diff-scope.json`. The counters stay flattened at the top level —
 /// they are what `benchmark.json` aggregates and what a `diff_scope` assertion
@@ -44,6 +53,87 @@ pub struct DiffScopeMetrics {
 /// [`DiffScopeMetrics`] straight from this artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffScopeRecord {
+    /// Totals over [`diffs`](Self::diffs).
+    #[serde(flatten)]
+    pub metrics: DiffScopeMetrics,
+    /// One entry per diff. The first is the environment's.
+    pub diffs: Vec<DiffRecord>,
+    /// Worktrees (by path) and branches (by full ref name) that moved but were
+    /// left unmeasured because the run exceeded the cap on other diffs, in diff
+    /// order. Absent when nothing was left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted: Vec<String>,
+}
+
+impl DiffScopeRecord {
+    /// A record whose totals are the saturating sums of the diffs' counters and
+    /// which omits nothing.
+    pub fn from_diffs(diffs: Vec<DiffRecord>) -> Self {
+        let metrics = diffs
+            .iter()
+            .fold(DiffScopeMetrics::default(), |total, diff| {
+                DiffScopeMetrics {
+                    files_touched: total
+                        .files_touched
+                        .saturating_add(diff.metrics.files_touched),
+                    lines_added: total.lines_added.saturating_add(diff.metrics.lines_added),
+                    lines_removed: total
+                        .lines_removed
+                        .saturating_add(diff.metrics.lines_removed),
+                    hunks: total.hunks.saturating_add(diff.metrics.hunks),
+                }
+            });
+        Self {
+            metrics,
+            diffs,
+            omitted: Vec::new(),
+        }
+    }
+}
+
+/// Where a diff's source lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffKind {
+    /// The task environment's working tree.
+    Environment,
+    /// A linked worktree other than the environment root.
+    Worktree,
+    /// A local branch or `refs/stash` that moved past the baseline and is
+    /// checked out nowhere.
+    Ref,
+}
+
+impl DiffKind {
+    /// The kind as it is spelled in `diff-scope.json` and in patch file names.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            DiffKind::Environment => "environment",
+            DiffKind::Worktree => "worktree",
+            DiffKind::Ref => "ref",
+        }
+    }
+}
+
+/// One tree measured against a base commit.
+///
+/// `git diff <base> <tree>`, run inside the environment, reproduces
+/// [`patch`](Self::patch).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffRecord {
+    pub kind: DiffKind,
+    /// `.` for the environment; for a worktree, its path relative to the environment
+    /// root (absolute when it lies outside); for a ref, its full ref name.
+    pub name: String,
+    /// Short branch name the diff's source was on; absent when detached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Commit the diff is measured from.
+    pub base: String,
+    /// Commit the diff's source sat on.
+    pub head: String,
+    /// Tree measured.
+    pub tree: String,
     #[serde(flatten)]
     pub metrics: DiffScopeMetrics,
     /// Every changed file, ordered by path as Git reports them.
@@ -51,14 +141,92 @@ pub struct DiffScopeRecord {
     pub patch: PatchRecord,
 }
 
+impl DiffRecord {
+    /// How a diff is named where a reader must tell it from the environment's:
+    /// `None` for the environment, ``worktree <name>`` or ``ref <name>``
+    /// otherwise.
+    pub fn source_label(&self) -> Option<String> {
+        match self.kind {
+            DiffKind::Environment => None,
+            DiffKind::Worktree => Some(format!("worktree {}", self.name)),
+            DiffKind::Ref => Some(format!("ref {}", self.name)),
+        }
+    }
+}
+
+#[cfg(test)]
+impl DiffRecord {
+    /// A diff with placeholder ids (forty zeros), an empty `diff.patch`, and
+    /// counters summed from `files`; hunks stay zero.
+    pub(crate) fn fixture(kind: DiffKind, name: &str, files: Vec<ChangedFile>) -> Self {
+        let zero = "0".repeat(40);
+        Self {
+            kind,
+            name: name.to_string(),
+            branch: None,
+            base: zero.clone(),
+            head: zero.clone(),
+            tree: zero,
+            metrics: DiffScopeMetrics {
+                files_touched: files.len() as u64,
+                lines_added: files.iter().map(|file| file.lines_added).sum(),
+                lines_removed: files.iter().map(|file| file.lines_removed).sum(),
+                hunks: 0,
+            },
+            files,
+            patch: PatchRecord {
+                path: PATCH_FILE.to_string(),
+                bytes: 0,
+                truncated: false,
+            },
+        }
+    }
+}
+
 /// One file the task changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedFile {
-    /// Environment-relative path, spelled with forward slashes as Git spells it.
+    /// Path relative to the diff's own root, spelled with forward slashes as Git
+    /// spells it.
     pub path: String,
     pub status: ChangeStatus,
     pub lines_added: u64,
     pub lines_removed: u64,
+    /// The file's final text, captured with the diff. Present only for a modified
+    /// regular file (new mode `100644` or `100755`): an added file's text is in
+    /// the patch, and a deleted file, symlink or gitlink has no text to keep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_content: Option<FinalContent>,
+}
+
+/// The final text of one modified file, or why it was not kept.
+///
+/// Captured when the diff is measured, because the environment can be gone
+/// when a judge reads the evidence, and held-out setup files have been injected
+/// into it by then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FinalContent {
+    /// The whole file, as valid UTF-8 without a NUL byte. `bytes` is its size.
+    Text { bytes: u64, text: String },
+    /// The text was not kept. `bytes` is the blob's size.
+    Omitted {
+        bytes: u64,
+        omitted: ContentOmission,
+    },
+}
+
+/// Why a modified file's text was not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentOmission {
+    /// The file is over [`FINAL_CONTENT_FILE_BYTE_LIMIT`].
+    TooLarge,
+    /// The file is not valid UTF-8, or it contains a NUL byte.
+    NotText,
+    /// The run had already kept [`FINAL_CONTENT_MAX_FILES`] files or
+    /// [`FINAL_CONTENT_RUN_BYTE_LIMIT`] bytes, so the file was not examined.
+    RunCap,
 }
 
 /// What happened to a changed file.
@@ -194,8 +362,23 @@ pub fn measure_iteration_diff_scopes(
                 task.eval_id, task.condition
             )));
         }
+        if run_dir.join("mutation-checks").exists() {
+            return Err(PipelineError::Message(format!(
+                "cannot capture diff scope for {}/{}{run_label} after mutation checks have run; rebuild the iteration",
+                task.eval_id, task.condition
+            )));
+        }
 
         let record = measure_task_diff(Path::new(eval_root), run_dir)?;
+        if !record.omitted.is_empty() {
+            summary.warnings.push(format!(
+                "{}/{}{run_label} left more than {} other worktrees and branches — {} not diffed and named under omitted in {RESULT_FILE}",
+                task.eval_id,
+                task.condition,
+                other_diffs::MAX_OTHER_DIFFS,
+                record.omitted.len()
+            ));
+        }
         crate::validation::validate_against_schema::<DiffScopeRecord>(
             crate::validation::SchemaName::DiffScope,
             &serde_json::to_value(&record)?,
@@ -226,77 +409,264 @@ fn has_baseline(eval_root: &Path) -> Result<bool, PipelineError> {
         == Some(0))
 }
 
-/// Measure the final environment against the state the agent started from.
+/// What one diff is measuring and where git runs for it.
+struct DiffTarget<'a> {
+    kind: DiffKind,
+    name: &'a str,
+    branch: Option<&'a str>,
+    /// Directory git runs in: the working tree being measured, or the
+    /// environment root for a diff of a commit.
+    cwd: &'a Path,
+    /// Commit the diff is measured from.
+    base: &'a str,
+    /// Commit the diff's source sits on.
+    head: &'a str,
+    /// `:(exclude,literal)` pathspecs for the linked worktrees nested below
+    /// `cwd`, so each is measured as its own diff and not as a file of this one.
+    exclude: &'a [String],
+}
+
+/// What Git reports about one diff, before it is written anywhere.
+struct DiffOutput {
+    files: Vec<ChangedFile>,
+    /// The modified regular files of `files` whose text may be kept.
+    candidates: Vec<CaptureCandidate>,
+    metrics: DiffScopeMetrics,
+    patch: Vec<u8>,
+}
+
+/// A modified regular file whose final text may be kept.
+struct CaptureCandidate {
+    /// Position in the diff's `files`.
+    index: usize,
+    /// The file's blob in the measured tree.
+    oid: String,
+}
+
+/// What one run has left to spend on final file text, over all its diffs.
+struct ContentBudget {
+    files_left: usize,
+    bytes_left: u64,
+}
+
+impl ContentBudget {
+    fn new() -> Self {
+        Self {
+            files_left: FINAL_CONTENT_MAX_FILES,
+            bytes_left: FINAL_CONTENT_RUN_BYTE_LIMIT,
+        }
+    }
+}
+
+/// One measured tree and what differs between it and the base.
+struct Measured {
+    tree: String,
+    output: DiffOutput,
+}
+
+/// Measure the final environment against the state the agent started from, and
+/// every worktree and branch the agent moved.
 ///
-/// The environment is a Git repository whose start state is [`BASELINE_REF`], so
-/// Git supplies the metrics: a scratch index seeded from that ref, brought up to
-/// the working tree, is exactly "everything the agent changed". Creations,
-/// modifications, and deletions all fall out of one `git add`, and untracked
-/// creations are not missed.
+/// The environment is measured from the commit [`BASELINE_REF`] names and from
+/// the commit `HEAD` sits on, which differ when the agent committed. Git
+/// supplies the metrics through [`measure_working_tree`]. Linked worktrees
+/// nested below the environment root are left out of its `git add` and measured
+/// on their own by [`other_diffs::measure_other_diffs`], so a worktree never
+/// shows up as one touched file.
+fn measure_task_diff(eval_root: &Path, run_dir: &Path) -> Result<DiffScopeRecord, PipelineError> {
+    let git = IsolatedGit::new().map_err(PipelineError::Message)?;
+    let base = resolve_commit(&git, eval_root, BASELINE_REF)?;
+    // `HEAD` is unborn after `git checkout --orphan`: there is no commit to
+    // name, so the diff's source is taken to sit on the baseline.
+    let head = resolve_commit(&git, eval_root, "HEAD").unwrap_or_else(|_| base.clone());
+    let branch = current_branch(&git, eval_root);
+    // Git prints canonical paths, which differ from the caller's spelling of
+    // the root when it sits behind a symlink (macOS temp directories do), so
+    // every comparison between the two uses the canonical form.
+    let canonical_root = fs::canonicalize(eval_root)?;
+    let listing = other_diffs::list_worktrees(&git, eval_root)?;
+    let exclude = other_diffs::nested_excludes(&canonical_root, &listing.linked);
+    let target = DiffTarget {
+        kind: DiffKind::Environment,
+        name: ".",
+        branch: branch.as_deref(),
+        cwd: eval_root,
+        base: &base,
+        head: &head,
+        exclude: &exclude,
+    };
+    let measured = measure_working_tree(&git, &target)?;
+    let environment_tree = measured.tree.clone();
+    // One budget for the whole run: the environment spends first, then each
+    // worktree and ref in diff order.
+    let mut budget = ContentBudget::new();
+    let environment = finish_diff(&git, run_dir, &target, PATCH_FILE, measured, &mut budget)?;
+
+    let others = other_diffs::measure_other_diffs(
+        &git,
+        &other_diffs::OtherDiffContext {
+            eval_root,
+            canonical_root: &canonical_root,
+            run_dir,
+            baseline: &base,
+            environment_tree: &environment_tree,
+            listing: &listing,
+        },
+        &mut budget,
+    )?;
+    let mut diffs = vec![environment];
+    diffs.extend(others.diffs);
+    let mut record = DiffScopeRecord::from_diffs(diffs);
+    record.omitted = others.omitted;
+    Ok(record)
+}
+
+/// Measure the working tree at `target.cwd` against `target.base`.
+///
+/// A scratch index seeded from the base commit, brought up to the working tree,
+/// is exactly "everything the agent changed". Creations, modifications, and
+/// deletions all fall out of one `git add`, and untracked creations are not
+/// missed.
 ///
 /// The scratch index lives outside the repository so the environment's own index
 /// and `HEAD` are untouched — an eval may legitimately have run `git` itself. The
 /// blobs `git add` writes do land in the environment's object store; measurement
 /// runs post-dispatch against a disposable artifact, and re-running it over the
 /// same working tree yields the same tree, so that is harmless.
-fn measure_task_diff(eval_root: &Path, run_dir: &Path) -> Result<DiffScopeRecord, PipelineError> {
-    let git = IsolatedGit::new().map_err(PipelineError::Message)?;
+fn measure_working_tree(
+    git: &IsolatedGit,
+    target: &DiffTarget<'_>,
+) -> Result<Measured, PipelineError> {
     let scratch = tempfile::TempDir::new()?;
     let index = scratch.path().join("index").to_string_lossy().into_owned();
     let env = [("GIT_INDEX_FILE", index.as_str())];
 
-    git_checked(&git, eval_root, &["read-tree", BASELINE_REF], &env)?;
+    // The commit id, not a ref name, so what is measured is what is recorded
+    // even if the ref moves afterwards.
+    git_checked(git, target.cwd, &["read-tree", target.base], &env)?;
     // Unforced, so the codebase's own `.gitignore` and the `.git/info/exclude`
     // entries for the framework-owned paths all hold — the same rules the
     // baseline commit was built under. A path the runner force-added despite
     // those rules is already tracked by `read-tree`, and stays measured.
-    git_checked(&git, eval_root, &["add", "--all", "--", "."], &env)?;
-    let measured = git_checked(&git, eval_root, &["write-tree"], &env)?;
-    let measured = String::from_utf8_lossy(&measured).trim().to_string();
+    let mut add = vec!["add", "--all", "--", "."];
+    add.extend(target.exclude.iter().map(String::as_str));
+    git_checked(git, target.cwd, &add, &env)?;
+    let tree = git_checked(git, target.cwd, &["write-tree"], &env)?;
+    let tree = String::from_utf8_lossy(&tree).trim().to_string();
 
-    let numstat = git_checked(
-        &git,
-        eval_root,
-        &diff_args(&["--numstat", "-z"], &measured),
-        &env,
+    let output = diff_output(git, target.cwd, target.base, &tree, &env)?;
+    Ok(Measured { tree, output })
+}
+
+/// Measure the tree of the commit `target.head` names against `target.base`.
+///
+/// For work that exists only as commits — a branch or stash checked out
+/// nowhere — there is no working tree to index, so the commit's own tree is the
+/// measured one and no scratch index is needed.
+fn measure_commit(git: &IsolatedGit, target: &DiffTarget<'_>) -> Result<Measured, PipelineError> {
+    let peeled = format!("{}^{{tree}}", target.head);
+    let tree = git_checked(git, target.cwd, &["rev-parse", "--verify", &peeled], &[])?;
+    let tree = String::from_utf8_lossy(&tree).trim().to_string();
+    let output = diff_output(git, target.cwd, target.base, &tree, &[])?;
+    Ok(Measured { tree, output })
+}
+
+/// Everything Git says about the difference between two trees: the changed
+/// files and their counters, and the patch.
+fn diff_output(
+    git: &IsolatedGit,
+    cwd: &Path,
+    base: &str,
+    to: &str,
+    env: &[(&str, &str)],
+) -> Result<DiffOutput, PipelineError> {
+    let numstat = git_checked(git, cwd, &diff_args(&["--numstat", "-z"], base, to), env)?;
+    let raw = git_checked(
+        git,
+        cwd,
+        &diff_args(&["--raw", "-z", "--no-abbrev"], base, to),
+        env,
     )?;
-    let statuses = git_checked(
-        &git,
-        eval_root,
-        &diff_args(&["--name-status", "-z"], &measured),
-        &env,
-    )?;
-    let zero_context = git_checked(
-        &git,
-        eval_root,
-        &diff_args(&["--unified=0"], &measured),
-        &env,
-    )?;
-    let files = changed_files(&numstat, &statuses)?;
+    let zero_context = git_checked(git, cwd, &diff_args(&["--unified=0"], base, to), env)?;
+    let (files, candidates) = changed_files(&numstat, &raw)?;
     let metrics = DiffScopeMetrics {
         files_touched: files.len() as u64,
         lines_added: files.iter().map(|file| file.lines_added).sum(),
         lines_removed: files.iter().map(|file| file.lines_removed).sum(),
         hunks: count_hunks(&zero_context),
     };
-
-    let patch = git_checked(
-        &git,
-        eval_root,
-        &diff_args(&["--unified=3"], &measured),
-        &env,
-    )?;
-    let (captured, truncated) = truncate_patch(&patch, PATCH_BYTE_LIMIT);
-    fs::write(run_dir.join(PATCH_FILE), &captured)?;
-    Ok(DiffScopeRecord {
-        metrics,
+    let patch = git_checked(git, cwd, &diff_args(&["--unified=3"], base, to), env)?;
+    Ok(DiffOutput {
         files,
+        candidates,
+        metrics,
+        patch,
+    })
+}
+
+/// Cap and write the patch as `run_dir/patch_name`, keep the final text of the
+/// modified files within `budget`, and assemble the record that points at them.
+///
+/// Called only for a diff the run keeps, so a dropped diff spends none of the
+/// budget.
+fn finish_diff(
+    git: &IsolatedGit,
+    run_dir: &Path,
+    target: &DiffTarget<'_>,
+    patch_name: &str,
+    measured: Measured,
+    budget: &mut ContentBudget,
+) -> Result<DiffRecord, PipelineError> {
+    let Measured { tree, mut output } = measured;
+    capture_final_content(
+        git,
+        target.cwd,
+        &mut output.files,
+        &output.candidates,
+        budget,
+    )?;
+    let (captured, truncated) = truncate_patch(&output.patch, PATCH_BYTE_LIMIT);
+    fs::write(run_dir.join(patch_name), &captured)?;
+    Ok(DiffRecord {
+        kind: target.kind,
+        name: target.name.to_string(),
+        branch: target.branch.map(str::to_string),
+        base: target.base.to_string(),
+        head: target.head.to_string(),
+        tree,
+        metrics: output.metrics,
+        files: output.files,
         patch: PatchRecord {
-            path: PATCH_FILE.to_string(),
+            path: patch_name.to_string(),
             bytes: captured.len() as u64,
             truncated,
         },
     })
+}
+
+/// The commit `revision` names in the repository at `cwd`, as a full object id.
+fn resolve_commit(git: &IsolatedGit, cwd: &Path, revision: &str) -> Result<String, PipelineError> {
+    let peeled = format!("{revision}^{{commit}}");
+    let id = git_checked(
+        git,
+        cwd,
+        &["rev-parse", "--verify", "--quiet", &peeled],
+        &[],
+    )?;
+    Ok(String::from_utf8_lossy(&id).trim().to_string())
+}
+
+/// The short name of the branch `HEAD` is on, or `None` when it is detached.
+///
+/// Run unchecked: `git symbolic-ref` exits 1 for a detached `HEAD`, which is a
+/// normal state rather than a failure.
+fn current_branch(git: &IsolatedGit, cwd: &Path) -> Option<String> {
+    let output = git.run(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"], &[]);
+    if output.status != Some(0) {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!name.is_empty()).then_some(name)
 }
 
 /// `patch` capped at `limit`, cut on a line boundary so the last diff line kept
@@ -327,43 +697,107 @@ fn truncate_patch(patch: &[u8], limit: usize) -> (Vec<u8>, bool) {
     (captured, true)
 }
 
-/// A diff of the baseline against `measured`, with every configurable influence
-/// on the numbers pinned.
+/// A diff of `base` against `to`, with every configurable influence on the
+/// numbers pinned.
 ///
 /// `--no-renames` because `diff.renames` defaults on: a detected rename reports
 /// one entry with no line changes, where a rename is two touched files — one
 /// created and one deleted. `--no-ext-diff` and `--no-textconv` keep a sourced
 /// codebase's `.gitattributes` from deciding what a measurement sees.
-fn diff_args<'a>(format: &[&'a str], measured: &'a str) -> Vec<&'a str> {
+fn diff_args<'a>(format: &[&'a str], base: &'a str, to: &'a str) -> Vec<&'a str> {
     let mut args = vec!["diff", "--no-renames", "--no-ext-diff", "--no-textconv"];
     args.extend_from_slice(format);
-    args.push(BASELINE_REF);
-    args.push(measured);
+    args.push(base);
+    args.push(to);
     args
 }
 
-/// Every changed file, from the two views Git offers of one diff.
+/// Keep the final text of each candidate that fits what is left of `budget`.
+///
+/// The decision runs from cheap to costly. The blob's size comes first, so a
+/// file over the limit, or one past the run's cap, is never read; an agent can
+/// modify a file of any size. A blob that is read and is not text spends
+/// nothing. A file past the run's cap is recorded without being examined, so a
+/// binary one reads as `run_cap` rather than `not_text`.
+///
+/// `cwd` is the directory the diff was measured in. A repository's worktrees
+/// share one object database, so it holds every blob the diff names.
+fn capture_final_content(
+    git: &IsolatedGit,
+    cwd: &Path,
+    files: &mut [ChangedFile],
+    candidates: &[CaptureCandidate],
+    budget: &mut ContentBudget,
+) -> Result<(), PipelineError> {
+    for candidate in candidates {
+        let size = git_checked(git, cwd, &["cat-file", "-s", &candidate.oid], &[])?;
+        let bytes: u64 = String::from_utf8_lossy(&size).trim().parse().map_err(|_| {
+            PipelineError::Message(format!("could not read the size of blob {}", candidate.oid))
+        })?;
+        let omitted = |omitted| FinalContent::Omitted { bytes, omitted };
+        let content = if bytes > FINAL_CONTENT_FILE_BYTE_LIMIT {
+            omitted(ContentOmission::TooLarge)
+        } else if budget.files_left == 0 || bytes > budget.bytes_left {
+            omitted(ContentOmission::RunCap)
+        } else {
+            let blob = git_checked(git, cwd, &["cat-file", "blob", &candidate.oid], &[])?;
+            match String::from_utf8(blob) {
+                Ok(text) if !text.contains('\0') => {
+                    budget.files_left -= 1;
+                    budget.bytes_left -= bytes;
+                    FinalContent::Text { bytes, text }
+                }
+                _ => omitted(ContentOmission::NotText),
+            }
+        };
+        files[candidate.index].final_content = Some(content);
+    }
+    Ok(())
+}
+
+/// Every changed file, from the two views Git offers of one diff, and the ones
+/// whose text may be kept.
 ///
 /// `--numstat -z` carries the line counts as `added\tremoved\tpath` per record;
-/// `--name-status -z` carries the status as a `status`, `path` pair. Neither
-/// format offers both, and no single `git diff` invocation emits both, so they
-/// are joined by path here.
-fn changed_files(numstat: &[u8], name_status: &[u8]) -> Result<Vec<ChangedFile>, PipelineError> {
+/// `--raw -z --no-abbrev` carries `:old-mode new-mode old-id new-id status`
+/// and the path as a pair of fields. Neither format offers both, and no single
+/// `git diff` invocation emits both, so they are joined by path here. A
+/// candidate is a modified file (status `M`) whose new mode is a regular file;
+/// a type change, a symlink and a gitlink have no text to keep.
+fn changed_files(
+    numstat: &[u8],
+    raw: &[u8],
+) -> Result<(Vec<ChangedFile>, Vec<CaptureCandidate>), PipelineError> {
     // Keyed by the same lossy conversion the numstat side uses. A path Git spells
     // in bytes that are not UTF-8 has to reach both sides identically, or it
     // joins against nothing and loses its status.
-    let mut statuses: HashMap<String, ChangeStatus> = HashMap::new();
-    let mut fields = name_status
+    let mut entries: HashMap<String, (ChangeStatus, Option<String>)> = HashMap::new();
+    let mut fields = raw
         .split(|byte| *byte == 0)
         .filter(|field| !field.is_empty());
-    while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
-        statuses.insert(
+    while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+        let text = String::from_utf8_lossy(meta);
+        let columns: Vec<&str> = text
+            .strip_prefix(':')
+            .map(|rest| rest.split(' ').collect())
+            .unwrap_or_default();
+        let [_, new_mode, _, new_id, status] = columns[..] else {
+            return Err(PipelineError::Message(format!(
+                "could not read a diff-scope raw record: {text:?}"
+            )));
+        };
+        let regular = matches!(new_mode, "100644" | "100755");
+        entries.insert(
             String::from_utf8_lossy(path).into_owned(),
-            change_status(status),
+            (
+                change_status(status.as_bytes()),
+                (status == "M" && regular).then(|| new_id.to_string()),
+            ),
         );
     }
 
     let mut files = Vec::new();
+    let mut candidates = Vec::new();
     for record in numstat.split(|byte| *byte == 0) {
         if record.is_empty() {
             continue;
@@ -377,17 +811,22 @@ fn changed_files(numstat: &[u8], name_status: &[u8]) -> Result<Vec<ChangedFile>,
                 "could not read a diff-scope numstat record: {text:?}"
             )));
         };
+        let entry = entries.get(path);
+        if let Some((_, Some(new_id))) = entry {
+            candidates.push(CaptureCandidate {
+                index: files.len(),
+                oid: new_id.clone(),
+            });
+        }
         files.push(ChangedFile {
             path: path.to_string(),
-            status: statuses
-                .get(path)
-                .copied()
-                .unwrap_or(ChangeStatus::Modified),
+            status: entry.map_or(ChangeStatus::Modified, |(status, _)| *status),
             lines_added: parse_count(added, &text)?,
             lines_removed: parse_count(removed, &text)?,
+            final_content: None,
         });
     }
-    Ok(files)
+    Ok((files, candidates))
 }
 
 /// Git's status letter for a path. Renames and copies are off, and a tree diff
@@ -441,5 +880,14 @@ fn git_checked(
     )))
 }
 
+mod other_diffs;
+mod patch_record;
+
+pub use patch_record::diff_scope_from_patch;
+
+#[cfg(test)]
+mod other_diff_tests;
+#[cfg(test)]
+mod patch_record_tests;
 #[cfg(test)]
 mod tests;

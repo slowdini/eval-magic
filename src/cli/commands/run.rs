@@ -7,7 +7,9 @@ use anyhow::{anyhow, bail};
 use crate::adapters::adapter_for;
 use crate::cli::args::{DispatchArgs, RunArgs};
 use crate::cli::run;
-use crate::cli::{iteration_dir, parse_id_list, run_context_from, run_context_with_bootstrap};
+use crate::cli::{
+    iteration_dir, parse_id_list, resolve_iteration, run_context_from, run_context_with_bootstrap,
+};
 use crate::core::validate_agent_environment_entry;
 
 fn parse_agent_environment(values: &[String]) -> anyhow::Result<BTreeMap<String, String>> {
@@ -47,6 +49,7 @@ pub(crate) fn run_run(args: RunArgs) -> anyhow::Result<()> {
                 _ => None,
             },
             stage_name: args.stage_name.as_deref(),
+            neutral_prompt: args.neutral_prompt,
             runs: args.runs,
             agent_model: args.agent_model.as_deref(),
             agent_env,
@@ -62,15 +65,27 @@ pub(crate) fn run_run(args: RunArgs) -> anyhow::Result<()> {
 /// Execute a prepared iteration's tasks through the harness.
 pub(crate) fn run_dispatch(args: DispatchArgs) -> anyhow::Result<()> {
     let ctx = run_context_from(&args.common)?;
-    let iteration_dir = iteration_dir(&ctx, args.common.iteration)?;
-    if let Some(warning) = crate::cli::harness_descriptor_drift_warning(&ctx, &iteration_dir) {
-        eprintln!("⚠ {warning}");
-    }
+    let iteration = resolve_iteration(&ctx, args.common.iteration)?;
+    let iteration_dir = iteration_dir(&ctx, Some(iteration))?;
+    crate::cli::report_harness_descriptor_drift(
+        &ctx,
+        &iteration_dir,
+        iteration,
+        args.accept_harness_drift,
+    )?;
     // `--timeout 0` means "no deadline", which is the only way to say it with a
     // plain seconds flag.
     let timeout = (args.timeout > 0).then(|| std::time::Duration::from_secs(args.timeout));
+    let only = parse_id_list(args.common.only.as_deref());
+    let skip = parse_id_list(args.common.skip.as_deref());
     if args.judges {
-        return dispatch_judges(&iteration_dir, &args, timeout);
+        return dispatch_judges(
+            &iteration_dir,
+            &args,
+            only.as_deref(),
+            skip.as_deref(),
+            timeout,
+        );
     }
     let dispatch_path = iteration_dir.join("dispatch.json");
     if !dispatch_path.is_file() {
@@ -83,7 +98,9 @@ pub(crate) fn run_dispatch(args: DispatchArgs) -> anyhow::Result<()> {
     let summary = run::drive::command_dispatch(
         &dispatch_path,
         &args.task_index,
-        args.common.overwrite,
+        only.as_deref(),
+        skip.as_deref(),
+        args.overwrite,
         timeout,
         args.jobs as usize,
     )?;
@@ -110,11 +127,15 @@ pub(crate) fn run_dispatch(args: DispatchArgs) -> anyhow::Result<()> {
 fn dispatch_judges(
     iteration_dir: &std::path::Path,
     args: &DispatchArgs,
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
     timeout: Option<std::time::Duration>,
 ) -> anyhow::Result<()> {
     let summary = run::drive::judges::command_dispatch_judges(
         iteration_dir,
-        args.common.overwrite,
+        only,
+        skip,
+        args.overwrite,
         timeout,
         args.jobs as usize,
     )?;

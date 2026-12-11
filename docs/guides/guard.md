@@ -14,8 +14,21 @@ A command that violates both layers is denied once, with a verdict that names ea
 so the denial never points at a fix that cannot unblock the command:
 
 - Direct write and patch tools must target the task environment.
-- Shell redirects and `tee` targets must resolve inside the task environment.
+- Shell redirects and `tee` targets must resolve inside the task environment. A command inside an
+  unquoted group `( … )` or `$( … )` substitution is read as a command of its own, so a redirect,
+  Git command, or recognized mutation there is checked like any other.
 - Remote Git mutations and repository-routing escapes are blocked.
+- `git worktree add` and `git worktree move` must place their working tree inside the task
+  environment. The path is the first positional argument after `add`, or the destination (the last
+  positional argument) after `move`, resolved from the effective directory (`git -C <dir>`
+  included). A path outside the environment, a dynamic path (variable, command substitution, glob),
+  or a missing path is denied. A worktree created inside the environment is allowed, and its work is
+  measured as its own diff (`eval-magic docs codebase`).
+- `EnterWorktree`, the Claude Code tool that creates or enters a linked working tree, follows the
+  same containment. A call with a `name` is allowed: the tool creates the working tree under
+  `.claude/worktrees/` in the task environment's own repository. A call with a `path` is allowed
+  only when the path resolves inside the task environment, from the directory the call runs in.
+  Any other `path` is denied.
 - Recognized package, build, and edit destinations must stay inside the task environment. Global
   and user installation modes are blocked unless the classifier can prove an in-task destination.
 - Recognized filesystem mutations must stay inside the task environment. The classifier reads
@@ -26,12 +39,21 @@ so the denial never points at a fix that cannot unblock the command:
   variable or command expansion names no path and is blocked.
 
 These families are recognized for containment only. Creating a directory or copying a file inside
-the task environment needs no allowance, so `guard` configuration is unchanged by them.
+the task environment needs no allowance, so `guard` configuration is unchanged by them. The same
+holds for in-place `sed` (`sed -i`, `sed --in-place`): its file operands must resolve inside the
+task environment, and that check alone decides. A target outside the environment is denied, and
+read-only `sed` (such as `sed -n`) is not a recognized mutation.
 
 After those checks, the command policy handles recognized development mutations. A recognized
 command that has no matching allowance is blocked. A tool claimed by `allow_commands` also has its
 other subcommands blocked. Commands that neither the containment classifier nor the command policy
 recognizes remain best-effort allowed and are inspected by `detect-stray-writes` after the run.
+
+The guard governs the agent's tool calls from dispatch on. An eval's `setup` and `baseline_check` are
+run by `eval-magic run` itself, outside the guard, with the operator's own environment, so neither
+layer applies to them (`eval-magic docs codebase`). A remote that `setup` adds stays in the
+environment, but the armed guard denies every remote Git operation, so the agent can use it only in
+a `--no-guard` suite.
 
 ## Choose the configuration scope
 
@@ -83,7 +105,8 @@ profiles are expanded.
 The `guard` object accepts three arrays:
 
 - `allow_tools` contains executable basenames. An entry such as `cargo` permits all Cargo
-  subcommands after containment checks.
+  subcommands after containment checks. On Claude Code it also names the MCP tools the agent may
+  call; see "Control native tools".
 - `allow_commands` contains one literal shell command per entry. Each entry is a token prefix, so
   `cargo test` permits `cargo test --workspace` but not `cargo build`.
 - `profiles` contains packaged profile IDs. Profile commands are added to `allow_commands`.
@@ -91,8 +114,10 @@ The `guard` object accepts three arrays:
 Command rules cannot contain pipes, separators, redirects, variable expansions, or command
 substitutions. Eval validation rejects those shapes. Matching normalizes an executable path to its
 basename, skips leading environment assignments, and understands the `env`, `command`, `exec`,
-`nice`, and `timeout` wrappers. A literal command passed through `sh -c`, `bash -c`, or `zsh -c` is
-matched recursively. Every segment of a compound command must be allowed independently.
+`nice`, and `timeout` wrappers. A literal command passed to `sh`, `bash`, `dash`, `ksh`, or `zsh`
+with `-c`, or with a flag cluster that contains `c` such as `-lc`, is matched recursively. Commands
+inside an unquoted `( … )` group or `$( … )` substitution are matched as segments of their own.
+Every segment of a compound command must be allowed independently.
 
 For example, this policy permits the listed Next.js lifecycle scripts but claims no other npm
 subcommands:
@@ -125,10 +150,16 @@ The packaged profiles are:
   `fmt`, and `clippy`.
 - `language/javascript` is detected from `package.json`. It allows npm install, CI, test, build,
   dev, start, lint, and typecheck commands, plus corresponding pnpm, Yarn, and Bun install, add,
-  test, build, dev, start, lint, and typecheck commands.
+  test, build, dev, start, lint, and typecheck commands. It also allows `run <script>` for any
+  script name, `exec`, the listing commands (`npm ls`, `pnpm ls`, `yarn list`, `bun pm ls`), and the
+  read-only `npm view` and `npm pkg get`. The profile does not read `package.json` to check that a
+  script exists: a script body is shell the agent can edit, so a name check adds no containment, and
+  the policy is frozen before the run starts.
 - `framework/nextjs` is detected when `package.json` declares a `next` dependency. It allows npm,
-  pnpm, Yarn, and Bun dev, build, and start scripts, plus direct `next` invocations through `npx`,
-  `pnpm exec`, `yarn`, and `bunx`.
+  pnpm, Yarn, and Bun dev, build, and start scripts, plus direct `next` invocations through
+  `pnpm exec` and `yarn`. It does not restrict `npx` or `bunx`: a profile row for a tool denies every
+  other use of that tool, and no packaged profile has one for them, so only the containment checks
+  apply to them.
 - `language/python` is detected from `pyproject.toml`, `setup.py`, or a
   `requirements*.txt` file. It allows pip installs, Python module invocations for pip, build,
   pytest, and unittest, and direct `pytest`.
@@ -146,6 +177,55 @@ Name profiles explicitly when the files in the task tree are not the policy you 
 
 Explicit commands and expanded profile commands are deduplicated in the effective policy.
 
+## Control native tools
+
+On Claude Code the guard hook also receives MCP tools and `EnterWorktree`, besides `Bash` and the
+file-editing tools. Other harnesses declare no such tools, so this section does not apply to them.
+
+MCP tools are denied by default. The eval agent runs without permission prompts, and
+`ENABLE_CLAUDEAI_MCP_SERVERS=false` removes only the account-level claude.ai connectors. MCP servers
+from plugins, from your user configuration, and from the project still load, so the guard is the
+only check on them. Every tool whose name starts with `mcp__` is refused unless `allow_tools` names
+it:
+
+```json
+{
+  "skill_name": "issue-triage",
+  "guard": {
+    "allow_tools": ["mcp__github"]
+  },
+  "evals": [
+    {
+      "id": "file-the-bug",
+      "prompt": "File an issue for the failing test.",
+      "expected_output": "An issue is filed."
+    }
+  ]
+}
+```
+
+An entry is one tool name (`mcp__<server>__<tool>`) or a whole server (`mcp__<server>`), matched at
+the `__` boundary. `mcp__github` allows `mcp__github__create_issue` and every other tool of the
+`github` server; it does not allow `mcp__githubx__create_issue`. A plugin's server is named
+`mcp__plugin_<plugin>_<server>`. The guard does not read what an allowed tool does, so an allowance
+grants the whole tool. A denied call reads:
+
+```text
+eval guard: blocked mcp__github__create_issue (MCP tools are not permitted in this environment)
+```
+
+Any explicit `guard` field, even one that lists only `allow_tools`, turns off automatic profile
+detection, and a per-eval `guard` field replaces the config-level one. Name `profiles` beside
+`allow_tools` when the eval also needs a packaged profile.
+
+To load the claude.ai connectors for a run, pass `--agent-env ENABLE_CLAUDEAI_MCP_SERVERS=true`
+(see `eval-magic docs isolation`). Their tools are MCP tools like any other, so the guard denies
+them unless `allow_tools` names them.
+
+`EnterWorktree` is checked as described under "Understand the two policy layers". `ExitWorktree`,
+the `Agent` tool, and the MCP resource readers (`ListMcpResourcesTool`, `ReadMcpResourceTool`) are
+not checked: none of them places a working tree or writes a file outside the task environment.
+
 ## Audit the effective policy
 
 The run preflight resolves harness support, staging, `--guard`, and `--no-guard` into one effective
@@ -160,6 +240,66 @@ differently. `detect-stray-writes` reads the frozen task policy from `dispatch.j
 same classifier after the run. A legacy dispatch without `guard_policy` uses an empty command
 policy rather than guessing which defaults applied.
 
+A command-policy denial names the refused segment of a compound command, so the agent can tell
+which part to change:
+
+```text
+eval guard: blocked Bash (command not allowed by eval guard policy: `npm install left-pad`)
+```
+
+The segment is shown with its words joined by single spaces, and is cut at 120 bytes with a
+trailing `…`. Containment denials name their reason but not the segment.
+
+Every task environment gets an empty `tmp/` directory when `run` sets it up, guarded or not. It is
+the scratch directory that the dispatch prompt and the denial message for out-of-environment
+redirects point to, and Git ignores it.
+
+Command matching is by token prefix: an `allow_commands` entry allows every command that starts
+with those tokens, so `npm run` allows `npm run <anything>`.
+
+The scanner is not a shell parser. It reads unquoted `( … )` groups and `$( … )` bodies, and it
+unwraps a shell run with `-c` or a flag cluster that contains `c`. It does not read a substitution
+inside double quotes or backticks, a script file, or a shell started with an option that takes an
+argument before `-c` (`bash -o pipefail -c`). `detect-stray-writes` audits what it cannot read after
+the run.
+
 The command policy is not a complete shell sandbox. Keep task environments isolated, inspect guard
 denials and stray-write findings during ingest, and use narrow `allow_commands` entries when the
 eval does not need every operation a tool exposes.
+
+## Read the denial records
+
+Each denied call is recorded in `guard-denials.json`, one entry per denial under its task. An entry
+holds the `timestamp`, `harness`, `tool`, and `reason` of the denial, the `resolved_targets` the
+guard computed, and the `input_keys` of the tool call. File contents, patch bodies, and the values
+of other tool inputs are never recorded.
+
+A denial of a shell tool (`Bash` and its equivalents) also carries `command`, the denied command
+text. It makes denials classifiable without reopening transcripts. The text is capped at 300 bytes;
+a longer command is cut on a UTF-8 character boundary and ends with `…`, which counts toward the
+300 bytes. Denials of other tools have no `command` field, and neither does a record written before
+the field existed.
+
+`permission-denials.json` lists every refusal the harness reported, the guard's own blocks
+included. Its entries carry the same bounded `command` under the same rules: shell-tool denials
+only, capped at 300 bytes, `…` marking a cut. A guard block therefore appears with its command in
+both files. Codex reports some refusals only with the shell invocation it ran, so a Codex `command`
+can read `/bin/zsh -lc pwd` where another harness reads `pwd`, and a multi-line Codex command is
+recorded up to its first line.
+
+Commands can contain secrets. Treat `guard-denials.json` and `permission-denials.json` with the same
+care as the transcripts.
+
+## Test a policy without recording denials
+
+`eval-magic guard <marker>` is the hook the harness calls, and it appends every denial to the denial
+log the marker names. Running it by hand against a live environment therefore adds entries to that
+environment's report. Pass `--check` to test a policy safely:
+
+```bash
+echo '{"tool_name":"Bash","tool_input":{"command":"echo x > /etc/out"}}' \
+  | eval-magic guard --check .claude/skills/.slow-powers-eval-guard.json
+```
+
+`--check` reads the same payload from stdin and prints the same verdict with the same exit code, but
+records no denial. An empty output means the call is allowed.

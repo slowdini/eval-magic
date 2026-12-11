@@ -12,10 +12,8 @@ fn assembles_multi_turn_run_using_codex_tokens_and_runner_duration() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -93,6 +91,73 @@ fn assembles_multi_turn_run_using_codex_tokens_and_runner_duration() {
     assert_eq!(timing["duration_ms"], 123);
     assert_eq!(timing["token_source"], "transcript");
     assert_eq!(timing["duration_source"], "runner");
+    // Codex reports cumulative usage on a resumed turn: the last round's, not doubled.
+    assert_eq!(
+        timing["usage"],
+        json!({"input_tokens": 20, "cache_read_tokens": 80, "output_tokens": 20})
+    );
+}
+
+/// A one-shot task has no `turns` and no responder, yet ingest still rebuilds a
+/// conversation for it. `assistant_message_matches` grades against that record,
+/// and an `expect: absent` check treats it as a complete transcript.
+#[test]
+fn a_one_shot_run_conversation_grades_assistant_message_matches() {
+    use crate::core::{AssertionTranscriptCheck, TranscriptExpectation};
+    use crate::pipeline::grade::{
+        ToolNaming, absence_unverifiable, grade_transcript_check_with_context,
+    };
+
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "one-shot",
+            condition: "with_skill",
+        }],
+    );
+    let round_dir = paths[0].outputs_dir.join("turn-1");
+    fs::create_dir_all(&round_dir).unwrap();
+    write_claude_events(&round_dir, "All tests pass.");
+
+    let result = record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), false).unwrap();
+    assert_eq!(result.recorded, 1);
+    let run = read_run(&iter, "one-shot", "with_skill");
+    let conversation = run
+        .conversation
+        .as_ref()
+        .expect("one-shot run has a conversation");
+
+    let message_check = |pattern: &str, expect| AssertionTranscriptCheck {
+        id: "msg".into(),
+        check: "assistant_message_matches".into(),
+        pattern: Some(pattern.into()),
+        must_precede: None,
+        expect,
+        must_follow: None,
+        write_pattern: None,
+        weight: None,
+    };
+    let naming = ToolNaming::without_aliases(&crate::adapters::EMPTY_TOOL_VOCABULARY);
+    let grade = |assertion: &AssertionTranscriptCheck| {
+        grade_transcript_check_with_context(
+            assertion,
+            &run.tool_invocations,
+            Some(conversation),
+            &naming,
+        )
+    };
+
+    let found = grade(&message_check("(?i)tests pass", None));
+    assert!(found.passed, "{}", found.evidence);
+    assert!(!grade(&message_check("(?i)sorry", None)).passed);
+
+    let absent = message_check("(?i)sorry", Some(TranscriptExpectation::Absent));
+    assert!(grade(&absent).passed);
+    assert_eq!(absence_unverifiable(&absent, Some(&run)), None);
+    let present_but_forbidden = message_check("tests pass", Some(TranscriptExpectation::Absent));
+    assert!(!grade(&present_but_forbidden).passed);
 }
 
 #[test]
@@ -114,8 +179,7 @@ fn one_shot_task_without_its_completion_artifact_is_skipped_as_incomplete() {
     let mut dispatch: Value =
         serde_json::from_str(&fs::read_to_string(&dispatch_path).unwrap()).unwrap();
     dispatch["tasks"][0]["conversation_path"] = json!(
-        iter.join("eval-one-shot")
-            .join("with_skill")
+        layout::cell_dir(&iter, "one-shot", "with_skill")
             .join("conversation.json")
             .to_string_lossy()
     );
@@ -148,10 +212,8 @@ fn assembles_multi_turn_run_by_summing_independent_claude_round_timing() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -192,6 +254,66 @@ fn assembles_multi_turn_run_by_summing_independent_claude_round_timing() {
     assert_eq!(timing["duration_ms"], 60_000);
     assert_eq!(timing["token_source"], "transcript");
     assert_eq!(timing["duration_source"], "transcript");
+    assert_eq!(
+        timing["usage"],
+        json!({
+            "input_tokens": 200,
+            "cache_write_tokens": 0,
+            "cache_read_tokens": 10,
+            "output_tokens": 40
+        })
+    );
+}
+
+#[test]
+fn sums_claude_round_costs_across_resumed_rounds() {
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "clarify",
+            condition: "with_skill",
+        }],
+    );
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
+    fs::write(
+        &conversation_path,
+        serde_json::to_string_pretty(&json!({
+            "status": "completed",
+            "delivered_followups": 1,
+            "events": [
+                {"type": "user_message", "ordinal": 0, "round": 1, "text": "Fix it."},
+                {"type": "assistant_message", "ordinal": 1, "round": 1, "text": "Which timezone?"},
+                {"type": "user_message", "ordinal": 2, "round": 2, "text": "US timezones."},
+                {"type": "assistant_message", "ordinal": 3, "round": 2, "text": "Done."}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    for (round, cost) in [(1, 0.25), (2, 0.5)] {
+        let round_dir = paths[0].outputs_dir.join(format!("turn-{round}"));
+        fs::create_dir_all(&round_dir).unwrap();
+        write_claude_events_with_cost(&round_dir, "unused", cost);
+    }
+    let dispatch_path = iter.join("dispatch.json");
+    let mut dispatch: Value =
+        serde_json::from_str(&fs::read_to_string(&dispatch_path).unwrap()).unwrap();
+    dispatch["tasks"][0]["conversation_path"] =
+        json!(conversation_path.to_string_lossy().to_string());
+    fs::write(
+        &dispatch_path,
+        serde_json::to_string_pretty(&dispatch).unwrap(),
+    )
+    .unwrap();
+
+    let result = record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), false).unwrap();
+    assert_eq!(result.recorded, 1);
+
+    let timing = read_timing_value(&iter, "clarify", "with_skill");
+    assert_eq!(timing["usage"]["cost_usd"], 0.75, "{timing}");
 }
 
 #[test]
@@ -205,19 +327,14 @@ fn skips_multi_turn_run_when_conversation_shows_failed_prompt_read() {
             condition: "with_skill",
         }],
     );
-    let prompt_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("dispatch-prompt.txt");
+    let prompt_path = layout::cell_dir(&iter, "clarify", "with_skill").join("dispatch-prompt.txt");
     fs::write(
         &prompt_path,
         format!("{PROMPT_SENTINEL}\n\nUser request:\nFix it."),
     )
     .unwrap();
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -270,10 +387,8 @@ fn records_runner_duration_without_partial_tokens_when_a_round_transcript_is_mis
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -313,6 +428,7 @@ fn records_runner_duration_without_partial_tokens_when_a_round_transcript_is_mis
     let timing = read_timing_value(&iter, "clarify", "with_skill");
     assert!(timing.get("total_tokens").is_none());
     assert!(timing.get("token_source").is_none());
+    assert!(timing.get("usage").is_none(), "{timing}");
     assert_eq!(timing["duration_ms"], 321);
     assert_eq!(timing["duration_source"], "runner");
 }
@@ -341,8 +457,7 @@ fn a_responder_task_without_its_completion_artifact_is_skipped_as_incomplete() {
         serde_json::from_str(&fs::read_to_string(&dispatch_path).unwrap()).unwrap();
     dispatch["tasks"][0]["responder"] = json!({ "type": "llm" });
     dispatch["tasks"][0]["conversation_path"] = json!(
-        iter.join("eval-clarify")
-            .join("with_skill")
+        layout::cell_dir(&iter, "clarify", "with_skill")
             .join("conversation.json")
             .to_string_lossy()
     );
@@ -374,10 +489,8 @@ fn records_a_run_whose_conversation_timed_out_in_a_later_round() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-clarify")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "clarify", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({
@@ -437,10 +550,8 @@ fn plan_mode_rounds_keep_their_mode_through_ingest() {
             condition: "with_skill",
         }],
     );
-    let conversation_path = iter
-        .join("eval-plan-first")
-        .join("with_skill")
-        .join("conversation.json");
+    let conversation_path =
+        layout::cell_dir(&iter, "plan-first", "with_skill").join("conversation.json");
     fs::write(
         &conversation_path,
         serde_json::to_string_pretty(&json!({

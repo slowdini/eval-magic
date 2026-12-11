@@ -38,6 +38,20 @@ Sibling collisions have two outcomes:
 - A sibling visible in only one arm is comparison-invalid because its effect cannot be separated
   from the skill under test.
 
+A sibling can also reach the subject through a relative Markdown link into the subject's
+directory (for example to `../my-skill/references/guide.md`). Staging does not rewrite links, and
+the subject sits under a slug directory in the treatment arm and is absent from the control arm.
+The link therefore either dangles or gives the control arm a path to the subject's content. When
+`--skill-dir` stages siblings, `run` scans each sibling's `*.md` files (inline and
+reference-style links; fenced code blocks are skipped) and prints one warning per file and target:
+
+```text
+⚠ sibling skill 'helper' links into the skill under test: references/a.md -> ../../my-skill/SKILL.md. The control arm can follow the link, or it dangles when the skill is not staged.
+```
+
+The run continues. To clear the warning, remove the link from the sibling or inline the text it
+points to. Links to URLs, anchors, and files outside the subject are not reported.
+
 The preflight reports two source classes in schema-v3 `plugin-shadow.json`:
 
 - `operator-environment` — global skills, enabled plugins, and other sources inherited from the
@@ -63,6 +77,33 @@ Choose one remedy:
 
 `--setting-sources project,local` is the usual first choice because it changes one dispatch without
 editing global configuration. Project-local staged skills still load under every remedy.
+
+### Keep claude.ai connectors out of eval runs
+
+Account-level claude.ai connectors are MCP servers attached to your Claude account rather than to
+the project. A `claude -p` session loads them unless told not to, so an eval agent could call
+services you have connected. The `claude-code` harness sets `ENABLE_CLAUDEAI_MCP_SERVERS=false` on
+every command it spawns for eval-agent, responder, and judge dispatches, so those connectors are
+not loaded into any of them. This holds whether a judge or responder command comes from
+`exec_template` or from its own role template (`eval-magic docs byoh`): every command gets the same
+`[dispatch.env]` exports.
+
+To load the connectors for a run, pass the variable back as an override:
+
+```bash
+eval-magic run --agent-env ENABLE_CLAUDEAI_MCP_SERVERS=true ...
+```
+
+Run-time `--agent-env` values are recorded in `conditions.json` and `dispatch.json`, so the run
+shows which setting it used. `ingest` also records the MCP servers each dispatch showed under
+`mcp_servers` in `session-surface.json`, and warns when a dispatch had one an agent could call.
+
+The variable turns off account-level connectors only. A server that comes from another source, such
+as an installed plugin, still appears in `mcp_servers` when it loads. MCP servers that a plugin
+bundles, that your user configuration declares, or that the project configures all still load. A
+guarded run denies every MCP tool unless the eval's `guard.allow_tools` names it, so those servers
+are unreachable by default; see "Control native tools" in `eval-magic docs guard`. An unguarded run
+(`--no-guard`) has no such check.
 
 ## Isolate Codex
 
@@ -119,6 +160,23 @@ OpenCode can load skills installed for other harnesses, including `~/.claude/ski
 The preflight cannot enumerate config-declared `skills.paths`, remote `skills.urls`, or the singular
 `.opencode/skill/` directory. Check those sources when the project uses them.
 
+## Isolate Antigravity
+
+Antigravity (`agy`) discovers workspace skills and plugins by walking up to the containing `.git`
+root across `.agents`, `.agent`, `_agents`, and `_agent`, alongside personal customizations under
+`~/.gemini/config/skills`, `~/.gemini/config/plugins`, and `~/.agents/skills`.
+
+| Remedy | Hides | Leaves visible | Caveat |
+| --- | --- | --- | --- |
+| Set `"userSettings": { "enablePersonalCustomizations": false }` in `~/.gemini/antigravity-cli/config.json` | Global `~/.gemini/config/{skills,plugins}` and `~/.agents/skills` | Workspace `.agents`/`.agent`/`_agents`/`_agent` roots | Applies globally until re-enabled. |
+| A clean `HOME` | Global `~/.gemini/config` and `~/.agents/skills` | Project workspace roots and authentication configured inside the workspace | Auth tokens in `~/.gemini` must be re-provided via environment credentials. |
+| Disable conflicting plugins in `~/.gemini/antigravity-cli/config.json` (`plugins.<name>.enabled = false`) | That global plugin's skills | Other global customizations and workspace roots | Does not hide un-packaged global skills. |
+| Move or rename the conflicting directory | That direct skill or plugin source | Every other source | Required for ancestor workspace skills above the task env. |
+
+Codebase tasks default to keeping project skill directories; set `codebase.exclude_skill_sources: true`
+when `.agents/skills`, `.agent/skills`, `_agents/skills`, or `_agent/skills` inside a repository
+should not contaminate comparisons. Workspace customizations override personal ones on collision.
+
 ## Declare isolation honestly
 
 After excluding every reported source from every initial and resumed eval-agent command, record the
@@ -145,7 +203,8 @@ with every follow-up. When the descriptor arrives via `--harness-file`, the gene
 and Next: commands re-emit the flag — follow them verbatim. Dropping it silently reverts to the
 un-overlaid descriptor while the declaration stands, the comparison-invalid state this guide exists
 to prevent. `dispatch` and `ingest` compare the resolved descriptor against the digest `run`
-records in `conditions.json` and warn when the two differ.
+records in `conditions.json` and warn when the two differ. A deliberate descriptor edit is
+accepted with `--accept-harness-drift`; see `eval-magic docs byoh`.
 
 Do not set it when:
 
@@ -183,11 +242,22 @@ From one task's `outputs/` directory, inspect it directly:
 jq 'select(.subtype == "init") | {plugins, skills}' claude-events.jsonl
 ```
 
-An empty array is positive evidence that no entries of that type loaded. Check the specific runtime
-ID rather than the total list length because staged and bundled skills remain present. Scripted runs
-produce an init record under each `turn-N/`; inspect a resumed turn as well.
+For `plugins` and `skills`, an empty array is positive evidence that no entries of that type loaded.
+Check the specific runtime ID rather than the total list length because staged and bundled skills
+remain present. Scripted runs produce an init record under each `turn-N/`; inspect a resumed turn
+as well.
 
-Codex and OpenCode captures do not provide the equivalent roster used by eval-magic. Verify those
+`mcp_servers` is the exception. The init event is written before account connectors attach, so an
+empty `mcp_servers` there does not show that none loaded. Claude Code later writes
+`commands_changed` events, whose `mcp__<server>__<prompt>` commands reveal servers that provide
+prompts. `session-surface.json` combines both events, so read `mcp_servers` there instead of from
+the init record. Treat it as a lower bound: a server that provides only tools may not show. Each
+entry carries the `status` the init event reported; servers that are `failed`, `needs-auth` or
+`disabled` are recorded but do not trigger the `ingest` warning.
+
+Codex, OpenCode, Cline, and Antigravity captures do not provide the equivalent roster used by
+eval-magic. They report no MCP servers either, so `ingest` writes no `session-surface.json` for
+them and cannot say whether one loaded; check each harness's own MCP configuration. Verify those
 harnesses by checking the eval-agent command `dispatch-manifest.md` says the runner will spawn,
 then use `isolates_live_sources` to record the operator assertion.
 
@@ -218,7 +288,8 @@ non-empty list:
 With a list, `--skill` selects the eval owner: the member whose `evals/` directory supplies the
 definitions and overlay files, and whose name owns the workspace and promotion destination. The
 owner must appear in the list. `--stage-name` is unavailable because one override cannot name
-several staged skills.
+several staged skills. `--neutral-prompt` does work with a list: each member is staged under its
+own name.
 
 Every treatment member is copied into the eval home before any dispatch runs, and each condition
 stages from those copies. Mode A stages all treatment members in `with_skill` and none in
@@ -237,7 +308,9 @@ jq '.skill_source' conditions.json
 ```
 
 `dirty: true` means the recorded revision alone does not identify what ran. Commit the treatment
-skills before a run whose result you intend to publish.
+skills before a run whose result you intend to publish. Uncommitted changes under a skill's
+`evals/` directory do not set `dirty`: that directory is never staged, so it is not part of what
+ran.
 
 The copy freezes the treatment, not the assertions. `grade` reads `assertions` and
 `skill_should_trigger` from the live `evals/evals.json` and everything else from the copy, because
@@ -265,6 +338,50 @@ direct one. Aliases are the ordinary case rather than an evasion: on macOS `$TMP
 `/var`, itself a link to `/private/var`, so a dispatch that builds an absolute path from its own
 environment spells one directory a different way than the runner recorded it.
 
+## Neutral dispatch prompt
+
+By default the dispatch prompt tells both arms that the task is a skill evaluation, lists the
+overlay files, and tells the treatment arm which identifier its skill is staged under and where
+its `SKILL.md` is. `eval-magic run --neutral-prompt` removes that text:
+
+- the "single test case for a skill evaluation framework" opener, in both arms;
+- the `Codebase overlay files:` list, in both arms. The files are still placed in the
+  environment, so the eval's `prompt` must name any file the agent needs;
+- the `No skill is loaded.` line a skill-free arm carries when it has neither an inventory nor
+  a `--bootstrap` file;
+- the sentences that name the staged identifier and the fallback path to the staged `SKILL.md`;
+- the lines that introduce `--bootstrap` content, which stays inside `<session-start-context>`.
+
+So that the harness resolves the skill without being told an identifier, every skill under test
+is staged under its real name (for example `.claude/skills/my-skill/`) instead of the
+`slow-powers-eval-…` slug. The skill stays in the available-skills inventory, because that
+listing is the treatment. The flag works in both modes, with a multi-skill treatment, and on
+every built-in harness. It is mutually exclusive with `--stage-name`, and `conditions.json`
+records `neutral_prompt: true`.
+
+What stays: the `Task environment:` and scratch lines, the `Instructions:` block, the
+`User request:` label, and the path of the prompt file the harness is told to read. The option
+reduces what a dispatch discloses; it does not make a dispatch indistinguishable from real use.
+
+### Real names and live copies
+
+A real name can collide with a live copy of the same skill, which the slug avoided:
+
+- On Claude Code a user-scope skill of the same name takes precedence over the project skill,
+  so the staged copy can be the one that does not load. A live copy of the subject is a
+  `comparison-invalid` finding under either naming, because the control arm can load it; the real
+  name adds no further kind of finding, and `plugin-shadow.json` reports it the same way.
+- On Claude Code a transcript cannot prove a live direct copy absent from the treatment arm,
+  because the staged copy advertises the same runtime id. Exclude the live copy with the
+  remedies above, then declare it with `isolates_live_sources`.
+- A plugin copy keeps its namespaced runtime id (`<plugin>:<skill>`), so it stays verifiable.
+- A codebase that already owns `.claude/skills/<name>` has it backed up while the run stages the
+  evaluated copy and restored at teardown, as it does for a generated slug.
+
+A harness that restricts skill names (OpenCode and Antigravity: lowercase letters, digits and
+single hyphens, at most 64 characters; Cline: lowercase letters, digits, hyphens and
+underscores) fails the run with that rule rather than renaming the skill.
+
 ## The task repository is a separate boundary
 
 Skill-source isolation is about what a dispatch can *load*. The task repository is about what it can
@@ -275,6 +392,43 @@ tree. See `eval-magic docs codebase`.
 
 The two are independent. An environment can be a faithfully isolated repository while the dispatch
 still loads a live skill source, and a shadowed skill is not made safe by the repository boundary.
+
+## What an environment's path reveals
+
+A dispatch can read its own working directory, so the path must not say which arm it is in or which
+skill is under test. Each environment lives at:
+
+```text
+<workspace>/.envs/i<N>-<hash>/env-<group>-<key>[-run-<k>]/
+```
+
+`<N>` is the iteration number. `<hash>` is a short digest of the skill name that keeps skills and
+iterations sharing one workspace apart. `<key>` is the condition's `blind_key` from
+`conditions.json`. Neither the skill name, the `iteration-N` directory nor a condition name appears
+in the path. Find an environment through `tasks[].eval_root` or `groups[].envs[].dir` in
+`dispatch.json`.
+
+That closes the routes by which a path reaches the agent: `pwd`, the `Task environment:` line, the
+first message (`.eval-magic-outputs/task/dispatch-prompt.txt`), `git config` and `git reflog` name
+nothing about the arm or the skill.
+
+Cell directories, where a judge's evidence, verdict and artifact paths live, are named by the same
+key: `eval-<id>/<key>/`. To open one by hand, take its path from `dispatch.json`
+(`tasks[].run_record_path`) or the key from `conditions.json`.
+
+It does not stop the agent reading further up. The write guard blocks writes, not reads, so a
+dispatch or a judge that lists the parents of its working directory finds the skill's directory in
+the workspace root. `<workspace>/<skill>/iteration-N/` holds `conditions.json`, which maps each key
+to its condition, along with `dispatch.json` and the skill copy (without its calibration fixtures);
+a judge's working directory is that iteration directory. The workspace root is named for the skills
+directory plus a digest, so a skills directory named after one skill carries that name into the
+root. Keys are a stable digest of the skill, the iteration and the condition, not a secret. Closing
+these reads takes read denial in the harness sandbox, which eval-magic does not provide.
+
+The staged skill's directory name is built from the iteration, the condition's key and the skill's
+name, never the condition's name. Which arm an environment belongs to is still inferable from what
+is staged, because the treatment arm holds the skill under test and the control arm does not; that
+is the experiment itself, not a leak a layout can close.
 
 ## When a source cannot be isolated
 

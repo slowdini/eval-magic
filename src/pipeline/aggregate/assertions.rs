@@ -12,6 +12,8 @@ enum AssertionCount {
     Binary {
         passed: u32,
         n: u32,
+        /// How many of the `n` results carry an `unverifiable` marker, whatever their weight.
+        unverifiable: u32,
     },
     Sampled {
         passed: u32,
@@ -58,14 +60,25 @@ impl AssertionRollup {
                 .entry(condition.to_string());
             match result {
                 GradedAssertionResult::Binary(result) => {
-                    let count =
-                        condition_counts.or_insert(AssertionCount::Binary { passed: 0, n: 0 });
-                    let AssertionCount::Binary { passed, n } = count else {
+                    let count = condition_counts.or_insert(AssertionCount::Binary {
+                        passed: 0,
+                        n: 0,
+                        unverifiable: 0,
+                    });
+                    let AssertionCount::Binary {
+                        passed,
+                        n,
+                        unverifiable,
+                    } = count
+                    else {
                         return Err(inconsistent_shape(eval_id, result.id.as_str(), condition));
                     };
                     *n += 1;
                     if result.passed {
                         *passed += 1;
+                    }
+                    if result.unverifiable.is_some() {
+                        *unverifiable += 1;
                     }
                 }
                 GradedAssertionResult::Scored(scored) => {
@@ -205,7 +218,17 @@ impl AssertionCount {
     fn to_value(&self) -> Value {
         match self {
             Self::Scored(cell) => cell.to_value(),
-            Self::Binary { passed, n } => json!({ "passed": passed, "n": n }),
+            Self::Binary {
+                passed,
+                n,
+                unverifiable,
+            } => {
+                let mut cell = json!({ "passed": passed, "n": n });
+                if *unverifiable > 0 {
+                    cell["unverifiable"] = json!(unverifiable);
+                }
+                cell
+            }
             Self::Sampled {
                 passed,
                 total,
@@ -233,4 +256,68 @@ fn inconsistent_shape(eval_id: &str, assertion_id: &str, condition: &str) -> Pip
     PipelineError::Message(format!(
         "inconsistent grading shapes for {eval_id}/{assertion_id}/{condition}: cannot combine binary, sampled, and rubric-scored assertion results"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{AssertionResult, RubricSampleResult};
+
+    /// A `defect` rubric result on a `0..=max_points` scale.
+    fn rubric_result(max_points: u32) -> GradedAssertionResult {
+        GradedAssertionResult::Scored(ScoredAssertionResult::from_samples(
+            "defect".to_string(),
+            0,
+            max_points,
+            vec![RubricSampleResult {
+                sample_index: 1,
+                points: Some(0),
+                unverifiable: None,
+                evidence: String::new(),
+                confidence: 1.0,
+            }],
+        ))
+    }
+
+    #[test]
+    fn rubric_results_spanning_different_levels_cannot_be_combined() {
+        let mut rollup = AssertionRollup::default();
+        rollup
+            .record("e1", "with_skill", &[rubric_result(2)])
+            .unwrap();
+        let error = rollup
+            .record("e1", "with_skill", &[rubric_result(3)])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "inconsistent rubric levels for e1/defect/with_skill: one grading spans 0-2 \
+                 points, another 0-3"
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_rubric_result_cannot_join_a_pass_fail_result_of_the_same_assertion() {
+        let pass_fail = GradedAssertionResult::Binary(AssertionResult {
+            id: "defect".to_string(),
+            passed: true,
+            evidence: String::new(),
+            confidence: None,
+            grader: None,
+            weight: None,
+            unverifiable: None,
+        });
+        let mut rollup = AssertionRollup::default();
+        rollup.record("e1", "with_skill", &[pass_fail]).unwrap();
+        let error = rollup
+            .record("e1", "with_skill", &[rubric_result(2)])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("inconsistent grading shapes for e1/defect/with_skill"),
+            "{error}"
+        );
+    }
 }

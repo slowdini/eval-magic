@@ -2,12 +2,15 @@
 //! bootstrap framing, and `--only` filtering.
 
 use crate::helpers::*;
+use eval_magic::core::layout;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use std::fs;
 use std::path::Path;
 
+mod dry_run;
 mod guard_provenance;
+mod teardown;
 
 #[test]
 fn missing_git_fails_before_creating_an_iteration() {
@@ -21,7 +24,7 @@ fn missing_git_fails_before_creating_an_iteration() {
         .env("PATH", &empty_path)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .failure()
         .stderr(contains(
@@ -213,26 +216,7 @@ fn teardown_preserves_iteration_with_uncommitted_results() {
         .stderr(contains("promote-baseline"));
 
     assert!(iteration_dir(&cwd).exists());
-}
-
-#[test]
-fn dry_run_skips_guard_install() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
-    skill_eval()
-        .current_dir(&cwd)
-        .args(["run", "--skill-dir"])
-        .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
-        .assert()
-        .success();
-    // Auto-arm applies, but --dry-run skips the install itself.
-    assert!(!cwd.join(".claude/settings.local.json").exists());
-    assert!(
-        !cli_env_dir(&cwd, "g1", "with_skill")
-            .join(".claude/settings.local.json")
-            .exists()
-    );
+    assert!(cli_env_dir(&cwd, "g1", "with_skill").exists());
 }
 
 #[test]
@@ -243,7 +227,7 @@ fn namespaces_agent_description_and_records_run_nonce() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -267,7 +251,7 @@ fn records_operator_declared_models_and_label_in_manifests() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .args(["--agent-model", "claude-haiku-4-5-20251001"])
         .args(["--judge-model", "claude-opus-4-8"])
         .args(["--label", "canonical-run"])
@@ -302,7 +286,7 @@ fn omitted_models_and_label_are_absent_from_conditions() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -310,7 +294,11 @@ fn omitted_models_and_label_are_absent_from_conditions() {
     assert!(conditions.get("agent_model").is_none());
     assert!(conditions.get("judge_model").is_none());
     assert!(conditions.get("label").is_none());
-    assert!(conditions.get("agent_env").is_none());
+    // Only the claude-code built-in environment is recorded; no --agent-env was given.
+    assert_eq!(
+        conditions["agent_env"],
+        serde_json::json!({ "ENABLE_CLAUDEAI_MCP_SERVERS": "false" })
+    );
     assert!(conditions.get("judge_samples").is_none());
 
     let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
@@ -332,7 +320,7 @@ fn records_a_non_default_judge_sample_count_in_manifests() {
             "new-skill",
             "--judge-samples",
             "10",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -357,7 +345,7 @@ fn bootstrap_content_prepended_before_available_skills() {
         .arg(&skill_dir)
         .args(["--skill", "mr-review", "--mode", "new-skill", "--bootstrap"])
         .arg(&bootstrap)
-        .arg("--dry-run")
+        .arg("--no-guard")
         .assert()
         .success();
 
@@ -394,7 +382,7 @@ fn runs_flag_expands_dispatches_into_run_dirs() {
             "new-skill",
             "--runs",
             "2",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success()
@@ -417,13 +405,13 @@ fn runs_flag_expands_dispatches_into_run_dirs() {
             "run.json not under its run dir: {}",
             task["run_record_path"]
         );
-        // Outputs live inside the env, namespaced per run so concurrent
-        // same-batch subagents can't collide; run-<k> is the leaf segment.
+        // Outputs live inside the env under a fixed leaf. Concurrent same-batch
+        // subagents can't collide because each run has its own env; the leaf
+        // names no eval, condition or run.
         let outputs_dir = task["outputs_dir"].as_str().unwrap();
         assert!(
-            outputs_dir.contains(".eval-magic-outputs/")
-                && outputs_dir.ends_with(&format!("run-{k}")),
-            "outputs not namespaced under env per run: {outputs_dir}"
+            outputs_dir.ends_with("/.eval-magic-outputs/task"),
+            "outputs not at the fixed task dir inside the per-run env: {outputs_dir}"
         );
         assert!(
             std::path::Path::new(outputs_dir).is_dir(),
@@ -440,10 +428,8 @@ fn runs_flag_expands_dispatches_into_run_dirs() {
         for cond in ["with_skill", "without_skill"] {
             for k in [1, 2] {
                 // Meta run dir (run.json / timing.json) above the env.
-                let run_dir = iteration_dir(&cwd)
-                    .join(format!("eval-{eval}"))
-                    .join(cond)
-                    .join(format!("run-{k}"));
+                let run_dir =
+                    layout::cell_dir(&iteration_dir(&cwd), eval, cond).join(format!("run-{k}"));
                 assert!(run_dir.is_dir(), "missing meta run dir {run_dir:?}");
             }
         }
@@ -465,7 +451,7 @@ fn runs_one_keeps_flat_single_run_layout() {
             "new-skill",
             "--runs",
             "1",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -476,13 +462,12 @@ fn runs_one_keeps_flat_single_run_layout() {
         assert!(!task["run_record_path"].as_str().unwrap().contains("/run-"));
     }
     // Flat single-run layout: the meta cond dir exists, with no run-1/ nesting.
-    let cond_dir = iteration_dir(&cwd).join("eval-e1").join("with_skill");
+    let cond_dir = layout::cell_dir(&iteration_dir(&cwd), "e1", "with_skill");
     assert!(cond_dir.is_dir());
     assert!(!cond_dir.join("run-1").exists());
-    // Outputs live inside the condition's env, flat (no run-1/ segment) for a
-    // single-run cell.
-    let out_dir =
-        cli_env_dir(&cwd, "g1", "with_skill").join(".eval-magic-outputs/eval-e1/with_skill");
+    // Outputs live inside the condition's env at the fixed task dir, with no
+    // run-1/ segment for a single-run cell.
+    let out_dir = cli_env_dir(&cwd, "g1", "with_skill").join(".eval-magic-outputs/task");
     assert!(out_dir.is_dir());
     assert!(!out_dir.join("run-1").exists());
 }
@@ -502,7 +487,7 @@ fn runs_zero_is_rejected() {
             "new-skill",
             "--runs",
             "0",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure();
@@ -523,7 +508,7 @@ fn judge_samples_zero_is_rejected() {
             "new-skill",
             "--judge-samples",
             "0",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure()
@@ -541,7 +526,7 @@ fn per_eval_runs_overrides_the_flag() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -578,7 +563,7 @@ fn only_restricts_dispatches_to_named_ids() {
             "new-skill",
             "--only",
             "e1",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success()
@@ -609,7 +594,7 @@ fn only_with_unknown_id_exits_nonzero() {
             "new-skill",
             "--only",
             "nope",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure()

@@ -8,14 +8,17 @@ use serde_json::Value;
 
 use crate::cli::command_target_args;
 use crate::core::{Assertion, CodebaseSource, Eval, EvalsConfig, Mode, RunContext};
-use crate::source::{SourceSpec, resolve as resolve_source};
+use crate::source::{SourceSpec, resolve as resolve_source, resolve_excluding};
 use crate::validation::validate_evals_config;
 
 use super::super::RunError;
 use super::super::dispatch::select_evals;
 use super::super::grouping::{GroupInput, compute_groups};
-use super::super::overlays::{overlay_file_pairs, setup_file_pairs};
+use super::super::overlays::{
+    check_mutation_sources, overlay_file_pairs, setup_file_pairs, starting_state_file_pairs,
+};
 use super::super::util::{condition_names_for, make_run_nonce, next_iteration};
+use super::start_state::validate_branch_name;
 use super::{Resolved, RunCodebase, RunOptions, RunSkill, skills_copy_root};
 
 /// Resolve every distinct codebase the selected evals declare, deduplicated so
@@ -137,12 +140,15 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
                 skill_md_path.display()
             )));
         }
-        let source = resolve_source(
+        // A skill's evals/ is never staged into a task environment, so its
+        // uncommitted changes do not count as work the run measured.
+        let source = resolve_excluding(
             &SourceSpec::Path {
                 path: path.to_string_lossy().into_owned(),
             },
             &ctx.skill_dir,
             "skill",
+            &["evals"],
         )
         .map_err(|error| RunError::msg(error.to_string()))?;
         treatments.push(super::TreatmentSkill {
@@ -178,6 +184,8 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
         .into_iter()
         .map(|mut eval| {
             eval.guard = config.guard_for(&eval).cloned();
+            eval.baseline_check = config.baseline_check_for(&eval).cloned();
+            eval.setup = config.setup_for(&eval).cloned();
             eval
         })
         .collect::<Vec<_>>();
@@ -198,21 +206,38 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
         );
     }
 
-    // Resolve held-out setup sources before creating the iteration. The files
-    // are deliberately not copied here; command grading injects them during
-    // ingest after the agent has finished.
+    // Resolve held-out setup and mutation sources before creating the
+    // iteration. The files are deliberately not copied here; command and
+    // mutation grading read them during ingest after the agent has finished.
     for ev in &selected_evals {
         for assertion in ev.assertions.as_deref().unwrap_or(&[]) {
             if let Assertion::CommandCheck(check) = assertion {
                 setup_file_pairs(check, &ctx.skill_subdir)?;
+            } else if let Assertion::MutationCheck(check) = assertion {
+                check_mutation_sources(check, &ctx.skill_subdir)?;
             }
         }
     }
 
     // Resolve overlay sources before any environment is staged, so a missing
-    // declared file fails without leaving a partial iteration behind.
+    // declared file fails without leaving a partial iteration behind. The same goes for
+    // what a `starting_state` declares: its sources, and a branch name git rejects. A name
+    // that is already taken can only be known once the environment exists.
     for eval in &selected_evals {
         overlay_file_pairs(eval, &ctx.skill_subdir)?;
+        starting_state_file_pairs(eval, &ctx.skill_subdir)?;
+        if let Some(branch) = eval
+            .starting_state
+            .as_ref()
+            .and_then(|state| state.branch.as_deref())
+        {
+            validate_branch_name(branch).map_err(|detail| {
+                RunError::msg(format!(
+                    "eval '{}': starting_state.branch {branch:?} is rejected by git: {detail}",
+                    eval.id
+                ))
+            })?;
+        }
     }
     let group_inputs: Vec<GroupInput> = selected_evals
         .iter()

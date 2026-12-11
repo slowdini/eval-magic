@@ -28,7 +28,30 @@ pub(crate) struct ParsedToolCall {
     pub cwd: Option<PathBuf>,
 }
 
-/// One compact, privacy-safe line in a task's raw guard denial JSONL log.
+/// Upper bound, in bytes, on the command text a guard denial record keeps.
+pub(crate) const MAX_RECORDED_COMMAND_BYTES: usize = 300;
+
+/// Marker that ends a recorded command cut to fit
+/// [`MAX_RECORDED_COMMAND_BYTES`]. It counts toward the bound.
+const TRUNCATION_MARKER: &str = "…";
+
+/// `command` capped at [`MAX_RECORDED_COMMAND_BYTES`] bytes: unchanged when it
+/// fits, otherwise cut on a UTF-8 character boundary and ended with
+/// [`TRUNCATION_MARKER`].
+pub(crate) fn bounded_command(command: &str) -> String {
+    if command.len() <= MAX_RECORDED_COMMAND_BYTES {
+        return command.to_string();
+    }
+    let mut end = MAX_RECORDED_COMMAND_BYTES - TRUNCATION_MARKER.len();
+    while !command.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{TRUNCATION_MARKER}", &command[..end])
+}
+
+/// One compact line in a task's raw guard denial JSONL log: metadata plus, for
+/// shell-tool denials, the bounded command text. File contents and other tool
+/// input values are never recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GuardDenialRecord {
@@ -38,6 +61,9 @@ pub(crate) struct GuardDenialRecord {
     pub reason: String,
     pub resolved_targets: Vec<String>,
     pub input_keys: Vec<String>,
+    /// The denied command, for shell-tool denials only; see [`bounded_command`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 /// Extract the tool name, input, and invocation cwd from a PreToolUse hook
@@ -58,6 +84,13 @@ pub(crate) fn parse_tool_call(payload: &str) -> Option<ParsedToolCall> {
                 .and_then(|tool| tool.get("name"))
                 .and_then(Value::as_str)
         })
+        .or_else(|| {
+            parsed
+                .get("toolCall")
+                .and_then(Value::as_object)
+                .and_then(|tc| tc.get("name"))
+                .and_then(Value::as_str)
+        })
         .unwrap_or("")
         .to_string();
 
@@ -65,6 +98,12 @@ pub(crate) fn parse_tool_call(payload: &str) -> Option<ParsedToolCall> {
         parsed
             .get("tool_input")
             .or_else(|| parsed.get("input"))
+            .or_else(|| {
+                parsed
+                    .get("toolCall")
+                    .and_then(Value::as_object)
+                    .and_then(|tc| tc.get("args"))
+            })
             .cloned()
             .unwrap_or(Value::Null),
         &parsed,
@@ -95,5 +134,31 @@ fn merge_top_level_files(input: Value, parsed: &Value) -> Value {
             Value::Object(obj)
         }
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_tool_call_reads_antigravity_tool_call_shape() {
+        let parsed = parse_tool_call(
+            &json!({
+                "cwd": "/work",
+                "hookEventName": "PreToolUse",
+                "toolCall": {
+                    "id": "t1",
+                    "name": "run_command",
+                    "args": { "CommandLine": "ls" }
+                }
+            })
+            .to_string(),
+        )
+        .expect("antigravity payload parses");
+        assert_eq!(parsed.tool_name, "run_command");
+        assert_eq!(parsed.tool_input, json!({ "CommandLine": "ls" }));
+        assert_eq!(parsed.cwd, Some(PathBuf::from("/work")));
     }
 }

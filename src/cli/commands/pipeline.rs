@@ -4,11 +4,11 @@
 
 use anyhow::bail;
 
-use crate::cli::args::{CommonArgs, GradeArgs};
+use crate::cli::args::{CommonArgs, GradeArgs, IngestArgs, RecordRunsArgs};
 use crate::cli::command_target_args;
 use crate::cli::run;
 use crate::cli::{
-    harness_descriptor_drift_warning, iteration_dir, resolve_iteration, run_context_from,
+    iteration_dir, report_harness_descriptor_drift, resolve_iteration, run_context_from,
     staged_env_roots,
 };
 use crate::core::RunContext;
@@ -42,12 +42,15 @@ fn run_step(step: &run::steps::StepCommand) -> anyhow::Result<()> {
         workspace_dir: step.workspace_dir.clone(),
         only: None,
         skip: None,
-        overwrite: false,
     };
     let result = match step.kind {
-        StepKind::RecordRuns => run_record_runs(common),
+        StepKind::RecordRuns { overwrite } => run_record_runs(RecordRunsArgs { common, overwrite }),
         StepKind::DetectStrayWrites => run_detect_stray_writes(common),
-        StepKind::Grade { finalize } => run_grade(GradeArgs { common, finalize }),
+        StepKind::Grade { finalize } => run_grade(GradeArgs {
+            common,
+            finalize,
+            overwrite: false,
+        }),
         StepKind::Aggregate => run_aggregate(common),
     };
     if let Err(e) = &result {
@@ -58,23 +61,22 @@ fn run_step(step: &run::steps::StepCommand) -> anyhow::Result<()> {
 
 /// Run the post-dispatch chain (record-runs → detect-stray-writes → grade) and
 /// stop at the judge hand-off.
-pub(crate) fn run_ingest(args: CommonArgs) -> anyhow::Result<()> {
-    let ctx = run_context_from(&args)?;
-    let iteration = resolve_iteration(&ctx, args.iteration)?;
+pub(crate) fn run_ingest(args: IngestArgs) -> anyhow::Result<()> {
+    let ctx = run_context_from(&args.common)?;
+    let iteration = resolve_iteration(&ctx, args.common.iteration)?;
     let dir = ctx
         .workspace_root
         .join(&ctx.skill_name)
         .join(format!("iteration-{iteration}"));
-    if let Some(warning) = harness_descriptor_drift_warning(&ctx, &dir) {
-        eprintln!("⚠ {warning}");
-    }
+    report_harness_descriptor_drift(&ctx, &dir, iteration, args.accept_harness_drift)?;
 
     let steps = run::steps::build_ingest_commands(&run::steps::StepParams {
-        skill_dir: args.skill_dir.as_deref(),
-        skill: args.skill.as_deref(),
+        skill_dir: args.common.skill_dir.as_deref(),
+        skill: args.common.skill.as_deref(),
         iteration,
         harness: ctx.harness,
-        workspace_dir: args.workspace_dir.as_deref(),
+        workspace_dir: args.common.workspace_dir.as_deref(),
+        overwrite_records: args.overwrite,
     });
     if let Some(failed) = run::steps::run_steps(&steps, run_step) {
         bail!(
@@ -114,6 +116,7 @@ pub(crate) fn run_finalize(args: CommonArgs) -> anyhow::Result<()> {
         iteration,
         harness: ctx.harness,
         workspace_dir: args.workspace_dir.as_deref(),
+        ..Default::default()
     });
     if let Some(failed) = run::steps::run_steps(&steps, run_step) {
         bail!("finalize stopped at '{failed}'. Fix the failure and re-run finalize.");
@@ -142,9 +145,9 @@ pub(crate) fn run_finalize(args: CommonArgs) -> anyhow::Result<()> {
 
 /// Assemble `run.json` + `timing.json` for every task in the iteration's
 /// `dispatch.json`.
-pub(crate) fn run_record_runs(args: CommonArgs) -> anyhow::Result<()> {
-    let ctx = run_context_from(&args)?;
-    let iteration = resolve_iteration(&ctx, args.iteration)?;
+pub(crate) fn run_record_runs(args: RecordRunsArgs) -> anyhow::Result<()> {
+    let ctx = run_context_from(&args.common)?;
+    let iteration = resolve_iteration(&ctx, args.common.iteration)?;
     let dir = iteration_dir(&ctx, Some(iteration))?;
     let result = pipeline::record_runs(&dir, iteration, ctx.harness, args.overwrite)?;
 
@@ -167,6 +170,9 @@ pub(crate) fn run_record_runs(args: CommonArgs) -> anyhow::Result<()> {
         eprintln!("{warning}");
     }
     if let Some(warning) = result.permission_denial_warning() {
+        eprintln!("{warning}");
+    }
+    if let Some(warning) = result.mcp_server_warning() {
         eprintln!("{warning}");
     }
     Ok(())
@@ -286,6 +292,7 @@ fn assertion_source_summary(instrument: &pipeline::GradingInstrument) -> String 
 /// meta-check); `--finalize` folds judge responses into `grading.json`.
 pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
     let common = args.common;
+    let overwrite = args.overwrite;
     let ctx = run_context_from(&common)?;
     let iteration = resolve_iteration(&ctx, common.iteration)?;
     let dir = iteration_dir(&ctx, Some(iteration))?;
@@ -321,7 +328,7 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
             eprintln!("⚠ {w}");
         }
         println!(
-            "\nFinalized: {} substantive assertion(s) graded, {} skill-invocation meta-check(s) graded, {} transcript_check unverifiable (empty tool_invocations).",
+            "\nFinalized: {} substantive assertion(s) graded, {} skill-invocation meta-check(s) graded, {} transcript_check unverifiable (no tool calls recorded, or an absence check on an incomplete transcript).",
             s.total_graded, s.total_meta_graded, s.total_unverifiable
         );
         if s.rubric_unverifiable > 0 {
@@ -330,10 +337,34 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
                 s.rubric_unverifiable
             );
         }
+        if s.check_unverifiable > 0 {
+            println!(
+                "{} command_check unverifiable (timed out or could not run), counted as failed and tallied separately.",
+                s.check_unverifiable
+            );
+        }
+        if s.mutation_unverifiable > 0 {
+            println!(
+                "{} mutation_check unverifiable (timed out, could not run, or inconclusive), counted as failed in pass_rate and tallied separately.",
+                s.mutation_unverifiable
+            );
+        }
         if s.meta_failures > 0 {
             eprintln!(
                 "\n⚠ {} run(s) failed the skill-invocation meta-check. Substantive results for those runs may be unreliable.",
                 s.meta_failures
+            );
+        }
+        if s.unexpected_invocations > 0 {
+            eprintln!(
+                "\n⚠ {} run(s) used the skill on an eval marked skill_should_trigger: false.",
+                s.unexpected_invocations
+            );
+        }
+        if s.meta_unverifiable > 0 {
+            eprintln!(
+                "\n⚠ {} run(s) on a skill_should_trigger: false eval could not be checked for non-invocation (incomplete transcript or no deterministic signal).",
+                s.meta_unverifiable
             );
         }
         let target_args = command_target_args(&ctx);
@@ -347,14 +378,34 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
             "Diff scope: {} measured, {} reused, {} missing baseline, {} shared environment",
             diffs.measured, diffs.reused, diffs.missing_baseline, diffs.shared_environment
         );
-        let commands = pipeline::grade_command_checks(&dir, &instrument, common.overwrite)?;
+        let commands = pipeline::grade_command_checks(&dir, &instrument, overwrite)?;
         if commands.executed + commands.reused + commands.skipped_incomplete > 0 {
+            // Named only when there is one, so a run with none reads exactly as before.
+            let unverifiable = if commands.unverifiable > 0 {
+                format!(", {} unverifiable", commands.unverifiable)
+            } else {
+                String::new()
+            };
             println!(
-                "Command checks: {} executed, {} reused, {} failed, {} skipped (missing run.json)",
+                "Command checks: {} executed, {} reused, {} failed{unverifiable}, {} skipped (missing run.json)",
                 commands.executed, commands.reused, commands.failed, commands.skipped_incomplete
             );
         }
         for w in &commands.warnings {
+            eprintln!("⚠ {w}");
+        }
+        let mutations = pipeline::grade_mutation_checks(&dir, &instrument, overwrite)?;
+        if mutations.executed + mutations.reused + mutations.skipped_incomplete > 0 {
+            println!(
+                "Mutation checks: {} executed, {} reused, {} failed, {} unverifiable, {} skipped (missing run.json)",
+                mutations.executed,
+                mutations.reused,
+                mutations.failed,
+                mutations.unverifiable,
+                mutations.skipped_incomplete
+            );
+        }
+        for w in &mutations.warnings {
             eprintln!("⚠ {w}");
         }
         let s = pipeline::emit_judge_tasks(&gctx)?;
@@ -375,7 +426,7 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
         let target_args = command_target_args(&ctx);
         let judge_guidance = judge_dispatch_guidance(&ctx, iteration);
         println!(
-            "\nNext: {judge_guidance}\nThen run: eval-magic grade{target_args} --iteration {iteration} --finalize"
+            "\nNext: {judge_guidance}\nThen run: eval-magic finalize{target_args} --iteration {iteration}"
         );
     }
     Ok(())

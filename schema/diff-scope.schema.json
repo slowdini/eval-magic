@@ -2,39 +2,94 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://slow-powers.dev/schemas/diff-scope.schema.json",
   "title": "Diff Scope Metrics",
-  "description": "Runner-owned final-environment diff evidence for one eval run. Git measures the complete task environment against the refs/eval-magic/baseline ref its environment was marked with, honoring the codebase's own .gitignore and the .eval-magic-outputs framework exclusion. Lives beside run.json as diff-scope.json, with the diff itself in diff.patch.",
+  "description": "Runner-owned diff evidence for one eval run. Lives beside run.json as diff-scope.json. Each entry of diffs is a tree measured with Git from a base commit; the environment entry is the complete task environment against the refs/eval-magic/baseline ref it was marked with, honoring the codebase's own .gitignore and the .eval-magic-outputs framework exclusion, and its patch is diff.patch. The top-level counters are the sums over diffs.",
   "type": "object",
-  "required": ["files_touched", "lines_added", "lines_removed", "hunks"],
+  "required": ["files_touched", "lines_added", "lines_removed", "hunks", "diffs"],
   "additionalProperties": false,
   "properties": {
-    "files_touched": { "type": "integer", "minimum": 0 },
-    "lines_added": { "type": "integer", "minimum": 0, "description": "Lines inserted, as git diff --numstat counts them. A binary file contributes none." },
-    "lines_removed": { "type": "integer", "minimum": 0, "description": "Lines deleted, as git diff --numstat counts them. A binary file contributes none." },
-    "hunks": { "type": "integer", "minimum": 0, "description": "Contiguous non-equal operation groups, counted at zero context." },
-    "files": {
+    "files_touched": { "type": "integer", "minimum": 0, "description": "Files changed, summed over diffs." },
+    "lines_added": { "type": "integer", "minimum": 0, "description": "Lines inserted, summed over diffs, as git diff --numstat counts them. A binary file contributes none." },
+    "lines_removed": { "type": "integer", "minimum": 0, "description": "Lines deleted, summed over diffs, as git diff --numstat counts them. A binary file contributes none." },
+    "hunks": { "type": "integer", "minimum": 0, "description": "Contiguous non-equal operation groups, counted at zero context, summed over diffs." },
+    "diffs": {
       "type": "array",
-      "description": "Every changed file, ordered by path as Git reports them. Omitted for iterations created before the changed-file list.",
-      "items": {
-        "type": "object",
-        "required": ["path", "status", "lines_added", "lines_removed"],
-        "additionalProperties": false,
-        "properties": {
-          "path": { "type": "string", "description": "Environment-relative path, spelled with forward slashes as Git spells it." },
-          "status": { "type": "string", "enum": ["added", "modified", "deleted"] },
-          "lines_added": { "type": "integer", "minimum": 0 },
-          "lines_removed": { "type": "integer", "minimum": 0 }
-        }
-      }
+      "minItems": 1,
+      "description": "One entry per diff. The first is always the environment diff.",
+      "items": { "$ref": "#/definitions/diff" }
     },
-    "patch": {
+    "omitted": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Worktrees (path) and branches (full ref name) that moved but were not diffed because the run had more than 16 other diffs. They are listed unmeasured, in diff order. Absent when nothing was left out."
+    }
+  },
+  "definitions": {
+    "objectId": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" },
+    "diff": {
       "type": "object",
-      "description": "The captured diff beside this record. Omitted for iterations created before patch capture.",
-      "required": ["path", "bytes", "truncated"],
+      "required": ["kind", "name", "base", "head", "tree", "files_touched", "lines_added", "lines_removed", "hunks", "files", "patch"],
       "additionalProperties": false,
       "properties": {
-        "path": { "type": "string", "description": "Run-relative name of the patch file." },
-        "bytes": { "type": "integer", "minimum": 0, "description": "Size of the written patch, including any truncation marker." },
-        "truncated": { "type": "boolean", "description": "True when the diff exceeded the capture cap and the file carries a marker in place of the rest." }
+        "kind": { "type": "string", "enum": ["environment", "worktree", "ref"], "description": "environment: the task environment's working tree. worktree: a linked worktree other than the environment root. ref: a local branch or refs/stash that moved past the baseline and is checked out nowhere." },
+        "name": { "type": "string", "description": "`.` for the environment. For a worktree, its path relative to the environment root (absolute when it lies outside). For a ref, its full ref name." },
+        "branch": { "type": "string", "description": "Short branch name the diff's source was on. Absent when detached and for ref diffs." },
+        "base": { "$ref": "#/definitions/objectId", "description": "Commit the diff is measured from." },
+        "head": { "$ref": "#/definitions/objectId", "description": "Commit the diff's source sat on: HEAD for the environment, the worktree's HEAD, the ref's tip." },
+        "tree": { "$ref": "#/definitions/objectId", "description": "Tree measured. git diff <base> <tree>, run in the environment, reproduces the patch." },
+        "files_touched": { "type": "integer", "minimum": 0, "description": "Files changed in this diff." },
+        "lines_added": { "type": "integer", "minimum": 0, "description": "Lines inserted in this diff." },
+        "lines_removed": { "type": "integer", "minimum": 0, "description": "Lines deleted in this diff." },
+        "hunks": { "type": "integer", "minimum": 0, "description": "Contiguous non-equal operation groups in this diff, counted at zero context." },
+        "files": {
+          "type": "array",
+          "description": "Every changed file, ordered by path as Git reports them.",
+          "items": {
+            "type": "object",
+            "required": ["path", "status", "lines_added", "lines_removed"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string", "description": "Path relative to the diff's own root, spelled with forward slashes as Git spells it." },
+              "status": { "type": "string", "enum": ["added", "modified", "deleted"] },
+              "lines_added": { "type": "integer", "minimum": 0 },
+              "lines_removed": { "type": "integer", "minimum": 0 },
+              "final_content": {
+                "description": "The final text of a modified regular file, captured with the diff because the environment may be gone when a judge reads the evidence, and held-out setup files are injected into it first. Present only for modified files whose new mode is 100644 or 100755; added, deleted, symlinked and gitlink entries have none (an added file's text is in the patch). Limits: 16 KiB per file; 64 files and 96 KiB of text per run, spent in diff order.",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["bytes", "text"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "bytes": { "type": "integer", "minimum": 0, "description": "Size of the file's blob." },
+                      "text": { "type": "string", "description": "The file's text: valid UTF-8 without a NUL byte." }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["bytes", "omitted"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "bytes": { "type": "integer", "minimum": 0, "description": "Size of the file's blob." },
+                      "omitted": { "type": "string", "enum": ["too_large", "not_text", "run_cap"], "description": "too_large: over 16 KiB. not_text: not valid UTF-8, or has a NUL byte. run_cap: the run had already kept 64 files or 96 KiB, so the file was not examined." }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "patch": {
+          "type": "object",
+          "description": "The captured diff beside this record.",
+          "required": ["path", "bytes", "truncated"],
+          "additionalProperties": false,
+          "properties": {
+            "path": { "type": "string", "description": "Run-relative name of the patch file." },
+            "bytes": { "type": "integer", "minimum": 0, "description": "Size of the written patch, including any truncation marker." },
+            "truncated": { "type": "boolean", "description": "True when the diff exceeded the capture cap and the file carries a marker in place of the rest." }
+          }
+        }
       }
     }
   }

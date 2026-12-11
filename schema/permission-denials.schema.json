@@ -70,7 +70,11 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string" },
-          "description": "Keys of the refused tool input. Values are deliberately omitted so a refused write cannot spill file contents into the report."
+          "description": "Keys of the refused tool input. Values are deliberately omitted so a refused write cannot spill file contents into the report; the one exception is `command` for shell tools."
+        },
+        "command": {
+          "type": "string",
+          "description": "The refused command text, recorded for shell-tool denials only (Bash and equivalents). At most 300 bytes; a longer command is cut on a UTF-8 character boundary and ends with a … marker that counts toward the 300 bytes. Absent for every other tool. Codex reports some refusals with the shell invocation it ran, so its value can be shell-wrapped."
         },
         "guard_attributed": {
           "type": "boolean",

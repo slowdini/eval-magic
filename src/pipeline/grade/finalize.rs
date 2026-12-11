@@ -2,11 +2,12 @@
 //!
 //! For each
 //! `(eval, condition)` it grades `transcript_check` assertions directly, folds in
-//! persisted `command_check` results, deterministic `diff_scope` thresholds,
-//! the `llm_judge` responses written by the orchestrator (a missing response
+//! persisted `command_check` and `mutation_check` results, deterministic
+//! `diff_scope` thresholds, the `llm_judge` responses written by the orchestrator (a missing response
 //! fails only that verdict), and `rubric_judge` point verdicts (a missing or
-//! unusable one is unverifiable, never 0), assembles the skill-invocation meta
-//! result, and writes a schema-valid `grading.json` with binary or sampled vote
+//! unusable one is unverifiable, never 0), assembles the skill meta result
+//! (`__skill_invoked`, or `__skill_not_invoked` for a `skill_should_trigger: false`
+//! eval), and writes a schema-valid `grading.json` with binary or sampled vote
 //! summaries plus, when rubrics were graded, a separate score summary.
 
 use std::fs;
@@ -15,13 +16,14 @@ use serde::Deserialize;
 
 use crate::adapters::{adapter_for, all_tool_vocabulary};
 use crate::core::fs::write_json;
+use crate::core::layout;
 use crate::core::{
-    Assertion, AssertionResult, BinaryGradingSummary, GradedAssertionResult, Grader, GradingResult,
+    Assertion, AssertionResult, CheckUnverifiable, GradedAssertionResult, Grader, GradingResult,
     GradingSummary, JudgeSampleResult, JudgeVotes, MetaResult, MetaSummary, RunRecord,
-    SKILL_INVOKED_META_ID, SampledAssertionResult, SampledGradingSummary, ScoreSummary,
-    ToolInvocation,
+    SKILL_INVOKED_META_ID, SKILL_NOT_INVOKED_META_ID, SampledAssertionResult, ScoreSummary,
+    SkillUseVia, ToolInvocation, TranscriptExpectation,
 };
-use crate::pipeline::DiffScopeMetrics;
+use crate::pipeline::DiffScopeRecord;
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::slots::run_slots;
 use crate::validation::{SchemaName, validate_against_schema};
@@ -29,9 +31,14 @@ use crate::validation::{SchemaName, validate_against_schema};
 use super::GradeContext;
 use super::command_check::CommandCheckResult;
 use super::diff_scope::grade_diff_scope;
+use super::judge_sample_count;
 use super::judge_tasks::meta_response_stem;
+use super::mutation_check::MutationCheckResult;
+use super::non_invocation_run::{NonInvocationRun, classify_non_invocation_run};
 use super::rubric_verdict::grade_rubric_judge;
-use super::transcript_check::{ToolNaming, grade_transcript_check_with_context};
+use super::transcript_check::{
+    ToolNaming, absence_unverifiable, grade_transcript_check_with_context, unverifiable_absence,
+};
 
 /// What finalize graded, for the CLI summary.
 #[derive(Debug, Default, Clone)]
@@ -39,9 +46,20 @@ pub struct FinalizeSummary {
     pub total_graded: usize,
     pub total_meta_graded: usize,
     pub total_unverifiable: usize,
+    /// `command_check` results that established neither a pass nor a failure; not in
+    /// `total_graded`.
+    pub check_unverifiable: usize,
+    /// `mutation_check` results that established neither a pass nor a failure; not in
+    /// `total_graded`.
+    pub mutation_unverifiable: usize,
     /// `rubric_judge` assertions left with no verified verdict.
     pub rubric_unverifiable: usize,
     pub meta_failures: usize,
+    /// Runs of a `skill_should_trigger: false` eval in which a treatment skill was used.
+    pub unexpected_invocations: usize,
+    /// Runs of a `skill_should_trigger: false` eval whose non-invocation could not be
+    /// confirmed: no skill was seen in use, but the evidence cannot show absence.
+    pub meta_unverifiable: usize,
     /// Per-item detail behind the counters above (which judge response was
     /// missing). Collected here rather than printed so the stage stays silent
     /// and the CLI owns every user-facing line.
@@ -60,6 +78,14 @@ struct JudgeResponse {
     confidence: Option<f64>,
     #[serde(default)]
     grader: Option<Grader>,
+    /// How a code-checked skill-invocation result found the skill in use;
+    /// absent from every other verdict.
+    #[serde(default)]
+    via: Option<SkillUseVia>,
+    /// Set by the code-checked non-invocation check when it could not establish a verdict;
+    /// absent from every other verdict.
+    #[serde(default)]
+    unverifiable: Option<CheckUnverifiable>,
 }
 
 /// Fold runner checks and judge responses into a `grading.json` per
@@ -101,7 +127,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
         let has_assertions = !assertions.is_empty();
 
         for (cond, condition_skills, multi_skill) in &conds {
-            let cond_dir = ctx.iteration_dir.join(format!("eval-{}", ev.id)).join(cond);
+            let cond_dir = layout::cell_dir(ctx.iteration_dir, &ev.id, cond);
             if !cond_dir.exists() {
                 continue;
             }
@@ -132,19 +158,25 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 let conversation = run_record
                                     .as_ref()
                                     .and_then(|run| run.conversation.as_ref());
-                                assertion_results.push(
-                                    grade_transcript_check_with_context(
+                                let absence_gap = absence_unverifiable(tc, run_record.as_ref());
+                                let result = match &absence_gap {
+                                    Some(reason) => unverifiable_absence(&tc.id, reason),
+                                    None => grade_transcript_check_with_context(
                                         tc,
                                         invocations,
                                         conversation,
                                         &naming,
-                                    )
-                                    .into(),
-                                );
-                                let unverifiable = match tc.check.as_str() {
-                                    "assistant_message_matches" => conversation.is_none(),
-                                    _ => invocations.is_empty(),
+                                    ),
                                 };
+                                // An absence check is unverifiable exactly when it carries the
+                                // marker; a presence check is when its transcript is empty.
+                                let unverifiable = result.unverifiable.is_some()
+                                    || (tc.expect != Some(TranscriptExpectation::Absent)
+                                        && match tc.check.as_str() {
+                                            "assistant_message_matches" => conversation.is_none(),
+                                            _ => invocations.is_empty(),
+                                        });
+                                assertion_results.push(result.into());
                                 if unverifiable {
                                     summary.total_unverifiable += 1;
                                 } else {
@@ -153,7 +185,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                             }
                             Assertion::LlmJudge(j) => {
                                 let sample_count =
-                                    j.samples.or(ctx.conditions.judge_samples).unwrap_or(1);
+                                    judge_sample_count(j.samples, ctx.conditions.judge_samples);
                                 if sample_count > 1 {
                                     let mut judge_samples =
                                         Vec::with_capacity(sample_count as usize);
@@ -203,6 +235,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                                     .powf(f64::from(sample_count)),
                                             },
                                             judge_samples,
+                                            weight: None,
                                         },
                                     ));
                                     summary.total_graded += 1;
@@ -225,6 +258,8 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                             ),
                                             confidence: Some(0.0),
                                             grader: Some(Grader::LlmJudge),
+                                            weight: None,
+                                            unverifiable: None,
                                         }
                                         .into(),
                                     );
@@ -239,14 +274,18 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                         evidence: response.evidence.unwrap_or_default(),
                                         confidence: Some(response.confidence.unwrap_or(0.0)),
                                         grader: Some(Grader::LlmJudge),
+                                        weight: None,
+                                        unverifiable: None,
                                     }
                                     .into(),
                                 );
                                 summary.total_graded += 1;
                             }
                             Assertion::RubricJudge(rubric) => {
-                                let sample_count =
-                                    rubric.samples.or(ctx.conditions.judge_samples).unwrap_or(1);
+                                let sample_count = judge_sample_count(
+                                    rubric.samples,
+                                    ctx.conditions.judge_samples,
+                                );
                                 let result = grade_rubric_judge(
                                     rubric,
                                     sample_count,
@@ -276,6 +315,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                     &serde_json::from_str(&fs::read_to_string(&result_path)?)?,
                                     &result_path.to_string_lossy(),
                                 )?;
+                                let unverifiable = result.unverifiable;
                                 assertion_results.push(
                                     AssertionResult {
                                         id: check.id.clone(),
@@ -283,10 +323,51 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                         evidence: result.evidence,
                                         confidence: Some(1.0),
                                         grader: Some(Grader::CommandCheck),
+                                        weight: None,
+                                        unverifiable,
                                     }
                                     .into(),
                                 );
-                                summary.total_graded += 1;
+                                if unverifiable.is_some() {
+                                    summary.check_unverifiable += 1;
+                                } else {
+                                    summary.total_graded += 1;
+                                }
+                            }
+                            Assertion::MutationCheck(check) => {
+                                let result_path = slot
+                                    .dir
+                                    .join("mutation-checks")
+                                    .join(format!("{}.json", check.id));
+                                if !result_path.exists() {
+                                    return Err(PipelineError::Message(format!(
+                                        "missing mutation_check result: {}. Run ingest (or grade without --finalize) before finalize.",
+                                        result_path.display()
+                                    )));
+                                }
+                                let result: MutationCheckResult = validate_against_schema(
+                                    SchemaName::MutationCheck,
+                                    &serde_json::from_str(&fs::read_to_string(&result_path)?)?,
+                                    &result_path.to_string_lossy(),
+                                )?;
+                                let unverifiable = result.unverifiable;
+                                assertion_results.push(
+                                    AssertionResult {
+                                        id: check.id.clone(),
+                                        passed: result.passed,
+                                        evidence: result.evidence,
+                                        confidence: Some(1.0),
+                                        grader: Some(Grader::MutationCheck),
+                                        weight: None,
+                                        unverifiable,
+                                    }
+                                    .into(),
+                                );
+                                if unverifiable.is_some() {
+                                    summary.mutation_unverifiable += 1;
+                                } else {
+                                    summary.total_graded += 1;
+                                }
                             }
                             Assertion::DiffScope(check) => {
                                 let result_path = slot.dir.join("diff-scope.json");
@@ -296,129 +377,120 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                         result_path.display()
                                     )));
                                 }
-                                let metrics: DiffScopeMetrics = validate_against_schema(
+                                let record: DiffScopeRecord = validate_against_schema(
                                     SchemaName::DiffScope,
                                     &serde_json::from_str(&fs::read_to_string(&result_path)?)?,
                                     &result_path.to_string_lossy(),
                                 )?;
-                                assertion_results.push(grade_diff_scope(check, metrics).into());
+                                assertion_results.push(grade_diff_scope(check, &record).into());
                                 summary.total_graded += 1;
                             }
                         }
                     }
+                    // Every arm above pushes exactly one result per assertion, in assertion
+                    // order, so the authored weights line up by position.
+                    debug_assert_eq!(assertions.len(), assertion_results.len());
+                    for (assertion, result) in assertions.iter().zip(assertion_results.iter_mut()) {
+                        result.set_weight(assertion.weight());
+                    }
                 }
 
-                // Mirror the emit gate: negative evals carry no meta-check.
+                // Mirror the emit gate: a positive eval is graded by `__skill_invoked`, a
+                // negative one (skill_should_trigger: false) by `__skill_not_invoked`.
+                let negative = ev.skill_should_trigger == Some(false);
+                let meta_id = if negative {
+                    SKILL_NOT_INVOKED_META_ID
+                } else {
+                    SKILL_INVOKED_META_ID
+                };
                 let mut meta_results: Vec<MetaResult> = Vec::new();
                 let mut scalar_meta_failed = false;
-                if !condition_skills.is_empty() && ev.skill_should_trigger != Some(false) {
+                if !condition_skills.is_empty() {
                     for (index, skill_name) in condition_skills.iter().enumerate() {
-                        let stem = meta_response_stem(index, *multi_skill);
+                        let stem = meta_response_stem(meta_id, index, *multi_skill);
                         let response_path = judge_responses_dir.join(format!("{stem}.json"));
                         if response_path.exists() {
                             let response: JudgeResponse =
                                 serde_json::from_str(&fs::read_to_string(&response_path)?)?;
                             let passed = response.passed;
                             meta_results.push(MetaResult {
-                                id: SKILL_INVOKED_META_ID.to_string(),
+                                id: meta_id.to_string(),
                                 skill_name: (*multi_skill).then(|| skill_name.clone()),
                                 passed,
+                                via: response.via,
                                 evidence: response.evidence.unwrap_or_default(),
                                 confidence: Some(response.confidence.unwrap_or(0.0)),
                                 grader: Some(response.grader.unwrap_or(Grader::LlmJudge)),
+                                unverifiable: response.unverifiable,
                             });
-                            summary.total_meta_graded += 1;
-                            scalar_meta_failed |= !*multi_skill && !passed;
+                            if response.unverifiable.is_none() {
+                                summary.total_meta_graded += 1;
+                            }
+                            scalar_meta_failed |= !negative && !*multi_skill && !passed;
                         } else {
-                            summary.warnings.push(if *multi_skill {
-                                format!(
-                                    "missing skill-invocation meta response for '{}': {}",
-                                    skill_name,
-                                    response_path.display()
-                                )
+                            // A missing response is a gap in the evidence. For a negative eval
+                            // that makes the member unverifiable, never a pass.
+                            let (kind, source) = if negative {
+                                ("skill-non-invocation", "meta")
                             } else {
-                                format!(
-                                    "missing skill-invocation meta response: {}",
-                                    response_path.display()
-                                )
+                                ("skill-invocation", "meta judge")
+                            };
+                            let path = response_path.display();
+                            summary.warnings.push(if *multi_skill {
+                                format!("missing {kind} meta response for '{skill_name}': {path}")
+                            } else {
+                                format!("missing {kind} meta response: {path}")
                             });
                             meta_results.push(MetaResult {
-                                id: SKILL_INVOKED_META_ID.to_string(),
+                                id: meta_id.to_string(),
                                 skill_name: (*multi_skill).then(|| skill_name.clone()),
                                 passed: false,
-                                evidence: format!(
-                                    "meta judge response missing at {}",
-                                    response_path.display()
-                                ),
+                                via: None,
+                                evidence: format!("{source} response missing at {path}"),
                                 confidence: Some(0.0),
-                                grader: Some(Grader::LlmJudge),
+                                grader: Some(if negative {
+                                    Grader::TranscriptCheck
+                                } else {
+                                    Grader::LlmJudge
+                                }),
+                                unverifiable: negative
+                                    .then_some(CheckUnverifiable::EvidenceIncomplete),
                             });
                         }
                     }
                 }
-
-                // Rubric scores are their own endpoint: the pass/fail summary
-                // covers only pass/fail results, so adding a rubric assertion
-                // never moves a run's pass rate.
-                let pass_fail: Vec<&GradedAssertionResult> = assertion_results
-                    .iter()
-                    .filter(|result| result.is_pass_fail())
-                    .collect();
-                let score_summary = ScoreSummary::from_results(&assertion_results);
-                let total = pass_fail.len() as u32;
-                let meta_len = meta_results.len() as u32;
-                let meta_passed = meta_results.iter().filter(|r| r.passed).count() as u32;
-                let has_meta = !meta_results.is_empty();
-                let skill_invoked = has_meta.then(|| meta_results.iter().any(|r| r.passed));
-                if (*multi_skill && skill_invoked == Some(false)) || scalar_meta_failed {
-                    summary.meta_failures += 1;
+                // A negative run is counted by what happened to the skill, not by the positive
+                // `meta_failures` rule (a skill that was used is the failure there).
+                let non_invocation = classify_non_invocation_run(&meta_results);
+                match non_invocation {
+                    Some(NonInvocationRun::Used) => summary.unexpected_invocations += 1,
+                    Some(NonInvocationRun::Unverifiable) => summary.meta_unverifiable += 1,
+                    Some(NonInvocationRun::Passed) | None => {}
                 }
 
-                let has_sampled = pass_fail
+                // Rubric scores are their own endpoint, and a result at weight 0 is
+                // recorded without counting: the pass/fail summary covers only the
+                // pass/fail results that carry weight, so neither moves a run's pass rate.
+                let grading_summary = GradingSummary::from_results(&assertion_results);
+                let score_summary = ScoreSummary::from_results(&assertion_results);
+                let meta_len = meta_results.len() as u32;
+                let meta_passed = meta_results.iter().filter(|r| r.passed).count() as u32;
+                let meta_unverifiable = meta_results
                     .iter()
-                    .any(|result| matches!(result, GradedAssertionResult::Sampled(_)));
-                let grading_summary = if has_sampled {
-                    let divisor = f64::from(total);
-                    let vote_proportion = if total == 0 {
-                        0.0
-                    } else {
-                        pass_fail
-                            .iter()
-                            .map(|result| result.vote_proportion())
-                            .sum::<f64>()
-                            / divisor
-                    };
-                    let pass_power_k = if total == 0 {
-                        0.0
-                    } else {
-                        pass_fail
-                            .iter()
-                            .map(|result| result.pass_power_k())
-                            .sum::<f64>()
-                            / divisor
-                    };
-                    GradingSummary::Sampled(SampledGradingSummary {
-                        total,
-                        pass_rate: vote_proportion,
-                        vote_proportion,
-                        pass_power_k,
-                    })
-                } else {
-                    let passed = pass_fail
-                        .iter()
-                        .filter(|result| result.vote_proportion() == 1.0)
-                        .count() as u32;
-                    GradingSummary::Binary(BinaryGradingSummary {
-                        passed,
-                        failed: total - passed,
-                        total,
-                        pass_rate: if total == 0 {
-                            0.0
-                        } else {
-                            f64::from(passed) / f64::from(total)
-                        },
-                    })
+                    .filter(|r| r.unverifiable.is_some())
+                    .count() as u32;
+                let has_meta = !meta_results.is_empty();
+                // Positive: some member's check passed. Negative: the observed fact, whether
+                // some member was seen in use, `null` when that is undetermined.
+                let skill_invoked = match non_invocation {
+                    Some(run) => run.skill_invoked(),
+                    None => has_meta.then(|| meta_results.iter().any(|r| r.passed)),
                 };
+                if !negative
+                    && ((*multi_skill && skill_invoked == Some(false)) || scalar_meta_failed)
+                {
+                    summary.meta_failures += 1;
+                }
 
                 let grading = GradingResult {
                     assertion_results,
@@ -429,6 +501,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                         failed: meta_len - meta_passed,
                         total: meta_len,
                         skill_invoked,
+                        unverifiable: meta_unverifiable,
                     }),
                     assertion_source: Some(ctx.assertion_source.clone()),
                     score_summary,

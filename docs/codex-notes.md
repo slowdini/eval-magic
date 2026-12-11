@@ -127,7 +127,9 @@ a successful `item.completed` `command_execution` whose `command` contained the 
 `[transcript.skill_access]` table therefore names `command_execution`, its command and exit-code
 arguments, and the accepted read-command basenames. `__skill_invoked` passes locally only when one
 of those commands exits zero with the task's exact staged path. A live source, another treatment
-member's path, dynamic or partial path text, and response wording do not count.
+member's path, dynamic or partial path text, and response wording do not count. That exact-path
+check is the `signature` form and stays strict. Separately, a relative path, a glob, or a read inside
+a compound command is credited as `staged_read` when its `exit_code` is 0.
 
 Codex token totals use its blended workload metric:
 
@@ -138,6 +140,15 @@ max(input_tokens + output_tokens - cached_input_tokens, 0)
 `reasoning_output_tokens` is already a detail of `output_tokens`, so adding it again would double
 count reasoning. Resumed `turn.completed` usage is cumulative for the native thread; the Codex
 descriptor therefore uses the final round's total instead of summing round totals.
+
+The `usage` breakdown in `timing.json` splits the same `turn.completed` figures:
+`input_tokens` is `usage.input_tokens` minus `usage.cached_input_tokens` (clamped at zero),
+`cache_read_tokens` is `usage.cached_input_tokens`, and `output_tokens` is `usage.output_tokens`,
+which already includes reasoning. Codex reports no cache write and no cost, so those two figures are
+absent. The built-in descriptor reads the breakdown declaratively from `[transcript.extract.usage]`,
+beside `[transcript.extract.tokens]`; the `codex-items` reference parser mirrors it, and the
+differential test in `src/adapters/extract.rs` pins the two equal. Because resumed usage is
+cumulative, the breakdown also takes the last round's, not a sum.
 
 `codex exec --json` transcripts do not include a native duration or event timestamps. Runner-driven
 dispatches still have duration: `eval-magic dispatch` measures monotonic time inside each Codex
@@ -160,10 +171,15 @@ recognizes two structural Codex tool-router forms:
 - `exec_command` `Rejected(...)` records for approval-required policy and explicit deny rules;
 - `Command blocked by PreToolUse hook` records for `Bash` and patch-shaped `apply_patch` calls.
 
-The report stores `input_keys: ["command"]` but never the command or patch body. Explicit-rule
-command echoes and hook `. Command: ...` payloads are stripped from the reason; the
-`eval guard: ` prefix remains exact so aggregate can attribute guard blocks without warning
-twice. A missing stderr capture, unrelated/malformed lines, and ordinary JSONL command failures
+The report stores `input_keys: ["command"]` and, for shell commands, the bounded command text
+(300 bytes) as Codex states it, never a patch body. The hook form states the raw command, the text
+after `. Command: `. The two `exec_command failed for` forms state the shell-wrapped invocation
+(for example `/bin/zsh -lc pwd`), which is recorded as is: the wrapper is shell-quoted, so
+unwrapping it would be guesswork. The reader consumes stderr line by line, so a multi-line command
+is recorded up to its first line. A line that names no command still records the denial, without a
+`command`. Explicit-rule command echoes and hook `. Command: ...` payloads are stripped from the
+reason; the `eval guard: ` prefix remains exact so aggregate can attribute guard blocks without
+warning twice. A missing stderr capture, unrelated/malformed lines, and ordinary JSONL command failures
 produce no denial. In particular, DNS and OS-process failures are indistinguishable from normal
 tool failures and are intentionally left unclassified to avoid false positives.
 
@@ -192,7 +208,8 @@ blocked.
 
 Guard installation initializes `.eval-magic-outputs/guard-denials.jsonl` and records its absolute
 path in the optional marker field `denialLogPath`. Each block appends only timestamp, harness,
-tool, reason, resolved targets, and sorted input keys — never patch or command content. Re-arming
+tool, reason, resolved targets, and sorted input keys, plus the bounded command text for shell-tool
+denials; patch content is never recorded. Re-arming
 truncates the log; guard teardown preserves it; a logging failure never suppresses the block.
 `detect-stray-writes` joins the raw logs to dispatch tasks in `guard-denials.json`, and
 `aggregate` reports one validity warning per affected task.

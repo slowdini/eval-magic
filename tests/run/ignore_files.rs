@@ -28,11 +28,47 @@ fn run_against(cwd: &Path, skill_dir: &Path, extra: &[&str]) {
             "--harness",
             "claude-code",
             "--no-guard",
-            "--dry-run",
         ])
         .args(extra)
         .assert()
         .success();
+}
+
+/// A codebase linted with ESLint 9's flat config: a config file and the
+/// `eslint` dependency, and no ignore file anywhere.
+fn eslint_flat_config_codebase(root: &Path) -> PathBuf {
+    let repo = codebase_repo(root, "origin", "main");
+    fs::write(repo.join("eslint.config.js"), "export default [];\n").unwrap();
+    fs::write(
+        repo.join("package.json"),
+        "{ \"devDependencies\": { \"eslint\": \"9.0.0\" } }\n",
+    )
+    .unwrap();
+    commit(&repo, "add eslint flat config");
+    repo
+}
+
+/// `run` against a prepared workspace, returning stderr. Builds real
+/// environments with `--no-guard`.
+fn run_and_read_stderr(cwd: &Path, skill_dir: &Path) -> String {
+    let output = skill_eval()
+        .current_dir(cwd)
+        .args(["run", "--skill-dir"])
+        .arg(skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--mode",
+            "new-skill",
+            "--harness",
+            "claude-code",
+            "--no-guard",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 fn prepare(tmp: &Path, codebase_json: &str) -> (PathBuf, PathBuf) {
@@ -153,5 +189,52 @@ fn a_codebase_with_no_matching_tooling_gets_no_ignore_file() {
     let env = cli_env_dir(&cwd, "g1", "with_skill");
     for name in [".prettierignore", ".eslintignore", ".dockerignore"] {
         assert!(!env.join(name).exists(), "invented {name}");
+    }
+}
+
+#[test]
+fn a_flat_config_eslint_project_gets_one_advisory_per_run_and_no_ignore_file() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let origin = eslint_flat_config_codebase(tmp.path());
+    let source = format!(r#"{{ "url": "{}", "ref": "main" }}"#, wire_path(&origin));
+    let (skill_dir, cwd) = prepare(tmp.path(), &source);
+
+    let stderr = run_and_read_stderr(&cwd, &skill_dir);
+
+    assert_eq!(
+        stderr.matches(".eslintignore does not exist").count(),
+        1,
+        "one advisory per run, however many environments:\n{stderr}"
+    );
+    for condition in ["with_skill", "without_skill"] {
+        assert!(
+            !cli_env_dir(&cwd, "g1", condition)
+                .join(".eslintignore")
+                .exists(),
+            "{condition}: created an ignore file ESLint 9 would not read"
+        );
+    }
+}
+
+#[test]
+fn declaring_eslintignore_in_ignore_files_creates_it_and_silences_the_advisory() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let origin = eslint_flat_config_codebase(tmp.path());
+    let source = format!(
+        r#"{{ "url": "{}", "ref": "main", "ignore_files": [".eslintignore"] }}"#,
+        wire_path(&origin)
+    );
+    let (skill_dir, cwd) = prepare(tmp.path(), &source);
+
+    let stderr = run_and_read_stderr(&cwd, &skill_dir);
+
+    assert!(
+        !stderr.contains("does not exist, so eval-magic could not hide"),
+        "{stderr}"
+    );
+    for condition in ["with_skill", "without_skill"] {
+        let body =
+            fs::read_to_string(cli_env_dir(&cwd, "g1", condition).join(".eslintignore")).unwrap();
+        assert!(body.contains("/.claude/skills/"), "{condition}: {body}");
     }
 }

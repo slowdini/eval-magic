@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::core::fs::copy_entry_materialized;
-use crate::core::{AssertionCommandCheck, Eval};
+use crate::core::{AssertionCommandCheck, AssertionMutationCheck, Eval, MutationChange};
 
 use super::RunError;
 
@@ -64,21 +64,56 @@ pub fn overlay_file_pairs(
     eval: &Eval,
     skill_dir: &Path,
 ) -> Result<Vec<(String, String)>, RunError> {
+    pairs_for(
+        eval.files.as_deref().unwrap_or_default(),
+        eval.files_root.as_deref(),
+        skill_dir,
+        "overlay file",
+    )
+}
+
+/// Resolve the files an eval's `starting_state` leaves uncommitted, without copying them. The
+/// sources resolve exactly as an overlay's do, beneath `<skill>/evals/` or `files_root`.
+pub fn starting_state_file_pairs(
+    eval: &Eval,
+    skill_dir: &Path,
+) -> Result<Vec<(String, String)>, RunError> {
+    let Some(files) = eval
+        .starting_state
+        .as_ref()
+        .and_then(|state| state.uncommitted_files.as_deref())
+    else {
+        return Ok(Vec::new());
+    };
+    pairs_for(
+        files,
+        eval.files_root.as_deref(),
+        skill_dir,
+        "starting_state file",
+    )
+}
+
+/// `(destination, absolute source)` for each of `files`, which resolve beneath
+/// `<skill>/evals/` or `files_root`. `noun` names a missing source in the error. The root is
+/// validated even when `files` is empty.
+fn pairs_for(
+    files: &[String],
+    files_root: Option<&str>,
+    skill_dir: &Path,
+    noun: &str,
+) -> Result<Vec<(String, String)>, RunError> {
     let mut source_root = skill_dir.join("evals");
-    if let Some(root) = eval.files_root.as_deref() {
+    if let Some(root) = files_root {
         validate_files_root_rel(root)?;
         source_root = source_root.join(root);
     }
-    let Some(files) = eval.files.as_ref().filter(|files| !files.is_empty()) else {
-        return Ok(Vec::new());
-    };
     let mut pairs = Vec::with_capacity(files.len());
     for file in files {
         validate_task_relative_path(file)?;
         let source = source_root.join(file);
         if !source.exists() {
             return Err(RunError::msg(format!(
-                "overlay file not found: {}",
+                "{noun} not found: {}",
                 source.display()
             )));
         }
@@ -134,6 +169,39 @@ pub fn setup_file_pairs(
     Ok(pairs)
 }
 
+/// Check a mutation check's `replace` sources and `patch` files without copying them: each must
+/// be a valid task-relative path and name an existing file under `<skill>/evals/`.
+pub fn check_mutation_sources(
+    check: &AssertionMutationCheck,
+    skill_dir: &Path,
+) -> Result<(), RunError> {
+    for change in std::iter::once(&check.mutant).chain(check.reference.as_ref()) {
+        match change {
+            MutationChange::Replace { replace } => {
+                for (destination, source) in replace {
+                    validate_task_relative_path(destination)?;
+                    check_mutation_source(source, skill_dir)?;
+                }
+            }
+            MutationChange::Patch { patch } => check_mutation_source(patch, skill_dir)?,
+        }
+    }
+    Ok(())
+}
+
+/// One source of a change: a valid path to an existing file under `<skill>/evals/`.
+fn check_mutation_source(source: &str, skill_dir: &Path) -> Result<(), RunError> {
+    validate_task_relative_path(source)?;
+    let path = skill_dir.join("evals").join(source);
+    if !path.is_file() {
+        return Err(RunError::msg(format!(
+            "mutation_check source not found: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Copy an eval's overlay files into its private task environment.
 pub fn copy_overlay_files(
     eval: &Eval,
@@ -156,7 +224,7 @@ pub fn copy_overlay_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::PlanMode;
+    use crate::core::{PlanMode, StartingState};
 
     fn eval_with_files(files: &[&str]) -> Eval {
         Eval {
@@ -174,7 +242,104 @@ mod tests {
             guard: None,
             plan_mode: PlanMode::Off,
             plan_source: None,
+            files_commit: None,
+            baseline_check: None,
+            setup: None,
+            starting_state: None,
         }
+    }
+
+    fn eval_with_uncommitted(files: &[&str]) -> Eval {
+        let mut eval = eval_with_files(&[]);
+        eval.starting_state = Some(StartingState {
+            branch: None,
+            uncommitted_files: Some(files.iter().map(|file| (*file).to_string()).collect()),
+        });
+        eval
+    }
+
+    #[test]
+    fn starting_state_file_pairs_resolve_like_files_beneath_files_root() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        let source = skill_dir.join("evals/pack/notes/wip.md");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "wip\n").unwrap();
+        let mut eval = eval_with_uncommitted(&["notes/wip.md"]);
+        eval.files_root = Some("pack".to_string());
+
+        let pairs = starting_state_file_pairs(&eval, &skill_dir).unwrap();
+
+        assert_eq!(
+            pairs,
+            [(
+                "notes/wip.md".to_string(),
+                source.to_string_lossy().into_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_missing_starting_state_source_is_named() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        fs::create_dir_all(skill_dir.join("evals")).unwrap();
+
+        let error = starting_state_file_pairs(&eval_with_uncommitted(&["gone.md"]), &skill_dir)
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(
+            error,
+            format!(
+                "starting_state file not found: {}",
+                skill_dir.join("evals/gone.md").display()
+            )
+        );
+    }
+
+    #[test]
+    fn overlay_file_pairs_keeps_its_missing_file_message() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        fs::create_dir_all(skill_dir.join("evals")).unwrap();
+
+        let error = overlay_file_pairs(&eval_with_files(&["gone.md"]), &skill_dir)
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(
+            error,
+            format!(
+                "overlay file not found: {}",
+                skill_dir.join("evals/gone.md").display()
+            )
+        );
+    }
+
+    #[test]
+    fn an_eval_without_starting_state_has_no_pairs() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        fs::create_dir_all(skill_dir.join("evals")).unwrap();
+
+        let none = eval_with_files(&[]);
+        assert!(
+            starting_state_file_pairs(&none, &skill_dir)
+                .unwrap()
+                .is_empty()
+        );
+
+        let mut branch_only = eval_with_files(&[]);
+        branch_only.starting_state = Some(StartingState {
+            branch: Some("wip".to_string()),
+            uncommitted_files: None,
+        });
+        assert!(
+            starting_state_file_pairs(&branch_only, &skill_dir)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// A `plan_source` resolves beneath the skill's evals directory, exactly
@@ -324,6 +489,124 @@ mod tests {
             assert!(error.contains("reserved"), "{bad}: {error}");
         }
         validate_task_relative_path("vendor/.git/config").unwrap();
+    }
+
+    fn mutation_check(
+        mutant: &[(&str, &str)],
+        reference: Option<&[(&str, &str)]>,
+    ) -> AssertionMutationCheck {
+        let change = |pairs: &[(&str, &str)]| MutationChange::Replace {
+            replace: pairs
+                .iter()
+                .map(|(dest, source)| ((*dest).to_string(), (*source).to_string()))
+                .collect(),
+        };
+        AssertionMutationCheck {
+            id: "catches".to_string(),
+            command: "true".to_string(),
+            mutant: change(mutant),
+            reference: reference.map(change),
+            timeout_seconds: None,
+            weight: None,
+        }
+    }
+
+    /// The preflight reads the sources of both changes without touching the
+    /// environment, so a mutant or reference file that is not there stops the
+    /// run before anything is staged.
+    #[test]
+    fn mutation_sources_are_checked_for_the_mutant_and_the_reference() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        let evals = skill_dir.join("evals");
+        fs::create_dir_all(evals.join("mutants")).unwrap();
+        fs::write(evals.join("mutants/bad.txt"), "bad").unwrap();
+
+        let present = mutation_check(&[("src/lib.txt", "mutants/bad.txt")], None);
+        check_mutation_sources(&present, &skill_dir).unwrap();
+
+        let missing_mutant = mutation_check(&[("src/lib.txt", "mutants/gone.txt")], None);
+        let error = check_mutation_sources(&missing_mutant, &skill_dir)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("mutation_check source not found"), "{error}");
+        assert!(error.contains("gone.txt"), "{error}");
+
+        let missing_reference = mutation_check(
+            &[("src/lib.txt", "mutants/bad.txt")],
+            Some(&[("src/lib.txt", "reference/good.txt")]),
+        );
+        let error = check_mutation_sources(&missing_reference, &skill_dir)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("good.txt"), "{error}");
+    }
+
+    /// A source that is a directory is not a file the grader can copy, and a
+    /// destination or source path that escapes is refused before any lookup.
+    #[test]
+    fn mutation_sources_must_be_files_on_valid_paths() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        fs::create_dir_all(skill_dir.join("evals/mutants")).unwrap();
+
+        let directory = mutation_check(&[("src/lib.txt", "mutants")], None);
+        let error = check_mutation_sources(&directory, &skill_dir)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("mutation_check source not found"), "{error}");
+
+        for (destination, source) in [("../x", "mutants/bad.txt"), ("src/lib.txt", "../x")] {
+            let check = mutation_check(&[(destination, source)], None);
+            let error = check_mutation_sources(&check, &skill_dir)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("relative"),
+                "{destination} {source}: {error}"
+            );
+        }
+    }
+
+    /// A patch is looked up exactly where a replacement source is: a file beneath the skill's
+    /// evals directory, on a path that stays inside it.
+    #[test]
+    fn a_patch_is_checked_like_a_replacement_source() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skill_dir = tmp.path().join("skill");
+        fs::create_dir_all(skill_dir.join("evals/patches/a-directory")).unwrap();
+        fs::write(skill_dir.join("evals/patches/bad.patch"), "diff").unwrap();
+        let with_patch = |mutant: &str, reference: Option<&str>| {
+            let change = |path: &str| MutationChange::Patch {
+                patch: path.to_string(),
+            };
+            let mut check = mutation_check(&[], None);
+            check.mutant = change(mutant);
+            check.reference = reference.map(change);
+            check
+        };
+
+        check_mutation_sources(&with_patch("patches/bad.patch", None), &skill_dir).unwrap();
+
+        for (mutant, reference) in [
+            ("patches/gone.patch", None),
+            ("patches/bad.patch", Some("patches/gone.patch")),
+            ("patches/a-directory", None),
+        ] {
+            let error = check_mutation_sources(&with_patch(mutant, reference), &skill_dir)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("mutation_check source not found"),
+                "{mutant} {reference:?}: {error}"
+            );
+        }
+        for escaping in ["../x.patch", "/abs.patch", ".git/x.patch"] {
+            assert!(
+                check_mutation_sources(&with_patch(escaping, None), &skill_dir).is_err(),
+                "{escaping}"
+            );
+        }
     }
 
     #[test]

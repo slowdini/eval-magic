@@ -22,10 +22,18 @@ use super::super::overlays::{overlay_file_pairs, plan_source_text};
 use super::super::runbook::{RunbookContext, build_runbook};
 use super::super::staging::skills_dir_for_harness;
 use super::super::util::unguarded_notice;
-use super::envs::{EnvLayoutInput, env_targets, task_env_root_for_run, task_run_indices};
+use super::envs::{EnvLayoutInput, env_targets, task_run_indices};
 use super::{Resolved, RunOptions, Staged};
 use crate::cli::command_target_args;
 use crate::core::fs::{artifact_path, write_json};
+use crate::core::layout;
+
+/// The task's outputs dir under the env's hidden outputs directory.
+///
+/// One env is exactly one (eval, condition, run), so the path needs no eval,
+/// condition or run segment, and none may be added: the agent reads this path in
+/// its first message, and a segment would tell it which eval and arm it is in.
+const TASK_OUTPUTS_SUBDIR: &str = "task";
 
 mod ignore;
 mod roster;
@@ -62,12 +70,14 @@ pub(super) fn write_dispatch(
         conditions: vec![
             ConditionEntry {
                 name: r.cond_a.to_string(),
+                blind_key: layout::blind_key(&r.iteration_dir, r.cond_a),
                 skill_path: condition_skill_path(&r.skill_path_a),
                 staged_skill_slug: Some(staged.cond_a_slug.clone()),
                 skills: multi_skill.then(|| cond_a_roster.clone()),
             },
             ConditionEntry {
                 name: r.cond_b.to_string(),
+                blind_key: layout::blind_key(&r.iteration_dir, r.cond_b),
                 skill_path: condition_skill_path(&r.skill_path_b),
                 staged_skill_slug: Some(staged.cond_b_slug.clone()),
                 skills: multi_skill.then(|| cond_b_roster.clone()),
@@ -91,6 +101,8 @@ pub(super) fn write_dispatch(
         harness_file: ctx.harness_file.as_deref().map(artifact_path),
         harness_descriptor_digest: Some(crate::adapters::registry::descriptor_digest(ctx.harness)),
         guard_armed: Some(opts.guard_armed()),
+        neutral_prompt: opts.neutral_prompt,
+        harness_descriptor_acknowledged: Vec::new(),
     };
     write_json(&r.iteration_dir.join("conditions.json"), &conditions)?;
     let guard_armed = conditions
@@ -203,10 +215,7 @@ pub(super) fn write_dispatch(
                     .iter()
                     .find(|e| &e.id == eval_id)
                     .expect("group eval ids are drawn from selected_evals");
-                let cond_dir = r
-                    .iteration_dir
-                    .join(format!("eval-{}", ev.id))
-                    .join(cond_name);
+                let cond_dir = layout::cell_dir(&r.iteration_dir, &ev.id, cond_name);
                 let codebase_record = Some(r.codebase_for(std::slice::from_ref(&ev.id))?.record());
                 let runs = ev.runs.unwrap_or(opts.runs);
 
@@ -219,12 +228,8 @@ pub(super) fn write_dispatch(
                         (cond_dir.join(format!("run-{run_idx}")), Some(run_idx))
                     };
                     let env_run_index = (group.runs > 1).then_some(run_idx);
-                    let env_root = task_env_root_for_run(
-                        &r.iteration_dir,
-                        &group.id,
-                        cond_name,
-                        env_run_index,
-                    );
+                    let env_root =
+                        layout::env_dir(&r.iteration_dir, &group.id, cond_name, env_run_index);
                     let env_root_str = env_root.to_string_lossy().into_owned();
                     let staged_path = staged_skill_path_for(&env_root, ctx.harness, cond_slug);
                     let task_roster = task_roster(condition_roster, &env_root, ctx.harness);
@@ -234,14 +239,12 @@ pub(super) fn write_dispatch(
                     // lives above the env.
                     fs::create_dir_all(&run_dir)?;
                     // The agent-under-test's cwd is its env, so its outputs land
-                    // *inside* it — never above its sandbox. A hidden,
-                    // per-(eval, condition, run) subtree keeps concurrent same-env
-                    // subagents from colliding.
-                    let outputs_rel = match run_index {
-                        None => format!("eval-{}/{cond_name}", ev.id),
-                        Some(k) => format!("eval-{}/{cond_name}/run-{k}", ev.id),
-                    };
-                    let outputs_dir = env_root.join(".eval-magic-outputs").join(outputs_rel);
+                    // *inside* it — never above its sandbox. The env already
+                    // isolates the task from every other, so the hidden subtree
+                    // under it is a fixed name.
+                    let outputs_dir = env_root
+                        .join(crate::sandbox::GUARD_DENIALS_DIR)
+                        .join(TASK_OUTPUTS_SUBDIR);
                     fs::create_dir_all(&outputs_dir)?;
 
                     let files = overlay_files_by_eval
@@ -281,6 +284,7 @@ pub(super) fn write_dispatch(
                         eval_root: Some(env_root_str.as_str()),
                         codebase: codebase_record.as_ref(),
                         skill_source: Some(&skill_source_record),
+                        neutral_prompt: opts.neutral_prompt,
                     })?;
                     task.guard_policy = staged
                         .guard_policies
@@ -377,7 +381,7 @@ pub(super) fn write_dispatch(
                             // Same env, same spelling as the task's `eval_root`
                             // — the two fields are joined on by readers of
                             // dispatch.json.
-                            "dir": artifact_path(&task_env_root_for_run(
+                            "dir": artifact_path(&layout::env_dir(
                                 &r.iteration_dir,
                                 &g.id,
                                 cond,
@@ -436,7 +440,8 @@ pub(super) fn write_dispatch(
 
 /// Post-build side effects: arm the write guard (auto-armed when the harness
 /// declares one; `--no-guard` opts out), initialize each private task Git
-/// repository, and run the harness's shadow preflight.
+/// repository, run the environment preparation commands the suite declared, and
+/// run the harness's shadow preflight.
 pub(super) fn post_build(
     ctx: &RunContext,
     opts: &RunOptions,
@@ -458,17 +463,23 @@ pub(super) fn post_build(
     // Hard guard: a PreToolUse hook blocking subagent writes/installs outside
     // the eval sandbox while dispatches run. Armed in *every* env the run
     // staged — since each subprocess loads its hook from its own cwd. The
-    // preflight resolved the guard state (no-stage and guardless-harness runs
-    // arrive with it off), so only --dry-run gates the install here.
-    if opts.guard_armed() && !opts.dry_run {
+    // preflight resolved the guard state, so no-stage and guardless-harness runs
+    // arrive with it off.
+    //
+    // The marker expires, and an expired marker disarms the guard. Preparation
+    // commands run between this install and dispatch, so the lifetime is extended
+    // by their timeouts here; the marker is a tracked file in the baseline and
+    // cannot be rewritten afterwards without showing up as an agent change.
+    if opts.guard_armed() {
         let adapter = adapter_for(ctx.harness);
         let exe = std::env::current_exe()?;
+        let guard_ttl = super::env_prep::guard_ttl(r, &targets);
         for target in &targets {
             let policy = staged
                 .guard_policies
                 .get(&target.root)
                 .expect("every staged task environment has a guard policy");
-            adapter.install_guard(&target.root, &exe, None, policy)?;
+            adapter.install_guard(&target.root, &exe, guard_ttl, policy)?;
         }
         if let Some(msg) = adapter.guard_armed_message() {
             println!("{msg}");
@@ -477,9 +488,7 @@ pub(super) fn post_build(
 
     // No-stage runs can't arm the guard at all — say so in the summary, whether
     // or not --guard was passed, so the operator knows the run is unguarded.
-    if !opts.dry_run
-        && let Some(notice) = unguarded_notice(opts.no_stage)
-    {
+    if let Some(notice) = unguarded_notice(opts.no_stage) {
         eprintln!("{notice}");
     }
 
@@ -504,8 +513,15 @@ pub(super) fn post_build(
     //
     // This is also where the diff baseline is captured: the `eval-magic/baseline`
     // ref written here marks the state every later measurement is the difference
-    // from. Nothing below writes into an environment, so the ref stays exact.
+    // from. The preparation phase below may move it once per environment, to a
+    // snapshot of what a declared command left behind; nothing after that writes
+    // into an environment, so the ref stays exact.
     super::git::initialize_task_repositories(ctx, r)?;
+
+    let prep = super::env_prep::prepare_environments(ctx, r, &targets)?;
+    for warning in &prep.warnings {
+        eprintln!("⚠ {warning}");
+    }
 
     super::shadow_preflight::run(ctx, opts, r, staged, &targets)?;
     Ok(())

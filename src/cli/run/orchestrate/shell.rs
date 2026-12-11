@@ -1,10 +1,15 @@
 //! Host-shell preflight for `run`: can this machine dispatch what it is about
 //! to prepare?
 //!
-//! Unlike [`super::git`], a missing shell is a warning rather than an error.
-//! `run` never dispatches — it prepares a workspace, and that workspace is
-//! correct whatever shell prepared it, so this reports the gap and lets the run
-//! finish. `dispatch` is where the absence becomes fatal.
+//! Unlike [`super::git`], a missing shell is a warning rather than an error,
+//! reported up front. `run` never dispatches — it prepares a workspace, and that
+//! workspace is correct whatever shell prepared it, so this reports the gap and
+//! lets the run finish. The commands an eval declares are the only ones `run`
+//! itself executes through the shell, and with no shell they cannot start. Either
+//! failure is recorded in `env-prep.json`: a `baseline_check` is also warned
+//! about while the run continues, and a `setup` stops `run` with the error of
+//! any failing `setup`. Otherwise `dispatch` is where the absence becomes
+//! fatal.
 //!
 //! The gap is host-local: `dispatch` spawns each harness command line with the
 //! workspace's own absolute paths, so the shell it resolves has to resolve

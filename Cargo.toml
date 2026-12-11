@@ -1,6 +1,6 @@
 [package]
 name = "eval-magic"
-version = "0.11.4"
+version = "0.12.0"
 edition = "2024"
 description = "One-stop CLI for running skill evals — measure whether an agent skill actually shifts behavior."
 license = "MIT"
@@ -34,10 +34,12 @@ anyhow = "1.0.102"
 # wall clock or local timezone.
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 clap = { version = "4.6.1", features = ["derive"] }
+# Task-environment path patterns for diff_scope allowed_paths/forbidden_paths.
+globset = { version = "0.4.22", default-features = false }
 # default features pull in reqwest/rustls/tokio for remote $ref resolution; our
 # schemas are embedded (include_str!) and use only internal #/definitions refs,
 # so no resolver is needed at all.
-jsonschema = { version = "0.46.5", default-features = false }
+jsonschema = { version = "0.49.4", default-features = false }
 # Eval validation, transcript checks, dispatch parsing, and staging patterns.
 # Default features are disabled to drop Unicode tables: these authored patterns
 # use ASCII syntax, so `perf` (matching speed) is all we keep beyond `std`.
@@ -49,7 +51,7 @@ thiserror = "2.0.18"
 # Harness descriptor files (harnesses/*.toml). `display` serializes the
 # resolved (layer-merged) descriptor back to authorable TOML for
 # `harness show`.
-toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "display"] }
 
 [dev-dependencies]
 assert_cmd = "2.2.2"

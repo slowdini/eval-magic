@@ -2,7 +2,7 @@
 //! plan is implemented by resuming the same session) and a `{mode_args}` slot
 //! in both command templates, and the slot needs the table to fill it.
 
-use super::{TOOLED, err_of, load_descriptor};
+use super::{MINIMAL, TOOLED, err_of, load_descriptor};
 
 /// A runner-ready, resumable descriptor whose templates carry `{mode_args}`.
 fn resumable(plan_mode: &str, exec_slot: &str, resume_slot: &str) -> String {
@@ -104,4 +104,30 @@ fn rejects_plan_mode_missing_a_required_field_at_the_schema_gate() {
     );
     let err = err_of(&src);
     assert!(err.contains("act_args"), "{err}");
+}
+
+const ROLE: &str = "demo run <eval-root> <dispatch_prompt_path> > <outputs_dir>/demo-events.jsonl";
+
+#[test]
+fn rejects_mode_args_in_a_role_template_without_plan_mode() {
+    let src = format!(
+        "{MINIMAL}\n[dispatch]\nexec_template = \"demo run\"\n\
+         responder_exec_template = \"{ROLE} {{mode_args}}\"\n"
+    );
+    let err = err_of(&src);
+    assert!(
+        err.contains("dispatch.responder_exec_template references {mode_args}")
+            && err.contains("[plan_mode]"),
+        "{err}"
+    );
+}
+
+#[test]
+fn accepts_a_role_template_that_omits_mode_args_under_plan_mode() {
+    let src = resumable(PLAN_MODE, "{mode_args}", "{mode_args}").replacen(
+        "[dispatch]\n",
+        "[dispatch]\njudge_exec_template = \"demo judge <eval-root> <dispatch_prompt_path> <outputs_dir>\"\n",
+        1,
+    );
+    load_descriptor(&src, "test.toml").expect("a role template may omit the mode slot");
 }

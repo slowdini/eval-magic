@@ -28,7 +28,7 @@ fn a_git_codebase_arrives_in_every_env_with_history_and_no_remote() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -60,6 +60,52 @@ fn a_git_codebase_arrives_in_every_env_with_history_and_no_remote() {
     }
 }
 
+/// `git clone --local` records `clone: from <cache path>` in the reflog, and the
+/// cache path names the skill and the iteration. The env must start without it,
+/// while the agent's own commits are still logged.
+#[test]
+fn a_git_codebase_env_starts_with_no_reflog_and_still_logs_the_agents_own_commits() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let origin = codebase_repo(tmp.path(), "origin", "main");
+    let source = format!(r#"{{ "url": "{}", "ref": "main" }}"#, wire_path(&origin));
+    let (skill_dir, cwd) = setup(tmp.path(), &evals_with_codebase(&source));
+    fs::write(
+        skill_dir.join("mr-review/evals/TASK.md"),
+        "Add a `two()` function.\n",
+    )
+    .unwrap();
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+
+    for condition in ["with_skill", "without_skill"] {
+        let env = cli_env_dir(&cwd, "g1", condition);
+        assert!(
+            !env.join(".git/logs").exists(),
+            "{condition}: the env must start with no reflog"
+        );
+        assert_eq!(
+            files_naming(&env.join(".git"), &[".codebase"]),
+            Vec::<String>::new(),
+            "{condition}: nothing under .git may spell the codebase cache path"
+        );
+
+        // The agent's own work is logged normally: exactly its commit, nothing else.
+        fs::write(env.join("agent.txt"), "agent work\n").unwrap();
+        commit(&env, "agent commit");
+        assert_eq!(
+            git(&env, &["reflog", "--format=%gs"]),
+            "commit: agent commit",
+            "{condition}: the reflog records only the agent's own commit"
+        );
+    }
+}
+
 #[test]
 fn the_baseline_ref_marks_the_state_every_codebase_env_starts_from() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -72,7 +118,7 @@ fn the_baseline_ref_marks_the_state_every_codebase_env_starts_from() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -110,7 +156,7 @@ fn the_baseline_respects_codebase_gitignore_but_still_tracks_runner_files() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -163,7 +209,7 @@ fn sourcing_a_codebase_ignores_the_operators_git_configuration() {
         .env("GIT_CONFIG_VALUE_0", wire_path(&origin))
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -191,7 +237,7 @@ fn the_resolved_codebase_reaches_conditions_and_every_dispatch_task() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -264,7 +310,7 @@ fn a_path_codebase_is_recorded_as_host_local_with_its_origin_for_citation() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -304,7 +350,7 @@ fn multi_run_envs_are_provisioned_from_one_cached_materialization() {
             "new-skill",
             "--runs",
             "2",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -322,7 +368,7 @@ fn multi_run_envs_are_provisioned_from_one_cached_materialization() {
 
     for condition in ["with_skill", "without_skill"] {
         for run in [1, 2] {
-            let env = iteration.join(format!("env-g1-{condition}-run-{run}"));
+            let env = cli_env_dir_for_run(&cwd, "g1", condition, run);
             assert_eq!(
                 fs::read_to_string(env.join("src/main.rs")).unwrap(),
                 "fn main() {}
@@ -382,7 +428,7 @@ fn a_historyless_codebase_provisions_every_env_through_the_copy_fallback() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -427,7 +473,7 @@ fn the_run_plan_names_the_codebase_and_its_resolved_commit() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success()
         .stdout(predicates::str::contains("codebase: "))

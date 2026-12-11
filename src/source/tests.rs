@@ -335,6 +335,87 @@ fn a_subdirectory_source_ignores_uncommitted_changes_elsewhere_in_the_repository
     );
 }
 
+/// A skill's `evals/` directory is never staged into a task environment, so an
+/// untracked one must not make the skill read as uncommitted work.
+#[test]
+fn a_skill_whose_only_uncommitted_change_is_its_evals_directory_is_not_dirty() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let repo = source_repo(tmp.path(), "skills", "main");
+    let subject = repo.join("mr-review");
+    std::fs::create_dir_all(&subject).unwrap();
+    commit(&repo, "mr-review/SKILL.md", "add the subject skill");
+    std::fs::create_dir_all(subject.join("evals")).unwrap();
+    std::fs::write(subject.join("evals/cases.json"), "[]\n").unwrap();
+
+    let resolved = resolve_excluding(
+        &SourceSpec::Path {
+            path: subject.to_string_lossy().into_owned(),
+        },
+        tmp.path(),
+        "skill",
+        &["evals"],
+    )
+    .expect("a skill with an untracked evals directory resolves");
+
+    assert!(
+        !resolved.dirty,
+        "an untracked evals/ directory is never staged, so it is not uncommitted skill work"
+    );
+}
+
+/// A codebase is checked out clean from its committed state, so an uncommitted
+/// change under the codebase's own `evals/` is left behind and must still read
+/// as dirty. The `evals/` exclusion is a skill-only rule.
+#[test]
+fn a_codebase_with_an_uncommitted_change_under_evals_is_still_dirty() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let local = source_repo(tmp.path(), "local", "main");
+    std::fs::create_dir_all(local.join("evals")).unwrap();
+    std::fs::write(local.join("evals/cases.json"), "[]\n").unwrap();
+
+    let resolved = resolve(
+        &SourceSpec::Path {
+            path: local.to_string_lossy().into_owned(),
+        },
+        tmp.path(),
+        "codebase",
+    )
+    .expect("a repository with an uncommitted evals change resolves");
+
+    assert!(
+        resolved.dirty,
+        "a codebase's uncommitted evals/ change is not carried into its environment"
+    );
+}
+
+/// The exclusion covers `evals/` only: an edit to the skill itself still counts.
+#[test]
+fn a_skill_with_an_uncommitted_edit_outside_its_evals_directory_is_dirty() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let repo = source_repo(tmp.path(), "skills", "main");
+    let subject = repo.join("mr-review");
+    std::fs::create_dir_all(&subject).unwrap();
+    commit(&repo, "mr-review/SKILL.md", "add the subject skill");
+    std::fs::create_dir_all(subject.join("evals")).unwrap();
+    std::fs::write(subject.join("evals/cases.json"), "[]\n").unwrap();
+    std::fs::write(subject.join("SKILL.md"), "edited but never committed\n").unwrap();
+
+    let resolved = resolve_excluding(
+        &SourceSpec::Path {
+            path: subject.to_string_lossy().into_owned(),
+        },
+        tmp.path(),
+        "skill",
+        &["evals"],
+    )
+    .expect("a skill with an uncommitted edit resolves");
+
+    assert!(
+        resolved.dirty,
+        "an uncommitted edit to SKILL.md is staged with the skill and must still count"
+    );
+}
+
 /// The ticket's first acceptance criterion, at the resolver boundary: a real
 /// checkout, history intact, no remotes configured.
 #[test]

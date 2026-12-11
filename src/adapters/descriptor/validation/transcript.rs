@@ -20,6 +20,37 @@ pub(super) fn check_skill_evidence(d: &HarnessDescriptor) -> Result<(), String> 
     let Some(transcript) = &d.transcript else {
         return Ok(());
     };
+    if transcript.skill_access.is_some() && transcript.skill_read.is_some() {
+        return Err(
+            "transcript.skill_access and transcript.skill_read are mutually exclusive; \
+             declare one deterministic evidence shape"
+                .into(),
+        );
+    }
+    if let Some(read) = &transcript.skill_read {
+        if !transcript.surfaces_skill_invocation {
+            return Err(
+                "transcript.skill_read requires surfaces_skill_invocation = true; otherwise the \
+                 descriptor declares deterministic evidence and disables it at the same time"
+                    .into(),
+            );
+        }
+        if transcript.skill_tool.is_some() || transcript.skill_arg.is_some() {
+            return Err(
+                "transcript.skill_read cannot be combined with skill_tool or skill_arg; declare \
+                 either exact-path reads or a native skill-tool signature"
+                    .into(),
+            );
+        }
+        for tool in &read.tools {
+            if !d.tools.read.contains(tool) {
+                return Err(format!(
+                    "transcript.skill_read.tools contains {tool:?}, which is not declared in \
+                     tools.read; exact-path read evidence must use a read tool"
+                ));
+            }
+        }
+    }
     let Some(access) = &transcript.skill_access else {
         return Ok(());
     };
@@ -101,12 +132,13 @@ pub(super) fn check_tiers(d: &HarnessDescriptor) -> Result<(), String> {
             && extract.assistant_messages.is_none()
             && extract.session_id.is_none()
             && extract.tokens.is_none()
+            && extract.usage.is_none()
             && extract.duration.is_none()
             && extract.session_surface.is_none()
         {
             return Err(
                 "[transcript.extract] declares none of tools/final_text/assistant_messages/\
-                 session_id/tokens/duration/session_surface; an empty extract block parses \
+                 session_id/tokens/usage/duration/session_surface; an empty extract block parses \
                  nothing — declare at least one output"
                     .into(),
             );
@@ -119,6 +151,31 @@ pub(super) fn check_tiers(d: &HarnessDescriptor) -> Result<(), String> {
                  (a millisecond pick) or timestamp_spread (last minus first timestamp)"
                     .into(),
             );
+        }
+        if let Some(usage) = &extract.usage {
+            if usage.input_tokens.is_none()
+                && usage.cache_write_tokens.is_none()
+                && usage.cache_read_tokens.is_none()
+                && usage.output_tokens.is_none()
+                && usage.cost_usd.is_none()
+            {
+                return Err(
+                    "[transcript.extract.usage] declares no figure; name at least one of \
+                     input_tokens, cache_write_tokens, cache_read_tokens, output_tokens or \
+                     cost_usd"
+                        .into(),
+                );
+            }
+            if usage.input_includes_cache_read
+                && (usage.input_tokens.is_none() || usage.cache_read_tokens.is_none())
+            {
+                return Err(
+                    "[transcript.extract.usage] input_includes_cache_read needs both \
+                     input_tokens and cache_read_tokens; without both there is nothing to \
+                     subtract"
+                        .into(),
+                );
+            }
         }
         if let Some(surface) = &extract.session_surface
             && surface.skills_field.is_none()

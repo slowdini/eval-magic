@@ -8,7 +8,7 @@ use super::policy::{BashClassification, OUTPUT_REDIRECTION_REASON, is_under_any,
 
 mod skill_access;
 
-pub(crate) use skill_access::command_reads_literal_path;
+pub(crate) use skill_access::{command_reads_literal_path, command_reads_staged_path};
 
 /// Every literal word of a shell command — the spellings a path comparison can
 /// resolve.
@@ -56,8 +56,8 @@ pub(super) struct DynamicPrefix {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DynamicKind {
-    /// `$`, a backtick, `~`, or a subshell. The result is unbounded: nothing in
-    /// the word says where the expansion can land.
+    /// `$`, a backtick, or `~`. The result is unbounded: nothing in the word
+    /// says where the expansion can land.
     Expansion,
     /// `*`, `?`, a character class, or a brace. The result is drawn from a
     /// directory listing, so the literal prefix bounds it.
@@ -97,6 +97,7 @@ pub(super) enum ShellToken {
     FdDuplicate,
     InputRedirect,
     Pipe,
+    /// A command boundary: `;`, `&`, `&&`, `||`, a newline, or an unquoted `(` or `)`.
     Separator,
 }
 
@@ -141,7 +142,9 @@ fn skip_heredoc_bodies(chars: &[char], mut i: usize, heredocs: &[Heredoc]) -> Op
 /// backslash escapes are removed from words; expansion/glob syntax is marked
 /// dynamic so it can be denied without executing a shell. Heredoc bodies are
 /// skipped as data after their declaration line, then lexing resumes after each
-/// terminator.
+/// terminator. An unquoted `(` or `)` ends the word and is a
+/// [`ShellToken::Separator`], so a group and the body of a `$( … )` read as
+/// commands of their own.
 pub(super) fn lex_shell(command: &str) -> LexedShell {
     let chars: Vec<char> = command.chars().collect();
     let mut tokens = Vec::new();
@@ -234,6 +237,13 @@ pub(super) fn lex_shell(command: &str) -> LexedShell {
                 tokens.push(ShellToken::Separator);
                 i += 1;
             }
+            '(' | ')' => {
+                if awaiting_heredoc_delimiter.take().is_some() {
+                    malformed = true;
+                }
+                tokens.push(ShellToken::Separator);
+                i += 1;
+            }
             '&' => {
                 if awaiting_heredoc_delimiter.take().is_some() {
                     malformed = true;
@@ -251,7 +261,7 @@ pub(super) fn lex_shell(command: &str) -> LexedShell {
 
                 while i < chars.len() {
                     let c = chars[i];
-                    if c.is_whitespace() || matches!(c, '>' | '<' | '|' | ';' | '&') {
+                    if c.is_whitespace() || matches!(c, '>' | '<' | '|' | ';' | '&' | '(' | ')') {
                         break;
                     }
                     started = true;
@@ -320,7 +330,7 @@ pub(super) fn lex_shell(command: &str) -> LexedShell {
                             value.push(chars[i]);
                             i += 1;
                         }
-                        '$' | '`' | '(' | ')' => {
+                        '$' | '`' => {
                             dynamic_prefix.get_or_insert_with(|| DynamicPrefix {
                                 literal: value.clone(),
                                 kind: DynamicKind::Expansion,
@@ -554,6 +564,7 @@ pub(super) fn classify_output_targets(
         Some(BashClassification {
             reason: OUTPUT_REDIRECTION_REASON,
             resolved_targets,
+            detail: None,
         })
     } else {
         None

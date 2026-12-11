@@ -18,7 +18,7 @@ jobs:
     name: Test suite
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -39,6 +39,31 @@ jobs:
       - name: Build release
         run: cargo build --release
 
+  # The ruleset for main requires this job by its name. It passes only when every
+  # job a pull request has to pass did. `if: always()` keeps a failed job from
+  # skipping it: GitHub counts a skipped required check as passed.
+  checks:
+    name: Checks
+    if: always()
+    needs: [test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every needed job passed
+        run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
+
+  # A merge into main starts a release, so a pull request into main must come from
+  # dev or a hotfix branch and raise the version above the latest release tag. The
+  # ruleset for main requires this job by its name.
+  release-guard:
+    name: Release guard
+    if: github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: slowdini/developer-toolkit/actions/release-guard@v0
+        with:
+          version-command: grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/'
+
   coverage:
     name: Coverage report
     if: github.event_name == 'push'
@@ -47,7 +72,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -57,7 +82,7 @@ jobs:
       - name: Generate line coverage
         run: cargo llvm-cov --all-targets --all-features --workspace --locked --lcov --output-path lcov.info
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v7
         with:
           files: lcov.info
           use_oidc: true

@@ -302,7 +302,6 @@ fn register_appends_custom_dir_so_cleanup_removes_it() {
         &skills_dir.join(STAGED_SIBLING_MANIFEST),
         &serde_json::to_string_pretty(&serde_json::json!({
             "created_at": "x",
-            "staged_under_test": "verification-before-completion",
             "created_entries": [{ "name": "sibling-a", "preexisting": false }],
         }))
         .unwrap(),
@@ -337,7 +336,6 @@ fn register_is_idempotent() {
         &skills_dir.join(STAGED_SIBLING_MANIFEST),
         &serde_json::to_string_pretty(&serde_json::json!({
             "created_at": "x",
-            "staged_under_test": "foo",
             "created_entries": [],
         }))
         .unwrap(),
@@ -362,4 +360,113 @@ fn register_is_idempotent() {
         .filter(|e| e.name == "foo-staged")
         .count();
     assert_eq!(count, 1);
+}
+
+// ── real-name staging (`run --neutral-prompt`) ────────────────────────
+
+#[test]
+fn real_name_stages_under_the_skill_name_and_registers_it() {
+    let tmp = TempDir::new().unwrap();
+    let content = "---\nname: foo\ndescription: the foo skill\n---\n\nbody\n";
+    let slug = stage_skill_for_cc(&StageSkillOpts {
+        content,
+        iteration: 3,
+        condition: "with_skill",
+        skill_name: "foo",
+        repo_root: tmp.path(),
+        real_name: true,
+        ..Default::default()
+    })
+    .unwrap();
+
+    assert_eq!(slug, "foo");
+    let skills_dir = tmp.path().join(".claude/skills");
+    assert_eq!(read(&skills_dir.join("foo/SKILL.md")), content);
+    for entry in fs::read_dir(&skills_dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.starts_with("slow-powers-eval-"),
+            "unexpected generated slug {name}"
+        );
+    }
+    let manifest = read_manifest(&skills_dir);
+    let entry = manifest
+        .created_entries
+        .iter()
+        .find(|entry| entry.name == "foo")
+        .expect("the real-name staged skill is registered for cleanup");
+    assert!(!entry.preexisting);
+}
+
+#[test]
+fn real_name_backs_up_a_codebase_owned_dir_and_cleanup_restores_it() {
+    let tmp = TempDir::new().unwrap();
+    let existing = tmp.path().join(".claude/skills/foo");
+    write(&existing.join("SKILL.md"), "CODEBASE OWNED");
+
+    stage_skill_for_cc(&StageSkillOpts {
+        content: "STAGED",
+        iteration: 1,
+        condition: "with_skill",
+        skill_name: "foo",
+        repo_root: tmp.path(),
+        real_name: true,
+        ..Default::default()
+    })
+    .unwrap();
+
+    assert_eq!(read(&existing.join("SKILL.md")), "STAGED");
+    let manifest = read_manifest(&tmp.path().join(".claude/skills"));
+    let entry = manifest
+        .created_entries
+        .iter()
+        .find(|entry| entry.name == "foo")
+        .expect("the real-name staged skill is registered for cleanup");
+    assert!(entry.preexisting);
+    assert!(entry.backup_path.is_some());
+
+    cleanup_staged_skills(tmp.path(), Harness::resolve("claude-code").unwrap()).unwrap();
+
+    assert_eq!(read(&existing.join("SKILL.md")), "CODEBASE OWNED");
+}
+
+#[test]
+fn codex_real_name_keeps_the_frontmatter_name() {
+    let tmp = TempDir::new().unwrap();
+    let slug = stage_skill_for_harness(&StageSkillOpts {
+        content: "---\nname: mr-review\ndescription: review merge requests\n---\n\nbody\n",
+        iteration: 1,
+        condition: "with_skill",
+        skill_name: "mr-review",
+        repo_root: tmp.path(),
+        harness: Harness::resolve("codex").unwrap(),
+        real_name: true,
+        ..Default::default()
+    })
+    .unwrap();
+
+    assert_eq!(slug, "mr-review");
+    let staged = read(&tmp.path().join(".agents/skills/mr-review/SKILL.md"));
+    assert!(staged.contains("name: mr-review"));
+}
+
+#[test]
+fn opencode_real_name_that_breaks_the_naming_rule_is_rejected() {
+    let tmp = TempDir::new().unwrap();
+    let err = stage_skill_for_harness(&StageSkillOpts {
+        content: "---\nname: Invalid_Name\ndescription: my skill\n---\n\nbody\n",
+        iteration: 1,
+        condition: "with_skill",
+        skill_name: "Invalid_Name",
+        repo_root: tmp.path(),
+        harness: Harness::resolve("opencode").unwrap(),
+        real_name: true,
+        ..Default::default()
+    })
+    .unwrap_err();
+
+    let msg = format!("{err}");
+    assert!(msg.contains("invalid"), "{msg}");
+    assert!(msg.contains("OpenCode"), "{msg}");
+    assert!(!tmp.path().join(".opencode/skills").exists());
 }

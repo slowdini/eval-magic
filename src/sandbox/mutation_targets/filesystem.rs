@@ -338,7 +338,7 @@ fn executable_index(words: &[&ShellWord]) -> Option<usize> {
 /// ordinary words that appear as arguments elsewhere: `npm install` would
 /// otherwise read as coreutils `install`, and `echo mkdir /outside` as a
 /// directory creation.
-fn mutator_command_index(words: &[&ShellWord], names: &[&str]) -> Option<usize> {
+pub(super) fn mutator_command_index(words: &[&ShellWord], names: &[&str]) -> Option<usize> {
     let index = executable_index(words)?;
     names
         .iter()

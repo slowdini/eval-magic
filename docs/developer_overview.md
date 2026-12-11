@@ -16,8 +16,10 @@ focused internal notes instead of duplicating their details.
    either scripted follow-up turns or a responder policy that derives them.
 2. `eval-magic run` validates the configuration, resolves and copies the skill under test into the
    iteration, creates isolated task roots, stages the requested skill condition from that copy,
-   snapshots the starting state, and writes `RUNBOOK.md`, `dispatch.json`, and related campaign
-   artifacts. The iteration lives in the eval home, which defaults outside the skill's own
+   snapshots the starting state, prepares each environment as declared (the `setup` command, then
+   the eval's `starting_state` branch and uncommitted files, then the `baseline_check` command) and
+   re-snapshots what that leaves behind, and writes `RUNBOOK.md`,
+   `dispatch.json`, and related campaign artifacts. The iteration lives in the eval home, which defaults outside the skill's own
    repository (`workspace_root_from`, `src/core/context.rs`). The generated runbook—not a
    checked-in recipe—is the authority for dispatching that particular campaign.
 3. `eval-magic dispatch` runs every task through the selected harness, `--jobs` at a time, each in
@@ -28,7 +30,9 @@ focused internal notes instead of duplicating their details.
 5. `eval-magic grade` evaluates runner-owned assertions, writes one bounded `judge-evidence.md`
    per recorded run, and emits one or more tasks for assertions that require an LLM. Every sample
    inlines the exact same bundle for its run. `eval-magic dispatch --judges` runs those judge tasks
-   through the selected harness.
+   through the selected harness. `eval-magic calibrate` is the one command that judges supplied
+   records instead of recorded runs; its results never enter an iteration's grading
+   (`src/pipeline/grade/calibrate.rs`).
 6. `eval-magic finalize` checks that required work is complete and writes the final per-run and
    benchmark artifacts. `eval-magic aggregate` combines campaigns when a larger comparison is
    needed.
@@ -51,13 +55,23 @@ preconditions, handoffs, and recovery commands.
 - `src/source/` resolves a declared source — a git URL and ref, or a local directory — to a commit,
   and materializes it as a tree. It knows nothing about what is being sourced, so both the codebase
   a task environment is built from and the skills under test resolve through it.
+- `src/core/layout.rs` owns every on-disk name derived from a skill, an iteration and a condition,
+  task-environment and cell directories included; build such names there and nowhere else.
+  Environment directories live in `<workspace>/.envs/<scope>`, outside the iteration directory,
+  and `eval-magic teardown` removes them with their iteration; the staged skill's slug takes the
+  same key in place of the condition name. A cell directory (`<iteration>/eval-<id>/<key>/`) is
+  named by the condition's blind key too, so the paths a judge reads do not name the arm; it is
+  always recomputed from the iteration directory and the condition, never read back from
+  `conditions.json`. `promote-baseline` maps the keys back to condition names through
+  `conditions.json`.
 - `schema/` contains the JSON schemas for user input and generated artifacts.
 - `harnesses/` contains built-in descriptors, descriptor scaffolding, and embedded harness assets.
 - `guard-profiles/` contains packaged command-policy defaults discovered and embedded by `build.rs`.
 - `ignore-profiles/` contains packaged tool-ignore targets, discovered and embedded the same way:
   which ignore file a detected formatter or linter reads, so `run` can hide the framework's own
-  staged files from a sourced codebase's tooling. Both families detect through
-  `src/core/tree_profiles.rs`.
+  staged files from a sourced codebase's tooling. A profile can carry `advice_when_missing`, the
+  sentence `run` prints when the tool is detected but its ignore file is absent and may not be
+  created. Both families detect through `src/core/tree_profiles.rs`.
 - `profiles/` contains the `RUNBOOK.md` prose template, embedded in the binary.
 - `tests/cli/` covers CLI and packaging contracts; `tests/run/` covers campaign behavior across
   the run boundary. Focused unit tests normally live beside the implementation.
@@ -107,7 +121,8 @@ boundaries unless the evidence requires a named harness capability.
 Development requires Linux or macOS with a POSIX shell. Windows contributors clone the repository
 and run the complete toolchain inside WSL; native Windows development is unsupported. The dispatch
 tests spawn `#!/bin/sh` harness stubs through the resolved shell and do not skip, so the suite
-cannot pass without one. Tests needing symlink creation report a skip instead;
+cannot pass without one. A dispatch test that forgets to stub its harness reaches a failing
+stand-in for the CLI, not the real one. Tests needing symlink creation report a skip instead;
 `EVAL_MAGIC_REQUIRE_POSIX_TOOLS=1` turns those skips into failures in CI.
 
 Before handing work off, run:
@@ -127,8 +142,9 @@ changed surface calls for them.
 
 Documentation is a shipped feature. Put each fact on the surface where its audience will look:
 
-1. **CLI help** (`src/cli/args.rs` and `src/cli/help.rs`) is the primary discovery surface. Every
-   command and flag needs enough context to use it correctly and find the next handoff.
+1. **CLI help** (`src/cli/args.rs`, the `*_args.rs` files beside it, and `src/cli/help.rs`) is the
+   primary discovery surface. Every command and flag needs enough context to use it correctly and
+   find the next handoff.
 2. **Shipped guides** are Markdown files directly under `docs/guides/`. `build.rs` discovers every
    `.md` file at compile time: the filename stem is the `eval-magic docs <topic>` name, the first H1
    is its listing title, and the complete file is embedded verbatim. Guide names must be ASCII
@@ -147,10 +163,16 @@ implementation evidence in an internal note.
 
 - [Harness progressive enhancements](progressive-enhancements.md) defines the baseline adapter
   contract, optional enhancements, fallbacks, and contribution boundaries.
-- [Claude Code notes](claude-notes.md), [Cline notes](cline-notes.md), [Codex notes](codex-notes.md), and
-  [OpenCode notes](opencode-notes.md) record harness-specific evidence and maintenance details.
+- [Antigravity notes](antigravity-notes.md), [Claude Code notes](claude-notes.md), [Cline notes](cline-notes.md),
+  [Codex notes](codex-notes.md), and [OpenCode notes](opencode-notes.md) record harness-specific
+  evidence and maintenance details.
+- [Releases](../RELEASE.md) describes how a version reaches users: the release pull request, the
+  draft release, the tag, and the workflows that publish the binaries and the crate.
 - [Shipped harness-authoring guide](guides/byoh.md) is the repository source for
   `eval-magic docs byoh`.
+- [Shipped assertions guide](guides/assertions.md) is the repository source for
+  `eval-magic docs assertions`. It is hand-written, one section per assertion type, and a test in
+  `tests/cli/docs.rs` checks it against `schema/evals.schema.json`.
 - [Shipped isolation guide](guides/isolation.md) is the repository source for
   `eval-magic docs isolation`.
 - [Shipped codebase guide](guides/codebase.md) is the repository source for
@@ -161,3 +183,5 @@ implementation evidence in an internal note.
   `eval-magic docs conversations`.
 - [Shipped judging guide](guides/judging.md) is the repository source for
   `eval-magic docs judging`.
+- [Shipped calibration guide](guides/calibration.md) is the repository source for
+  `eval-magic docs calibration`.

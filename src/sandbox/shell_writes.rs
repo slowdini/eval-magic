@@ -1,0 +1,214 @@
+//! Which files a shell command writes, bounds aside.
+//!
+//! The write guard asks whether a recognized write lands outside the task
+//! environment. Transcript ordering asks a different question — did this call write
+//! at all, and where — so this runs the same recognizers with no allowed root,
+//! which makes every recognized write report itself.
+
+use std::path::Path;
+
+use super::command_policy::literal_shell_scripts;
+use super::mutation_targets::classify_write_segments;
+use super::policy::BashClassification;
+use super::shell_targets::classify_output_targets;
+
+/// Relative targets resolve against the filesystem root: a run record carries no
+/// task-environment root, so `src/lib.rs` is reported as `/src/lib.rs`.
+const RELATIVE_BASE: &str = "/";
+
+/// One filesystem write a shell command performs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellWrite {
+    /// Why the recognizer called it a write, such as `file copy (cp)`.
+    pub reason: &'static str,
+    /// The resolved paths written. Empty when the target is dynamic.
+    pub targets: Vec<String>,
+}
+
+impl From<BashClassification> for ShellWrite {
+    fn from(classification: BashClassification) -> Self {
+        Self {
+            reason: classification.reason,
+            targets: classification.resolved_targets,
+        }
+    }
+}
+
+/// Every recognized write in `command`, including inside `sh -c` scripts.
+pub fn shell_writes(command: &str) -> Vec<ShellWrite> {
+    let mut writes = Vec::new();
+    collect(command, &mut writes);
+    writes
+}
+
+fn collect(command: &str, writes: &mut Vec<ShellWrite>) {
+    let cwd = Path::new(RELATIVE_BASE);
+    writes.extend(
+        classify_output_targets(command, &[], cwd)
+            .into_iter()
+            .chain(classify_write_segments(command, cwd))
+            .map(ShellWrite::from),
+    );
+    for script in literal_shell_scripts(command) {
+        collect(&script, writes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::policy::OUTPUT_REDIRECTION_REASON;
+
+    fn targets(command: &str) -> Vec<Vec<String>> {
+        shell_writes(command)
+            .into_iter()
+            .map(|write| write.targets)
+            .collect()
+    }
+
+    #[test]
+    fn recognizes_redirects_and_heredocs() {
+        // The heredoc body, including the redirect inside it, is not parsed.
+        let writes = shell_writes("cat > src/a.rs <<'EOF'\nprintf x > \"$OUT\"\nEOF");
+        assert_eq!(
+            writes,
+            vec![ShellWrite {
+                reason: OUTPUT_REDIRECTION_REASON,
+                targets: vec!["/src/a.rs".to_string()],
+            }]
+        );
+
+        assert_eq!(
+            targets("echo x >> /tmp/a"),
+            vec![vec!["/tmp/a".to_string()]]
+        );
+        assert_eq!(shell_writes("cmd &>out.txt").len(), 1);
+    }
+
+    #[test]
+    fn recognizes_tee_including_the_test_that_captures_its_own_output() {
+        // The `2>&1` is a descriptor duplication, not a file write.
+        let writes = shell_writes("cargo test 2>&1 | tee run.log");
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert_eq!(writes[0].targets, vec!["/run.log".to_string()]);
+    }
+
+    #[test]
+    fn recognizes_the_filesystem_mutators() {
+        let table = [
+            ("touch x", "file creation (touch)", "/x"),
+            ("mkdir -p d/e", "directory creation (mkdir)", "/d/e"),
+            ("rm f", "file removal (rm)", "/f"),
+            ("cp a b", "file copy (cp)", "/b"),
+            ("mv a b", "file move (mv)", "/b"),
+            ("install a b", "file install (install)", "/b"),
+            ("sed -i s/a/b/ f.rs", "in-place file edit (sed -i)", "/f.rs"),
+        ];
+        for (command, reason, target) in table {
+            let writes = shell_writes(command);
+            assert_eq!(writes.len(), 1, "{command}: {writes:?}");
+            assert_eq!(writes[0].reason, reason, "{command}");
+            assert!(
+                writes[0].targets.contains(&target.to_string()),
+                "{command}: {:?}",
+                writes[0].targets
+            );
+        }
+    }
+
+    #[test]
+    fn sees_in_place_sed_behind_assignments_and_wrappers() {
+        for command in [
+            "sed -i s/a/b/ f",
+            "/usr/bin/sed -i s/a/b/ f",
+            "LC_ALL=C sed -i s/a/b/ f",
+            "sudo -u build sed -i s/a/b/ f",
+            "env X=1 sed -i s/a/b/ f",
+            "timeout 5 sed -i s/a/b/ f",
+            "nice -n 5 sed -i s/a/b/ f",
+        ] {
+            let writes = shell_writes(command);
+            assert_eq!(writes.len(), 1, "{command}: {writes:?}");
+            assert!(
+                writes[0].targets.contains(&"/f".to_string()),
+                "{command}: {:?}",
+                writes[0].targets
+            );
+        }
+    }
+
+    #[test]
+    fn sees_writes_behind_wrappers_and_shell_scripts() {
+        assert_eq!(shell_writes("sudo -u build cp a b").len(), 1);
+        assert_eq!(shell_writes("timeout 5 touch x").len(), 1);
+        assert_eq!(
+            targets("bash -c 'echo hi > f'"),
+            vec![vec!["/f".to_string()]]
+        );
+    }
+
+    #[test]
+    fn reports_a_write_that_follows_a_cargo_segment() {
+        // The guard's first-denial path stops at `cargo test`, which with no allowed
+        // root is itself a denial. Only a per-segment collector reaches the `touch`.
+        let writes = shell_writes("cargo test && touch x");
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert_eq!(writes[0].reason, "file creation (touch)");
+    }
+
+    #[test]
+    fn a_dynamic_target_is_a_write_with_no_known_path() {
+        let writes = shell_writes("echo hi > \"$OUT\"");
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert!(writes[0].targets.is_empty());
+    }
+
+    #[test]
+    fn ignores_commands_that_do_not_write_a_file() {
+        for command in [
+            "cargo test",
+            "npm install left-pad",
+            "pip install x",
+            "git status",
+            "git checkout -- f",
+            "cat f",
+            "sed -n 1p f",
+            "ls > /dev/null",
+            "cmd 2>&1",
+            "cmd 2>/dev/null",
+            // `sed` is an argument here, not the command run.
+            "echo sed -i a b",
+            "printf '%s' sed -i x y",
+            // The next four document limits: an interpreter writing a file, and a
+            // mutator (`sed -i` included) inside a loop or `if` body, are not
+            // recognized.
+            "python -c \"open('f', 'w').write('x')\"",
+            "for f in *.rs; do cp $f x; done",
+            "for f in a; do sed -i s/x/y/ $f; done",
+            "if t; then sed -i s/x/y/ f; fi",
+        ] {
+            assert!(
+                shell_writes(command).is_empty(),
+                "{command}: {:?}",
+                shell_writes(command)
+            );
+        }
+    }
+
+    #[test]
+    fn unwraps_what_the_guard_unwraps() {
+        // Pins the dependency on the guard's shell unwrapping: `-lc` clusters,
+        // parenthesized groups and `$( … )` bodies are all read.
+        for (command, target) in [
+            ("bash -lc 'echo hi > f'", "/f"),
+            ("(cp a b)", "/b"),
+            ("echo $(touch x)", "/x"),
+        ] {
+            let all: Vec<String> = shell_writes(command)
+                .into_iter()
+                .flat_map(|write| write.targets)
+                .collect();
+            assert!(all.contains(&target.to_string()), "{command}: {all:?}");
+        }
+    }
+}

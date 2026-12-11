@@ -25,7 +25,19 @@ pub(crate) struct RunArgs {
     /// dispatches carry only that inventory.
     #[arg(long)]
     pub bootstrap: Option<String>,
-    /// Build the workspace but skip guard install and stop before next steps.
+    /// Print the run plan and exit, writing nothing.
+    ///
+    /// Validates the configuration and resolves the codebase, overlays and
+    /// baseline exactly as `run` does, then prints the conditions, sources,
+    /// dispatch count and statistical floor. No iteration, task environment or
+    /// artifact is created, so a dry run needs no `teardown` and repeating it
+    /// reports the same iteration number. What only a built environment can
+    /// check does not run: the plugin-shadow preflight, ignore-file detection,
+    /// task-environment setup, the codebase checkout, and each eval's
+    /// `starting_state`, `setup` and `baseline_check`. `run` spends no model
+    /// usage, so to inspect `dispatch-manifest.md`, the dispatch prompts or
+    /// `RUNBOOK.md`, run it without `--dry-run` and discard the iteration with
+    /// `eval-magic teardown`.
     #[arg(long)]
     pub dry_run: bool,
     /// Inline each condition's SKILL.md into the dispatch prompt instead of
@@ -69,7 +81,8 @@ pub(crate) struct RunArgs {
     /// runs with relaxed permissions. Recognized development mutations require an
     /// allowance from the eval's `guard` configuration. `allow_commands` grants
     /// literal shell-token prefixes; `allow_tools` grants every invocation of an
-    /// executable basename. A per-eval block replaces the config-level default. With
+    /// executable basename and, on Claude Code, names the MCP tools the agent may
+    /// call. A per-eval block replaces the config-level default. With
     /// no explicit block, eval-magic composes packaged profiles detected from the
     /// staged task tree. See `eval-magic docs guard` for configuration, matching,
     /// packaged profiles, and examples.
@@ -93,9 +106,16 @@ pub(crate) struct RunArgs {
     /// operations are blocked; `--no-guard` opts out of those blocks, though task
     /// repositories still begin with no remotes. Literal relative redirect and `tee`
     /// targets resolve from the tool invocation cwd; dynamic, malformed, or outside
-    /// targets are blocked. Every denial appends privacy-safe metadata
-    /// (never the full command or patch) to the task's
-    /// `.eval-magic-outputs/guard-denials.jsonl`; `ingest` joins those logs into
+    /// targets are blocked. Commands inside an unquoted `( ... )` group or
+    /// `$( ... )` substitution, and the script of a `sh`, `bash`, `dash`, `ksh`, or
+    /// `zsh` run with `-c` or a flag cluster such as `-lc`, are checked as commands
+    /// of their own. On Claude Code, every MCP tool (`mcp__*`) is blocked unless
+    /// `allow_tools` names it or its `mcp__<server>` prefix, and `EnterWorktree` is
+    /// blocked when its `path` is outside the task environment. Every denial
+    /// appends metadata to the task's `.eval-magic-outputs/guard-denials.jsonl`:
+    /// the tool, the reason, the resolved targets, the input keys, and, for
+    /// shell-tool denials only, the command text capped at 300 bytes (never a
+    /// patch body or file content); `ingest` joins those logs into
     /// `guard-denials.json`, and `aggregate` emits one validity warning per
     /// affected task. Re-arming truncates stale raw records; disarming the guard
     /// preserves the current log. The marker auto-expires after 6h and is torn
@@ -111,8 +131,9 @@ pub(crate) struct RunArgs {
     /// `detect-stray-writes`, never blocked.
     /// Under Claude Code the `PreToolUse` hook is staged in each env's
     /// `.claude/settings.local.json`, and each `claude -p` dispatch loads it from
-    /// that cwd (`cd <eval-root>`), enforcing the eval boundary (the recipe never
-    /// passes `--bare`).
+    /// that cwd (`cd <eval-root>` — the recipe never passes `--bare`). Under
+    /// Antigravity the hook is staged under `.agents/hooks.json`
+    /// (`slow-powers-eval-guard`).
     /// When invoking this from inside Codex, staging writes `.agents/skills` and
     /// guarded runs also write `.codex/hooks.json`; Codex protects those paths in
     /// its default workspace-write sandbox, so approval/escalation may be needed.
@@ -139,19 +160,48 @@ pub(crate) struct RunArgs {
     /// For name-confound experiments. A scalar `skill_name` and one staging
     /// condition are required; a multi-skill treatment is rejected because one
     /// override cannot name every member. Refuses to clobber an existing dir and
-    /// registers the staged name for next-run cleanup.
+    /// registers the staged name for next-run cleanup. Mutually exclusive with
+    /// --neutral-prompt, which stages every skill under test under its real name.
+    /// The generated slug names the iteration, the skill and an opaque
+    /// per-condition key, never the condition.
     #[arg(long)]
     pub stage_name: Option<String>,
+    /// Keep the dispatch prompt free of eval framing and of the subject skill's staged name.
+    ///
+    /// Omits, in both arms: the "single test case for a skill evaluation framework" opener, the
+    /// `Codebase overlay files:` list (the files are still placed in the environment, so the eval's
+    /// `prompt` must name any file the agent needs), the `No skill is loaded.` line a skill-free
+    /// arm carries when it has neither an inventory nor a `--bootstrap` file, and the sentences
+    /// that introduce `--bootstrap` content (the content itself stays inside
+    /// `<session-start-context>`). In the treatment arm it also omits the sentence naming the
+    /// staged identifier and the fallback path to the staged SKILL.md; to make that safe it stages
+    /// every skill under test under its real name (`.claude/skills/<name>/`) instead of the
+    /// `slow-powers-eval-…` slug, so the harness's own skill listing, the prompt's inventory and
+    /// the Skill tool agree. The subject still appears in the available-skills inventory: that is
+    /// the treatment. The task environment and scratch lines, the `Instructions:` block and the
+    /// path of the prompt file stay. Works in both modes, with a multi-skill treatment and with
+    /// `--no-stage`; mutually exclusive with `--stage-name`.
+    ///
+    /// A real name can collide with a live copy: a user-scope skill of the same name can shadow the
+    /// staged one, and a transcript cannot prove it absent from the treatment arm. Exclude live
+    /// copies and declare it; see `eval-magic docs isolation`. A name the harness rejects (OpenCode
+    /// and Antigravity allow lowercase letters, digits and single hyphens, up to 64 characters)
+    /// fails the run instead of being renamed. Recorded as `neutral_prompt` in `conditions.json`.
+    #[arg(long, conflicts_with = "stage_name")]
+    pub neutral_prompt: bool,
     /// Runs per condition cell, for variance reduction (default: 1).
     ///
     /// Dispatches every eval N times per condition, so an iteration needs
     /// `evals × 2 conditions × N` dispatches. Each run gets its own
-    /// `run-<k>/` directory under the condition (own `inputs/`, `outputs/`,
+    /// `run-<k>/` directory under the cell directory (own `inputs/`, `outputs/`,
     /// `run.json`, `timing.json`, `grading.json`) and a unique
     /// `agent_description` carrying an `r<k>` segment. With N=1 the layout is
-    /// unchanged (artifacts sit directly in the condition directory). The
-    /// benchmark's per-condition `mean`/`stddev`/`n` then reflect all runs. A
-    /// per-eval `runs` field in evals.json overrides this flag for that eval.
+    /// unchanged (artifacts sit directly in the cell directory). A cell
+    /// directory is `eval-<id>/<key>/`, named by the condition's opaque
+    /// `blind_key` from `conditions.json`, so the paths a judge reads do not
+    /// name the arm. The benchmark's per-condition `mean`/`stddev`/`n` then
+    /// reflect all runs. A per-eval `runs` field in evals.json overrides this
+    /// flag for that eval.
     /// Before staging, a fully binary run summary prints the minimum attainable
     /// two-sided Fisher exact p-value for each effective run count, assuming
     /// perfect separation between the two conditions. A run with sampled LLM
@@ -160,7 +210,10 @@ pub(crate) struct RunArgs {
     /// one line gives the smallest two-sided p the stratified Mann-Whitney test
     /// of their rubric score can reach, which multiplies across evals. Only that
     /// rubric test reports an observed p-value, in `benchmark.json`; eval-magic
-    /// never applies a significance threshold.
+    /// never applies a significance threshold. With two or more evals and no
+    /// `rubric_judge` assertion, the plan also prints one hypothetical line: the
+    /// smallest two-sided p a rubric endpoint would let those evals reach, so
+    /// the run count can be chosen before the rubrics exist.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
     pub runs: u32,
     /// Agent-under-test model for CLI dispatches; otherwise recorded as
@@ -172,13 +225,15 @@ pub(crate) struct RunArgs {
     /// `promote-baseline`.
     #[arg(long)]
     pub agent_model: Option<String>,
-    /// Environment override for eval-agent dispatches (`KEY=VALUE`, repeatable).
+    /// Environment override for eval-agent, responder, and judge dispatches
+    /// (`KEY=VALUE`, repeatable).
     ///
     /// Descriptor defaults from `[dispatch.env]` apply first; repeated CLI
     /// entries override them by key, with the last occurrence winning. Values
     /// may be empty and may contain `=`. The resolved map is recorded in
     /// `conditions.json` and `dispatch.json`, so do not use this flag for
-    /// secrets. Runner-owned `command_check` assertions are unaffected. Unset
+    /// secrets. Runner-owned `command_check` and `mutation_check` assertions are
+    /// unaffected. Unset
     /// keys keep inheriting the operator's environment.
     #[arg(long, value_name = "KEY=VALUE")]
     pub agent_env: Vec<String>,

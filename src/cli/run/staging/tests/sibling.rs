@@ -84,3 +84,37 @@ fn skips_skill_under_test_in_source() {
     assert!(skills_dir.join("beta").exists());
     assert!(skills_dir.join("gamma").exists());
 }
+
+/// The control arm's env manifest must not name the subject skill anywhere: the
+/// name would tell the control agent what is under test. Runs the whole control
+/// path (codebase exclusion, then sibling staging), since both write the manifest.
+#[test]
+fn control_arm_manifest_omits_subject_skill_name() {
+    const SUBJECT: &str = "zeta-subject-skill";
+    let tmp = TempDir::new().unwrap();
+    let src = build_source_skills(tmp.path());
+    write(&src.join(SUBJECT).join("SKILL.md"), "subject content");
+    let skills_dir = tmp.path().join(".claude/skills");
+    write(&skills_dir.join(SUBJECT).join("SKILL.md"), "subject copy");
+
+    exclude_codebase_skill_sources(tmp.path(), Harness::resolve("claude-code").unwrap()).unwrap();
+    stage_sibling_skills(&StageSiblingOpts {
+        skill_under_test: SUBJECT,
+        skills_source_dir: &src,
+        repo_root: tmp.path(),
+        ..Default::default()
+    })
+    .unwrap();
+
+    assert!(
+        read_manifest(&skills_dir)
+            .created_entries
+            .iter()
+            .any(|e| e.name == "alpha")
+    );
+    let manifest_text = read(&skills_dir.join(STAGED_SIBLING_MANIFEST));
+    assert!(
+        !manifest_text.contains(SUBJECT),
+        "control-arm manifest names the subject skill: {manifest_text}"
+    );
+}

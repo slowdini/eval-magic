@@ -81,7 +81,7 @@ fn claude_run_writes_human_followed_runbook() {
             "mr-review",
             "--harness",
             "claude-code",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -189,10 +189,9 @@ fn claude_cli_guard_installs_project_hook() {
         without_env.join(".claude/settings.local.json").exists(),
         "the without_skill env is guarded too"
     );
+    let slug = cli_staged_slug(&cwd, "claude-code", "with_skill", "mr-review");
     assert!(
-        !without_env
-            .join(".claude/skills/slow-powers-eval-1-with_skill__mr-review")
-            .exists(),
+        !without_env.join(".claude/skills").join(&slug).exists(),
         "the control arm's env contains no staged skill slug"
     );
 }
@@ -435,7 +434,7 @@ fn run_omits_run_mode_from_every_artifact_and_command() {
             "mr-review",
             "--harness",
             "claude-code",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -483,10 +482,90 @@ fn run_mode_flag_is_rejected() {
             "claude-code",
             "--run-mode",
             "hybrid",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure();
+}
+
+#[test]
+fn claude_ingest_flags_a_dispatch_that_had_mcp_servers() {
+    // Account connectors attach after the init event, so the only sign of one is
+    // a later `commands_changed` event listing its prompts.
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--harness", "claude-code"])
+        .assert()
+        .success();
+
+    let tasks = read_json(&iteration_dir(&cwd).join("dispatch.json"))["tasks"]
+        .as_array()
+        .expect("dispatch.json carries tasks[]")
+        .clone();
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    for task in &tasks {
+        let commands_changed = if task["condition"].as_str() == Some("with_skill") {
+            concat!(
+                r#"{"type":"system","subtype":"commands_changed","commands":[{"name":"mcp","builtin":true},"#,
+                r#"{"name":"mcp__claude_ai_Notion__make-this-a-notion-page","description":"x"}]}"#,
+                "\n",
+            )
+        } else {
+            ""
+        };
+        write_task_transcript(
+            &cwd,
+            task,
+            "claude-events.jsonl",
+            &format!(
+                concat!(
+                    r#"{{"type":"system","subtype":"hook_started"}}"#,
+                    "\n",
+                    r#"{{"type":"system","subtype":"init","session_id":"s1","skills":[],"plugins":[]}}"#,
+                    "\n",
+                    "{commands_changed}",
+                    r#"{{"type":"result","subtype":"success","is_error":false,"result":"done","duration_ms":5,"usage":{{"input_tokens":1,"output_tokens":1}}}}"#,
+                    "\n",
+                ),
+                commands_changed = commands_changed
+            ),
+        );
+    }
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["record-runs", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--workspace-dir"])
+        .arg(cwd.join(".eval-magic"))
+        .args(["--harness", "claude-code", "--iteration", "1"])
+        .assert()
+        .success()
+        .stderr(contains("had MCP servers attached"))
+        .stderr(contains("claude_ai_Notion"));
+
+    let report = read_json(&iteration_dir(&cwd).join("session-surface.json"));
+    let surface_of = |condition: &str| {
+        report["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["condition"] == condition)
+            .unwrap()["rounds"][0]["surface"]
+            .clone()
+    };
+    assert_eq!(
+        surface_of("with_skill")["mcp_servers"],
+        serde_json::json!([{"name": "claude_ai_Notion", "evidence": "commands_changed"}])
+    );
+    assert!(
+        surface_of("without_skill").get("mcp_servers").is_none(),
+        "{report}"
+    );
 }
 
 #[test]
@@ -561,10 +640,15 @@ fn claude_ingest_reports_permission_denied_tool_calls() {
         reported[0]["denials"][0]["reason"],
         "This command requires approval"
     );
-    // Privacy-safe like guard-denials.json: keys, never the values.
+    // Privacy-safe like guard-denials.json: keys, never the values — except the
+    // shell command, which is recorded bounded.
     assert_eq!(
         reported[0]["denials"][0]["input_keys"],
         serde_json::json!(["command", "description"])
+    );
+    assert_eq!(
+        reported[0]["denials"][0]["command"],
+        "TZ=UTC bun run repro.ts"
     );
 
     // Grading is untouched — both arms still produced run records.

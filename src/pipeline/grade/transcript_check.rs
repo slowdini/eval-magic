@@ -17,9 +17,13 @@ use regex::Regex;
 
 use crate::adapters::{EMPTY_TOOL_VOCABULARY, ToolRole, ToolVocabulary};
 use crate::core::{
-    AssertionResult, AssertionTranscriptCheck, ConversationEvent, ConversationRecord, Grader,
-    MustPrecede, ToolInvocation,
+    AssertionResult, AssertionTranscriptCheck, CheckUnverifiable, ConversationEvent,
+    ConversationRecord, ConversationStatus, Grader, RunRecord, ToolInvocation,
+    TranscriptExpectation,
 };
+
+mod ordering;
+use ordering::{ordering_bounds, with_note};
 
 /// How a run's tool names are read: the run's own descriptor decides which role
 /// a native name plays; the registry-wide union supplies the portable alias
@@ -104,7 +108,75 @@ fn fail(id: &str, evidence: String) -> AssertionResult {
         evidence,
         confidence: Some(1.0),
         grader: Some(Grader::TranscriptCheck),
+        weight: None,
+        unverifiable: None,
     }
+}
+
+/// Why an `expect: absent` check cannot be graded against this run record, or
+/// `None` when its evidence is complete enough for absence to mean something.
+pub fn absence_unverifiable(
+    assertion: &AssertionTranscriptCheck,
+    run: Option<&RunRecord>,
+) -> Option<String> {
+    if !is_absence(assertion) {
+        return None;
+    }
+    let Some(run) = run else {
+        return Some(
+            "run.json is missing, so there is no transcript to show that the evidence is absent. \
+             Record the run (`eval-magic record-runs`) and re-grade."
+                .to_string(),
+        );
+    };
+    let Some(conversation) = run.conversation.as_ref() else {
+        return Some(
+            "the run has no conversation record, so the transcript's completeness is unknown."
+                .to_string(),
+        );
+    };
+    if conversation.status == ConversationStatus::TimedOut {
+        return Some(
+            "the run timed out before it finished, so the evidence may have appeared after the \
+             transcript ends."
+                .to_string(),
+        );
+    }
+    // Every round the runner delivered a prompt for has a transcript when it was
+    // ingested; a round with no assistant or tool event never had one.
+    let rounds = conversation.delivered_followups.saturating_add(1);
+    (1..=rounds)
+        .find(|round| {
+            !conversation.events.iter().any(|event| match event {
+                ConversationEvent::AssistantMessage { round: r, .. }
+                | ConversationEvent::ToolInvocation { round: r, .. } => r == round,
+                ConversationEvent::UserMessage { .. } => false,
+            })
+        })
+        .map(|round| {
+            format!(
+                "the transcript for round {round} was not captured or could not be parsed, so \
+                 the evidence may be in the missing part."
+            )
+        })
+}
+
+/// The failed result recorded for an `expect: absent` check that the run's
+/// evidence cannot answer. It never passes and carries the typed
+/// `evidence_incomplete` marker; `finalize` counts it as unverifiable rather
+/// than graded.
+pub fn unverifiable_absence(id: &str, reason: &str) -> AssertionResult {
+    AssertionResult {
+        unverifiable: Some(CheckUnverifiable::EvidenceIncomplete),
+        ..fail(
+            id,
+            format!("unverifiable: cannot confirm absence — {reason}"),
+        )
+    }
+}
+
+fn is_absence(assertion: &AssertionTranscriptCheck) -> bool {
+    assertion.expect == Some(TranscriptExpectation::Absent)
 }
 
 /// Grade a `transcript_check` assertion against a run's tool invocations,
@@ -140,7 +212,10 @@ pub fn grade_transcript_check_with_context(
         );
     }
 
-    if assertion.check == "tool_invocation_matches" && invocations.is_empty() {
+    if assertion.check == "tool_invocation_matches"
+        && invocations.is_empty()
+        && !is_absence(assertion)
+    {
         return fail(
             &assertion.id,
             "tool_invocations is empty — the task transcript contained no recorded tool call. \
@@ -179,8 +254,29 @@ pub fn grade_transcript_check_with_context(
         }
     };
 
-    let limit = ordering_limit(assertion.must_precede, conversation, invocations, naming);
-    let order_name = ordering_name(assertion.must_precede);
+    if is_absence(assertion) {
+        return grade_absence(assertion, &re, invocations, conversation, naming);
+    }
+
+    let write_filter = match assertion.write_pattern.as_deref() {
+        Some(write_pattern) => match Regex::new(write_pattern) {
+            Ok(re) => Some(re),
+            Err(err) => {
+                return fail(
+                    &assertion.id,
+                    format!("invalid regex in write_pattern '{write_pattern}': {err}"),
+                );
+            }
+        },
+        None => None,
+    };
+    let bounds = ordering_bounds(
+        assertion,
+        conversation,
+        invocations,
+        naming,
+        write_filter.as_ref(),
+    );
     let mut regex_matches = 0_usize;
 
     if assertion.check == "tool_invocation_matches" {
@@ -189,14 +285,15 @@ pub fn grade_transcript_check_with_context(
                 continue;
             };
             regex_matches += 1;
-            if limit.is_none_or(|ordinal| inv.ordinal < ordinal) {
+            if bounds.admits(inv.ordinal) {
                 let native = describe_invocation(inv);
-                return match matched {
+                let result = match matched {
                     InvocationMatch::Native => passed(&assertion.id, inv.ordinal, &native),
                     InvocationMatch::Alias { role, alias } => {
                         passed_via_alias(&assertion.id, inv.ordinal, role, alias, &native)
                     }
                 };
+                return with_note(result, &bounds.note);
             }
         }
     } else if let Some(conversation) = conversation {
@@ -206,18 +303,19 @@ pub fn grade_transcript_check_with_context(
             };
             if re.is_match(text) {
                 regex_matches += 1;
-                if limit.is_none_or(|limit| *ordinal < limit) {
-                    return passed(&assertion.id, *ordinal, text);
+                if bounds.admits(*ordinal) {
+                    return with_note(passed(&assertion.id, *ordinal, text), &bounds.note);
                 }
             }
         }
     }
 
-    if regex_matches > 0 && limit.is_some() {
+    if regex_matches > 0 && bounds.is_set() {
         return fail(
             &assertion.id,
             format!(
-                "{regex_matches} match(es) for /{pattern}/ occurred, but none before {order_name}"
+                "{regex_matches} match(es) for /{pattern}/ occurred, but none {}",
+                bounds.phrases.join(" and ")
             ),
         );
     }
@@ -247,6 +345,53 @@ pub fn grade_transcript_check_with_context(
         &assertion.id,
         format!("no candidate matched /{pattern}/ across {candidate_name}{expanded}"),
     )
+}
+
+/// Grade `expect: absent`: pass when no candidate matches `re`, fail naming the
+/// first one that does. Ordering does not apply to absence, so `must_precede`
+/// is not read here (validation rejects the combination).
+fn grade_absence(
+    assertion: &AssertionTranscriptCheck,
+    re: &Regex,
+    invocations: &[ToolInvocation],
+    conversation: Option<&ConversationRecord>,
+    naming: &ToolNaming<'_>,
+) -> AssertionResult {
+    let pattern = re.as_str();
+    let hit = if assertion.check == "tool_invocation_matches" {
+        invocations.iter().find_map(|inv| {
+            match_invocation(re, inv, naming).map(|_| (inv.ordinal, describe_invocation(inv)))
+        })
+    } else {
+        conversation.and_then(|conversation| {
+            conversation.events.iter().find_map(|event| match event {
+                ConversationEvent::AssistantMessage { ordinal, text, .. } if re.is_match(text) => {
+                    Some((*ordinal, text.clone()))
+                }
+                _ => None,
+            })
+        })
+    };
+    match hit {
+        Some((ordinal, target)) => {
+            let snippet: String = target.chars().take(200).collect();
+            fail(
+                &assertion.id,
+                format!(
+                    "expected /{pattern}/ to be absent, but it matched ordinal {ordinal}: {snippet}"
+                ),
+            )
+        }
+        None => AssertionResult {
+            id: assertion.id.clone(),
+            passed: true,
+            evidence: format!("/{pattern}/ not found in the transcript, as expected"),
+            confidence: Some(1.0),
+            grader: Some(Grader::TranscriptCheck),
+            weight: None,
+            unverifiable: None,
+        },
+    }
 }
 
 /// The roles whose aliases were tried, rendered as an evidence suffix. Empty
@@ -306,66 +451,17 @@ fn result_for(
         evidence: format!("matched ordinal {ordinal}{via}: {snippet}"),
         confidence: Some(1.0),
         grader: Some(Grader::TranscriptCheck),
-    }
-}
-
-fn ordering_limit(
-    constraint: Option<MustPrecede>,
-    conversation: Option<&ConversationRecord>,
-    invocations: &[ToolInvocation],
-    naming: &ToolNaming<'_>,
-) -> Option<u32> {
-    match constraint.unwrap_or(MustPrecede::Any) {
-        MustPrecede::Any => None,
-        MustPrecede::CompletionClaim => conversation.and_then(|conversation| {
-            conversation
-                .events
-                .iter()
-                .rev()
-                .find_map(|event| match event {
-                    ConversationEvent::AssistantMessage { ordinal, .. } => Some(*ordinal),
-                    _ => None,
-                })
-        }),
-        MustPrecede::FirstWrite => conversation
-            .and_then(|conversation| {
-                conversation.events.iter().find_map(|event| match event {
-                    ConversationEvent::ToolInvocation { ordinal, name, .. }
-                        if is_write(name, naming) =>
-                    {
-                        Some(*ordinal)
-                    }
-                    _ => None,
-                })
-            })
-            .or_else(|| {
-                invocations
-                    .iter()
-                    .find(|invocation| is_write(&invocation.name, naming))
-                    .map(|invocation| invocation.ordinal)
-            }),
-    }
-}
-
-/// Ordering classifies against the run's own vocabulary only: the union could
-/// call another harness's name a write when this harness never emits it.
-fn is_write(name: &str, naming: &ToolNaming<'_>) -> bool {
-    matches!(
-        naming.active.role_of(name),
-        Some(ToolRole::Write | ToolRole::Patch)
-    )
-}
-
-fn ordering_name(constraint: Option<MustPrecede>) -> &'static str {
-    match constraint.unwrap_or(MustPrecede::Any) {
-        MustPrecede::CompletionClaim => "the final completion claim",
-        MustPrecede::FirstWrite => "the first write",
-        MustPrecede::Any => "the end of the run",
+        weight: None,
+        unverifiable: None,
     }
 }
 
 #[cfg(test)]
+mod absence_tests;
+#[cfg(test)]
 mod alias_tests;
+#[cfg(test)]
+mod ordering_tests;
 
 #[cfg(test)]
 mod tests {
@@ -380,6 +476,10 @@ mod tests {
             check: "tool_invocation_matches".to_string(),
             pattern: pattern.map(str::to_string),
             must_precede: None,
+            expect: None,
+            must_follow: None,
+            write_pattern: None,
+            weight: None,
         }
     }
 
@@ -496,6 +596,10 @@ mod tests {
             check: "assistant_message_matches".into(),
             pattern: Some("(?i)time ?zone".into()),
             must_precede: Some(MustPrecede::FirstWrite),
+            expect: None,
+            must_follow: None,
+            write_pattern: None,
+            weight: None,
         };
         let active = ToolVocabulary {
             write_tools: vec!["Write".into()],
@@ -518,6 +622,10 @@ mod tests {
             check: "assistant_message_matches".into(),
             pattern: Some("Done".into()),
             must_precede: Some(MustPrecede::FirstWrite),
+            expect: None,
+            must_follow: None,
+            write_pattern: None,
+            weight: None,
         };
         let active = ToolVocabulary {
             write_tools: vec!["Write".into()],

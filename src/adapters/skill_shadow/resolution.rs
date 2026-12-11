@@ -13,18 +13,28 @@ fn sources_by_runtime_id(sources: &[ShadowSource]) -> BTreeMap<String, Vec<usize
     grouped
 }
 
-/// Resolve duplicate runtime ids using an ordered root-scope policy.
+/// Resolve duplicate runtime ids using an ordered root-scope policy
+/// (`Admin` > `Global` > `Project`).
 pub(crate) fn resolve_by_precedence(sources: &mut [ShadowSource]) {
+    resolve_by_scope_rank(sources, |scope| match scope {
+        ShadowRootScope::Admin => 0,
+        ShadowRootScope::Global => 1,
+        ShadowRootScope::Project => 2,
+        ShadowRootScope::Unknown => 3,
+    });
+}
+
+/// Resolve duplicate runtime ids using a caller-supplied rank per [`ShadowRootScope`]
+/// (lowest rank wins `Selected`).
+pub(crate) fn resolve_by_scope_rank(
+    sources: &mut [ShadowSource],
+    rank_for: fn(ShadowRootScope) -> u32,
+) {
     let grouped = sources_by_runtime_id(sources);
     for indices in grouped.values() {
         let ranks = indices
             .iter()
-            .map(|index| match sources[*index].root.scope {
-                ShadowRootScope::Admin => 0,
-                ShadowRootScope::Global => 1,
-                ShadowRootScope::Project => 2,
-                ShadowRootScope::Unknown => 3,
-            })
+            .map(|index| rank_for(sources[*index].root.scope))
             .collect::<Vec<_>>();
         let selected_rank = ranks.iter().copied().min().unwrap_or_default();
         for (index, rank) in indices.iter().zip(ranks) {

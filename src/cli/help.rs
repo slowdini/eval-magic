@@ -31,6 +31,9 @@ EXAMPLES:
   # Reduce cost while iterating on the suite
   eval-magic run --only case-a,case-b
 
+  # Preview the plan, dispatch count and statistical floor without writing anything
+  eval-magic run --dry-run
+
   # Scaffold against the current project instead of the default example project;
   # init records the selected source in evals.json
   eval-magic init --codebase-cwd
@@ -39,6 +42,11 @@ EXAMPLES:
 
   # Pair both conditions for exploratory review before writing assertions
   eval-magic compare --iteration 1 --eval implement-feature
+
+  # Check a rubric's lower levels against hand-written outputs
+  eval-magic calibrate --dry-run
+  eval-magic calibrate
+  # Fixtures live in <skill>/evals/calibration/. See: eval-magic docs calibration
 
   # Select a built-in harness; `run --help` documents models and environment options
   eval-magic run --harness codex

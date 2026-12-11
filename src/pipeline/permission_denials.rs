@@ -207,6 +207,7 @@ mod tests {
             tool: tool.to_string(),
             reason: Some(reason.to_string()),
             input_keys: vec!["command".to_string()],
+            command: None,
         }
     }
 
@@ -318,6 +319,7 @@ mod tests {
                     tool: "Bash".to_string(),
                     reason: None,
                     input_keys: Vec::new(),
+                    command: None,
                 },
                 plan_phase: false,
             }],
@@ -354,6 +356,7 @@ mod tests {
                     tool: "Write".to_string(),
                     reason: verdict.reason,
                     input_keys: vec!["file_path".to_string()],
+                    command: None,
                 },
                 plan_phase: false,
             }],

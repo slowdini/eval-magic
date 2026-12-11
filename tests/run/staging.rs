@@ -57,7 +57,7 @@ fn a_run_from_inside_a_skills_repo_writes_no_workspace_into_it() {
         .env_remove("EVAL_MAGIC_WORKSPACE_DIR")
         .env("XDG_DATA_HOME", &data_home)
         .current_dir(&skill_sub)
-        .args(["run", "--mode", "new-skill", "--dry-run"])
+        .args(["run", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -100,14 +100,19 @@ fn stages_only_sut_and_writes_workspace_under_the_configured_home() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
     assert!(iteration_dir(&cwd).join("dispatch.json").exists());
     assert_eq!(
         env_staged_entries(&cwd),
-        vec!["slow-powers-eval-1-with_skill__mr-review"]
+        vec![cli_staged_slug(
+            &cwd,
+            "claude-code",
+            "with_skill",
+            "mr-review"
+        )]
     );
 }
 
@@ -133,7 +138,12 @@ fn run_from_skill_dir_defaults_to_new_skill_without_staging_siblings() {
     );
     assert_eq!(
         env_staged_entries(&skill_sub),
-        vec!["slow-powers-eval-1-with_skill__mr-review"]
+        vec![cli_staged_slug(
+            &skill_sub,
+            "claude-code",
+            "with_skill",
+            "mr-review"
+        )]
     );
 
     // Run from inside the skill dir with no args: the auto-derived target selector
@@ -177,7 +187,7 @@ fn run_with_skill_path_defaults_to_single_skill_mode() {
         .arg("run")
         .arg("--skill")
         .arg(&skill_sub)
-        .args(["--dry-run"])
+        .args(["--no-guard"])
         .assert()
         .success()
         .stdout(contains("Preparing mr-review iteration-1 (new-skill)"));
@@ -185,7 +195,12 @@ fn run_with_skill_path_defaults_to_single_skill_mode() {
     assert!(direct_iteration_dir(&cwd).join("dispatch.json").exists());
     assert_eq!(
         env_staged_entries(&cwd),
-        vec!["slow-powers-eval-1-with_skill__mr-review"]
+        vec![cli_staged_slug(
+            &cwd,
+            "claude-code",
+            "with_skill",
+            "mr-review"
+        )]
     );
 }
 
@@ -197,7 +212,7 @@ fn dispatch_carries_no_run_level_plan_flag_and_no_system_reminder_block() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -227,7 +242,7 @@ fn the_simulated_plan_mode_flag_is_gone() {
             "--mode",
             "new-skill",
             "--plan-mode",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure()
@@ -249,7 +264,7 @@ fn stage_name_threads_verbatim_name_and_registers_cleanup() {
             "new-skill",
             "--stage-name",
             "mr-review",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -295,7 +310,7 @@ fn dispatch_prompt_lists_only_sut_without_bootstrap() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -325,7 +340,7 @@ fn writes_each_prompt_to_file_and_drops_inline() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -340,4 +355,56 @@ fn writes_each_prompt_to_file_and_drops_inline() {
         assert!(!contents.is_empty());
         assert!(contents.contains("User request:"));
     }
+}
+
+fn run_with_siblings_stderr(skills: &Path, cwd: &Path) -> String {
+    let out = skill_eval()
+        .current_dir(cwd)
+        .args(["run", "--skill-dir"])
+        .arg(skills)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success()
+        .get_output()
+        .stderr
+        .clone();
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn run_warns_once_when_a_staged_sibling_links_into_the_skill_under_test() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skills, _skill_sub, cwd) = setup_direct_skill(tmp.path());
+    let refs = skills.join("helper-skill").join("references");
+    fs::create_dir_all(&refs).unwrap();
+    fs::write(
+        refs.join("a.md"),
+        "See [guide](../../mr-review/SKILL.md#top).\n",
+    )
+    .unwrap();
+
+    let stderr = run_with_siblings_stderr(&skills, &cwd);
+
+    let expected = "⚠ sibling skill 'helper-skill' links into the skill under test: \
+        references/a.md -> ../../mr-review/SKILL.md#top. The control arm can follow the link, \
+        or it dangles when the skill is not staged.";
+    assert_eq!(stderr.matches(expected).count(), 1, "stderr: {stderr}");
+}
+
+#[test]
+fn run_prints_no_link_warning_when_siblings_do_not_link_into_the_skill_under_test() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skills, _skill_sub, cwd) = setup_direct_skill(tmp.path());
+    fs::write(
+        skills.join("helper-skill").join("notes.md"),
+        "[web](https://example.com) and [self](SKILL.md)\n",
+    )
+    .unwrap();
+
+    let stderr = run_with_siblings_stderr(&skills, &cwd);
+
+    assert!(
+        !stderr.contains("links into the skill under test"),
+        "stderr: {stderr}"
+    );
 }

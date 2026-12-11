@@ -10,7 +10,9 @@ use predicates::str::contains;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod calibration;
 mod codebase;
+mod overwrite;
 
 fn repo_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -194,6 +196,26 @@ fn docs_isolation_keeps_remedies_and_verification() {
 }
 
 #[test]
+fn docs_isolation_documents_the_neutral_prompt() {
+    skill_eval()
+        .args(["docs", "isolation"])
+        .assert()
+        .success()
+        .stdout(contains("## Neutral dispatch prompt"))
+        .stdout(contains("--neutral-prompt"))
+        .stdout(contains("Real names and live copies"))
+        .stdout(contains("isolates_live_sources"))
+        .stdout(contains("<session-start-context>"));
+
+    // clap wraps help text, so compare with whitespace runs collapsed.
+    let help = skill_eval().args(["run", "--help"]).assert().success();
+    let help = String::from_utf8_lossy(&help.get_output().stdout).into_owned();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("--neutral-prompt"), "{help}");
+    assert!(help.contains("real name"), "{help}");
+}
+
+#[test]
 fn docs_isolation_explains_nested_codex_sandboxes_and_remedies() {
     skill_eval()
         .args(["docs", "isolation"])
@@ -240,7 +262,10 @@ fn docs_guard_keeps_configuration_defaults_and_boundary_contracts() {
         .stdout(contains("dispatch.json"))
         .stdout(contains("guard_armed"))
         .stdout(contains("unknown"))
-        .stdout(contains("cannot override"));
+        .stdout(contains("cannot override"))
+        .stdout(contains("Control native tools"))
+        .stdout(contains("EnterWorktree"))
+        .stdout(contains("mcp__<server>"));
 
     skill_eval()
         .args(["run", "--help"])
@@ -268,6 +293,10 @@ fn docs_judging_keeps_bundle_bounds_truncation_and_retention_contract() {
         .stdout(contains("final_message"))
         .stdout(contains("conversation transcript"))
         .stdout(contains("tool invocation summary"))
+        .stdout(contains("Final contents of modified files"))
+        .stdout(contains("omitted for bundle space"))
+        .stdout(contains("Shortened to fit the bundle"))
+        .stdout(contains("shared space"))
         .stdout(contains("truncated"))
         .stdout(contains("untrusted"))
         .stdout(contains("read-only"))
@@ -278,6 +307,8 @@ fn docs_judging_keeps_bundle_bounds_truncation_and_retention_contract() {
         .stdout(contains("__sample-N"))
         .stdout(contains("missing response"))
         .stdout(contains("__skill_invoked"))
+        .stdout(contains("__skill_not_invoked"))
+        .stdout(contains("skill_non_invocation"))
         .stdout(contains("Explore before writing assertions"))
         .stdout(contains("eval-magic compare"))
         .stdout(contains("no assertions"))
@@ -320,6 +351,57 @@ fn docs_judging_keeps_bundle_bounds_truncation_and_retention_contract() {
         .success()
         .stdout(contains("--judge-samples"))
         .stdout(contains("pass^k"));
+}
+
+/// The assertions guide is hand-written, so the schema is what keeps it honest:
+/// every assertion type needs its own section, and that section has to name every
+/// property the schema defines for the type.
+#[test]
+fn assertions_guide_documents_every_schema_assertion_type_and_field() {
+    let schema: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(repo_root().join("schema/evals.schema.json")).unwrap(),
+    )
+    .unwrap();
+    let definitions = &schema["definitions"];
+    let guide = fs::read_to_string(repo_root().join("docs/guides/assertions.md")).unwrap();
+
+    let variants = definitions["assertion"]["oneOf"].as_array().unwrap();
+    assert!(!variants.is_empty());
+    for variant in variants {
+        let reference = variant["$ref"].as_str().unwrap();
+        let definition = &definitions[reference.trim_start_matches("#/definitions/")];
+        let type_name = definition["properties"]["type"]["const"].as_str().unwrap();
+
+        let heading = format!("## `{type_name}`");
+        let start = guide
+            .find(&heading)
+            .unwrap_or_else(|| panic!("assertions guide has no `{heading}` section"));
+        let section = &guide[start + heading.len()..];
+        let section = section.find("\n## ").map_or(section, |end| &section[..end]);
+
+        for property in definition["properties"].as_object().unwrap().keys() {
+            assert!(
+                section.contains(&format!("`{property}`")),
+                "the `{type_name}` section does not document `{property}`"
+            );
+        }
+    }
+}
+
+#[test]
+fn assertions_guide_is_reachable_from_the_commands_that_grade_assertions() {
+    for args in [["ingest", "--help"], ["grade", "--help"]] {
+        skill_eval()
+            .args(args)
+            .assert()
+            .success()
+            .stdout(contains("eval-magic docs assertions"));
+    }
+    skill_eval()
+        .args(["docs", "assertions"])
+        .assert()
+        .success()
+        .stdout(contains("EVAL_MAGIC_OUTPUTS_DIR"));
 }
 
 #[test]
@@ -370,6 +452,7 @@ fn every_guide_reference_in_shipped_help_resolves() {
         "teardown --help",
         "teardown-guard --help",
         "ingest --help",
+        "calibrate --help",
         "finalize --help",
         "record-runs --help",
         "detect-stray-writes --help",

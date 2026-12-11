@@ -29,8 +29,8 @@
 eval-magic runs the same task in two controlled conditions—such as a new skill versus no skill, or
 an edited skill versus its previous version—and grades both results against shared assertions. It
 builds isolated task workspaces, stages skills, dispatches the agent sessions itself, ingests
-transcripts and final state, and produces comparison artifacts. It drives Claude Code, Cline,
-Codex, OpenCode, or a descriptor-backed harness of your own.
+transcripts and final state, and produces comparison artifacts. It drives Antigravity,
+Claude Code, Cline, Codex, OpenCode, or a descriptor-backed harness of your own.
 
 The installed CLI is the primary manual. Start with `eval-magic --help`, and use
 `eval-magic <command> --help` whenever you reach a new phase.
@@ -49,8 +49,7 @@ Prebuilt binaries for macOS and Linux are attached to each
 Install on macOS, Linux, or inside WSL:
 
 ```bash
-curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/slowdini/eval-magic/releases/latest/download/eval-magic-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/slowdini/eval-magic/releases/latest/download/eval-magic-installer.sh | sh
 ```
 
 Or build and install from crates.io:
@@ -89,6 +88,7 @@ eval-magic run
 Or select another registered harness:
 
 ```bash
+eval-magic run --harness antigravity
 eval-magic run --harness cline
 eval-magic run --harness codex
 eval-magic run --harness opencode
@@ -99,12 +99,11 @@ summary before continuing — dispatch is where model usage is spent. Then read 
 `RUNBOOK.md` from beginning to end. It contains the exact dispatch, ingest, judge, finalize, and
 `eval-magic teardown` commands for that campaign and harness.
 
-After finalization, open the generated `benchmark.json` to compare pass rates, token and duration
-measurements, and validity warnings. Use `eval-magic aggregate --help` when you need to combine
+After finalization, open the generated `benchmark.json` to compare pass rates, token, duration and
+cost measurements, and validity warnings. Use `eval-magic aggregate --help` when you need to combine
 multiple campaigns.
 
-To evaluate an edit already in your working tree, snapshot the committed version and compare it
-with the edited file:
+To evaluate a working-tree edit, snapshot the committed baseline and compare against it:
 
 ```bash
 eval-magic snapshot --label baseline --ref HEAD
@@ -139,16 +138,15 @@ eval-magic harness show codex
 
 - `eval-magic --help` and subcommand help cover the complete CLI workflow and every flag.
 - `eval-magic docs` lists the offline, version-matched guides embedded in the binary.
-- `eval-magic docs byoh` explains descriptor authoring, testing, layering, and contribution. Its
-  repository source is [docs/guides/byoh.md](docs/guides/byoh.md).
+- `eval-magic docs byoh` explains descriptor authoring, testing, layering, and contribution.
+- `eval-magic docs assertions` documents every `evals.json` assertion type and field.
 - `eval-magic docs isolation` explains how live or installed skill sources can contaminate a
-  comparison and how to verify isolation. Its source is
-  [docs/guides/isolation.md](docs/guides/isolation.md).
+  comparison and how to verify isolation.
 - `eval-magic docs guard` explains eval-authored command allowances, packaged defaults, and the
-  containment checks those allowances cannot bypass. Its source is
-  [docs/guides/guard.md](docs/guides/guard.md).
+  containment checks those allowances cannot bypass.
 - [docs/developer_overview.md](docs/developer_overview.md) maps the codebase, sources of truth,
-  verification workflow, and internal documentation.
+  verification workflow, internal documentation, and the repository source of each guide in
+  `docs/guides/`.
 
 Issues and planned work are tracked in the
 [GitHub issue tracker](https://github.com/slowdini/eval-magic/issues).

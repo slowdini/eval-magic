@@ -90,6 +90,8 @@ fn codex_record_runs_reports_permission_denials_from_stderr() {
         reported[0]["denials"][0]["input_keys"],
         serde_json::json!(["command"])
     );
+    // Codex states the shell invocation it ran, wrapper included.
+    assert_eq!(reported[0]["denials"][0]["command"], "/bin/zsh -lc pwd");
 
     for task in &tasks {
         assert!(

@@ -178,6 +178,21 @@ fn golden_dispatch_prompt_per_harness() {
 }
 
 #[test]
+fn golden_neutral_dispatch_prompt_per_harness() {
+    for harness in Harness::known() {
+        let label = adapter_for(harness).label();
+        let mut opts = staged_task(harness);
+        opts.neutral_prompt = true;
+        opts.staged_skill_slug = Some("widget-skill");
+        let task = build_dispatch_task(&opts).unwrap();
+        assert_golden(
+            &format!("{label}/dispatch-prompt-neutral.golden.txt"),
+            &task.dispatch_prompt,
+        );
+    }
+}
+
+#[test]
 fn golden_skills_block_per_harness() {
     for harness in Harness::known() {
         let label = adapter_for(harness).label();
@@ -206,7 +221,7 @@ fn golden_guard_armed_message_per_harness() {
 /// selection.
 #[test]
 fn golden_next_steps_per_harness_do_not_vary_with_the_model() {
-    for harness in ["cline", "opencode"] {
+    for harness in ["antigravity", "cline", "opencode"] {
         let adapter = adapter_for(Harness::resolve(harness).unwrap());
         let steps = |agent_model| {
             adapter.cli_next_steps(CliDispatchContext {

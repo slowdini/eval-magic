@@ -4,13 +4,16 @@
 //! clap owns dispatch, so a flagged invocation names the `run` subcommand
 //! explicitly; a bare `eval-magic` with no args still defaults to `run`.
 //!
-//! Split into submodules (file-length guideline); shared fixtures and helpers
-//! live in [`helpers`].
+//! Split into submodules (the file-size guideline in `AGENTS.md`); shared
+//! fixtures and helpers live in [`helpers`].
 
 mod helpers;
 
 mod agent_env;
+mod antigravity;
+mod baseline_commit;
 mod byoh;
+mod calibrate;
 mod claude_cli;
 mod cline;
 mod cline_permission_denials;
@@ -25,6 +28,8 @@ mod config_model;
 mod conversation;
 mod diff_scope;
 mod env_layout;
+mod env_prep;
+mod env_setup;
 mod git_isolation;
 mod grouping;
 mod guard_policy;
@@ -32,11 +37,15 @@ mod ignore_files;
 mod judges;
 mod lifecycle;
 mod multi_skill;
+mod negative_invocation;
+mod neutral_prompt;
 mod opencode;
 mod opencode_permission_denials;
 mod plan_mode;
 mod runbook;
 mod shadow_runtime_id;
 mod skill_source;
+mod staged_read;
 mod staging;
+mod starting_state;
 mod statistical_floor;

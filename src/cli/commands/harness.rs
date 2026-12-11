@@ -580,6 +580,8 @@ mod tests {
         assert!(descriptor.skills_block.is_some());
         assert!(descriptor.shadow.is_some());
         assert!(!descriptor.dispatch.is_empty());
+        assert!(descriptor.dispatch.judge_exec_template.is_some());
+        assert!(descriptor.dispatch.responder_exec_template.is_some());
         assert!(descriptor.guard.is_none());
     }
 }

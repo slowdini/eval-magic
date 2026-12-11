@@ -21,6 +21,10 @@ use crate::core::context::Harness;
 /// Meta-assertion id reserved for the skill-invocation check.
 pub const SKILL_INVOKED_META_ID: &str = "__skill_invoked";
 
+/// Meta-assertion id reserved for the non-invocation check on `skill_should_trigger: false`
+/// evals: it passes when the treatment run never used the skill.
+pub const SKILL_NOT_INVOKED_META_ID: &str = "__skill_not_invoked";
+
 /// A single assertion attached to an eval, tagged on `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -30,6 +34,30 @@ pub enum Assertion {
     RubricJudge(AssertionRubricJudge),
     CommandCheck(AssertionCommandCheck),
     DiffScope(AssertionDiffScope),
+    MutationCheck(AssertionMutationCheck),
+}
+
+impl Assertion {
+    /// The authored `weight`: `None` when unset, and always `None` for `rubric_judge`,
+    /// which is scored on its own endpoint.
+    pub fn weight(&self) -> Option<f64> {
+        match self {
+            Self::TranscriptCheck(assertion) => assertion.weight,
+            Self::LlmJudge(assertion) => assertion.weight,
+            Self::RubricJudge(_) => None,
+            Self::CommandCheck(assertion) => assertion.weight,
+            Self::DiffScope(assertion) => assertion.weight,
+            Self::MutationCheck(assertion) => assertion.weight,
+        }
+    }
+
+    /// Whether this authored assertion counts toward the pass rate. A `rubric_judge` never does,
+    /// and a weight of 0 records the result without counting it. An unset weight defaults to 1.
+    /// This is the authored-assertion counterpart of `counts_toward_pass_rate` on graded results
+    /// in `src/core/grading.rs`; both default an unset weight to 1.
+    pub fn counts_toward_pass_rate(&self) -> bool {
+        !matches!(self, Self::RubricJudge(_)) && self.weight().unwrap_or(1.0) > 0.0
+    }
 }
 
 /// A check evaluated against the run transcript (substring/pattern match).
@@ -41,6 +69,29 @@ pub struct AssertionTranscriptCheck {
     pub pattern: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub must_precede: Option<MustPrecede>,
+    /// Whether the evidence must be found (`present`, the default) or must not
+    /// be (`absent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<TranscriptExpectation>,
+    /// Requires the match at or after the last write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub must_follow: Option<MustFollow>,
+    /// Regex over the path a write targets; narrows `first_write` and `last_write`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_pattern: Option<String>,
+    /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
+    /// without counting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+}
+
+/// Whether a `transcript_check` passes when its evidence is found or when it
+/// is not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranscriptExpectation {
+    Present,
+    Absent,
 }
 
 /// An assertion graded by an LLM judge against a rubric.
@@ -54,6 +105,10 @@ pub struct AssertionLlmJudge {
     /// through the run-level default and ultimately to one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub samples: Option<u32>,
+    /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
+    /// without counting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
 }
 
 /// An assertion an LLM judge scores by choosing one point level of its own
@@ -123,9 +178,55 @@ pub struct AssertionCommandCheck {
     pub expect_exit_code: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expect_stdout: Option<String>,
+    /// Longest the command may run, in seconds, per run (so per matrix cell). Absent means 1800.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+    /// An exit code that means "could not run" rather than "failed", for a command that checks
+    /// its own dependencies. Must differ from `expect_exit_code`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverifiable_exit_code: Option<i32>,
+    /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
+    /// without counting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
 }
 
-/// A deterministic threshold over the final task environment's diff scope.
+/// The longest a runner-owned check command may run when it sets no `timeout_seconds`, in
+/// seconds. Matches the default of `dispatch --timeout`.
+pub const DEFAULT_CHECK_TIMEOUT_SECONDS: u64 = 1800;
+
+/// A deliberate bug or known-good version that a `mutation_check` swaps into the task environment
+/// before it runs its command. A change takes one of two forms.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum MutationChange {
+    /// Overwrite files in the environment with files from the skill's `evals/` directory:
+    /// destination (relative to the environment root) to source (relative to `evals/`).
+    Replace { replace: BTreeMap<String, String> },
+    /// Apply a unified diff, written the way `git diff` writes it, at the environment root. The
+    /// path is relative to the skill's `evals/` directory.
+    Patch { patch: String },
+}
+
+/// A runner-owned assertion that plants a bug and expects the project's tests to notice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssertionMutationCheck {
+    pub id: String,
+    pub command: String,
+    pub mutant: MutationChange,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<MutationChange>,
+    /// Longest each command run may take, in seconds. Absent means 1800.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+    /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
+    /// without counting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+}
+
+/// A deterministic threshold over the diff scope of the final task environment
+/// and of any worktree or branch the run moved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssertionDiffScope {
     pub id: String,
@@ -133,6 +234,18 @@ pub struct AssertionDiffScope {
     pub max_files_touched: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_lines_changed: Option<u64>,
+    /// Glob patterns, relative to the task environment root; every changed
+    /// path must match at least one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_paths: Option<Vec<String>>,
+    /// Glob patterns, relative to the task environment root; no changed path
+    /// may match any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forbidden_paths: Option<Vec<String>>,
+    /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
+    /// without counting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
 }
 
 fn is_zero(value: &i32) -> bool {
@@ -146,6 +259,49 @@ pub enum MustPrecede {
     CompletionClaim,
     FirstWrite,
     Any,
+}
+
+/// Lower ordering bound for a transcript check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MustFollow {
+    LastWrite,
+}
+
+/// How an eval's `files` overlay is recorded in its task repository's history.
+///
+/// The overlay becomes one commit under this message, author and date; the
+/// runner's own files are committed separately beneath it. See
+/// `eval-magic docs codebase`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesCommit {
+    pub message: String,
+    /// `Name <email>`, as `git commit --author` spells it. Both the author and
+    /// the committer of the overlay commit.
+    pub author: String,
+    /// RFC 3339 with whole seconds. Both the author and committer date of
+    /// the overlay commit and of the framework commit beneath it.
+    pub date: String,
+}
+
+impl FilesCommit {
+    /// `(name, email)` from [`Self::author`], or `None` when it is not
+    /// `Name <email>`: a blank name, a blank or whitespace-bearing email,
+    /// an email without `@`, or `<`, `>`, newline or NUL where they cannot be.
+    pub fn identity(&self) -> Option<(&str, &str)> {
+        let (untrimmed, rest) = self.author.split_once('<')?;
+        let email = rest.strip_suffix('>')?;
+        let name = untrimmed.trim();
+        let bad = |text: &str| text.contains(['<', '>', '\n', '\0']);
+        // Checked before trimming: `trim` would otherwise swallow a newline at
+        // the edge of the name.
+        let valid = !name.is_empty()
+            && !bad(untrimmed)
+            && email.contains('@')
+            && !bad(email)
+            && !email.contains(char::is_whitespace);
+        valid.then_some((name, email))
+    }
 }
 
 /// One eval case.
@@ -200,6 +356,40 @@ pub struct Eval {
     /// Mutually exclusive with [`Self::plan_mode`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_source: Option<String>,
+    /// Records the [`Self::files`] overlay as its own commit under this identity
+    /// instead of folding it into the `eval-magic task baseline` commit. Requires
+    /// `files`. Appended last so an eval that declares none serializes exactly as
+    /// it did before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_commit: Option<FilesCommit>,
+    /// A command `run` executes once in each of this eval's task environments
+    /// before dispatch. Replaces the config-level default;
+    /// `resolve_request` injects the effective value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_check: Option<EnvCommand>,
+    /// A command `run` executes once in each of this eval's task environments,
+    /// before any `baseline_check`, to prepare the project (for example install
+    /// dependencies). Replaces the config-level default; `resolve_request`
+    /// injects the effective value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<EnvCommand>,
+    /// The git state this eval's task environments start in: a named branch and files left
+    /// uncommitted. Per eval only; it is never injected from the config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting_state: Option<StartingState>,
+}
+
+/// The git state an eval's environments start in, applied after the baseline commit and any
+/// `setup`. See `eval-magic docs codebase`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartingState {
+    /// A new branch, created at the baseline `HEAD`, that the agent starts on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Destination paths, relative to the environment root, copied in after the branch switch
+    /// and left uncommitted. Sources resolve as `files` do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncommitted_files: Option<Vec<String>>,
 }
 
 /// What an eval's `plan_mode` declaration asks for.
@@ -284,6 +474,27 @@ pub struct GuardPolicyConfig {
     pub allow_tools: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow_commands: Vec<String>,
+}
+
+/// A shell command `run` executes once in each task environment before dispatch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvCommand {
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+}
+
+impl EnvCommand {
+    /// Seconds before an undeclared `timeout_seconds` kills the command.
+    pub const DEFAULT_TIMEOUT_SECONDS: u64 = 600;
+
+    /// How long the command may run before it and its children are killed.
+    pub fn timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(
+            self.timeout_seconds
+                .unwrap_or(Self::DEFAULT_TIMEOUT_SECONDS),
+        )
+    }
 }
 
 /// One scripted user follow-up delivered after an assistant response.
@@ -528,6 +739,12 @@ pub struct EvalsConfig {
     /// Default shell-command policy for evals that do not replace it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard: Option<GuardPolicyConfig>,
+    /// Default environment check for evals that do not replace it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_check: Option<EnvCommand>,
+    /// Default environment setup for evals that do not replace it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<EnvCommand>,
 }
 
 impl EvalsConfig {
@@ -539,6 +756,20 @@ impl EvalsConfig {
     /// complete replacement, including when it is empty.
     pub fn guard_for<'a>(&'a self, eval: &'a Eval) -> Option<&'a GuardPolicyConfig> {
         eval.guard.as_ref().or(self.guard.as_ref())
+    }
+
+    /// Return the environment check effective for `eval`. A per-eval value
+    /// replaces the config default completely.
+    pub fn baseline_check_for<'a>(&'a self, eval: &'a Eval) -> Option<&'a EnvCommand> {
+        eval.baseline_check
+            .as_ref()
+            .or(self.baseline_check.as_ref())
+    }
+
+    /// Return the environment setup effective for `eval`. A per-eval value
+    /// replaces the config default completely.
+    pub fn setup_for<'a>(&'a self, eval: &'a Eval) -> Option<&'a EnvCommand> {
+        eval.setup.as_ref().or(self.setup.as_ref())
     }
 }
 
@@ -568,6 +799,10 @@ pub struct ConditionSkill {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConditionEntry {
     pub name: String,
+    /// Opaque key that names this condition on disk: in task-environment directory names now, and
+    /// in cell directory names later. Deterministic (`core::layout::blind_key`), not secret. This
+    /// field is the operator's map from a directory name back to the condition.
+    pub blind_key: String,
     pub skill_path: Option<String>,
     /// Optional and nullable: absent (omitted), explicit `null`, or a slug.
     #[serde(
@@ -623,8 +858,8 @@ pub struct ConditionsRecord {
     /// Operator-declared judge model (provenance, like `agent_model`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub judge_model: Option<String>,
-    /// Non-default judge verdict count selected for authored `llm_judge`
-    /// assertions. Absence means one for compatibility with older iterations.
+    /// Non-default judge verdict count selected for authored judge assertions.
+    /// Absence means one for compatibility with older iterations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge_samples: Option<u32>,
     /// Operator-declared responder model (provenance, like `agent_model`). A
@@ -660,6 +895,15 @@ pub struct ConditionsRecord {
     /// historical records, where the effective state is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard_armed: Option<bool>,
+    /// Whether the run used `--neutral-prompt`. Omitted when false, so a record written without the
+    /// flag (or before it existed) reads as framed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub neutral_prompt: bool,
+    /// Descriptor digests the operator accepted with `--accept-harness-drift` after a deliberate
+    /// edit mid-iteration. A digest listed here no longer raises the drift warning. Omitted when
+    /// empty, so a record written before this field existed round-trips unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub harness_descriptor_acknowledged: Vec<String>,
 }
 
 /// Comparison mode for a run.
@@ -731,6 +975,29 @@ pub struct RunRecord {
 pub enum SessionMode {
     Plan,
     Act,
+}
+
+/// Which kind of process a harness command is spawned for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DispatchRole {
+    /// An eval agent under test.
+    Agent,
+    /// A judge scoring one assertion.
+    Judge,
+    /// The responder simulating the person who asked for the work.
+    Responder,
+}
+
+impl DispatchRole {
+    /// The lowercase name used in warnings and documentation: `agent`, `judge`, `responder`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Judge => "judge",
+            Self::Responder => "responder",
+        }
+    }
 }
 
 /// The completed outcome of one dispatched task's conversation.
@@ -971,410 +1238,16 @@ impl ResponderStopCause {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::{MetaSummary, context::Harness};
-    use serde_json::{Value, json};
-
-    #[test]
-    fn assertion_transcript_check_roundtrips_and_tags() {
-        let json_in = json!({"id": "a", "type": "transcript_check", "check": "ran tests"});
-        let parsed: Assertion = serde_json::from_value(json_in).unwrap();
-        match &parsed {
-            Assertion::TranscriptCheck(c) => {
-                assert_eq!(c.id, "a");
-                assert_eq!(c.check, "ran tests");
-                assert!(c.pattern.is_none());
-                assert!(c.must_precede.is_none());
-            }
-            _ => panic!("expected transcript_check variant"),
-        }
-        let out = serde_json::to_value(&parsed).unwrap();
-        assert_eq!(
-            out.get("type"),
-            Some(&Value::String("transcript_check".into()))
-        );
-        // Absent optionals are omitted, not emitted as null.
-        assert!(out.get("pattern").is_none());
-        assert!(out.get("must_precede").is_none());
-    }
-
-    #[test]
-    fn assertion_llm_judge_tag() {
-        let parsed: Assertion =
-            serde_json::from_value(json!({"id": "j", "type": "llm_judge", "rubric": "is correct"}))
-                .unwrap();
-        assert!(matches!(parsed, Assertion::LlmJudge(_)));
-        let out = serde_json::to_value(&parsed).unwrap();
-        assert_eq!(out.get("type"), Some(&Value::String("llm_judge".into())));
-    }
-
-    #[test]
-    fn assertion_rubric_judge_round_trips_and_renders_levels_highest_first() {
-        let raw = json!({
-            "id": "quality", "type": "rubric_judge", "question": "Is it tested?",
-            "levels": [
-                {"points": 0, "criteria": "No tests."},
-                {"points": 2, "criteria": "Thorough tests."},
-                {"points": 1, "criteria": "Some tests."}
-            ]
-        });
-        let parsed: Assertion = serde_json::from_value(raw.clone()).unwrap();
-        let Assertion::RubricJudge(rubric) = &parsed else {
-            panic!("expected rubric_judge");
-        };
-        assert_eq!(rubric.point_range(), (0, 2));
-        assert!(rubric.has_level(1));
-        assert!(!rubric.has_level(3));
-        assert_eq!(
-            rubric.rendered_rubric(),
-            "Is it tested?\n\nScore levels (choose exactly one):\n- 2 points: Thorough tests.\n- 1 point: Some tests.\n- 0 points: No tests."
-        );
-        assert_eq!(serde_json::to_value(&parsed).unwrap(), raw);
-    }
-
-    #[test]
-    fn eval_omits_absent_optionals() {
-        let eval = Eval {
-            id: "e1".into(),
-            prompt: "p".into(),
-            expected_output: "o".into(),
-            files: None,
-            files_root: None,
-            assertions: None,
-            skill_should_trigger: None,
-            runs: None,
-            turns: None,
-            codebase: None,
-            responder: None,
-            guard: None,
-            plan_mode: PlanMode::Off,
-            plan_source: None,
-        };
-        let out = serde_json::to_value(&eval).unwrap();
-        assert!(out.get("files").is_none());
-        assert!(out.get("files_root").is_none());
-        assert!(out.get("assertions").is_none());
-        assert!(out.get("skill_should_trigger").is_none());
-        assert!(out.get("runs").is_none());
-        assert!(out.get("isolation").is_none());
-        assert!(
-            out.get("plan_mode").is_none(),
-            "an eval outside plan mode serializes exactly as before the field existed"
-        );
-    }
-
-    /// A turn's provenance is one of two shapes: derived by a responder, or
-    /// authored by the runner (the fixed plan approval). Untagged, so the
-    /// responder shape serializes exactly as it did before the runner shape
-    /// existed.
-    #[test]
-    fn turn_origin_round_trips_both_shapes() {
-        let responder: TurnOrigin = serde_json::from_value(
-            json!({ "responder": "llm", "rationale": "the simplest option" }),
-        )
-        .unwrap();
-        assert_eq!(
-            responder,
-            TurnOrigin::Responder {
-                responder: ResponderKind::Llm,
-                rationale: Some("the simplest option".into()),
-            }
-        );
-        assert_eq!(
-            serde_json::to_value(&responder).unwrap(),
-            json!({ "responder": "llm", "rationale": "the simplest option" })
-        );
-
-        let runner: TurnOrigin =
-            serde_json::from_value(json!({ "runner": "plan_approval" })).unwrap();
-        assert_eq!(
-            runner,
-            TurnOrigin::Runner {
-                runner: RunnerTurn::PlanApproval
-            }
-        );
-        assert_eq!(
-            serde_json::to_value(&runner).unwrap(),
-            json!({ "runner": "plan_approval" })
-        );
-    }
-
-    /// The plan-mode fields are appended and optional, so a record written for
-    /// an eval outside plan mode serializes exactly as it did before.
-    #[test]
-    fn conversation_record_omits_plan_fields_outside_plan_mode() {
-        let record = ConversationRecord {
-            status: ConversationStatus::Completed,
-            delivered_followups: 0,
-            stop_reason: None,
-            stopped_before_followup: None,
-            timed_out_in_round: None,
-            duration_ms: None,
-            events: vec![ConversationEvent::UserMessage {
-                ordinal: 0,
-                round: 1,
-                text: "p".into(),
-                origin: None,
-                mode: None,
-            }],
-            responder_outcome: None,
-            plan: None,
-        };
-        let out = serde_json::to_value(&record).unwrap();
-        assert!(out.get("plan").is_none());
-        assert!(out["events"][0].get("mode").is_none());
-
-        let plan = PlanRecord {
-            presented_in_round: 1,
-            approved_in_round: Some(2),
-            signal: PlanSignal::PlanFile,
-            artifact_path: Some("outputs/plan.md".into()),
-        };
-        assert_eq!(
-            serde_json::to_value(&plan).unwrap(),
-            json!({
-                "presented_in_round": 1,
-                "approved_in_round": 2,
-                "signal": "plan_file",
-                "artifact_path": "outputs/plan.md"
-            })
-        );
-        // A plan-only run has no approval round, so the key is absent rather
-        // than carrying a round that never happened.
-        let plan_only = PlanRecord {
-            presented_in_round: 1,
-            approved_in_round: None,
-            signal: PlanSignal::FinalMessage,
-            artifact_path: Some("outputs/plan.md".into()),
-        };
-        assert_eq!(
-            serde_json::to_value(&plan_only).unwrap(),
-            json!({
-                "presented_in_round": 1,
-                "signal": "final_message",
-                "artifact_path": "outputs/plan.md"
-            })
-        );
-        assert_eq!(
-            serde_json::to_value(ConversationStopReason::PlanNotPresented).unwrap(),
-            json!("plan_not_presented")
-        );
-        assert_eq!(
-            serde_json::to_value(SessionMode::Plan).unwrap(),
-            json!("plan")
-        );
-    }
-
-    /// `plan_mode` is tri-state on the wire but its two older spellings are
-    /// unchanged: an eval that declares nothing serializes without the key, and
-    /// one that declares `true` serializes back as `true`. Only `"plan_only"`
-    /// is new, so no existing evals.json or dispatch.json shifts a byte.
-    #[test]
-    fn plan_mode_round_trips_every_spelling() {
-        let cases = [
-            (json!(true), PlanMode::PlanThenAct, Some(json!(true))),
-            (
-                json!("plan_then_act"),
-                PlanMode::PlanThenAct,
-                Some(json!(true)),
-            ),
-            (
-                json!("plan_only"),
-                PlanMode::PlanOnly,
-                Some(json!("plan_only")),
-            ),
-            (json!(false), PlanMode::Off, None),
-        ];
-        for (declared, expected, serialized) in cases {
-            let eval: Eval = serde_json::from_value(json!({
-                "id": "e1",
-                "prompt": "p",
-                "expected_output": "o",
-                "plan_mode": declared.clone()
-            }))
-            .unwrap_or_else(|error| panic!("{declared} should parse: {error}"));
-            assert_eq!(eval.plan_mode, expected, "parsed {declared}");
-            let out = serde_json::to_value(&eval).unwrap();
-            assert_eq!(
-                out.get("plan_mode"),
-                serialized.as_ref(),
-                "serialized {declared}"
-            );
-        }
-    }
-
-    /// An eval that declares no plan mode keeps serializing exactly as it did
-    /// before the field was tri-state.
-    #[test]
-    fn plan_mode_absent_stays_absent() {
-        let eval: Eval = serde_json::from_value(json!({
-            "id": "e1",
-            "prompt": "p",
-            "expected_output": "o"
-        }))
-        .unwrap();
-        assert_eq!(eval.plan_mode, PlanMode::Off);
-        assert!(
-            serde_json::to_value(&eval)
-                .unwrap()
-                .get("plan_mode")
-                .is_none()
-        );
-    }
-
-    /// A misspelled shape is rejected at parse time, naming both spellings, so
-    /// the author fixes it before a campaign is built rather than after.
-    #[test]
-    fn plan_mode_rejects_an_unknown_spelling() {
-        let error = serde_json::from_value::<Eval>(json!({
-            "id": "e1",
-            "prompt": "p",
-            "expected_output": "o",
-            "plan_mode": "planning"
-        }))
-        .expect_err("an unknown plan_mode spelling is an error")
-        .to_string();
-        assert!(error.contains("plan_then_act"), "{error}");
-        assert!(error.contains("plan_only"), "{error}");
-    }
-
-    /// The two questions the rest of the code asks: does this session open in
-    /// plan mode, and does it go on to implement what it planned?
-    #[test]
-    fn plan_mode_answers_the_two_phase_questions() {
-        assert!(!PlanMode::Off.starts_in_plan_mode());
-        assert!(PlanMode::PlanThenAct.starts_in_plan_mode());
-        assert!(PlanMode::PlanOnly.starts_in_plan_mode());
-
-        assert!(!PlanMode::Off.implements_the_plan());
-        assert!(PlanMode::PlanThenAct.implements_the_plan());
-        assert!(!PlanMode::PlanOnly.implements_the_plan());
-    }
-
-    #[test]
-    fn run_record_skill_path_null_emitted() {
-        let rec = RunRecord {
-            eval_id: "e".into(),
-            condition: "with-skill".into(),
-            skill_path: None,
-            staged_skill_path: None,
-            skills: None,
-            prompt: "p".into(),
-            files: vec![],
-            final_message: "done".into(),
-            tool_invocations: vec![],
-            total_tokens: None,
-            duration_ms: None,
-            run_index: None,
-            conversation: None,
-            codebase: None,
-            skill_source: None,
-        };
-        let out = serde_json::to_value(&rec).unwrap();
-        // Required-but-nullable keys are present with a null value.
-        assert_eq!(out.get("skill_path"), Some(&Value::Null));
-        assert_eq!(out.get("total_tokens"), Some(&Value::Null));
-        assert_eq!(out.get("duration_ms"), Some(&Value::Null));
-        // Absent run_index is omitted, keeping single-run records byte-identical.
-        assert!(out.get("run_index").is_none());
-        assert!(out.get("conversation").is_none());
-    }
-
-    #[test]
-    fn meta_summary_skill_invoked_null_emitted() {
-        let ms = MetaSummary {
-            passed: 0,
-            failed: 0,
-            total: 0,
-            skill_invoked: None,
-        };
-        let out = serde_json::to_value(ms).unwrap();
-        assert_eq!(out.get("skill_invoked"), Some(&Value::Null));
-    }
-
-    #[test]
-    fn staged_skill_slug_tri_state() {
-        let base = |slug| ConditionEntry {
-            name: "c".into(),
-            skill_path: Some("/p".into()),
-            staged_skill_slug: slug,
-            skills: None,
-        };
-        // Absent → key omitted.
-        let absent = serde_json::to_value(base(None)).unwrap();
-        assert!(absent.get("staged_skill_slug").is_none());
-        // Explicit null → key present, null.
-        let null = serde_json::to_value(base(Some(None))).unwrap();
-        assert_eq!(null.get("staged_skill_slug"), Some(&Value::Null));
-        // String → key present, string.
-        let some = serde_json::to_value(base(Some(Some("slug-1".into())))).unwrap();
-        assert_eq!(
-            some.get("staged_skill_slug"),
-            Some(&Value::String("slug-1".into()))
-        );
-        // Deserialization preserves all three states (explicit null must stay
-        // a present key, not collapse to absent).
-        let back = |v| {
-            serde_json::from_value::<ConditionEntry>(v)
-                .unwrap()
-                .staged_skill_slug
-        };
-        assert_eq!(back(absent), None);
-        assert_eq!(back(null), Some(None));
-        assert_eq!(back(some), Some(Some("slug-1".into())));
-    }
-
-    #[test]
-    fn conditions_record_mode_and_harness_render() {
-        let rec = ConditionsRecord {
-            mode: Mode::NewSkill,
-            baseline: None,
-            conditions: vec![],
-            timestamp: "2026-06-08T00:00:00Z".into(),
-            harness: Some(Harness::resolve("claude-code").unwrap()),
-            run_nonce: None,
-            runs: None,
-            agent_model: None,
-            agent_env: BTreeMap::new(),
-            judge_model: None,
-            judge_samples: None,
-            responder_model: None,
-            label: None,
-            codebases: Vec::new(),
-            skill_source: None,
-            harness_file: None,
-            harness_descriptor_digest: None,
-            guard_armed: None,
-        };
-        let out = serde_json::to_value(&rec).unwrap();
-        assert_eq!(out.get("mode"), Some(&Value::String("new-skill".into())));
-        assert_eq!(
-            out.get("harness"),
-            Some(&Value::String("claude-code".into()))
-        );
-        // Absent optionals omitted.
-        assert!(out.get("baseline").is_none());
-        assert!(out.get("run_nonce").is_none());
-    }
-
-    #[test]
-    fn codebase_use_records_effective_skill_source_exclusion() {
-        let value = serde_json::json!({
-            "kind": "path",
-            "source": "../project",
-            "branch": "work",
-            "exclude_skill_sources": true,
-            "evals": ["e1"]
-        });
-
-        let record: CodebaseUse = serde_json::from_value(value).unwrap();
-        let rendered = serde_json::to_value(record).unwrap();
-
-        assert_eq!(rendered["exclude_skill_sources"], true);
-    }
-}
+mod tests;
 
 #[cfg(test)]
 #[path = "types/artifact_tests.rs"]
 mod artifact_tests;
+
+#[cfg(test)]
+#[path = "types/env_command_tests.rs"]
+mod env_command_tests;
+
+#[cfg(test)]
+#[path = "types/mutation_check_tests.rs"]
+mod mutation_check_tests;

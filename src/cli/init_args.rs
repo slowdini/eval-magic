@@ -41,7 +41,10 @@ pub(crate) struct InitArgs {
     /// Whether the skill is expected to trigger for this eval.
     ///
     /// Defaults to true and is omitted from the generated JSON. Set false for
-    /// negative evals where correct behavior is not invoking the skill.
+    /// negative evals where correct behavior is not invoking the skill: `grade`
+    /// then checks that the treatment run did not use the skill
+    /// (`__skill_not_invoked`) instead of checking that it did. See
+    /// `eval-magic docs judging`.
     #[arg(long)]
     pub skill_should_trigger: Option<bool>,
     /// Git repository URL to use as the eval codebase.

@@ -1,6 +1,7 @@
 //! Paired evidence reports for assertion-free exploration.
 
 use crate::helpers::skill_eval;
+use eval_magic::core::layout;
 use predicates::str::contains;
 use serde_json::json;
 use std::fs;
@@ -47,8 +48,8 @@ impl Fixture {
             serde_json::to_string_pretty(&json!({
                 "mode": "new-skill",
                 "conditions": [
-                    {"name": "with_skill", "skill_path": "/copied/demo/SKILL.md"},
-                    {"name": "without_skill", "skill_path": null}
+                    {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": "/copied/demo/SKILL.md"},
+                    {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null}
                 ],
                 "timestamp": "2026-08-23T12:00:00.000Z"
             }))
@@ -65,19 +66,13 @@ impl Fixture {
     }
 
     fn write_evidence(&self, condition: &str, body: &str) {
-        let dir = self
-            .iteration_dir
-            .join("eval-implement-feature")
-            .join(condition);
+        let dir = layout::cell_dir(&self.iteration_dir, "implement-feature", condition);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("judge-evidence.md"), body).unwrap();
     }
 
     fn write_run_evidence(&self, condition: &str, run: u32, body: &str) {
-        let dir = self
-            .iteration_dir
-            .join("eval-implement-feature")
-            .join(condition)
+        let dir = layout::cell_dir(&self.iteration_dir, "implement-feature", condition)
             .join(format!("run-{run}"));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("judge-evidence.md"), body).unwrap();
@@ -209,8 +204,8 @@ fn compare_preserves_revision_condition_names_and_embedded_provenance() {
             "mode": "revision",
             "baseline": "baseline",
             "conditions": [
-                {"name": "old_skill", "skill_path": "/copied/old/SKILL.md"},
-                {"name": "new_skill", "skill_path": "/copied/new/SKILL.md"}
+                {"name": "old_skill", "blind_key": "k-old_skill", "skill_path": "/copied/old/SKILL.md"},
+                {"name": "new_skill", "blind_key": "k-new_skill", "skill_path": "/copied/new/SKILL.md"}
             ],
             "timestamp": "2026-08-23T12:00:00.000Z"
         }))

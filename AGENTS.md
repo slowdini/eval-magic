@@ -46,19 +46,32 @@ workspace artifacts. Use descriptive test names that state the behavior, for exa
 formatting and clippy checks when touching Rust code.
 
 **Where unit tests live.** An inline `#[cfg(test)] mod tests` at the bottom of the file it exercises
-is the default — most modules use it. Extract only when that module outgrows its file: either to a
-`<module>/tests/` directory of themed submodules (as `pipeline/record_runs/` and `cli/run/staging/`
-do) or to a single `<topic>_tests.rs` sibling (as `adapters/guard/guard_denial_tests.rs` does).
+is the default — most modules use it. Extract a module's inline tests once its file passes about 800
+lines: either to a flat `<module>/tests.rs` (as `workspace/promote/` does), to a `<module>/tests/`
+directory of themed submodules (as `pipeline/record_runs/` and `cli/run/staging/` do) or to a single
+`<topic>_tests.rs` sibling (as `adapters/guard/guard_denial_tests.rs` does).
 Extraction is a size decision, not a style preference; don't split a small inline module.
 
 **Spawning a child process from a test.** Use the hidden `__fixture` subcommand, never `sh`, `true`,
 `printf`, or a `#!/bin/sh` stub. It exits with a chosen code, emits chosen bytes, writes a chosen
-file, or checks a file or variable — see `FixtureArgs` in `src/cli/args.rs`. One invocation parses
-predictably under `sh -c`, which keeps `command_check` tests focused on runner behavior instead of
-the host's utility implementations. Build the command with the `fixture` helper
+file, or checks a file or variable — see `FixtureArgs` in `src/cli/fixture_args.rs`. One invocation
+parses predictably under `sh -c`, which keeps `command_check` tests focused on runner behavior
+instead of the host's utility implementations. Build the command with the `fixture` helper
 (`tests/run/helpers.rs` for integration tests, the one in
-`src/pipeline/grade/command_check/tests.rs` for unit tests). Because the fixture is the binary,
+`src/pipeline/grade/command_check/tests/mod.rs` for unit tests). Because the fixture is the binary,
 `cargo test --lib` alone does not build it — run `cargo test`, or `cargo build` first.
+Both integration crates put a stand-in for every built-in harness CLI first on `PATH`
+(`harness_standins()` in each `helpers.rs`); each is a one-line `#!/bin/sh` trampoline into
+`__fixture` that exits 97, the one shell script the rule allows, because a stand-in must be an
+executable with the CLI's name. A test that needs a harness stubs its template or puts its own
+directory first on `PATH`.
+
+**Never let a test inherit git's repository-local variables.** Git exports `GIT_DIR`,
+`GIT_INDEX_FILE` and friends to hooks run from a linked worktree (the pre-push hook runs
+`cargo test`), and a test `git` that inherits them operates on the real repository. Spawn fixture
+git through `git_command()` and the binary through `skill_eval()` (both in the integration
+`helpers.rs`); library code goes through `clear_git_environment`. `GIT_ROUTING_ENV_VARS` is checked
+against `git rev-parse --local-env-vars`.
 
 **Tests are gated on capabilities, not on broad platform labels.** Probe for what the test actually
 needs and call `report_skip` (`src/core/runtime.rs`), which prints the reason and returns `true`.

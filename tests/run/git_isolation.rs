@@ -1,14 +1,9 @@
 use crate::helpers::*;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .output()
-        .unwrap();
+    let output = git_command().current_dir(cwd).args(args).output().unwrap();
     assert!(
         output.status.success(),
         "git {} failed in {}:\n{}",
@@ -57,7 +52,7 @@ fn every_task_is_a_clean_local_git_repo_inside_a_dirty_ignored_parent_repo() {
         .env("GIT_CONFIG_VALUE_0", "Injected Config Name")
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -125,7 +120,7 @@ fn explicit_iteration_rebuild_resets_task_git_history_branch_and_remotes() {
             .current_dir(&cwd)
             .args(["run", "--skill-dir"])
             .arg(&skill_dir)
-            .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"]);
+            .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"]);
         if iteration {
             command.args(["--iteration", "1"]);
         }
@@ -175,7 +170,7 @@ fn nested_git_repository_overlay_is_preserved_inside_the_task_repo() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 

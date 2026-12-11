@@ -1,20 +1,28 @@
 //! Runner-owned command-check grading.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Component, Path};
-use std::process::{Command, ExitStatus};
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::process::ExitStatus;
+use std::time::Duration;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::core::fs::{copy_entry_materialized, write_json};
-use crate::core::{Assertion, AssertionCommandCheck, clear_git_environment};
+use crate::core::runtime::ShellOutcome;
+use crate::core::{
+    Assertion, AssertionCommandCheck, CheckUnverifiable, DEFAULT_CHECK_TIMEOUT_SECONDS,
+};
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::grade::instrument::GradingInstrument;
-use crate::validation::{SchemaName, validate_against_schema};
+use crate::pipeline::grade::runner_checks::{
+    COMMAND_CHECK, CheckKind, CheckSummary, ReadyTask, RunnerCheck, grade_tasks, is_reusable,
+    persist_result, run_check_command, validate_assertion_id,
+};
+use crate::validation::SchemaName;
 
-use cache::{definition_digest, has_cached_results, run_record_digest};
+use cache::{definition_digest, setup_digest};
 
 const DIAGNOSTIC_LIMIT: usize = 2 * 1024;
 
@@ -27,6 +35,10 @@ pub struct CommandCheckResult {
     pub id: String,
     pub passed: bool,
     pub evidence: String,
+    /// Set when the command established neither a pass nor a failure: it timed out, or it could
+    /// not be run. `passed` is `false` whenever this is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverifiable: Option<CheckUnverifiable>,
     pub expected_exit_code: i32,
     pub actual_exit_code: Option<i32>,
     pub stdout: String,
@@ -41,6 +53,11 @@ pub struct CommandCheckResult {
     /// Absent in legacy results, which are never reusable as a cache entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_record_digest: Option<String>,
+    /// Digest of the content of the resolved `setup_files`, so editing a
+    /// held-out file invalidates the result. Absent in results written before
+    /// it existed, which are never reusable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_digest: Option<String>,
 }
 
 /// The result of one environment-matrix cell.
@@ -49,37 +66,27 @@ pub struct CommandCheckCellResult {
     pub env: BTreeMap<String, String>,
     pub passed: bool,
     pub evidence: String,
+    /// Set when this cell's command established neither a pass nor a failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverifiable: Option<CheckUnverifiable>,
     pub actual_exit_code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct CommandCheckSummary {
-    pub executed: usize,
-    pub reused: usize,
-    pub failed: usize,
-    /// Tasks skipped because their runner-owned `run.json` is absent.
-    pub skipped_incomplete: usize,
-    /// Safety warnings returned rather than printed: the CLI handler owns how
-    /// user-facing warnings read.
-    pub warnings: Vec<String>,
-}
+impl RunnerCheck for AssertionCommandCheck {
+    const KIND: CheckKind = COMMAND_CHECK;
 
-#[derive(Debug, Deserialize)]
-struct DispatchFile {
-    #[serde(default)]
-    tasks: Vec<DispatchTask>,
-}
+    fn from_assertion(assertion: &Assertion) -> Option<&Self> {
+        match assertion {
+            Assertion::CommandCheck(check) => Some(check),
+            _ => None,
+        }
+    }
 
-#[derive(Debug, Deserialize)]
-struct DispatchTask {
-    eval_id: String,
-    condition: String,
-    #[serde(default)]
-    run_index: Option<u32>,
-    eval_root: Option<String>,
-    run_record_path: String,
+    fn id(&self) -> &str {
+        &self.id
+    }
 }
 
 /// For each matching task with a completed run record, inject held-out setup
@@ -88,176 +95,198 @@ pub fn grade_command_checks(
     iteration_dir: &Path,
     instrument: &GradingInstrument,
     overwrite: bool,
-) -> Result<CommandCheckSummary, PipelineError> {
-    let evals = &instrument.evals;
-    let has_command_checks = evals.evals.iter().any(|eval| {
-        eval.assertions
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .any(|assertion| matches!(assertion, Assertion::CommandCheck(_)))
-    });
-    if !has_command_checks {
-        return Ok(CommandCheckSummary::default());
-    }
-
-    let dispatch_path = iteration_dir.join("dispatch.json");
-    let dispatch: DispatchFile =
-        serde_json::from_str(&fs::read_to_string(&dispatch_path).map_err(|error| {
-            PipelineError::Message(format!(
-                "could not read {} for command_check grading: {error}",
-                dispatch_path.display()
-            ))
-        })?)?;
-    let root_counts: HashMap<&str, usize> = dispatch
-        .tasks
-        .iter()
-        .filter_map(|task| task.eval_root.as_deref())
-        .fold(HashMap::new(), |mut counts, root| {
-            *counts.entry(root).or_default() += 1;
-            counts
-        });
-    let mut summary = CommandCheckSummary::default();
-
-    for task in &dispatch.tasks {
-        let Some(eval) = evals.evals.iter().find(|eval| eval.id == task.eval_id) else {
-            continue;
-        };
-        let checks: Vec<&AssertionCommandCheck> = eval
-            .assertions
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|assertion| match assertion {
-                Assertion::CommandCheck(check) => Some(check),
-                _ => None,
-            })
-            .collect();
-        if checks.is_empty() {
-            continue;
-        }
-
-        let run_record_path = Path::new(&task.run_record_path);
-        let run_dir = run_record_path.parent().ok_or_else(|| {
-            PipelineError::Message(format!(
-                "command_check task '{}'/{} has no run directory in run_record_path",
-                task.eval_id, task.condition
-            ))
-        })?;
-        let results_dir = run_dir.join("command-checks");
-        if !run_record_path.exists() {
-            summary.skipped_incomplete += 1;
-            if has_cached_results(&results_dir)? {
-                summary.warnings.push(format!(
-                    "command_check results already exist for {}, but run.json is missing. An older eval-magic version may have copied held-out setup files or executed commands in this task environment; it may already be contaminated and must not be resumed. Build a fresh iteration.",
-                    task_label(task)
-                ));
-            }
-            continue;
-        }
-        let run_record_digest = run_record_digest(run_record_path)?;
-
-        let eval_root = task
-            .eval_root
-            .as_deref()
-            .ok_or_else(|| isolation_error(task, "does not record an eval_root"))?;
-        if root_counts.get(eval_root).copied().unwrap_or_default() != 1 {
-            return Err(isolation_error(
-                task,
-                "shares eval_root with another dispatch task",
-            ));
-        }
-        let eval_root = Path::new(eval_root);
-
+) -> Result<CheckSummary, PipelineError> {
+    grade_tasks::<AssertionCommandCheck, _>(iteration_dir, instrument, |ready, checks, summary| {
         for check in checks {
-            validate_assertion_id(&check.id)?;
-            let digest = definition_digest(check);
-            let result_path = results_dir.join(format!("{}.json", check.id));
-            if result_path.exists() && !overwrite {
-                let value = serde_json::from_str(&fs::read_to_string(&result_path)?)?;
-                let reused = validate_against_schema::<CommandCheckResult>(
-                    SchemaName::CommandCheck,
-                    &value,
-                    &result_path.to_string_lossy(),
-                )?;
-                if reused.definition_digest.as_deref() == Some(digest.as_str())
-                    && reused.run_record_digest.as_deref() == Some(run_record_digest.as_str())
-                {
-                    summary.reused += 1;
-                    continue;
-                }
-            }
-
-            inject_setup_files(check, instrument.setup_root_for(&task.eval_id), eval_root)?;
-            let mut result = execute_command_check(check, eval_root)?;
-            result.run_record_digest = Some(run_record_digest.clone());
-            if !result.passed {
-                summary.failed += 1;
-            }
-            fs::create_dir_all(&results_dir)?;
-            validate_against_schema::<CommandCheckResult>(
-                SchemaName::CommandCheck,
-                &serde_json::to_value(&result)?,
-                &result_path.to_string_lossy(),
-            )?;
-            write_json(&result_path, &result)?;
-            summary.executed += 1;
+            grade_command_check(check, ready, instrument, overwrite, summary)?;
         }
+        Ok(())
+    })
+}
+
+/// Grade one check in a finished task: reuse its stored result while the digests still match,
+/// else inject its held-out setup files, run it, restore the environment, and persist the result.
+fn grade_command_check(
+    check: &AssertionCommandCheck,
+    ready: &ReadyTask<'_>,
+    instrument: &GradingInstrument,
+    overwrite: bool,
+    summary: &mut CheckSummary,
+) -> Result<(), PipelineError> {
+    validate_assertion_id(&COMMAND_CHECK, &check.id)?;
+    let digest = definition_digest(check);
+    let setup_root = instrument.setup_root_for(&ready.task.eval_id);
+    let setup_digest = setup_digest(check, setup_root)?;
+    let result_path = ready.results_dir.join(format!("{}.json", check.id));
+    if is_reusable::<CommandCheckResult>(
+        &result_path,
+        SchemaName::CommandCheck,
+        overwrite,
+        |reused| {
+            reused.definition_digest.as_deref() == Some(digest.as_str())
+                && reused.run_record_digest.as_deref() == Some(ready.run_record_digest.as_str())
+                && reused.setup_digest.as_deref() == Some(setup_digest.as_str())
+        },
+    )? {
+        summary.reused += 1;
+        return Ok(());
     }
 
-    Ok(summary)
+    let mut injection = Injection::default();
+    let executed = injection
+        .inject(check, setup_root, ready.eval_root)
+        .and_then(|()| execute_command_check(check, ready.eval_root, ready.outputs_dir));
+    // Restore on every outcome, then report the check's own error first.
+    let restored = injection.restore();
+    let mut result = executed?;
+    restored?;
+    result.run_record_digest = Some(ready.run_record_digest.clone());
+    result.setup_digest = Some(setup_digest);
+    if result.unverifiable.is_some() {
+        summary.unverifiable += 1;
+    } else if !result.passed {
+        summary.failed += 1;
+    }
+    persist_result(
+        &ready.results_dir,
+        &result_path,
+        SchemaName::CommandCheck,
+        &result,
+    )?;
+    summary.executed += 1;
+    Ok(())
 }
 
-fn task_label(task: &DispatchTask) -> String {
-    let run = task
-        .run_index
-        .map(|index| format!("/run-{index}"))
-        .unwrap_or_default();
-    format!("{}/{}{run}", task.eval_id, task.condition)
-}
-
-fn isolation_error(task: &DispatchTask, detail: &str) -> PipelineError {
-    PipelineError::Message(format!(
-        "command_check task '{}'/{} {detail}; command checks require task-scoped environments. Build and dispatch a fresh iteration with this evals.json before grading.",
-        task.eval_id, task.condition
-    ))
-}
-
-fn validate_assertion_id(id: &str) -> Result<(), PipelineError> {
-    let components: Vec<_> = Path::new(id).components().collect();
-    if !matches!(components.as_slice(), [Component::Normal(_)]) {
+/// Resolve one `setup_files` entry to its source under `<skill_dir>/evals`.
+/// Injection and the cache digest share this, so they see the same files.
+pub(super) fn resolve_setup_source(
+    relative: &str,
+    skill_dir: &Path,
+) -> Result<PathBuf, PipelineError> {
+    validate_setup_relative("command_check setup path", relative)?;
+    let source = skill_dir.join("evals").join(relative);
+    if !source.exists() {
         return Err(PipelineError::Message(format!(
-            "command_check assertion id must be one path-safe component: {id}"
+            "command-check setup file not found during grading: {}",
+            source.display()
         )));
     }
-    Ok(())
+    Ok(source)
 }
 
-fn inject_setup_files(
-    check: &AssertionCommandCheck,
-    skill_dir: &Path,
-    eval_root: &Path,
-) -> Result<(), PipelineError> {
-    for relative in check.setup_files.as_deref().unwrap_or(&[]) {
-        validate_setup_relative(relative)?;
-        let source = skill_dir.join("evals").join(relative);
-        if !source.exists() {
-            return Err(PipelineError::Message(format!(
-                "command-check setup file not found during grading: {}",
-                source.display()
-            )));
+/// What injection changed in the task env, so [`Injection::restore`] can put
+/// the env back exactly as the agent left it.
+#[derive(Default)]
+pub(super) struct Injection {
+    /// Directories injection created, in creation order (parents first).
+    created_dirs: Vec<PathBuf>,
+    /// Files injection created.
+    created_files: Vec<PathBuf>,
+    /// Files injection overwrote, with their previous bytes and permissions.
+    overwritten: Vec<(PathBuf, Vec<u8>, fs::Permissions)>,
+}
+
+impl Injection {
+    /// Copy every `setup_files` entry into `eval_root`, recording each change
+    /// as it happens. On error the record still covers what was done.
+    pub(super) fn inject(
+        &mut self,
+        check: &AssertionCommandCheck,
+        skill_dir: &Path,
+        eval_root: &Path,
+    ) -> Result<(), PipelineError> {
+        for relative in check.setup_files.as_deref().unwrap_or(&[]) {
+            let source = resolve_setup_source(relative, skill_dir)?;
+            self.copy_entry(&source, &eval_root.join(relative))?;
         }
-        let destination = eval_root.join(relative);
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        copy_entry_materialized(&source, &destination)?;
+        Ok(())
     }
-    Ok(())
+
+    /// The single copy primitive that setup injection and mutation replacement both use: it
+    /// records what it creates and overwrites so `restore` can undo it.
+    pub(super) fn copy_entry(
+        &mut self,
+        source: &Path,
+        destination: &Path,
+    ) -> Result<(), PipelineError> {
+        // `metadata` follows links, so a symlinked directory recurses and a
+        // symlinked file is copied as its content.
+        if fs::metadata(source)?.is_dir() {
+            self.create_dir(destination)?;
+            for entry in fs::read_dir(source)? {
+                let entry = entry?;
+                self.copy_entry(&entry.path(), &destination.join(entry.file_name()))?;
+            }
+            return Ok(());
+        }
+        if let Some(parent) = destination.parent() {
+            self.create_dir(parent)?;
+        }
+        match fs::read(destination) {
+            Ok(previous) => {
+                let permissions = fs::metadata(destination)?.permissions();
+                self.overwritten
+                    .push((destination.to_path_buf(), previous, permissions));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.created_files.push(destination.to_path_buf());
+            }
+            Err(error) => return Err(error.into()),
+        }
+        fs::copy(source, destination)?;
+        Ok(())
+    }
+
+    /// `create_dir_all`, remembering each missing ancestor it creates.
+    pub(super) fn create_dir(&mut self, directory: &Path) -> Result<(), PipelineError> {
+        let mut missing: Vec<&Path> = directory
+            .ancestors()
+            .take_while(|ancestor| !ancestor.exists())
+            .collect();
+        missing.reverse();
+        for ancestor in missing {
+            fs::create_dir(ancestor)?;
+            self.created_dirs.push(ancestor.to_path_buf());
+        }
+        Ok(())
+    }
+
+    /// Remove what injection created and put overwritten files back. A
+    /// directory is removed only if it is now empty, so anything the command
+    /// itself left there survives.
+    pub(super) fn restore(self) -> Result<(), PipelineError> {
+        let mut first_error = None;
+        let mut note = |result: io::Result<()>| match result {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                first_error.get_or_insert(error);
+            }
+            _ => {}
+        };
+        for path in &self.created_files {
+            note(fs::remove_file(path));
+        }
+        for (path, bytes, permissions) in self.overwritten {
+            note(fs::write(&path, bytes));
+            note(fs::set_permissions(&path, permissions));
+        }
+        for directory in self.created_dirs.iter().rev() {
+            // A directory the command filled stays; only emptiness is checked.
+            if fs::read_dir(directory).is_ok_and(|mut entries| entries.next().is_none()) {
+                note(fs::remove_dir(directory));
+            }
+        }
+        match first_error {
+            Some(error) => Err(error.into()),
+            None => Ok(()),
+        }
+    }
 }
 
-fn validate_setup_relative(relative: &str) -> Result<(), PipelineError> {
-    let unsafe_component = Path::new(relative).components().any(|component| {
+/// Refuse a setup path that leaves the task environment or reaches the runner-owned `.git`.
+/// `subject` names what the path is in the message, such as `command_check setup path`.
+pub(super) fn validate_setup_relative(subject: &str, relative: &str) -> Result<(), PipelineError> {
+    let path = Path::new(relative);
+    let unsafe_component = path.components().any(|component| {
         matches!(
             component,
             Component::ParentDir | Component::RootDir | Component::Prefix(_)
@@ -265,26 +294,34 @@ fn validate_setup_relative(relative: &str) -> Result<(), PipelineError> {
     });
     if unsafe_component {
         return Err(PipelineError::Message(format!(
-            "command_check setup path must be relative and stay within the task environment: {relative}"
+            "{subject} must be relative and stay within the task environment: {relative}"
+        )));
+    }
+    if crate::core::git::is_root_git_metadata(path) {
+        return Err(PipelineError::Message(format!(
+            "{subject} uses reserved runner-owned Git metadata (.git) at task root: {relative}"
         )));
     }
     Ok(())
 }
 
-/// Execute one trusted command-check assertion through the platform shell.
+/// Execute one trusted command-check assertion through the POSIX shell `dispatch` uses, bounding
+/// each command run by its `timeout_seconds`.
 pub(super) fn execute_command_check(
     assertion: &AssertionCommandCheck,
     eval_root: &Path,
+    outputs_dir: &Path,
 ) -> Result<CommandCheckResult, PipelineError> {
     validate_command_environment(assertion)?;
 
     let Some(matrix) = &assertion.matrix else {
         let env = assertion.env.clone().unwrap_or_default();
-        let cell = execute_command_check_cell(assertion, eval_root, env)?;
+        let cell = execute_command_check_cell(assertion, eval_root, outputs_dir, env)?;
         return Ok(CommandCheckResult {
             id: assertion.id.clone(),
             passed: cell.passed,
             evidence: cell.evidence,
+            unverifiable: cell.unverifiable,
             expected_exit_code: assertion.expect_exit_code,
             actual_exit_code: cell.actual_exit_code,
             stdout: cell.stdout,
@@ -292,15 +329,27 @@ pub(super) fn execute_command_check(
             cells: None,
             definition_digest: Some(definition_digest(assertion)),
             run_record_digest: None,
+            setup_digest: None,
         });
     };
 
     let cells = matrix_environments(assertion)
         .into_iter()
-        .map(|env| execute_command_check_cell(assertion, eval_root, env))
+        .map(|env| execute_command_check_cell(assertion, eval_root, outputs_dir, env))
         .collect::<Result<Vec<_>, _>>()?;
     let passed_count = cells.iter().filter(|cell| cell.passed).count();
     let passed = passed_count == cells.len();
+    // The check is unverifiable only when no cell failed definitively: a cell that ran and did
+    // not pass is a real failure, whatever the other cells could not do.
+    let unverifiable = if passed
+        || cells
+            .iter()
+            .any(|cell| !cell.passed && cell.unverifiable.is_none())
+    {
+        None
+    } else {
+        cells.iter().find_map(|cell| cell.unverifiable)
+    };
     let mut evidence = format!("{passed_count}/{} matrix cells passed", cells.len());
     if !passed {
         let failed_cells = cells
@@ -324,6 +373,7 @@ pub(super) fn execute_command_check(
         id: assertion.id.clone(),
         passed,
         evidence,
+        unverifiable,
         expected_exit_code: assertion.expect_exit_code,
         actual_exit_code: None,
         stdout: String::new(),
@@ -331,6 +381,7 @@ pub(super) fn execute_command_check(
         cells: Some(cells),
         definition_digest: Some(definition_digest(assertion)),
         run_record_digest: None,
+        setup_digest: None,
     })
 }
 
@@ -391,40 +442,63 @@ fn matrix_environments(assertion: &AssertionCommandCheck) -> Vec<BTreeMap<String
     cells
 }
 
+/// The seconds one command run may take: the authored `timeout_seconds`, else the default.
+fn effective_timeout_seconds(assertion: &AssertionCommandCheck) -> u64 {
+    assertion
+        .timeout_seconds
+        .unwrap_or(DEFAULT_CHECK_TIMEOUT_SECONDS)
+}
+
+/// Run one command (one matrix cell) and judge how it ended.
+///
+/// The order is fixed: a timeout, then an exit code that means the command could not run (see
+/// [`classify_unverifiable`]), then the ordinary exit-code, signal and `expect_stdout` judgment.
 fn execute_command_check_cell(
     assertion: &AssertionCommandCheck,
     eval_root: &Path,
+    outputs_dir: &Path,
     env: BTreeMap<String, String>,
 ) -> Result<CommandCheckCellResult, PipelineError> {
-    let mut command = Command::new("sh");
-    command.arg("-c").arg(&assertion.command);
+    let run = run_check_command(
+        &COMMAND_CHECK,
+        &assertion.id,
+        &assertion.command,
+        eval_root,
+        outputs_dir,
+        &env,
+        Duration::from_secs(effective_timeout_seconds(assertion)),
+    )?;
+    let complete_stdout = String::from_utf8_lossy(&run.stdout);
+    let complete_stderr = String::from_utf8_lossy(&run.stderr);
+    let actual_exit_code = match &run.outcome {
+        ShellOutcome::Exited(status) => status.code(),
+        ShellOutcome::TimedOut => None,
+    };
 
-    command.current_dir(eval_root);
-    // The task root defines repository discovery for runner-owned checks.
-    // Explicit eval-author overlays are applied afterward, so a check may
-    // intentionally restore a routing variable when that is part of the test.
-    clear_git_environment(&mut command);
-    command.envs(&env);
-    let output = command.output();
+    if let Some((kind, evidence)) = classify_unverifiable(assertion, &run.outcome) {
+        return Ok(CommandCheckCellResult {
+            env,
+            passed: false,
+            evidence,
+            unverifiable: Some(kind),
+            actual_exit_code,
+            stdout: truncate_diagnostic(&complete_stdout),
+            stderr: truncate_diagnostic(&complete_stderr),
+        });
+    }
 
-    let output = output.map_err(|error| {
-        PipelineError::Message(format!(
-            "could not launch the POSIX shell for command_check '{}': {error}",
-            assertion.id
-        ))
-    })?;
-    let complete_stdout = String::from_utf8_lossy(&output.stdout);
-    let complete_stderr = String::from_utf8_lossy(&output.stderr);
-    let actual_exit_code = output.status.code();
     let mut failures = Vec::new();
-
-    match actual_exit_code {
-        Some(actual) if actual != assertion.expect_exit_code => failures.push(format!(
-            "expected exit code {}, got {actual}",
-            assertion.expect_exit_code
-        )),
-        Some(_) => {}
-        None => failures.push(termination_evidence(&output.status)),
+    match &run.outcome {
+        ShellOutcome::Exited(status) => match status.code() {
+            Some(actual) if actual != assertion.expect_exit_code => failures.push(format!(
+                "expected exit code {}, got {actual}",
+                assertion.expect_exit_code
+            )),
+            Some(_) => {}
+            None => failures.push(termination_evidence(status)),
+        },
+        // A timeout was classified above, which returned.
+        ShellOutcome::TimedOut => {}
     }
 
     if let Some(pattern) = &assertion.expect_stdout {
@@ -458,28 +532,71 @@ fn execute_command_check_cell(
         env,
         passed,
         evidence,
+        unverifiable: None,
         actual_exit_code,
         stdout: truncate_diagnostic(&complete_stdout),
         stderr: truncate_diagnostic(&complete_stderr),
     })
 }
 
+/// Why a command established neither a pass nor a failure, if it did not, with the evidence to
+/// record. Checked in order:
+///
+/// 1. The run was killed at its timeout.
+/// 2. Its exit code is the one the check expects: judged normally, even if it is 126 or 127.
+/// 3. The shell's own "could not run" codes, 126 (found but not executable) and 127 (not found).
+/// 4. The check's `unverifiable_exit_code`.
+///
+/// Anything else returns `None`: another exit code, a signal and an `expect_stdout` mismatch are
+/// ordinary failures.
+fn classify_unverifiable(
+    assertion: &AssertionCommandCheck,
+    outcome: &ShellOutcome,
+) -> Option<(CheckUnverifiable, String)> {
+    let ShellOutcome::Exited(status) = outcome else {
+        return Some((
+            CheckUnverifiable::TimedOut,
+            format!(
+                "command timed out after {}s",
+                effective_timeout_seconds(assertion)
+            ),
+        ));
+    };
+    // A signal leaves no exit code to classify.
+    let code = status.code()?;
+    if code == assertion.expect_exit_code {
+        return None;
+    }
+    if code == 126 || code == 127 {
+        return Some((
+            CheckUnverifiable::CouldNotRun,
+            format!("command not found or not executable (exit {code})"),
+        ));
+    }
+    (assertion.unverifiable_exit_code == Some(code)).then(|| {
+        (
+            CheckUnverifiable::CouldNotRun,
+            format!("command exited {code}, which this check declares as \"could not run\""),
+        )
+    })
+}
+
 /// The evidence line for a child that ended without an exit code. Split from
 /// [`termination_evidence`] so tests can pin the wording independently of
 /// signal extraction.
-fn termination_message(signal: Option<i32>) -> String {
+pub(super) fn termination_message(signal: Option<i32>) -> String {
     match signal {
         Some(signal) => format!("command terminated by signal {signal}"),
         None => "command terminated without an exit code".to_string(),
     }
 }
 
-fn termination_evidence(status: &ExitStatus) -> String {
+pub(super) fn termination_evidence(status: &ExitStatus) -> String {
     use std::os::unix::process::ExitStatusExt;
     termination_message(status.signal())
 }
 
-fn truncate_diagnostic(value: &str) -> String {
+pub(super) fn truncate_diagnostic(value: &str) -> String {
     if value.len() <= DIAGNOSTIC_LIMIT {
         return value.to_string();
     }

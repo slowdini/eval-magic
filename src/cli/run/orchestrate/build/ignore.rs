@@ -12,10 +12,10 @@ use super::super::envs::EnvTarget;
 /// placed, and report what was written.
 ///
 /// Applied to *every* environment — both arms, every repetition, `--no-stage`
-/// and `--dry-run` alike. A codebase whose lint or format step globs the tree
-/// would otherwise report the staged skills as project failures, and only in
-/// the arm that has them; an entry written in one arm alone would trade that
-/// asymmetry for another.
+/// alike. A codebase whose lint or format step globs the tree would otherwise
+/// report the staged skills as project failures, and only in the arm that has
+/// them; an entry written in one arm alone would trade that asymmetry for
+/// another.
 pub(super) fn hide_framework_files(
     ctx: &RunContext,
     r: &Resolved,

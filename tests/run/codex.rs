@@ -24,7 +24,7 @@ fn codex_no_stage_keeps_inline_fallback() {
             "--harness",
             "codex",
             "--no-stage",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -63,16 +63,18 @@ fn codex_stages_repo_local_skills_under_agents() {
             "new-skill",
             "--harness",
             "codex",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
 
     // Codex rides Cli dispatch → per-(group, condition) envs. The skill stages into
     // the with_skill env; the control arm's env carries the siblings but NOT the SUT.
-    let slug = "slow-powers-eval-1-with_skill__mr-review";
+    let slug = cli_staged_slug(&cwd, "codex", "with_skill", "mr-review");
     let codex_skills = cli_env_dir(&cwd, "g1", "with_skill").join(".agents/skills");
-    assert!(read_str(&codex_skills.join(slug).join("SKILL.md")).contains(&format!("name: {slug}")));
+    assert!(
+        read_str(&codex_skills.join(&slug).join("SKILL.md")).contains(&format!("name: {slug}"))
+    );
     assert_eq!(
         read_str(&codex_skills.join("release-notes/helper.md")),
         "helper guidance"
@@ -82,7 +84,7 @@ fn codex_stages_repo_local_skills_under_agents() {
 
     // The gap fix: the control arm's env never contains the skill-under-test.
     let without_skills = cli_env_dir(&cwd, "g1", "without_skill").join(".agents/skills");
-    assert!(!without_skills.join(slug).exists());
+    assert!(!without_skills.join(&slug).exists());
     assert!(without_skills.join("release-notes/SKILL.md").exists());
 
     let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
@@ -95,7 +97,7 @@ fn codex_stages_repo_local_skills_under_agents() {
     assert_eq!(
         task["staged_skill_path"],
         serde_json::json!(wire_path(&resolved(
-            &codex_skills.join(slug).join("SKILL.md")
+            &codex_skills.join(&slug).join("SKILL.md")
         )))
     );
     let prompt = read_str(Path::new(task["dispatch_prompt_path"].as_str().unwrap()));
@@ -124,7 +126,7 @@ fn codex_supports_stage_name_when_staging() {
             "codex",
             "--stage-name",
             "mr-review",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -313,7 +315,7 @@ fn codex_run_writes_human_followed_runbook() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--harness", "codex", "--dry-run"])
+        .args(["--skill", "mr-review", "--harness", "codex", "--no-guard"])
         .assert()
         .success();
 
@@ -348,7 +350,7 @@ fn codex_rejects_stage_name_with_no_stage() {
             "--no-stage",
             "--stage-name",
             "natural-name",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .failure()
@@ -376,7 +378,7 @@ fn codex_no_stage_supports_bootstrap() {
             "--bootstrap",
         ])
         .arg(&bootstrap)
-        .arg("--dry-run")
+        .arg("--no-guard")
         .assert()
         .success();
 
@@ -417,7 +419,7 @@ fn codex_warns_when_user_skill_shadows_staged_skill() {
         .env("CODEX_HOME", tmp.path().join("codex-home"))
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--harness", "codex", "--dry-run"])
+        .args(["--skill", "mr-review", "--harness", "codex", "--no-guard"])
         .assert()
         .success()
         .stderr(contains("Skill-shadow preflight"))

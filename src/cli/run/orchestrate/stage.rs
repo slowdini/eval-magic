@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::adapters::adapter_for;
 use crate::core::RunContext;
 use crate::core::fs::copy_entry_materialized;
+use crate::pipeline::CALIBRATION_FIXTURES_DIR;
 use crate::sandbox::guard_profiles::{detect_profiles, expand_policy};
 use crate::sandbox::teardown_guard;
 
@@ -16,8 +17,8 @@ use super::super::dispatch::get_skill_description;
 use super::super::overlays::copy_overlay_files;
 use super::super::staging::{
     StageSiblingOpts, StageSkillOpts, cleanup_staged_skills, exclude_codebase_skill_sources,
-    register_staged_skill_for_cleanup, skills_dir_for_harness, stage_sibling_skills,
-    stage_sibling_skills_excluding, stage_skill_for_harness,
+    register_staged_skill_for_cleanup, sibling_links_into_subject, skills_dir_for_harness,
+    stage_sibling_skills, stage_sibling_skills_excluding, stage_skill_for_harness,
 };
 use super::envs::{EnvLayoutInput, env_targets};
 use super::{Resolved, RunOptions, Staged, skills_copy_root};
@@ -60,6 +61,21 @@ pub(super) fn stage_conditions(
             })
             .collect()
     };
+
+    // Scanned once from the materialized copy every environment stages siblings
+    // from (`r.skill.siblings` is empty under --no-stage or without --skill-dir).
+    let sibling_sources: Vec<(String, PathBuf)> = r
+        .skill
+        .siblings
+        .iter()
+        .map(|name| (name.clone(), skills.join(name)))
+        .collect();
+    let warnings: Vec<String> = r
+        .skill
+        .treatments
+        .iter()
+        .flat_map(|skill| sibling_links_into_subject(&skills.join(&skill.name), &sibling_sources))
+        .collect();
 
     if opts.stage_name.is_some() && r.skill.multi {
         return Err(RunError::msg(
@@ -135,6 +151,10 @@ pub(super) fn stage_conditions(
         let source_tree = materialize_codebase(&r.iteration_dir, codebase, &mut materialized)?;
         crate::source::provision_env(&codebase.source, &source_tree, &target.root)
             .map_err(|error| RunError::msg(error.to_string()))?;
+        // The guard's denial message and the dispatch prompt both send the agent
+        // here for temporary files, so it has to exist whether or not the run is
+        // guarded. The directory is already git-excluded.
+        fs::create_dir_all(target.root.join(crate::sandbox::TASK_SCRATCH_DIR))?;
 
         let inventoried = super::shadow_preflight::scan_codebase_skill_sources(
             &target.root,
@@ -142,7 +162,7 @@ pub(super) fn stage_conditions(
             &evaluated_names,
         );
         if codebase.declared.exclude_skill_sources() {
-            exclude_codebase_skill_sources(&target.root, &ctx.skill_name, ctx.harness)?;
+            exclude_codebase_skill_sources(&target.root, ctx.harness)?;
         } else if !inventoried.is_empty() {
             codebase_shadow_sources.insert(target.root.clone(), inventoried);
         }
@@ -255,6 +275,7 @@ pub(super) fn stage_conditions(
         cond_a_skills,
         cond_b_skills,
         sibling_meta,
+        warnings,
         bootstrap_content,
         guard_policies,
         codebase_shadow_sources,
@@ -286,7 +307,12 @@ fn materialize_skills(ctx: &RunContext, r: &Resolved) -> Result<PathBuf, RunErro
     Ok(root)
 }
 
-/// Copy one skill directory, minus its `.git` and minus whatever holds `root`.
+/// Copy one skill directory, minus its `.git`, its calibration fixtures and
+/// whatever holds `root`.
+///
+/// The fixtures carry every `expected_points` a calibration judge is measured
+/// against. A judge can read this copy and nothing reads the fixtures from it
+/// (`calibrate` takes them from the live skill tree), so they stay out.
 ///
 /// A skill can be a repository root of its own; carrying the object store would
 /// copy a history nothing here reads and that staging would then have to filter
@@ -307,6 +333,12 @@ fn copy_skill_dir(source: &Path, dest: &Path, root: &Path) -> Result<(), RunErro
             continue;
         }
         copy_entry_materialized(&path, &dest.join(entry.file_name()))?;
+    }
+    let fixtures = dest.join(CALIBRATION_FIXTURES_DIR);
+    match fs::symlink_metadata(&fixtures) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(&fixtures)?,
+        Ok(_) => fs::remove_file(&fixtures)?,
+        Err(_) => {}
     }
     Ok(())
 }
@@ -351,14 +383,18 @@ fn stage_for(
         return Ok(None);
     };
     let content = fs::read_to_string(path)?;
+    // The slug is a directory name inside the environment, where the agent can list it. It
+    // carries the condition's blind key so it never names the arm.
+    let key = crate::core::layout::blind_key(&r.iteration_dir, cond_name);
     let slug = stage_skill_for_harness(&StageSkillOpts {
         content: &content,
         iteration: r.iteration,
-        condition: cond_name,
+        condition: &key,
         skill_name,
         repo_root: root,
         assets_dir: Path::new(path).parent(),
         stage_name_override: opts.stage_name,
+        real_name: opts.neutral_prompt,
         harness: ctx.harness,
     })?;
     Ok(Some(slug))

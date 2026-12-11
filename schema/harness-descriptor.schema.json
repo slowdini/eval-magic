@@ -56,7 +56,7 @@
       "properties": {
         "slug_template": {
           "type": "string",
-          "description": "Staged-slug format with {prefix}/{iteration}/{condition}/{skill_name} placeholders. Mutually exclusive with slug_capability."
+          "description": "Staged-slug format with {prefix}/{iteration}/{condition}/{skill_name} placeholders; {condition} receives the condition's opaque key, not its name. Mutually exclusive with slug_capability."
         },
         "slug_capability": {
           "enum": ["opencode"],
@@ -95,9 +95,9 @@
       "description": "Transcript ingest: the events file the CLI dispatch captures, one primary summary reader, and optional composable denial/session-surface readers. The primary summary is either `parser` (a named code capability for streams that need stitching) or summary outputs under `extract` (the declarative tier for flat event streams). A parser may coexist with an extract containing only `session_surface`; `permission_denials_parser` may accompany either tier. These composition rules are Rust loader invariants.",
       "properties": {
         "events_filename": { "type": "string", "minLength": 1 },
-        "parser": { "enum": ["claude-stream-json", "cline-json", "codex-items", "opencode-events"] },
+        "parser": { "enum": ["antigravity-stream-json", "claude-stream-json", "cline-json", "codex-items", "opencode-events"] },
         "permission_denials_parser": {
-          "enum": ["claude-stream-json", "cline-json", "codex-items", "opencode-events"],
+          "enum": ["antigravity-stream-json", "claude-stream-json", "cline-json", "codex-items", "opencode-events"],
           "description": "Optional named reader for permission-denial evidence. It composes with either primary transcript tier; when absent, a named parser retains its historical bundled denial capability."
         },
         "extract": {
@@ -226,6 +226,24 @@
                 }
               }
             },
+            "usage": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Token and cost breakdown recorded in timing.json beside the total: over matching records, each declared figure is added up. A figure whose path does not resolve in a record contributes nothing, and a figure no record carries stays absent rather than zero. Declaring at least one figure is a Rust loader invariant.",
+              "properties": {
+                "where": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" },
+                  "description": "Dotted-path-to-expected-string equality filter; omitted matches every record."
+                },
+                "input_tokens": { "type": "string", "minLength": 1, "description": "Dotted path to the integer count of input tokens." },
+                "cache_write_tokens": { "type": "string", "minLength": 1, "description": "Dotted path to the integer count of tokens written to the prompt cache." },
+                "cache_read_tokens": { "type": "string", "minLength": 1, "description": "Dotted path to the integer count of tokens read from the prompt cache." },
+                "output_tokens": { "type": "string", "minLength": 1, "description": "Dotted path to the integer count of output tokens." },
+                "cost_usd": { "type": "string", "minLength": 1, "description": "Dotted path to the cost in US dollars, as a number." },
+                "input_includes_cache_read": { "type": "boolean", "description": "True when the input_tokens figure already contains the cache-read tokens: each record's input contribution is then input_tokens minus cache_read_tokens, clamped at zero. Requires both paths (a Rust loader invariant)." }
+              }
+            },
             "duration": {
               "type": "object",
               "additionalProperties": false,
@@ -273,6 +291,21 @@
               "description": "Literal executable basenames whose successful invocation with the exact staged path counts as a content read."
             }
           }
+        },
+        "skill_read": {
+          "type": "object",
+          "required": ["tools"],
+          "additionalProperties": false,
+          "description": "Deterministic exact-path read signature for a harness whose native file-read tool opens the staged SKILL.md directly. A matching read tool invocation must succeed and target the task's exact staged SKILL.md path.",
+          "properties": {
+            "tools": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 },
+              "description": "Read tool names declared in [tools.read] whose successful read of the exact staged path counts as deterministic skill access."
+            }
+          }
         }
       }
     },
@@ -298,10 +331,27 @@
           "minLength": 1,
           "description": "(json-hooks) Hook-config file the entry is merged into, `/`-separated relative to the staged env root (e.g. \".claude/settings.local.json\")."
         },
+        "hooks_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "(json-hooks) Top-level object key under which event arrays (such as PreToolUse) are nested in hooks_file. Defaults to \"hooks\" when omitted."
+        },
         "matcher": {
           "type": "string",
           "minLength": 1,
-          "description": "(json-hooks) Tool-name matcher the hook registers for; every hooked tool must be declared in [tools] write/patch/shell."
+          "description": "(json-hooks) Tool-name matcher the hook registers for; every hooked tool must be declared in [tools] write/patch/shell, in worktree_tools, or as an entry of mcp_tool_prefixes."
+        },
+        "worktree_tools": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Names of this harness's tools that enter or create a linked working tree (for example EnterWorktree). The arbiter denies a call whose path argument is outside the allowed roots, the containment git worktree add gets, and allows a call with no path argument. With the json-hooks engine every entry must also be a matcher token."
+        },
+        "mcp_tool_prefixes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Tool-name prefixes that mark an MCP tool on this harness (for example mcp__). The arbiter denies every tool whose name starts with one unless the eval's guard.allow_tools names it. With the json-hooks engine every entry must also be a matcher token."
         },
         "command_template": {
           "type": "string",
@@ -351,8 +401,8 @@
       "description": "Live-source collision preflight plus an optional operator isolation assertion. A later layer may inherit preflight from a built-in; every fully resolved descriptor with this table must still provide it.",
       "properties": {
         "preflight": {
-          "description": "Named live-skill collision scanner: claude-plugins, cline-skills, codex-skills, or opencode-skills.",
-          "enum": ["claude-plugins", "cline-skills", "codex-skills", "opencode-skills"]
+          "description": "Named live-skill collision scanner: antigravity-skills, claude-plugins, cline-skills, codex-skills, or opencode-skills.",
+          "enum": ["antigravity-skills", "claude-plugins", "cline-skills", "codex-skills", "opencode-skills"]
         },
         "isolates_live_sources": {
           "type": "boolean",
@@ -367,7 +417,7 @@
       "properties": {
         "env": {
           "type": "object",
-          "description": "Environment defaults applied only to eval-agent dispatches. Later descriptor layers merge by key and run --agent-env overrides them.",
+          "description": "Environment defaults applied to eval-agent, responder, and judge dispatches. Later descriptor layers merge by key and run --agent-env overrides them.",
           "propertyNames": {
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
           },
@@ -388,6 +438,14 @@
         "exec_template": {
           "type": "string",
           "description": "Copy/pasteable single-dispatch command; <eval-root>-style angle placeholders are prose for the human."
+        },
+        "judge_exec_template": {
+          "type": "string",
+          "description": "Optional command for judge dispatches (eval-magic dispatch --judges), used instead of exec_template. Same slots ({model_arg}, {mode_args}); must reference <eval-root>, <dispatch_prompt_path> and <outputs_dir> and must not reference {guard_args}. Requires exec_template. Absent: judges run exec_template."
+        },
+        "responder_exec_template": {
+          "type": "string",
+          "description": "Optional command for responder consultations, used instead of exec_template. Same rules as judge_exec_template. Absent: consultations run exec_template."
         },
         "manifest_template": {
           "type": "string",

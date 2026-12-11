@@ -17,6 +17,34 @@ fn write_evals(root: &std::path::Path, skill: &str, contents: &str) {
     fs::write(dir.join("evals.json"), contents).unwrap();
 }
 
+/// `skill_eval()` puts a failing stand-in for every built-in harness CLI first on `PATH`, so a test
+/// that reaches a harness command line can never run a real one.
+#[test]
+fn skill_eval_puts_a_failing_standin_first_on_path_for_every_harness_cli() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for name in crate::helpers::HARNESS_CLIS {
+        let path = crate::helpers::harness_standins().join(name);
+        let mode = fs::metadata(&path)
+            .unwrap_or_else(|e| panic!("stand-in for `{name}` should exist: {e}"))
+            .permissions()
+            .mode();
+        assert!(mode & 0o111 != 0, "stand-in for `{name}` is not executable");
+
+        let output = std::process::Command::new(&path)
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(97), "stand-in for `{name}`");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("eval-magic test stand-in"),
+            "{name}: {stderr}"
+        );
+        assert!(stderr.contains(&format!("`{name}`")), "{name}: {stderr}");
+    }
+}
+
 /// The hidden `__fixture` subcommand is the suite's stand-in for `sh`, `true`,
 /// and `printf`, so its wiring — parsing, effects, exit code, and stream
 /// flushing before `process::exit` — has to hold end to end, not just in the
@@ -93,6 +121,7 @@ fn every_visible_command_and_harness_subcommand_renders_help() {
         "teardown-guard --help",
         "ingest --help",
         "compare --help",
+        "calibrate --help",
         "finalize --help",
         "record-runs --help",
         "detect-stray-writes --help",
@@ -135,7 +164,79 @@ fn init_help_documents_extended_eval_authoring() {
         .stdout(contains("files_root"))
         .stdout(contains("overlay sources"))
         .stdout(contains("per-eval `runs`"))
+        .stdout(contains("files_commit"))
+        .stdout(contains("baseline_check"))
         .stdout(contains("eval-magic validate"));
+}
+
+#[test]
+fn run_help_mentions_files_commit() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("files_commit"));
+}
+
+/// `run` warns about a detected ESLint project with no ignore file; the help
+/// has to say so. One token, because clap wraps lines.
+#[test]
+fn run_help_names_the_eslint_advisory() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains(".eslintignore"));
+}
+
+/// `run` executes a declared `baseline_check` before dispatch; the help names the field and the
+/// record it leaves, as single tokens because clap wraps lines.
+#[test]
+fn run_help_describes_baseline_check() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("baseline_check"))
+        .stdout(contains("env-prep.json"));
+}
+
+/// `run` executes a declared `setup` before any `baseline_check`; both help texts name the field
+/// and `run --help` shows the dependency install it exists for. The needles carry their
+/// backticks: bare `setup` and `npm` already occur elsewhere in the help, and clap wraps lines,
+/// so each is a single token.
+#[test]
+fn run_help_describes_setup() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`setup`"))
+        .stdout(contains("`npm"));
+    skill_eval()
+        .args(["init", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`setup`"));
+}
+
+/// An eval can declare a `starting_state`: a branch and uncommitted files. Both help texts name
+/// the field and `run --help` says the files stay uncommitted. Backticked needles, single tokens,
+/// because clap wraps lines.
+#[test]
+fn run_help_describes_starting_state() {
+    skill_eval()
+        .args(["run", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`starting_state`"))
+        .stdout(contains("`uncommitted_files`"))
+        .stdout(contains("uncommitted"));
+    skill_eval()
+        .args(["init", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("`starting_state`"));
 }
 
 #[test]
@@ -303,7 +404,8 @@ fn run_help_documents_task_git_repository_isolation() {
         .assert()
         .success()
         .stdout(contains("Git is required"))
-        .stdout(contains("branch `work`"))
+        .stdout(contains("initialized on branch work"))
+        .stdout(contains("keeps its own branch"))
         .stdout(contains("no remotes"))
         .stdout(contains("Local Git operations"))
         .stdout(contains("remote Git operations"));
@@ -319,7 +421,10 @@ fn grade_and_ingest_help_document_runner_owned_command_checks() {
             .stdout(contains("command_check"))
             .stdout(contains("runner"))
             .stdout(contains("held-out").and(contains("environment matrix")))
-            .stdout(contains("run.json").and(contains("run-record digests")));
+            .stdout(
+                contains("run.json")
+                    .and(contains("setup-file content digests").and(contains("removed again"))),
+            );
     }
 }
 
@@ -363,6 +468,19 @@ fn ingest_and_grade_help_document_the_captured_diff() {
     }
 }
 
+/// The commands that capture the diff are the ones that must say it also
+/// covers the worktrees and branches a run made.
+#[test]
+fn ingest_and_grade_help_name_other_worktrees_and_branches() {
+    for command in ["ingest", "grade"] {
+        skill_eval()
+            .args([command, "--help"])
+            .assert()
+            .success()
+            .stdout(contains("worktree"));
+    }
+}
+
 #[test]
 fn finalize_and_aggregate_help_document_per_assertion_rollups() {
     for command in ["finalize", "aggregate"] {
@@ -398,7 +516,7 @@ fn help_documents_guard_denial_artifacts_and_privacy() {
         .assert()
         .success()
         .stdout(contains("guard-denials.jsonl"))
-        .stdout(contains("never the full command or patch"));
+        .stdout(contains("300 bytes"));
 
     for command in ["ingest", "detect-stray-writes", "aggregate"] {
         skill_eval()

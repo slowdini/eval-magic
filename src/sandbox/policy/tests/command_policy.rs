@@ -89,9 +89,8 @@ fn recognized_development_mutations_require_an_allowance() {
         "npm install",
         "pip install -r requirements.txt",
         "cargo build",
-        "npx next dev",
+        "yarn next dev",
         "python -m pytest",
-        "sed -i 's/old/new/' src/lib.rs",
     ] {
         assert_eq!(
             classify_bash_with_policy(command, &roots, Path::new("/work/env"), &policy)
@@ -100,6 +99,37 @@ fn recognized_development_mutations_require_an_allowance() {
             "{command}",
         );
     }
+}
+
+/// `sed -i` is judged by containment alone: unlike `npm install`, an in-env
+/// edit needs no allowance, and an out-of-env target is still denied.
+#[test]
+fn in_place_sed_is_judged_by_containment_not_by_allowance() {
+    let roots = vec!["/work/env".to_string()];
+    let policy = crate::core::GuardPolicyConfig::default();
+    let verdict = |command: &str| {
+        classify_bash_with_policy(command, &roots, Path::new("/work/env"), &policy)
+            .map(|denial| denial.reason)
+    };
+
+    for command in [
+        "sed -i 's/old/new/' src/lib.rs",
+        "sed -i.bak 's/old/new/' src/lib.rs",
+        "sed -n '1,5p' src/lib.rs",
+        "grep -l old src | xargs sed -i 's/old/new/' src/lib.rs",
+    ] {
+        assert_eq!(verdict(command), None, "{command}");
+    }
+    assert_eq!(
+        verdict("sed -i 's/old/new/' /outside/lib.rs"),
+        Some("in-place file edit (sed -i)"),
+    );
+    // The guard deliberately matches `sed` anywhere in the segment, so a
+    // command-position anchor must not leak into it.
+    assert_eq!(
+        verdict("echo sed -i 's/old/new/' /outside/lib.rs"),
+        Some("in-place file edit (sed -i)"),
+    );
 }
 
 #[test]
@@ -253,4 +283,131 @@ fn denials_is_empty_for_an_allowed_command() {
     assert!(
         classify_bash_denials("cargo build", &roots, Path::new("/work/env"), &policy).is_empty()
     );
+}
+
+const GIT_REMOTE: &str = "git remote operation";
+const WORKTREE_ADD: &str = "git worktree add (working tree outside the sandbox)";
+const POLICY: &str = "command not allowed by eval guard policy";
+
+fn verdict(command: &str, policy: &crate::core::GuardPolicyConfig) -> Option<BashClassification> {
+    classify_bash_with_policy(
+        command,
+        &["/work/env".to_string()],
+        Path::new("/work/env"),
+        policy,
+    )
+}
+
+/// An unquoted `( … )` group or `$( … )` body used to hide its first word from
+/// every classifier, because the parenthesis glued onto it made it dynamic.
+#[test]
+fn commands_inside_parentheses_and_substitutions_are_classified() {
+    let policy = crate::core::GuardPolicyConfig::default();
+    for (command, reason) in [
+        ("(git push origin x)", GIT_REMOTE),
+        ("( git push origin x )", GIT_REMOTE),
+        ("echo $(git push origin x)", GIT_REMOTE),
+        ("x=$(git push origin x); echo $x", GIT_REMOTE),
+        ("true && (git push origin x)", GIT_REMOTE),
+        ("(git worktree add /tmp/wt)", WORKTREE_ADD),
+        ("(rm /etc/x)", "file removal (rm)"),
+        ("(echo hi > /tmp/out.txt)", "output redirection to a file"),
+        ("{ git push origin x; }", GIT_REMOTE),
+    ] {
+        assert_eq!(
+            verdict(command, &policy).map(|denial| denial.reason),
+            Some(reason),
+            "{command}",
+        );
+    }
+    for command in [
+        "(git diff > tmp/x.patch)",
+        "git diff > tmp/x.patch",
+        "(cd tmp && ls)",
+        "echo $(date +%s)",
+        "(git worktree add wt-x)",
+        "echo $((1 + 2))",
+        "f() { echo hi; }; f",
+    ] {
+        assert_eq!(verdict(command, &policy), None, "{command}");
+    }
+}
+
+#[test]
+fn the_command_policy_judges_each_command_of_a_group_or_substitution() {
+    let policy = crate::core::GuardPolicyConfig {
+        allow_commands: vec!["npm test".to_string()],
+        ..crate::core::GuardPolicyConfig::default()
+    };
+    for (command, segment) in [
+        ("(npm install left-pad)", "npm install left-pad"),
+        ("export X=$(npm bin)", "npm bin"),
+        ("VAR=$(pwd) npm install", "npm install"),
+    ] {
+        let denial = verdict(command, &policy).unwrap_or_else(|| panic!("should deny: {command}"));
+        assert_eq!(denial.reason, POLICY, "{command}");
+        assert_eq!(denial.detail.as_deref(), Some(segment), "{command}");
+    }
+    for command in ["(npm test)", "echo $(npm test)", "VAR=$(pwd) npm test"] {
+        assert_eq!(verdict(command, &policy), None, "{command}");
+    }
+}
+
+/// `bash -lc` and `sh -ec` are the usual spellings of `bash -c` an agent
+/// reaches for, so the wrapper must be unwrapped for any short-flag cluster
+/// that contains `c`, on every shell the sandbox recognizes.
+#[test]
+fn shell_wrappers_are_unwrapped_for_a_flag_cluster_containing_c() {
+    let policy = crate::core::GuardPolicyConfig::default();
+    for command in [
+        "bash -c \"git push origin x\"",
+        "bash -lc \"git push origin x\"",
+        "sh -ec \"git push origin x\"",
+        "zsh -lic \"git push origin x\"",
+        "dash -c \"git push origin x\"",
+        "ksh -c \"git push origin x\"",
+        "bash --norc -c \"git push origin x\"",
+        "env FOO=1 bash -lc \"git push origin x\"",
+        "bash -lc \"(git push origin x)\"",
+    ] {
+        assert_eq!(
+            verdict(command, &policy).map(|denial| denial.reason),
+            Some(GIT_REMOTE),
+            "{command}",
+        );
+    }
+    for command in [
+        "bash -lc \"git status\"",
+        "bash script.sh",
+        "bash -l script.sh",
+        "bash -x script.sh",
+        "bash --rcfile x script.sh",
+        "bash",
+    ] {
+        assert_eq!(verdict(command, &policy), None, "{command}");
+    }
+
+    let policy = crate::core::GuardPolicyConfig {
+        allow_commands: vec!["npm test".to_string()],
+        ..crate::core::GuardPolicyConfig::default()
+    };
+    assert_eq!(
+        verdict("bash -lc \"npm install left-pad\"", &policy).map(|denial| denial.reason),
+        Some(POLICY),
+    );
+    assert_eq!(verdict("bash -lc \"npm test\"", &policy), None);
+}
+
+/// What the scanner still cannot see. Each line is a documented limit in
+/// `eval-magic docs guard`: if one starts denying, update that sentence too.
+#[test]
+fn documented_scanner_limits_stay_unclassified() {
+    let policy = crate::core::GuardPolicyConfig::default();
+    for command in [
+        "echo \"$(git push origin x)\"",
+        "echo `git push origin x`",
+        "bash -o pipefail -c \"git push origin x\"",
+    ] {
+        assert_eq!(verdict(command, &policy), None, "{command}");
+    }
 }

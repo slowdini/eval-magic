@@ -49,9 +49,9 @@ fn setup_files_for_an_assertion_added_after_the_run_come_from_the_live_tree() {
     let summary = grade_command_checks(&iteration_dir, &instrument, false).unwrap();
 
     assert_eq!(summary.executed, 1);
-    assert_eq!(
-        fs::read_to_string(eval_root.join("holdout/secret.txt")).unwrap(),
-        "held out"
+    assert!(
+        !eval_root.join("holdout/secret.txt").exists(),
+        "injected files are removed once the check finishes"
     );
 }
 
@@ -95,7 +95,7 @@ fn a_result_for_another_run_record_is_executed_once_then_reused() {
     let skill_dir = root.path().join("skill");
     let iteration_dir = root.path().join("iteration-1");
     let eval_root = iteration_dir.join("env-g1-with_skill");
-    let run_record = iteration_dir.join("eval-e1/with_skill/run.json");
+    let run_record = layout::cell_dir(&iteration_dir, "e1", "with_skill").join("run.json");
     fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
     fs::create_dir_all(&eval_root).unwrap();
     fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
@@ -103,9 +103,10 @@ fn a_result_for_another_run_record_is_executed_once_then_reused() {
 
     let first = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
     assert_eq!(first.executed, 1);
-    let first_result =
-        fs::read_to_string(iteration_dir.join("eval-e1/with_skill/command-checks/check.json"))
-            .unwrap();
+    let first_result = fs::read_to_string(
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json"),
+    )
+    .unwrap();
     let first_digest =
         serde_json::from_str::<serde_json::Value>(&first_result).unwrap()["run_record_digest"]
             .as_str()
@@ -120,9 +121,10 @@ fn a_result_for_another_run_record_is_executed_once_then_reused() {
         fs::read_to_string(eval_root.join("command-runs.txt")).unwrap(),
         "xx"
     );
-    let replacement_result =
-        fs::read_to_string(iteration_dir.join("eval-e1/with_skill/command-checks/check.json"))
-            .unwrap();
+    let replacement_result = fs::read_to_string(
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json"),
+    )
+    .unwrap();
     let replacement_digest = serde_json::from_str::<serde_json::Value>(&replacement_result)
         .unwrap()["run_record_digest"]
         .as_str()
@@ -152,7 +154,8 @@ fn a_legacy_result_without_run_identity_is_executed_once_then_reused() {
 
     let legacy = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
     assert_eq!(legacy.executed, 1);
-    let result_path = iteration_dir.join("eval-e1/with_skill/command-checks/check.json");
+    let result_path =
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json");
     let mut legacy_value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&result_path).unwrap()).unwrap();
     legacy_value
@@ -184,8 +187,9 @@ fn an_incomplete_task_with_a_cached_result_is_never_touched_and_warns() {
     let skill_dir = root.path().join("skill");
     let iteration_dir = root.path().join("iteration-1");
     let eval_root = iteration_dir.join("env-g1-with_skill");
-    let run_record = iteration_dir.join("eval-e1/with_skill/run.json");
-    let result_path = iteration_dir.join("eval-e1/with_skill/command-checks/check.json");
+    let run_record = layout::cell_dir(&iteration_dir, "e1", "with_skill").join("run.json");
+    let result_path =
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json");
     fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
     fs::create_dir_all(&eval_root).unwrap();
     fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
@@ -223,4 +227,174 @@ fn an_incomplete_task_with_a_cached_result_is_never_touched_and_warns() {
         assert!(!eval_root.join("holdout/secret.txt").exists());
         assert!(!eval_root.join("command-runs.txt").exists());
     }
+}
+
+/// #361: editing a held-out file must re-run the check that injects it.
+#[test]
+fn an_edited_setup_file_is_executed_instead_of_reusing_the_old_result() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+
+    let first = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
+    assert_eq!(first.executed, 1);
+    let unchanged = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
+    assert_eq!((unchanged.executed, unchanged.reused), (0, 1));
+
+    fs::write(skill_dir.join("evals/holdout/secret.txt"), "edited").unwrap();
+    let edited = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
+    assert_eq!((edited.executed, edited.reused), (1, 0));
+    assert_eq!(
+        fs::read_to_string(eval_root.join("command-runs.txt")).unwrap(),
+        "xx"
+    );
+}
+
+#[test]
+fn an_edited_file_inside_a_setup_directory_is_executed_again() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals/holdout/nested")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::write(skill_dir.join("evals/holdout/nested/leaf.txt"), "one").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+    let config = || -> EvalsConfig {
+        serde_json::from_value(json!({
+            "skill_name": "demo",
+            "evals": [{ "id": "e1", "prompt": "p", "expected_output": "o", "assertions": [{
+                "id": "check", "type": "command_check", "setup_files": ["holdout"],
+                "command": fixture(&["--require-file", "holdout/nested/leaf.txt"])
+            }]}]
+        }))
+        .unwrap()
+    };
+
+    let first = grade_frozen(&iteration_dir, config(), &skill_dir, false);
+    assert_eq!(first.executed, 1);
+    let second = grade_frozen(&iteration_dir, config(), &skill_dir, false);
+    assert_eq!(second.reused, 1);
+    fs::write(skill_dir.join("evals/holdout/nested/leaf.txt"), "two").unwrap();
+    let edited = grade_frozen(&iteration_dir, config(), &skill_dir, false);
+    assert_eq!((edited.executed, edited.reused), (1, 0));
+}
+
+#[test]
+fn a_result_without_a_setup_digest_is_executed_once_then_reused() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+
+    grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
+    let result_path =
+        layout::cell_dir(&iteration_dir, "e1", "with_skill").join("command-checks/check.json");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&result_path).unwrap()).unwrap();
+    assert!(value.get("setup_digest").is_some(), "the result records it");
+    value.as_object_mut().unwrap().remove("setup_digest");
+    fs::write(&result_path, serde_json::to_vec(&value).unwrap()).unwrap();
+
+    let refreshed = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
+    assert_eq!((refreshed.executed, refreshed.reused), (1, 0));
+    let reused = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
+    assert_eq!((reused.executed, reused.reused), (0, 1));
+}
+
+/// A weight is applied when results are folded into `grading.json`; it does not
+/// change what the command does, so editing only it must not run the command again.
+#[test]
+fn editing_only_the_weight_reuses_the_cached_result() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+
+    let first = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
+    assert_eq!(first.executed, 1);
+
+    let weighted = grade_frozen(
+        &iteration_dir,
+        evals_with(&append_command(), json!({ "weight": 0.1 })),
+        &skill_dir,
+        false,
+    );
+
+    assert_eq!(weighted.executed, 0);
+    assert_eq!(weighted.reused, 1);
+    assert_eq!(
+        fs::read_to_string(eval_root.join("command-runs.txt")).unwrap(),
+        "x",
+        "the command must not have run a second time"
+    );
+}
+
+/// The timeout bounds what the command may do, so a result produced under one limit is not
+/// evidence for another.
+#[test]
+fn editing_timeout_seconds_executes_again() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+
+    let first = grade_frozen(&iteration_dir, evals(&append_command()), &skill_dir, false);
+    assert_eq!(first.executed, 1);
+
+    let timed = || evals_with(&append_command(), json!({ "timeout_seconds": 60 }));
+    let edited = grade_frozen(&iteration_dir, timed(), &skill_dir, false);
+    assert_eq!((edited.executed, edited.reused), (1, 0));
+
+    let unchanged = grade_frozen(&iteration_dir, timed(), &skill_dir, false);
+    assert_eq!((unchanged.executed, unchanged.reused), (0, 1));
+}
+
+/// Declaring an exit code as "could not run" changes how a result is read, so it is part of what
+/// makes a cached result current.
+#[test]
+fn editing_unverifiable_exit_code_executes_again() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals/holdout")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    fs::write(skill_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+
+    let first = grade_frozen(&iteration_dir, evals(&exit_command(125)), &skill_dir, false);
+    assert_eq!(
+        (first.executed, first.failed, first.unverifiable),
+        (1, 1, 0)
+    );
+
+    let declared = evals_with(&exit_command(125), json!({ "unverifiable_exit_code": 125 }));
+    let edited = grade_frozen(&iteration_dir, declared, &skill_dir, false);
+    assert_eq!(
+        (
+            edited.executed,
+            edited.reused,
+            edited.failed,
+            edited.unverifiable
+        ),
+        (1, 0, 0, 1)
+    );
 }

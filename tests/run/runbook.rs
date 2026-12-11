@@ -24,7 +24,7 @@ fn the_runbook_names_exactly_one_task_dispatch_command() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--harness", "codex", "--dry-run"])
+        .args(["--skill", "mr-review", "--harness", "codex", "--no-guard"])
         .assert()
         .success();
 
@@ -62,7 +62,7 @@ fn run_writes_headless_runbook_for_codex() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--harness", "codex", "--dry-run"])
+        .args(["--skill", "mr-review", "--harness", "codex", "--no-guard"])
         .assert()
         .success();
 
@@ -123,7 +123,7 @@ fn run_writes_headless_runbook_for_claude() {
             "mr-review",
             "--harness",
             "claude-code",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -184,7 +184,7 @@ fn run_warns_when_the_host_has_no_posix_shell() {
             "mr-review",
             "--harness",
             "claude-code",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success()
@@ -200,7 +200,13 @@ fn run_writes_headless_runbook_for_opencode() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--harness", "opencode", "--dry-run"])
+        .args([
+            "--skill",
+            "mr-review",
+            "--harness",
+            "opencode",
+            "--no-guard",
+        ])
         .assert()
         .success()
         .stderr(contains("declares no dispatch exec recipe").not());

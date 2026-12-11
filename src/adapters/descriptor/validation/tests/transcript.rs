@@ -222,3 +222,110 @@ fn rejects_duration_with_both_variants_or_neither() {
         assert!(err.contains("exactly one"), "{err}");
     }
 }
+
+/// A declarative transcript with a final text, so only the usage table's own
+/// rules decide the outcome.
+fn with_usage_table(usage_block: &str) -> String {
+    format!(
+        "{TOOLED}\n[transcript]\nevents_filename = \"demo-events.jsonl\"\n\n\
+         [transcript.extract.final_text]\nfield = \"text\"\n\n\
+         [transcript.extract.usage]\n{usage_block}"
+    )
+}
+
+#[test]
+fn rejects_a_usage_table_that_declares_no_figure() {
+    let err = err_of(&with_usage_table("where = { type = \"turn.completed\" }\n"));
+    assert!(err.contains("declares no figure"), "{err}");
+    assert!(err.contains("cost_usd"), "{err}");
+}
+
+#[test]
+fn rejects_input_includes_cache_read_without_both_paths() {
+    for usage_block in [
+        "input_tokens = \"in\"\ninput_includes_cache_read = true\n",
+        "cache_read_tokens = \"cached\"\ninput_includes_cache_read = true\n",
+        "output_tokens = \"out\"\ninput_includes_cache_read = true\n",
+    ] {
+        let err = err_of(&with_usage_table(usage_block));
+        assert!(
+            err.contains("needs both input_tokens and cache_read_tokens"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn rejects_usage_extract_alongside_a_named_parser() {
+    let err = err_of(&format!(
+        "{TOOLED}\n[transcript]\nevents_filename = \"demo-events.jsonl\"\nparser = \"codex-items\"\n\n\
+         [transcript.extract.usage]\ninput_tokens = \"in\"\n"
+    ));
+    assert!(err.contains("exactly one"), "{err}");
+}
+
+#[test]
+fn accepts_a_usage_table_beside_a_tokens_table() {
+    let descriptor = format!(
+        "{TOOLED}\n[transcript]\nevents_filename = \"demo-events.jsonl\"\n\n\
+         [transcript.extract.final_text]\nfield = \"text\"\n\n\
+         [transcript.extract.tokens]\nsum = [\"in\", \"out\"]\nsubtract = [\"cached\"]\n\n\
+         [transcript.extract.usage]\ninput_tokens = \"in\"\ncache_read_tokens = \"cached\"\n\
+         output_tokens = \"out\"\ncost_usd = \"cost\"\ninput_includes_cache_read = true\n"
+    );
+
+    let loaded = load_descriptor(&descriptor, "test.toml").expect("both tables should load");
+    let usage = loaded.transcript.unwrap().extract.unwrap().usage.unwrap();
+    assert_eq!(usage.input_tokens.as_deref(), Some("in"));
+    assert!(usage.input_includes_cache_read);
+}
+
+#[test]
+fn rejects_an_unknown_figure_in_the_usage_table() {
+    let err = err_of(&with_usage_table(
+        "input_tokens = \"in\"\ncache_read = \"x\"\n",
+    ));
+    assert!(err.contains("cache_read"), "{err}");
+}
+
+#[test]
+fn accepts_a_deterministic_staged_skill_read_signature() {
+    let descriptor = format!(
+        "{TOOLED}read = [\"read_file\", \"view_file\"]\n\
+         [transcript]\nevents_filename = \"demo-events.jsonl\"\n\
+         parser = \"codex-items\"\nsurfaces_skill_invocation = true\n\n\
+         [transcript.skill_read]\ntools = [\"read_file\", \"view_file\"]\n"
+    );
+
+    let loaded = load_descriptor(&descriptor, "test.toml")
+        .expect("a staged-file read signature should be descriptor-declared");
+    assert_eq!(
+        loaded.transcript.unwrap().skill_read.unwrap().tools,
+        ["read_file", "view_file"]
+    );
+}
+
+#[test]
+fn rejects_skill_read_with_invalid_wiring() {
+    let with_read = format!("{TOOLED}read = [\"read_file\"]\n");
+    for (extra, expected) in [
+        (
+            "surfaces_skill_invocation = false\n[transcript.skill_read]\ntools = [\"read_file\"]\n",
+            "surfaces_skill_invocation",
+        ),
+        (
+            "surfaces_skill_invocation = true\nskill_tool = \"Skill\"\n[transcript.skill_read]\ntools = [\"read_file\"]\n",
+            "skill_tool",
+        ),
+        (
+            "surfaces_skill_invocation = true\n[transcript.skill_read]\ntools = [\"missing_reader\"]\n",
+            "tools.read",
+        ),
+    ] {
+        let err = err_of(&format!(
+            "{with_read}[transcript]\nevents_filename = \"demo-events.jsonl\"\n\
+             parser = \"codex-items\"\n{extra}"
+        ));
+        assert!(err.contains(expected), "expected {expected} in: {err}");
+    }
+}

@@ -51,7 +51,7 @@ the descriptor references. "Probe capture" refers to the observed dispatches des
 | `[tools] shell` | `["run_commands"]` | routing table maps `execute_command`/`bash` to `run_commands`; probe capture shows `run_commands` with `input.commands: [...]` |
 | `[tools] read` | `["read_files", "search_codebase"]` | routing table (`read_file`→`read_files`; `search_files`/`list_files`/`list_code_definition_names`→`search_codebase`/`run_commands`); `read_files` observed in the probe capture |
 | `staging.slug_template` | `{prefix}{iteration}-{condition}__{skill_name}` | the default; works because Cline 3.0.52 does **not** enforce the Agent Skills naming spec — probe capture: a skill named `underscore_probe_skill` was discovered and invoked (`skills` call with `input.skill = "underscore_probe_skill"`) |
-| `staging.stage_name_pattern` / `stage_name_invalid_message` | `^[a-z0-9][a-z0-9_-]*$` | eval-magic-authored constraint for `--stage-name` overrides only (keeps overrides slug-safe); not a Cline rule — Cline accepted underscores |
+| `staging.stage_name_pattern` / `stage_name_invalid_message` | `^[a-z0-9][a-z0-9_-]*$` | eval-magic-authored constraint for `--stage-name` overrides and the real names `--neutral-prompt` stages (keeps both slug-safe); not a Cline rule — Cline accepted underscores |
 | `staging.rewrites_frontmatter_name` / `advertises_staged_slug_name` | `true` / `true` | docs skills page: frontmatter `name` "must exactly match the directory name"; staged dirs get the slug, so the frontmatter is rewritten and the slug advertised. Probe capture: the agent invoked skills by their frontmatter names |
 | `staging.surface_phrase` / `unresolved_phrase` | "as a Cline skill" / "If it does not load as a Cline skill" | phrasing authored for eval-magic prompts (no Cline equivalent string) |
 | `skills_block.header` / `item` | `## Skills` / `- {name}: {description} (file: {path})` | eval-magic-authored markdown block (same shape as the codex descriptor); Cline's own skill list rendering is internal |
@@ -61,14 +61,14 @@ the descriptor references. "Probe capture" refers to the observed dispatches des
 | Parser arg flattening | `run_commands` `commands:[...]` → one `command` string (newline-joined); every other tool's `input` hoists verbatim | 3.0.53 capture: `editor` takes `path`/`new_text`, `read_files` `files:[{path}]`, `skills` `skill`, `run_commands` `commands:[...]`; the join gives the stray-writes audit and guard a classifiable `command` |
 | Parser result coercion | string (`skills`) / single `{query,result,success}` object (`editor`) / arrays of those objects (`run_commands`, `read_files`) / `{"error"}` on refusals → result text | 3.0.53 capture + guard spike (`beforeTool` block landed as `output:{"error":"<reason>"}`) |
 | Parser denial recognition | `content_end` error payloads carrying the guard `eval guard: ` prefix (verbatim) or the runtime's `Tool … is disabled by policy` / `was not approved` / `was blocked by a runtime hook` wordings | guard-spike capture for the shape; the policy wordings are the runtime's fixed strings in the 3.0.53 binary |
-| Parser summary fields | final text + token totals (cache reads subtracted, codex accounting) + `durationMs` from the terminal `run_result`; assistant messages from `content_end` text blocks (complete, ordered; `content_start` text chunks are streaming partials) | 3.0.52 + 3.0.53 probe captures |
+| Parser summary fields | final text + token totals (cache reads subtracted, codex accounting) + the `usage` breakdown (`inputTokens` minus `cacheReadTokens` clamped at 0, `cacheWriteTokens`, `cacheReadTokens`, `outputTokens`, `totalCost`, all from `run_result.usage`, not `aggregateUsage`; whether `inputTokens` already includes `cacheWriteTokens` is unverified, so `input_tokens` may overstate uncached input by the cache-write count) + `durationMs` from the terminal `run_result`; assistant messages from `content_end` text blocks (complete, ordered; `content_start` text chunks are streaming partials) | 3.0.52 + 3.0.53 probe captures |
 | `model.flag` | `-m` | `cline --help`: `-m, --model <model-id>` |
 | `guard.engine` / `plugin_file` | `cline-plugin` / `.cline/plugins/slow-powers-eval-guard/index.js` | 3.0.53 spike: project plugin *dirs* auto-load from `.cline/plugins/` in headless one-shot dispatches (a bare `index.js` needs no package.json; a loose `.js` at the plugins root is ignored) |
 | `guard.verdict_template` | `{"decision":"block","reason":"{reason}"}` | same shape as the other engines; the staged plugin parses `reason` and returns it as `{skip: true, reason}` — 3.0.53 spike: the reason reaches the stream as the `content_end` `{"error"}` payload |
 | `guard.armed_message` | see descriptor | prose authored for eval-magic output (same structure as the other built-ins) |
 | Plugin hook contract | `beforeTool({snapshot, tool, toolCall, input})`; block with `{skip: true, reason}`; 3000ms default hook budget (plugin spawns with a 2s timeout so a hung arbiter fails open); `spawnSync` works from the plugin sandbox | 3.0.53 spike capture + the binary's runtime hook loop; the docs' `tool_call_before`/`fail_closed` vocabulary lags the binary |
 | `shadow.preflight` | `cline-skills` | 3.0.53 root probe (one uniquely-named skill per candidate root): dispatch cwd's `.cline/skills` read, ancestor's NOT (no project walk), `~/.agents/skills` IS read (and receives `cline skill install` global installs); `$CLINE_DIR` overrides the `~/.cline` default (3.0.53 binary) |
-| `dispatch.exec_template` | see descriptor | flags from `cline --help` (`--act` from the 3.0.52 binary’s hidden option registration + behavioral write test); `--json` NDJSON stdout and `</dev/null` stdin detach from the docs CLI overview (piped stdin becomes prompt context); final-text extraction verified by the live probe. `eval-magic dispatch --judges` reuses this same template, bound to the iteration directory and the judge prompt |
+| `dispatch.exec_template` | see descriptor | flags from `cline --help` (`--act` from the 3.0.52 binary’s hidden option registration + behavioral write test); `--json` NDJSON stdout and `</dev/null` stdin detach from the docs CLI overview (piped stdin becomes prompt context); final-text extraction verified by the live probe. `eval-magic dispatch --judges` falls back to this template, bound to the iteration directory and the judge prompt, unless the descriptor declares `judge_exec_template` |
 | `dispatch.next_steps_template` / `manifest_template` | see descriptor | prose authored for eval-magic artifacts (same structure as the other built-ins) |
 
 ## Dispatch quirks
@@ -131,8 +131,13 @@ the descriptor references. "Probe capture" refers to the observed dispatches des
   `skills` surfaces `skill`), results attached from the paired `content_end` (per-tool shape
   coercion, `{"error"}` payloads included), final text from `run_result.text`, ordered assistant
   messages from `content_end` text blocks, token totals from `run_result.usage` (cache reads
-  subtracted), and fallback duration from `run_result.durationMs`. Runner-driven eval duration uses
-  the runner's monotonic subprocess measurement. `transcript_check` patterns match the
+  subtracted), the `timing.json` `usage` breakdown from the same object (`inputTokens` minus
+  `cacheReadTokens`, `cacheWriteTokens`, `cacheReadTokens`, `outputTokens`, `totalCost`; the last
+  `run_result` with a `usage` object wins, and Cline has no `[conversation]`, so there are no rounds
+  to combine), and fallback duration from `run_result.durationMs`. Whether `inputTokens` already
+  includes `cacheWriteTokens` is unverified, so `input_tokens` may overstate uncached input by the
+  cache-write count. Runner-driven eval duration uses the runner's monotonic subprocess
+  measurement. `transcript_check` patterns match the
   `"<name> <compact-json-args>"` rendering of the *flattened* args (e.g. `run_commands.*"command"`).
   `run_commands`, `editor`, and the read tools also answer to every other harness's spelling of
   their role, so a pattern written as `Bash` or `Read` grades here too.
@@ -140,7 +145,9 @@ the descriptor references. "Probe capture" refers to the observed dispatches des
   `skill_tool = "skills"` / `skill_arg = "skill"` — the parser hoists the slug to top level, so
   the meta-check grades from the transcript instead of the LLM-judge fallback.
 - **Permission denials**: the parser reads refusal evidence (`content_end` `{"error"}` payloads
-  with the guard prefix or the runtime's policy wordings) into `permission-denials.json`.
+  with the guard prefix or the runtime's policy wordings) into `permission-denials.json`. A refused
+  `run_commands` call records its `commands` joined with newlines as the bounded `command`, while
+  its `input_keys` stay the raw `["commands"]`.
 - **`cline-skills` shadow preflight**: scans the two live global roots a dispatch can actually
   see — `$CLINE_DIR/skills` (default `~/.cline/skills`, native) and `~/.agents/skills`
   (cross-harness; `cline skill install` lands global installs there). Root verification

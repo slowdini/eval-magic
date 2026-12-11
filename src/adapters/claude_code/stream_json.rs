@@ -7,21 +7,24 @@
 //! with the [`transcript`](super::transcript) record
 //! types. The differences are all in the envelope: there are no per-line
 //! timestamps, and a terminal `result` event carries the authoritative final
-//! text, wall-clock duration, token usage, and the tool calls the CLI refused to
-//! run. `system`, `rate_limit_event`, and any other non-message events are
+//! text, wall-clock duration, token usage, per-invocation cost, and the tool
+//! calls the CLI refused to run. `system`, `rate_limit_event`, and any other non-message events are
 //! ignored (they don't deserialize into an assistant/user record, so the shared
 //! extractor skips them).
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::core::ToolInvocation;
+use crate::core::{ToolInvocation, UsageTotals};
+use crate::sandbox::{GUARD_REASON_PREFIX, command_arg};
 
 use crate::adapters::transcript::{
-    LoadedPlugin, PermissionDenial, SessionSurface, TranscriptEvent, TranscriptSummary, read_jsonl,
+    LoadedPlugin, McpEvidence, McpServer, PermissionDenial, SessionSurface, TranscriptEvent,
+    TranscriptSummary, read_jsonl, recorded_command,
 };
 
 use super::transcript::{
@@ -40,6 +43,10 @@ struct ResultEvent {
     is_error: Option<bool>,
     #[serde(default)]
     usage: Option<UsageRecord>,
+    /// Spend by model for this invocation only. `total_cost_usd` and `modelUsage` are cumulative on a
+    /// resumed session and are deliberately not read.
+    #[serde(default)]
+    model_usage_since_last_result: Option<Value>,
     /// Tool calls the CLI refused to run. Absent on builds that predate the
     /// field, empty when everything the agent asked for was permitted.
     #[serde(default)]
@@ -78,6 +85,30 @@ fn read_stream(
     Ok((values, records, result_event))
 }
 
+/// The invocation's cost in US dollars: the `costUSD` of every model entry in
+/// `model_usage_since_last_result`, summed. `None` when the value is absent, is not
+/// an object, or no entry carries a `costUSD` number.
+fn cost_since_last_result(value: Option<&Value>) -> Option<f64> {
+    value?
+        .as_object()?
+        .values()
+        .filter_map(|model| model.get("costUSD").and_then(Value::as_f64))
+        .fold(None, |sum, cost| Some(sum.unwrap_or(0.0) + cost))
+}
+
+/// The token and cost breakdown the `result` event reports for this invocation.
+fn usage_of(event: &ResultEvent) -> Option<UsageTotals> {
+    let usage = event.usage.as_ref();
+    UsageTotals {
+        input_tokens: usage.and_then(|u| u.input_tokens),
+        cache_write_tokens: usage.and_then(|u| u.cache_creation_input_tokens),
+        cache_read_tokens: usage.and_then(|u| u.cache_read_input_tokens),
+        output_tokens: usage.and_then(|u| u.output_tokens),
+        cost_usd: cost_since_last_result(event.model_usage_since_last_result.as_ref()),
+    }
+    .non_empty()
+}
+
 /// Parse the event stream into ordered tool invocations. Reuses the shared
 /// extractor: non-message events deserialize into records the extractor skips.
 pub fn parse_claude_stream_json(path: &Path) -> io::Result<Vec<ToolInvocation>> {
@@ -85,9 +116,9 @@ pub fn parse_claude_stream_json(path: &Path) -> io::Result<Vec<ToolInvocation>> 
 }
 
 /// Parse the event stream into a full [`TranscriptSummary`]. Final text,
-/// duration, and token totals come from the terminal `result` event; on a
-/// missing or errored `result` the final text falls back to the last assistant
-/// message's text, and duration/tokens fall back to `None`.
+/// duration, token totals, and the usage breakdown come from the terminal `result`
+/// event; on a missing or errored `result` the final text falls back to the last
+/// assistant message's text, and duration/tokens/usage fall back to `None`.
 pub fn parse_claude_stream_json_full(path: &Path) -> io::Result<TranscriptSummary> {
     let (values, records, result_event) = read_stream(path)?;
 
@@ -132,6 +163,7 @@ pub fn parse_claude_stream_json_full(path: &Path) -> io::Result<TranscriptSummar
         events,
         session_id,
         total_tokens,
+        usage: result_event.as_ref().and_then(usage_of),
         duration_ms,
         final_text,
     })
@@ -175,6 +207,7 @@ pub fn parse_claude_session_surface(path: &Path) -> io::Result<Option<SessionSur
         loaded_plugins: plugins
             .map(|plugins| plugins.iter().filter_map(loaded_plugin).collect())
             .unwrap_or_default(),
+        mcp_servers: Vec::new(),
     }))
 }
 
@@ -200,6 +233,111 @@ fn loaded_plugin(value: &Value) -> Option<LoadedPlugin> {
             .and_then(Value::as_str)
             .map(str::to_string),
     })
+}
+
+/// The MCP servers a capture showed, from two `system` events.
+///
+/// - The last `init` event with an `mcp_servers` array: each entry with a string
+///   `name` becomes an [`McpEvidence::Init`] server carrying the reported
+///   `status` and `source`.
+/// - Every `commands_changed` event: a `mcp__<id>__<prompt>` command names the
+///   server `<id>`. Each event is a full command list rather than a delta, so
+///   the ids are unioned across events. Their [`McpEvidence::CommandsChanged`]
+///   entries carry no status or source.
+///
+/// A server both events showed is listed once, as `init`; the two spell the name
+/// differently (`claude.ai Notion` against `claude_ai_Notion`), so they are matched
+/// by [`loose_key`]. `init` servers come first in stream order, then the
+/// commands-derived ids in ascending order.
+///
+/// The result is a lower bound. The `init` event is written before account
+/// connectors attach, and `commands_changed` shows only servers that expose
+/// prompts, so an empty result never means that no server loaded.
+pub fn parse_claude_mcp_servers(path: &Path) -> io::Result<Vec<McpServer>> {
+    let values = read_jsonl::<Value>(path)?;
+
+    let mut servers: Vec<McpServer> = values
+        .iter()
+        .rev()
+        .filter(|value| is_system_event(value, "init"))
+        .find_map(|init| init.get("mcp_servers").and_then(Value::as_array))
+        .map(|entries| entries.iter().filter_map(init_mcp_server).collect())
+        .unwrap_or_default();
+
+    let init_keys: Vec<String> = servers
+        .iter()
+        .map(|server| loose_key(&server.name))
+        .collect();
+    let prompt_servers: BTreeSet<&str> = values
+        .iter()
+        .filter(|value| is_system_event(value, "commands_changed"))
+        .filter_map(|value| value.get("commands").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|command| command.get("name").and_then(Value::as_str))
+        .filter_map(mcp_prompt_server)
+        .collect();
+    servers.extend(
+        prompt_servers
+            .into_iter()
+            .filter(|id| !init_keys.contains(&loose_key(id)))
+            .map(|id| McpServer {
+                name: id.to_string(),
+                status: None,
+                source: None,
+                evidence: McpEvidence::CommandsChanged,
+            }),
+    );
+    Ok(servers)
+}
+
+fn is_system_event(value: &Value, subtype: &str) -> bool {
+    value.get("type").and_then(Value::as_str) == Some("system")
+        && value.get("subtype").and_then(Value::as_str) == Some(subtype)
+}
+
+/// One `init.mcp_servers` entry. `name` is required; `status` and `source` pass
+/// through verbatim when they are strings.
+fn init_mcp_server(value: &Value) -> Option<McpServer> {
+    let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
+    Some(McpServer {
+        name: text("name")?,
+        status: text("status"),
+        source: text("source"),
+        evidence: McpEvidence::Init,
+    })
+}
+
+/// The server id of an MCP prompt command named `mcp__<id>__<prompt>`. Anything
+/// else is `None`, including the built-in `/mcp` command and a name with no
+/// second `__` or an empty id.
+fn mcp_prompt_server(command_name: &str) -> Option<&str> {
+    let (id, _prompt) = command_name.strip_prefix("mcp__")?.split_once("__")?;
+    (!id.is_empty()).then_some(id)
+}
+
+/// The name reduced to its lowercase ASCII alphanumerics. Claude normalizes a
+/// server name into the `<id>` of its prompt commands by rules that differ per
+/// source (`claude.ai langfuse (2)` becomes `claude_ai_langfuse_2`), so a plain
+/// character replacement does not reproduce them; comparing these keys does.
+fn loose_key(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// Claude Code wraps a PreToolUse hook's output as
+/// `PreToolUse:<Tool> hook error: <output>`. When that output is the eval
+/// guard's own message, return the message so the pipeline can attribute it by
+/// [`GUARD_REASON_PREFIX`]; any other reason is returned verbatim.
+fn unwrap_guard_hook_error(reason: &str) -> String {
+    reason
+        .strip_prefix("PreToolUse:")
+        .and_then(|rest| rest.split_once(" hook error: "))
+        .map(|(_, output)| output)
+        .filter(|output| output.starts_with(GUARD_REASON_PREFIX))
+        .unwrap_or(reason)
+        .to_string()
 }
 
 /// Parse the tool calls the CLI refused to run. The terminal `result` event
@@ -239,406 +377,20 @@ pub fn parse_claude_permission_denials(path: &Path) -> io::Result<Vec<Permission
                     .tool_use_id
                     .as_deref()
                     .and_then(|id| reasons.get(id))
-                    .cloned(),
+                    .map(|reason| unwrap_guard_hook_error(reason)),
                 input_keys,
+                command: recorded_command(
+                    &entry.tool_name,
+                    entry.tool_input.as_ref().and_then(command_arg),
+                ),
             }
         })
         .collect())
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::{Value, json};
-    use std::fs;
-    use std::path::Path;
-    use tempfile::TempDir;
+mod tests;
 
-    fn write_jsonl(path: &Path, lines: &[Value]) {
-        let body = lines
-            .iter()
-            .map(|l| l.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        fs::write(path, format!("{body}\n")).unwrap();
-    }
-
-    fn usage() -> Value {
-        json!({
-            "input_tokens": 4932,
-            "output_tokens": 139,
-            "cache_creation_input_tokens": 8287,
-            "cache_read_input_tokens": 33490,
-        })
-    }
-
-    #[test]
-    fn extracts_tool_use_and_result_skipping_non_message_events() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(
-            &path,
-            &[
-                json!({"type": "system", "subtype": "init", "cwd": "/env", "model": "claude-opus-4-8", "tools": ["Bash"]}),
-                json!({"type": "assistant", "message": {"id": "msg_1", "role": "assistant", "usage": usage(), "content": [
-                    {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}}
-                ]}}),
-                json!({"type": "rate_limit_event", "rate_limit_info": {}}),
-                json!({"type": "user", "message": {"role": "user", "content": [
-                    {"type": "tool_result", "tool_use_id": "toolu_1", "content": "a.txt"}
-                ]}}),
-                json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done", "duration_ms": 5637, "usage": usage()}),
-            ],
-        );
-
-        let result = super::parse_claude_stream_json(&path).unwrap();
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].name, "Bash");
-        assert_eq!(result[0].ordinal, 0);
-        assert_eq!(result[0].args, Some(json!({"command": "ls"})));
-        assert_eq!(result[0].result, Some(Value::String("a.txt".into())));
-    }
-
-    #[test]
-    fn result_event_supplies_final_text_duration_and_tokens() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(
-            &path,
-            &[
-                json!({"type": "system", "subtype": "init", "session_id": "session-claude-1"}),
-                json!({"type": "assistant", "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "text", "text": "working"}]}}),
-                json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done", "duration_ms": 5637, "usage": usage()}),
-            ],
-        );
-
-        let summary = super::parse_claude_stream_json_full(&path).unwrap();
-        assert_eq!(summary.session_id.as_deref(), Some("session-claude-1"));
-        assert_eq!(
-            serde_json::to_value(&summary.events).unwrap(),
-            json!([
-                {
-                    "type": "assistant_message",
-                    "ordinal": 0,
-                    "text": "working"
-                },
-                {
-                    "type": "assistant_message",
-                    "ordinal": 1,
-                    "text": "Done"
-                }
-            ])
-        );
-        assert_eq!(summary.final_text, Some("Done".into()));
-        assert_eq!(summary.duration_ms, Some(5637));
-        // 4932 + 139 + 8287 + 33490
-        assert_eq!(summary.total_tokens, Some(46848));
-    }
-
-    #[test]
-    fn skill_tool_use_is_preserved_for_meta_check() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(
-            &path,
-            &[
-                json!({"type": "assistant", "message": {"id": "msg_1", "role": "assistant", "content": [
-                    {"type": "tool_use", "id": "toolu_s", "name": "Skill", "input": {"command": "slow-powers-eval-mr-review"}}
-                ]}}),
-                json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "duration_ms": 10, "usage": usage()}),
-            ],
-        );
-        let result = super::parse_claude_stream_json(&path).unwrap();
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].name, "Skill");
-        assert_eq!(
-            result[0].args,
-            Some(json!({"command": "slow-powers-eval-mr-review"}))
-        );
-    }
-
-    #[test]
-    fn final_text_falls_back_to_last_assistant_text_when_result_is_error() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(
-            &path,
-            &[
-                json!({"type": "assistant", "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "text", "text": "partial work"}]}}),
-                json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "Execution error", "duration_ms": 12, "usage": usage()}),
-            ],
-        );
-        let summary = super::parse_claude_stream_json_full(&path).unwrap();
-        assert_eq!(summary.final_text, Some("partial work".into()));
-    }
-
-    #[test]
-    fn skips_malformed_jsonl_lines() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        let good = json!({"type": "assistant", "message": {"id": "msg_1", "role": "assistant", "content": [
-            {"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"file_path": "/tmp/x"}}
-        ]}});
-        let result_line = json!({"type": "result", "is_error": false, "result": "Done", "duration_ms": 1, "usage": usage()});
-        let body = format!("{good}\nnot valid json\n{result_line}\n");
-        fs::write(&path, body).unwrap();
-
-        let result = super::parse_claude_stream_json(&path).unwrap();
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].name, "Read");
-    }
-
-    #[test]
-    fn null_duration_and_tokens_when_no_result_event() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(
-            &path,
-            &[
-                json!({"type": "system", "subtype": "init"}),
-                json!({"type": "assistant", "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "text", "text": "incomplete"}]}}),
-            ],
-        );
-        let summary = super::parse_claude_stream_json_full(&path).unwrap();
-        assert_eq!(summary.duration_ms, None);
-        assert_eq!(summary.total_tokens, None);
-        assert_eq!(summary.final_text, Some("incomplete".into()));
-    }
-
-    #[test]
-    fn permission_denials_carry_tool_refusal_reason_and_sorted_input_keys() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(
-            &path,
-            &[
-                json!({"type": "assistant", "message": {"id": "msg_1", "role": "assistant", "content": [
-                    {"type": "tool_use", "id": "toolu_ok", "name": "Read", "input": {"file_path": "/env/a.txt"}},
-                    {"type": "tool_use", "id": "toolu_no", "name": "Bash", "input": {"command": "TZ='America/Los_Angeles' node -e \"1\"", "description": "shifted clock"}}
-                ]}}),
-                json!({"type": "user", "message": {"role": "user", "content": [
-                    {"type": "tool_result", "tool_use_id": "toolu_ok", "content": "contents", "is_error": false},
-                    {"type": "tool_result", "tool_use_id": "toolu_no", "content": "This command requires approval", "is_error": true}
-                ]}}),
-                json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done", "duration_ms": 12, "usage": usage(),
-                "permission_denials": [
-                    {"tool_name": "Bash", "tool_use_id": "toolu_no", "tool_input": {"command": "TZ='America/Los_Angeles' node -e \"1\"", "description": "shifted clock"}}
-                ]}),
-            ],
-        );
-
-        let denials = super::parse_claude_permission_denials(&path).unwrap();
-        assert_eq!(denials.len(), 1);
-        assert_eq!(denials[0].tool, "Bash");
-        assert_eq!(
-            denials[0].reason.as_deref(),
-            Some("This command requires approval")
-        );
-        assert_eq!(denials[0].input_keys, vec!["command", "description"]);
-    }
-
-    #[test]
-    fn no_permission_denials_when_the_result_event_reports_none() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(
-            &path,
-            &[
-                json!({"type": "assistant", "message": {"id": "msg_1", "role": "assistant", "content": [
-                    {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}}
-                ]}}),
-                json!({"type": "user", "message": {"role": "user", "content": [
-                    {"type": "tool_result", "tool_use_id": "toolu_1", "content": "a.txt", "is_error": false}
-                ]}}),
-                // A build that predates the field omits it entirely; an allowed
-                // run reports an empty array. Both mean "nothing was refused".
-                json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done", "duration_ms": 12, "usage": usage()}),
-            ],
-        );
-        assert!(
-            super::parse_claude_permission_denials(&path)
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn no_permission_denials_when_the_run_never_reached_a_result_event() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(&path, &[json!({"type": "system", "subtype": "init"})]);
-        assert!(
-            super::parse_claude_permission_denials(&path)
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn a_denial_without_a_matching_tool_result_keeps_the_tool_and_drops_the_reason() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(
-            &path,
-            &[
-                json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done", "duration_ms": 12, "usage": usage(),
-                "permission_denials": [
-                    {"tool_name": "Write", "tool_use_id": "toolu_absent", "tool_input": {"file_path": "/tmp/x", "content": "…"}}
-                ]}),
-            ],
-        );
-
-        let denials = super::parse_claude_permission_denials(&path).unwrap();
-        assert_eq!(denials.len(), 1);
-        assert_eq!(denials[0].tool, "Write");
-        assert_eq!(denials[0].reason, None);
-        assert_eq!(denials[0].input_keys, vec!["content", "file_path"]);
-    }
-
-    #[test]
-    fn a_guard_blocked_call_is_reported_with_the_guard_reason_verbatim() {
-        // The eval write guard denies through a PreToolUse hook, which Claude
-        // Code reports in `permission_denials` like any other refusal. Keeping
-        // the reason verbatim is what lets the pipeline attribute it to the
-        // guard instead of double-reporting it.
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(
-            &path,
-            &[
-                json!({"type": "user", "message": {"role": "user", "content": [
-                    {"type": "tool_result", "tool_use_id": "toolu_g", "content": "eval guard: Write to /etc/passwd is outside the eval sandbox", "is_error": true}
-                ]}}),
-                json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done", "duration_ms": 12, "usage": usage(),
-                "permission_denials": [
-                    {"tool_name": "Write", "tool_use_id": "toolu_g", "tool_input": {"file_path": "/etc/passwd"}}
-                ]}),
-            ],
-        );
-
-        let denials = super::parse_claude_permission_denials(&path).unwrap();
-        assert_eq!(denials.len(), 1);
-        assert_eq!(
-            denials[0].reason.as_deref(),
-            Some("eval guard: Write to /etc/passwd is outside the eval sandbox")
-        );
-    }
-
-    /// A capture whose session loaded a plugin, shaped from an observed 2.1.220
-    /// dispatch: plugin entries are objects, and a plugin's skills are advertised
-    /// under `<plugin-name>:<skill>`.
-    fn init_event_with_a_loaded_plugin() -> Value {
-        json!({
-            "type": "system",
-            "subtype": "init",
-            "session_id": "session-1",
-            "plugins": [
-                {"name": "slow-powers", "path": "/cache/slowdini/slow-powers/0.5.2",
-                 "source": "slow-powers@slowdini", "version": "0.5.2"}
-            ],
-            "skills": ["mr-review", "slow-powers:hardening-plans", "staged-slug__subject"],
-        })
-    }
-
-    #[test]
-    fn session_surface_reports_loaded_plugins_and_namespaced_plugin_skills() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(&path, &[init_event_with_a_loaded_plugin()]);
-
-        let surface = super::parse_claude_session_surface(&path)
-            .unwrap()
-            .expect("an init event carrying plugins/skills is evidence");
-        assert_eq!(surface.loaded_plugins.len(), 1);
-        let plugin = &surface.loaded_plugins[0];
-        assert_eq!(plugin.name, "slow-powers");
-        // `source` is the enabledPlugins key an operator disables, so it has to
-        // survive verbatim for matching against ShadowSource::plugin.
-        assert_eq!(plugin.source.as_deref(), Some("slow-powers@slowdini"));
-        assert_eq!(plugin.version.as_deref(), Some("0.5.2"));
-        assert!(
-            surface
-                .advertised_skills
-                .contains(&"slow-powers:hardening-plans".to_string())
-        );
-    }
-
-    #[test]
-    fn session_surface_distinguishes_an_empty_plugin_list_from_a_missing_report() {
-        let dir = TempDir::new().unwrap();
-
-        // An isolated dispatch: the harness reported a surface, and it is empty.
-        // That is proof of absence, not absence of proof.
-        let isolated = dir.path().join("isolated.jsonl");
-        write_jsonl(
-            &isolated,
-            &[json!({"type": "system", "subtype": "init", "plugins": [], "skills": []})],
-        );
-        let surface = super::parse_claude_session_surface(&isolated)
-            .unwrap()
-            .expect("an explicit empty surface is still evidence");
-        assert!(surface.loaded_plugins.is_empty());
-        assert!(surface.advertised_skills.is_empty());
-
-        // A capture with no init event at all reports nothing knowable.
-        let silent = dir.path().join("silent.jsonl");
-        write_jsonl(
-            &silent,
-            &[
-                json!({"type": "result", "subtype": "success", "is_error": false,
-                     "result": "Done", "duration_ms": 1, "usage": usage()}),
-            ],
-        );
-        assert_eq!(super::parse_claude_session_surface(&silent).unwrap(), None);
-    }
-
-    #[test]
-    fn session_surface_ignores_a_system_event_that_is_not_init() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        // Observed ordering: a guarded dispatch opens with `hook_started`, so
-        // matching on `type == "system"` alone reads the wrong record.
-        write_jsonl(
-            &path,
-            &[
-                json!({"type": "system", "subtype": "hook_started", "session_id": "session-1"}),
-                json!({"type": "system", "subtype": "hook_response", "session_id": "session-1"}),
-                init_event_with_a_loaded_plugin(),
-            ],
-        );
-
-        let surface = super::parse_claude_session_surface(&path).unwrap().unwrap();
-        assert_eq!(surface.loaded_plugins.len(), 1);
-    }
-
-    #[test]
-    fn session_surface_tolerates_a_plugin_entry_without_a_version_or_source() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        write_jsonl(
-            &path,
-            &[json!({"type": "system", "subtype": "init",
-                     "plugins": [{"name": "context7", "path": "/cache/context7/unknown"}],
-                     "skills": ["context7:query"]})],
-        );
-
-        let surface = super::parse_claude_session_surface(&path).unwrap().unwrap();
-        assert_eq!(surface.loaded_plugins.len(), 1);
-        assert_eq!(surface.loaded_plugins[0].name, "context7");
-        assert_eq!(surface.loaded_plugins[0].source, None);
-        assert_eq!(surface.loaded_plugins[0].version, None);
-    }
-
-    #[test]
-    fn session_surface_is_none_for_an_init_event_carrying_neither_field() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("events.jsonl");
-        // An older CLI that emits `init` without the roster fields tells us
-        // nothing about what loaded — that must not read as an empty surface.
-        write_jsonl(
-            &path,
-            &[json!({"type": "system", "subtype": "init", "session_id": "session-1"})],
-        );
-
-        assert_eq!(super::parse_claude_session_surface(&path).unwrap(), None);
-    }
-}
+#[cfg(test)]
+#[path = "stream_json_usage_tests.rs"]
+mod usage_tests;

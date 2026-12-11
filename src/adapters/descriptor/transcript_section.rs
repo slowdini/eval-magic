@@ -19,6 +19,13 @@ pub struct SkillAccessSection {
     pub read_commands: Vec<String>,
 }
 
+/// A deterministic staged-skill access encoded as a successful native file-read
+/// targeting the task's exact staged `SKILL.md` path.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SkillReadSection {
+    pub tools: Vec<String>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TranscriptSection {
     pub events_filename: String,
@@ -50,6 +57,10 @@ pub struct TranscriptSection {
     /// the task's exact staged `SKILL.md` path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_access: Option<SkillAccessSection>,
+    /// Successful file-read signature whose target path must equal the task's
+    /// exact staged `SKILL.md` path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill_read: Option<SkillReadSection>,
 }
 
 impl TranscriptSection {
@@ -108,21 +119,35 @@ impl TranscriptSection {
             )
     }
 
-    /// Parse the session's skill/plugin surface. An explicit declarative
-    /// mapping is authoritative; the named-parser arm remains as compatibility
-    /// for descriptors authored before that mapping existed.
+    /// Parse the session's surface. An explicit declarative mapping is
+    /// authoritative for skills and plugins; the named-parser arm remains as
+    /// compatibility for descriptors authored before that mapping existed.
+    ///
+    /// MCP servers are overlaid from the named parser onto whichever surface
+    /// that produced, because no declarative mapping describes them. An
+    /// extract-only descriptor therefore reports none. The overlay never turns
+    /// an unreported surface into a reported one: MCP evidence alone does not
+    /// show that the transcript reported its skills and plugins.
     pub(crate) fn parse_session_surface(&self, path: &Path) -> io::Result<Option<SessionSurface>> {
-        if let Some(surface) = self
+        let surface = if let Some(spec) = self
             .extract
             .as_ref()
             .and_then(|extract| extract.session_surface.as_ref())
         {
-            return crate::adapters::extract::parse_session_surface(surface, path);
+            crate::adapters::extract::parse_session_surface(spec, path)?
+        } else {
+            match self.parser {
+                Some(parser) => parser.parse_session_surface(path)?,
+                None => None,
+            }
+        };
+        let Some(mut surface) = surface else {
+            return Ok(None);
+        };
+        if let Some(parser) = self.parser {
+            surface.mcp_servers = parser.parse_mcp_servers(path)?;
         }
-        match self.parser {
-            Some(parser) => parser.parse_session_surface(path),
-            None => Ok(None),
-        }
+        Ok(Some(surface))
     }
 }
 

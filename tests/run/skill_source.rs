@@ -15,7 +15,7 @@ fn prepare(cwd: &Path, skill_dir: &Path, extra: &[&str]) -> std::path::PathBuf {
     cmd.current_dir(cwd)
         .args(["run", "--skill-dir"])
         .arg(skill_dir)
-        .args(["--skill", "mr-review", "--dry-run"])
+        .args(["--skill", "mr-review", "--no-guard"])
         .args(extra);
     cmd.assert().success();
     iteration_dir(cwd)
@@ -47,6 +47,33 @@ fn a_condition_stages_the_copy_in_the_eval_home_not_the_live_tree() {
     assert!(
         !staged_from.contains("skill-dir"),
         "still staging from the live tree: {staged_from}"
+    );
+}
+
+/// A judge can read the iteration's skill copy, and nothing reads the
+/// calibration fixtures from it: `calibrate` takes them from the live tree.
+#[test]
+fn the_skill_copy_leaves_out_calibration_fixtures() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let fixtures = skill_dir
+        .join("mr-review")
+        .join("evals")
+        .join("calibration");
+    fs::create_dir_all(&fixtures).unwrap();
+    fs::write(fixtures.join("f1.json"), r#"{"expected_points": 1}"#).unwrap();
+
+    let iteration = prepare(&cwd, &skill_dir, &["--mode", "new-skill"]);
+
+    let evals = iteration.join(".skills").join("mr-review").join("evals");
+    assert!(
+        !evals.join("calibration").exists(),
+        "the calibration fixtures were copied into {}",
+        evals.display()
+    );
+    assert!(
+        evals.join("evals.json").exists(),
+        "evals.json was not copied"
     );
 }
 
@@ -93,7 +120,12 @@ fn the_copy_keeps_evals_while_the_staged_skill_still_excludes_them() {
     );
     let staged = cli_env_dir(&cwd, "g1", "with_skill")
         .join(".claude/skills")
-        .join("slow-powers-eval-1-with_skill__mr-review");
+        .join(cli_staged_slug(
+            &cwd,
+            "claude-code",
+            "with_skill",
+            "mr-review",
+        ));
     assert!(staged.join("SKILL.md").exists(), "skill was not staged");
     assert!(
         !staged.join("evals").exists(),
@@ -166,7 +198,7 @@ fn a_workspace_inside_the_skill_tree_is_not_copied_into_itself() {
 
     skill_eval()
         .current_dir(&skill_sub)
-        .args(["run", "--mode", "new-skill", "--dry-run"])
+        .args(["run", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -197,13 +229,13 @@ fn an_uncommitted_skill_warns_that_the_run_measures_it() {
         vec!["init", "--quiet", "--initial-branch", "main", "."],
         vec!["add", "--all"],
     ] {
-        std::process::Command::new("git")
+        git_command()
             .args(&args)
             .current_dir(&skill_dir)
             .status()
             .unwrap();
     }
-    std::process::Command::new("git")
+    git_command()
         .args([
             "-c",
             "user.name=t",
@@ -228,7 +260,7 @@ fn an_uncommitted_skill_warns_that_the_run_measures_it() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();

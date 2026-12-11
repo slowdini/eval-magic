@@ -54,9 +54,10 @@ impl GradingInstrument {
         self.refreshed.iter().map(String::as_str)
     }
 
-    /// The skill directory this eval's held-out `command_check.setup_files`
-    /// resolve against: the live tree for an eval whose assertions came from
-    /// there, the frozen copy for one still graded by what the run captured.
+    /// The skill directory this eval's held-out `command_check.setup_files` and
+    /// `mutation_check` replacement sources and patches resolve against: the live tree for an
+    /// eval whose assertions came from there, the frozen copy for one still
+    /// graded by what the run captured.
     pub fn setup_root_for(&self, eval_id: &str) -> &Path {
         match &self.live_root {
             Some(live) if self.refreshed.contains(eval_id) => live,
@@ -301,7 +302,7 @@ mod tests {
         let eval = &instrument.evals.evals[0];
         assert_eq!(eval.prompt, "The prompt the agent actually got.");
         assert_eq!(eval.files.as_deref().unwrap(), ["fixture.txt"]);
-        // skill_should_trigger gates the skill-invocation meta-check and is
+        // skill_should_trigger picks which skill meta-check a run gets and is
         // read only at grade time, so it refreshes with the assertions.
         assert_eq!(eval.skill_should_trigger, Some(false));
     }

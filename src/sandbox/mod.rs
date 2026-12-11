@@ -26,20 +26,24 @@ pub mod install;
 mod mutation_targets;
 pub mod policy;
 mod shell_targets;
+mod shell_writes;
 
 pub(crate) use decide::marker_is_armed;
 pub use decide::{GUARD_REASON_PREFIX, GuardDecision, GuardMarker, decide};
-pub(crate) use guard::GuardDenialRecord;
 pub(crate) use guard::parse_tool_call;
 pub use guard::read_marker;
+pub(crate) use guard::{GuardDenialRecord, bounded_command};
 pub(crate) use install::{GUARD_DENIALS_DIR, GUARD_DENIALS_LOG, guard_is_armed};
 pub use install::{GUARD_MANIFEST, GUARD_MARKER, teardown_guard};
 pub(crate) use policy::lexically_absolute;
 pub use policy::{
-    classify_bash, is_patch_tool, is_shell_tool, is_under, is_under_any, is_under_through_links,
-    is_write_tool, path_arg,
+    classify_bash, command_arg, is_mcp_tool, is_patch_tool, is_shell_tool, is_under, is_under_any,
+    is_under_through_links, is_worktree_tool, is_write_tool, mcp_tool_allowed, path_arg,
 };
-pub(crate) use shell_targets::{command_reads_literal_path, literal_words};
+pub(crate) use shell_targets::{
+    command_reads_literal_path, command_reads_staged_path, literal_words,
+};
+pub use shell_writes::{ShellWrite, shell_writes};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

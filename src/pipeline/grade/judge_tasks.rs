@@ -4,7 +4,9 @@
 //! `(eval, condition)` it builds judge prompts for `llm_judge` (pass/fail) and
 //! `rubric_judge` (point-level) assertions and a
 //! skill invocation/access meta-check (code-checked from the transcript when
-//! possible, else emitted as a behavioral-influence judge task), writing
+//! possible, else emitted as a behavioral-influence judge task; an eval marked
+//! `skill_should_trigger: false` gets a code-checked non-invocation check instead
+//! and never a judge task), writing
 //! `judge-tasks.json` plus the per-assertion prompt files. `transcript_check`
 //! assertions are not dispatched here — they are graded directly in `finalize`.
 
@@ -17,8 +19,10 @@ use serde_json::json;
 
 use crate::adapters::SkillEvidenceSignature;
 use crate::core::fs::{artifact_path, write_json};
+use crate::core::layout;
 use crate::core::{
     Assertion, AssertionRubricJudge, ConditionSkill, RunRecord, SKILL_INVOKED_META_ID,
+    SKILL_NOT_INVOKED_META_ID, SkillUseVia,
 };
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::io::now_iso8601;
@@ -27,12 +31,17 @@ use crate::validation::{SchemaName, validate_against_schema};
 
 use super::GradeContext;
 use super::evidence::{EvidenceBundleRef, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle};
+use super::judge_sample_count;
 use super::stale_verdicts;
 
+mod non_invocation;
 mod skill_evidence;
 
+use non_invocation::{NonInvocationMember, non_invocation_outcome};
 pub use skill_evidence::check_skill_invoked_from_transcript;
-use skill_evidence::{check_skill_evidence_from_transcript, skill_invoked_rubric};
+use skill_evidence::{
+    SkillUse, skill_invoked_rubric, skill_use_from_transcript, staged_read_evidence,
+};
 
 /// One judge task. `dispatch_prompt` carries the full prompt in memory but is
 /// stripped from the serialized `judge-tasks.json` (the orchestrator reads it
@@ -104,11 +113,14 @@ pub(super) fn judge_response_stem(assertion_id: &str, sample_index: Option<u32>)
     )
 }
 
-pub(super) fn meta_response_stem(index: usize, multi_skill: bool) -> String {
+/// Response/prompt filename stem for a skill meta-check (`meta_id` is
+/// `SKILL_INVOKED_META_ID` or `SKILL_NOT_INVOKED_META_ID`): the id, plus `__skill-N` for
+/// the Nth member of a multi-skill treatment.
+pub(super) fn meta_response_stem(meta_id: &str, index: usize, multi_skill: bool) -> String {
     if multi_skill {
-        format!("{SKILL_INVOKED_META_ID}__skill-{}", index + 1)
+        format!("{meta_id}__skill-{}", index + 1)
     } else {
-        SKILL_INVOKED_META_ID.to_string()
+        meta_id.to_string()
     }
 }
 
@@ -139,7 +151,7 @@ fn build_judge_prompt(
 
 /// Assemble one bounded rubric-scoring judge prompt. The assertion section is
 /// the question with its levels listed highest first.
-fn build_rubric_judge_prompt(
+pub(super) fn build_rubric_judge_prompt(
     rubric: &AssertionRubricJudge,
     evidence_bundle: &str,
     response_path: &Path,
@@ -275,6 +287,12 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
             arg: "skill".to_string(),
         }),
     };
+    // Which tool names are shell commands and which are file reads, for the
+    // best-effort staged `SKILL.md` read scan that backs the signature.
+    let read_vocabulary = match ctx.conditions.harness {
+        Some(harness) => crate::adapters::adapter_for(harness).tool_vocabulary(),
+        None => crate::adapters::all_tool_vocabulary().clone(),
+    };
     let default_judge_model = ctx.conditions.judge_model.clone();
 
     let tasks_path = ctx.iteration_dir.join("judge-tasks.json");
@@ -289,7 +307,7 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
         let has_assertions = !assertions.is_empty();
 
         for (cond, condition_skills, multi_skill) in &conds {
-            let cond_dir = ctx.iteration_dir.join(format!("eval-{}", ev.id)).join(cond);
+            let cond_dir = layout::cell_dir(ctx.iteration_dir, &ev.id, cond);
             // `evals.json` is reloaded unfiltered, so evals that `--only`/
             // `--skip` kept out of this iteration are still listed here with no
             // directory — and `run_slots` fabricates a legacy slot for an
@@ -348,11 +366,14 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                             unverifiable += 1;
                             continue;
                         }
-                        // command_check was executed by the runner before judge
-                        // task emission and is folded in during finalize.
-                        Assertion::CommandCheck(_) | Assertion::DiffScope(_) => continue,
+                        // command_check and mutation_check were executed by the
+                        // runner before judge task emission and are folded in
+                        // during finalize.
+                        Assertion::CommandCheck(_)
+                        | Assertion::DiffScope(_)
+                        | Assertion::MutationCheck(_) => continue,
                     };
-                    let sample_count = samples.or(ctx.conditions.judge_samples).unwrap_or(1);
+                    let sample_count = judge_sample_count(samples, ctx.conditions.judge_samples);
                     for index in 1..=sample_count {
                         let sampled_index = (sample_count > 1).then_some(index);
                         let stem = judge_response_stem(id, sampled_index);
@@ -401,11 +422,19 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                     }
                 }
 
-                // Skill-invocation meta-check. Negative evals (skill_should_trigger:
-                // false) expect non-invocation, so they carry no meta-check.
-                if !condition_skills.is_empty() && ev.skill_should_trigger != Some(false) {
+                // Skill meta-check. A positive eval asserts the skill was used
+                // (`__skill_invoked`); a negative one (skill_should_trigger: false)
+                // asserts it was not (`__skill_not_invoked`). Only the former can fall
+                // back to a judge task: absence is never judged, only code-checked.
+                if !condition_skills.is_empty() {
+                    let negative = ev.skill_should_trigger == Some(false);
                     for (index, treatment) in condition_skills.iter().enumerate() {
-                        let stem = meta_response_stem(index, *multi_skill);
+                        let meta_id = if negative {
+                            SKILL_NOT_INVOKED_META_ID
+                        } else {
+                            SKILL_INVOKED_META_ID
+                        };
+                        let stem = meta_response_stem(meta_id, index, *multi_skill);
                         let response_path = judge_responses_dir.join(format!("{stem}.json"));
                         let staged_path = if *multi_skill {
                             run_record.skills.as_deref().and_then(|skills| {
@@ -429,53 +458,106 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                                     SkillEvidenceSignature::Invocation { .. } => {
                                         treatment.staged_skill_slug.is_some()
                                     }
-                                    SkillEvidenceSignature::StagedPathAccess { .. } => {
+                                    SkillEvidenceSignature::StagedPathAccess { .. }
+                                    | SkillEvidenceSignature::StagedFileRead { .. } => {
                                         staged_path.is_some()
                                     }
                                 });
+                        if negative {
+                            let outcome = non_invocation_outcome(
+                                &run_record,
+                                &NonInvocationMember {
+                                    name: &treatment.name,
+                                    staged_slug: treatment.staged_skill_slug.as_deref(),
+                                    staged_path,
+                                    target_available: deterministic_target_available,
+                                    multi_skill: *multi_skill,
+                                },
+                                skill_signature.as_ref(),
+                                &read_vocabulary,
+                            );
+                            write_json(&response_path, &outcome.response)?;
+                            summary.meta_code_checked += 1;
+                            if let Some(reason) = outcome.unverifiable_reason {
+                                let run = slot
+                                    .run_index
+                                    .map(|k| format!("/run-{k}"))
+                                    .unwrap_or_default();
+                                summary.warnings.push(format!(
+                                    "{}/{cond}{run}: non-invocation of skill '{}' could not be checked: {reason}",
+                                    ev.id, treatment.name
+                                ));
+                            }
+                            continue;
+                        }
                         if deterministic_target_available {
                             let signature = skill_signature
                                 .as_ref()
                                 .expect("target availability requires a signature");
-                            let invoked = check_skill_evidence_from_transcript(
+                            let found = skill_use_from_transcript(
                                 &run_record.tool_invocations,
                                 treatment.staged_skill_slug.as_deref(),
                                 staged_path,
                                 signature,
+                                &read_vocabulary,
                             );
-                            let evidence = match signature {
-                                SkillEvidenceSignature::Invocation { .. } if invoked => {
-                                    if *multi_skill {
+                            let invoked = found.is_some();
+                            let no_read_note = if staged_path.is_some() {
+                                " No best-effort read of the staged SKILL.md was found either."
+                            } else {
+                                ""
+                            };
+                            let read_credit = found
+                                .as_ref()
+                                .filter(|used| used.via == SkillUseVia::StagedRead);
+                            let evidence = if let Some(used) = read_credit {
+                                staged_read_evidence(&treatment.name, used)
+                            } else {
+                                match signature {
+                                    SkillEvidenceSignature::Invocation { .. } if invoked => {
+                                        if *multi_skill {
+                                            format!(
+                                                "Skill '{}' invocation verified from transcript.",
+                                                treatment.name
+                                            )
+                                        } else {
+                                            "Skill invocation verified from transcript.".to_string()
+                                        }
+                                    }
+                                    SkillEvidenceSignature::Invocation { .. } if *multi_skill => {
                                         format!(
-                                            "Skill '{}' invocation verified from transcript.",
+                                            "No invocation of skill '{}' found in transcript across {} transcript invocation(s).{no_read_note}",
+                                            treatment.name,
+                                            run_record.tool_invocations.len()
+                                        )
+                                    }
+                                    SkillEvidenceSignature::Invocation { .. } => format!(
+                                        "No skill invocation found in transcript across {} transcript invocation(s).{no_read_note}",
+                                        run_record.tool_invocations.len()
+                                    ),
+                                    SkillEvidenceSignature::StagedPathAccess { .. } if invoked => {
+                                        format!(
+                                            "Skill '{}' access verified from a successful transcript command reading its exact staged SKILL.md path.",
                                             treatment.name
                                         )
-                                    } else {
-                                        "Skill invocation verified from transcript.".to_string()
                                     }
-                                }
-                                SkillEvidenceSignature::Invocation { .. } if *multi_skill => {
-                                    format!(
-                                        "No invocation of skill '{}' found in transcript across {} transcript invocation(s).",
+                                    SkillEvidenceSignature::StagedPathAccess { .. } => format!(
+                                        "No deterministic access to skill '{}': no successful transcript command read its exact staged SKILL.md path across {} transcript invocation(s).{no_read_note}",
                                         treatment.name,
                                         run_record.tool_invocations.len()
-                                    )
+                                    ),
+                                    SkillEvidenceSignature::StagedFileRead { .. } if invoked => {
+                                        format!(
+                                            "Skill '{}' access verified from a successful transcript read of its exact staged SKILL.md path.",
+                                            treatment.name
+                                        )
+                                    }
+                                    SkillEvidenceSignature::StagedFileRead { .. } => format!(
+                                        "No deterministic access to skill '{}': no successful transcript read of its exact staged SKILL.md path across {} transcript invocation(s).{no_read_note}",
+                                        treatment.name,
+                                        run_record.tool_invocations.len()
+                                    ),
                                 }
-                                SkillEvidenceSignature::Invocation { .. } => format!(
-                                    "No skill invocation found in transcript across {} transcript invocation(s).",
-                                    run_record.tool_invocations.len()
-                                ),
-                                SkillEvidenceSignature::StagedPathAccess { .. } if invoked => {
-                                    format!(
-                                        "Skill '{}' access verified from a successful transcript command reading its exact staged SKILL.md path.",
-                                        treatment.name
-                                    )
-                                }
-                                SkillEvidenceSignature::StagedPathAccess { .. } => format!(
-                                    "No deterministic access to skill '{}': no successful transcript command read its exact staged SKILL.md path across {} transcript invocation(s).",
-                                    treatment.name,
-                                    run_record.tool_invocations.len()
-                                ),
                             };
                             let mut response = json!({
                                 "passed": invoked,
@@ -483,6 +565,12 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                                 "confidence": 1.0,
                                 "grader": "transcript_check",
                             });
+                            if let Some(SkillUse { via, .. }) = &found {
+                                response
+                                    .as_object_mut()
+                                    .expect("object")
+                                    .insert("via".to_string(), json!(via));
+                            }
                             if *multi_skill {
                                 response
                                     .as_object_mut()
@@ -538,25 +626,39 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
     summary.total_tasks = tasks.len();
     summary.skipped_transcript_checks = unverifiable;
 
+    write_judge_tasks_file(&tasks_path, tasks, summary.meta_injected, unverifiable)?;
+
+    Ok(summary)
+}
+
+/// Validate `tasks` against the `judge-tasks` schema and write them, with the
+/// two counters the envelope carries, to `path`. Shared by iteration grading and
+/// calibration, so both emit one file shape.
+pub(super) fn write_judge_tasks_file(
+    path: &Path,
+    tasks: Vec<JudgeTask>,
+    meta_injected: usize,
+    skipped_transcript_checks: usize,
+) -> Result<(), PipelineError> {
     let file = JudgeTasksFile {
         generated: now_iso8601(),
         total_tasks: tasks.len(),
-        meta_tasks_injected: summary.meta_injected,
-        skipped_transcript_checks: unverifiable,
+        meta_tasks_injected: meta_injected,
+        skipped_transcript_checks,
         tasks,
     };
     validate_against_schema::<serde_json::Value>(
         SchemaName::JudgeTasks,
         &serde_json::to_value(&file)?,
-        &tasks_path.to_string_lossy(),
+        &path.to_string_lossy(),
     )?;
-    write_json(&tasks_path, &file)?;
-
-    Ok(summary)
+    write_json(path, &file)?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use super::skill_evidence::check_skill_evidence_from_transcript;
     use super::*;
     use crate::core::ToolInvocation;
     use serde_json::json;
@@ -743,6 +845,57 @@ mod tests {
         ] {
             assert!(prompt.contains(instruction), "missing {instruction:?}");
         }
+    }
+
+    /// The prompt inlines the evidence bundle, so a prompt built from a bundle
+    /// must not state the condition or the resolved skill source either.
+    #[test]
+    fn judge_prompt_built_from_a_bundle_omits_the_condition_and_skill_source() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
+        fs::create_dir_all(run_dir.join("outputs")).unwrap();
+        let record: RunRecord = serde_json::from_value(json!({
+            "eval_id": "add-cache",
+            "condition": "with_skill",
+            "skill_path": "/work/skills/tdd/SKILL.md",
+            "prompt": "Add a bounded cache.",
+            "files": [],
+            "final_message": "Implemented the cache.",
+            "tool_invocations": [],
+            "skill_source": {
+                "kind": "path", "source": "../skills/tdd", "branch": "dev",
+                "revision": "789fed", "dirty": true, "siblings": []
+            }
+        }))
+        .unwrap();
+        let bundle = build_evidence_bundle(
+            &record,
+            &run_dir.join("run.json"),
+            &run_dir.join("outputs"),
+            &run_dir.join("judge-evidence.md"),
+        )
+        .unwrap();
+
+        let prompt = build_judge_prompt(
+            "quality",
+            "Is the cache bounded?",
+            &bundle.content,
+            Path::new("/work/verdict.json"),
+        )
+        .unwrap();
+
+        assert!(
+            prompt.contains("Add a bounded cache."),
+            "bundle not inlined"
+        );
+        for line in prompt.lines() {
+            assert!(!line.contains("Condition:"), "condition leaked: {line:?}");
+            assert!(
+                !line.contains("Skill source"),
+                "skill source leaked: {line:?}"
+            );
+        }
+        assert!(!prompt.contains("skills/tdd"), "skill source path leaked");
     }
 
     #[test]

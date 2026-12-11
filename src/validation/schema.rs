@@ -15,7 +15,9 @@ use serde_json::Value;
 use crate::validation::error::ValidationError;
 
 /// Names the portable-artifact schemas. `benchmark` and `judge-tasks` are
-/// first-class here, schema-gated like every other pipeline output.
+/// first-class here, schema-gated like every other pipeline output, and so are
+/// the two calibration schemas: `calibration-fixture` for the authored input and
+/// `calibration-report` for the written result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SchemaName {
     RunRecord,
@@ -27,16 +29,20 @@ pub enum SchemaName {
     Benchmark,
     JudgeTasks,
     CommandCheck,
+    MutationCheck,
     DiffScope,
     HarnessDescriptor,
     Conversation,
     PluginShadow,
     SessionSurface,
+    EnvPrep,
+    CalibrationFixture,
+    CalibrationReport,
 }
 
 impl SchemaName {
     /// Every schema, for building the validator cache.
-    const ALL: [SchemaName; 14] = [
+    const ALL: &[SchemaName] = &[
         SchemaName::RunRecord,
         SchemaName::Evals,
         SchemaName::Grading,
@@ -46,11 +52,15 @@ impl SchemaName {
         SchemaName::Benchmark,
         SchemaName::JudgeTasks,
         SchemaName::CommandCheck,
+        SchemaName::MutationCheck,
         SchemaName::DiffScope,
         SchemaName::HarnessDescriptor,
         SchemaName::Conversation,
         SchemaName::PluginShadow,
         SchemaName::SessionSurface,
+        SchemaName::EnvPrep,
+        SchemaName::CalibrationFixture,
+        SchemaName::CalibrationReport,
     ];
 
     /// The schema's kebab-case name, as used in error messages and the on-disk
@@ -66,11 +76,15 @@ impl SchemaName {
             SchemaName::Benchmark => "benchmark",
             SchemaName::JudgeTasks => "judge-tasks",
             SchemaName::CommandCheck => "command-check",
+            SchemaName::MutationCheck => "mutation-check",
             SchemaName::DiffScope => "diff-scope",
             SchemaName::HarnessDescriptor => "harness-descriptor",
             SchemaName::Conversation => "conversation",
             SchemaName::PluginShadow => "plugin-shadow",
             SchemaName::SessionSurface => "session-surface",
+            SchemaName::EnvPrep => "env-prep",
+            SchemaName::CalibrationFixture => "calibration-fixture",
+            SchemaName::CalibrationReport => "calibration-report",
         }
     }
 
@@ -92,6 +106,9 @@ impl SchemaName {
             SchemaName::CommandCheck => {
                 include_str!("../../schema/command-check.schema.json")
             }
+            SchemaName::MutationCheck => {
+                include_str!("../../schema/mutation-check.schema.json")
+            }
             SchemaName::DiffScope => include_str!("../../schema/diff-scope.schema.json"),
             SchemaName::HarnessDescriptor => {
                 include_str!("../../schema/harness-descriptor.schema.json")
@@ -100,6 +117,13 @@ impl SchemaName {
             SchemaName::PluginShadow => include_str!("../../schema/plugin-shadow.schema.json"),
             SchemaName::SessionSurface => {
                 include_str!("../../schema/session-surface.schema.json")
+            }
+            SchemaName::EnvPrep => include_str!("../../schema/env-prep.schema.json"),
+            SchemaName::CalibrationFixture => {
+                include_str!("../../schema/calibration-fixture.schema.json")
+            }
+            SchemaName::CalibrationReport => {
+                include_str!("../../schema/calibration-report.schema.json")
             }
         }
     }
@@ -169,6 +193,9 @@ mod tests {
     use serde_json::{Value, json};
 
     mod benchmark;
+    mod mutation_check;
+    mod non_invocation;
+    mod unverifiable;
 
     /// The canonical valid run-record the cases below mutate.
     fn valid_run_record() -> Value {
@@ -386,6 +413,99 @@ mod tests {
     }
 
     #[test]
+    fn grading_schema_accepts_a_via_label_and_rejects_an_unknown_one() {
+        let grading_with_via = |via: &str| {
+            json!({
+                "assertion_results": [],
+                "meta_results": [{
+                    "id": "__skill_invoked",
+                    "passed": true,
+                    "via": via,
+                    "evidence": "Skill 'mr-review' read from its staged SKILL.md",
+                    "confidence": 1.0,
+                    "grader": "transcript_check"
+                }],
+                "summary": { "passed": 0, "failed": 0, "total": 0, "pass_rate": 0.0 }
+            })
+        };
+        for via in ["signature", "staged_read"] {
+            let result: Result<Value, _> = validate_against_schema(
+                SchemaName::Grading,
+                &grading_with_via(via),
+                "grading.json",
+            );
+            assert!(result.is_ok(), "via {via} should validate: {result:?}");
+        }
+        let result: Result<Value, _> = validate_against_schema(
+            SchemaName::Grading,
+            &grading_with_via("guess"),
+            "grading.json",
+        );
+        assert!(result.is_err(), "an unknown via label must be rejected");
+    }
+
+    /// A grading with one weighted binary result and one weighted sampled result.
+    fn weighted_grading(binary_weight: Value, sampled_weight: Value) -> Value {
+        json!({
+            "assertion_results": [
+                {
+                    "id": "gate",
+                    "passed": true,
+                    "evidence": "exit code matched",
+                    "confidence": 1.0,
+                    "grader": "command_check",
+                    "weight": binary_weight
+                },
+                {
+                    "id": "judged",
+                    "grader": "llm_judge",
+                    "votes": {
+                        "passed": 1,
+                        "failed": 1,
+                        "total": 2,
+                        "proportion": 0.5,
+                        "pass_power_k": 0.25
+                    },
+                    "judge_samples": [
+                        { "sample_index": 1, "passed": true, "evidence": "yes", "confidence": 0.9 },
+                        { "sample_index": 2, "passed": false, "evidence": "no", "confidence": 0.9 }
+                    ],
+                    "weight": sampled_weight
+                }
+            ],
+            "summary": {
+                "total": 2,
+                "pass_rate": 0.625,
+                "vote_proportion": 0.625,
+                "pass_power_k": 0.625
+            }
+        })
+    }
+
+    #[test]
+    fn grading_schema_accepts_weight_on_binary_and_sampled_results() {
+        for (binary, sampled) in [(json!(0.25), json!(3)), (json!(0), json!(0.0))] {
+            let data = weighted_grading(binary, sampled);
+            let result: Result<Value, _> =
+                validate_against_schema(SchemaName::Grading, &data, "grading.json");
+            assert!(
+                result.is_ok(),
+                "weighted grading should validate: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn grading_schema_rejects_a_negative_weight() {
+        for (binary, sampled) in [(json!(-0.25), json!(1)), (json!(1), json!(-1))] {
+            let data = weighted_grading(binary, sampled);
+            let result: Result<Value, _> =
+                validate_against_schema(SchemaName::Grading, &data, "grading.json");
+            assert!(result.is_err(), "a negative weight should not validate");
+        }
+    }
+
+    #[test]
     fn validates_v3_plugin_shadow_artifacts() {
         let artifact = json!({
             "schema_version": 3,
@@ -424,52 +544,143 @@ mod tests {
     }
 
     #[test]
-    fn validates_diff_scope_metrics_and_rejects_extra_fields() {
-        let metrics = json!({
-            "files_touched": 2,
+    fn validates_diff_scope_diffs_and_rejects_malformed_records() {
+        let id = "a".repeat(40);
+        let diff = json!({
+            "kind": "environment",
+            "name": ".",
+            "branch": "main",
+            "base": id,
+            "head": id,
+            "tree": id,
+            "files_touched": 1,
             "lines_added": 4,
             "lines_removed": 1,
-            "hunks": 2
+            "hunks": 2,
+            "files": [
+                { "path": "src/main.rs", "status": "modified", "lines_added": 4, "lines_removed": 1 }
+            ],
+            "patch": { "path": "diff.patch", "bytes": 512, "truncated": false }
         });
-        let valid: Result<Value, _> =
-            validate_against_schema(SchemaName::DiffScope, &metrics, "diff-scope.json");
+        let record = json!({
+            "files_touched": 1,
+            "lines_added": 4,
+            "lines_removed": 1,
+            "hunks": 2,
+            "diffs": [diff]
+        });
+        let check = |record: &Value| {
+            validate_against_schema::<Value>(SchemaName::DiffScope, record, "diff-scope.json")
+        };
+        let valid = check(&record);
         assert!(valid.is_ok(), "{valid:?}");
 
-        // The changed-file list and the patch record are additive: a record
-        // carrying them validates, and one written before they existed still
-        // does, so an older iteration stays gradeable.
-        let mut complete = metrics.clone();
-        complete["files"] = json!([
-            { "path": "src/main.rs", "status": "modified", "lines_added": 4, "lines_removed": 1 }
-        ]);
-        complete["patch"] = json!({ "path": "diff.patch", "bytes": 512, "truncated": false });
-        let valid: Result<Value, _> =
-            validate_against_schema(SchemaName::DiffScope, &complete, "diff-scope.json");
-        assert!(valid.is_ok(), "{valid:?}");
+        let mut without_diffs = record.clone();
+        without_diffs.as_object_mut().unwrap().remove("diffs");
+        assert!(check(&without_diffs).is_err(), "a record needs its diffs");
 
-        let mut unknown_status = complete.clone();
-        unknown_status["files"][0]["status"] = json!("renamed");
-        let invalid: Result<Value, _> =
-            validate_against_schema(SchemaName::DiffScope, &unknown_status, "diff-scope.json");
+        let mut unknown_kind = record.clone();
+        unknown_kind["diffs"][0]["kind"] = json!("branch");
+        assert!(check(&unknown_kind).is_err());
+
+        let mut short_id = record.clone();
+        short_id["diffs"][0]["base"] = json!("abc1234");
         assert!(
-            invalid.is_err(),
+            check(&short_id).is_err(),
+            "a base that is not a full object id cannot be handed to Git as recorded"
+        );
+
+        let mut without_patch = record.clone();
+        without_patch["diffs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("patch");
+        assert!(check(&without_patch).is_err());
+
+        let mut extra_top = record.clone();
+        extra_top["paths"] = json!(["src/main.rs"]);
+        assert!(check(&extra_top).is_err());
+
+        let mut extra_in_diff = record.clone();
+        extra_in_diff["diffs"][0]["paths"] = json!(["src/main.rs"]);
+        assert!(check(&extra_in_diff).is_err());
+
+        let mut renamed = record.clone();
+        renamed["diffs"][0]["files"][0]["status"] = json!("renamed");
+        assert!(
+            check(&renamed).is_err(),
             "renames are off, so no record may claim one"
         );
 
-        let mut partial_patch = complete;
-        partial_patch["patch"] = json!({ "path": "diff.patch" });
-        let invalid: Result<Value, _> =
-            validate_against_schema(SchemaName::DiffScope, &partial_patch, "diff-scope.json");
+        let mut partial_patch = record.clone();
+        partial_patch["diffs"][0]["patch"] = json!({ "path": "diff.patch" });
         assert!(
-            invalid.is_err(),
+            check(&partial_patch).is_err(),
             "a patch record without `truncated` cannot say whether it is whole"
         );
 
-        let mut extra = metrics;
-        extra["paths"] = json!(["src/main.rs"]);
-        let invalid: Result<Value, _> =
-            validate_against_schema(SchemaName::DiffScope, &extra, "diff-scope.json");
-        assert!(invalid.is_err());
+        let mut detached = record.clone();
+        detached["diffs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("branch");
+        let valid = check(&detached);
+        assert!(valid.is_ok(), "a detached diff has no branch: {valid:?}");
+
+        let mut omitting = record.clone();
+        omitting["omitted"] = json!(["a"]);
+        let valid = check(&omitting);
+        assert!(valid.is_ok(), "{valid:?}");
+
+        let mut empty_omitted = record.clone();
+        empty_omitted["omitted"] = json!([]);
+        assert!(
+            check(&empty_omitted).is_err(),
+            "`omitted` is absent, not empty, when nothing was left out"
+        );
+
+        let mut blank_omitted = record;
+        blank_omitted["omitted"] = json!([""]);
+        assert!(check(&blank_omitted).is_err());
+    }
+
+    #[test]
+    fn validates_final_content_variants() {
+        let id = "a".repeat(40);
+        let with_content = |content: Value| {
+            json!({
+                "files_touched": 1, "lines_added": 1, "lines_removed": 1, "hunks": 1,
+                "diffs": [{
+                    "kind": "environment", "name": ".", "base": id, "head": id, "tree": id,
+                    "files_touched": 1, "lines_added": 1, "lines_removed": 1, "hunks": 1,
+                    "files": [{
+                        "path": "a.rs", "status": "modified", "lines_added": 1,
+                        "lines_removed": 1, "final_content": content
+                    }],
+                    "patch": { "path": "diff.patch", "bytes": 0, "truncated": false }
+                }]
+            })
+        };
+        let accepted = |content: Value| {
+            validate_against_schema::<Value>(
+                SchemaName::DiffScope,
+                &with_content(content),
+                "diff-scope.json",
+            )
+            .is_ok()
+        };
+
+        assert!(accepted(json!({ "bytes": 6, "text": "after\n" })));
+        assert!(accepted(json!({ "bytes": 20_000, "omitted": "too_large" })));
+        assert!(!accepted(json!({ "bytes": 1, "omitted": "huge" })));
+        assert!(!accepted(
+            json!({ "bytes": 1, "text": "a", "omitted": "not_text" })
+        ));
+        assert!(
+            !accepted(json!({ "text": "a" })),
+            "the blob size is required"
+        );
+        assert!(!accepted(json!({ "bytes": 1, "text": "a", "extra": true })));
     }
 
     #[test]
@@ -500,8 +711,18 @@ mod tests {
         )
         .unwrap();
 
-        let mut extra = report;
-        extra["tasks"][0]["denials"][0]["command"] = serde_json::json!("secret");
+        let mut with_command = report;
+        with_command["tasks"][0]["denials"][0]["command"] =
+            serde_json::json!("printf x > /etc/out");
+        validate_against_schema::<serde_json::Value>(
+            SchemaName::GuardDenials,
+            &with_command,
+            "guard-denials.json",
+        )
+        .unwrap();
+
+        let mut extra = with_command;
+        extra["tasks"][0]["denials"][0]["tool_input"] = serde_json::json!({"command": "secret"});
         assert!(
             validate_against_schema::<serde_json::Value>(
                 SchemaName::GuardDenials,
@@ -510,6 +731,102 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn validates_permission_denials_command_and_rejects_unexpected_payload_content() {
+        let report = serde_json::json!({
+            "generated": "2026-07-26T12:00:00.000Z",
+            "iteration": 1,
+            "total_denials": 1,
+            "tasks": [{
+                "eval_id": "e1",
+                "condition": "old_skill",
+                "denial_count": 1,
+                "guard_attributed_count": 0,
+                "denials": [{
+                    "tool": "Bash",
+                    "input_keys": ["command"],
+                    "guard_attributed": false,
+                }],
+            }],
+        });
+        validate_against_schema::<serde_json::Value>(
+            SchemaName::PermissionDenials,
+            &report,
+            "permission-denials.json",
+        )
+        .unwrap();
+
+        let mut with_command = report;
+        with_command["tasks"][0]["denials"][0]["command"] =
+            serde_json::json!("TZ=UTC bun run repro.ts");
+        validate_against_schema::<serde_json::Value>(
+            SchemaName::PermissionDenials,
+            &with_command,
+            "permission-denials.json",
+        )
+        .unwrap();
+
+        let mut extra = with_command;
+        extra["tasks"][0]["denials"][0]["tool_input"] = serde_json::json!({"command": "secret"});
+        assert!(
+            validate_against_schema::<serde_json::Value>(
+                SchemaName::PermissionDenials,
+                &extra,
+                "permission-denials.json",
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn validates_session_surface_mcp_servers_and_rejects_unexpected_content() {
+        let report = json!({
+            "generated": "2026-12-05T00:00:00.000Z",
+            "iteration": 1,
+            "tasks_with_evidence": 1,
+            "tasks_without_evidence": 0,
+            "tasks": [{
+                "eval_id": "e1",
+                "condition": "with_skill",
+                "rounds": [{
+                    "round": 1,
+                    "surface": {
+                        "advertised_skills": [],
+                        "loaded_plugins": [],
+                        "mcp_servers": [
+                            {"name": "a", "status": "connected", "source": "plugin",
+                             "evidence": "init"},
+                            {"name": "b", "evidence": "commands_changed"}
+                        ],
+                    },
+                }],
+            }],
+        });
+        let validate = |report: &Value| {
+            validate_against_schema::<Value>(
+                SchemaName::SessionSurface,
+                report,
+                "session-surface.json",
+            )
+        };
+        validate(&report).unwrap();
+
+        let mut guessed = report.clone();
+        guessed["tasks"][0]["rounds"][0]["surface"]["mcp_servers"][0]["evidence"] = json!("guess");
+        assert!(validate(&guessed).is_err(), "unknown evidence kind");
+
+        let mut extra = report.clone();
+        extra["tasks"][0]["rounds"][0]["surface"]["mcp_servers"][0]["transport"] = json!("stdio");
+        assert!(validate(&extra).is_err(), "unexpected key");
+
+        let mut unproven = report;
+        unproven["tasks"][0]["rounds"][0]["surface"]["mcp_servers"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("evidence");
+        assert!(validate(&unproven).is_err(), "missing evidence");
     }
 
     #[test]
@@ -550,6 +867,42 @@ mod tests {
     }
 
     #[test]
+    fn benchmark_schema_accepts_skill_read_only_n() {
+        let benchmark = json!({
+            "generated": "2026-06-08T00:00:00.000Z",
+            "mode": "new-skill",
+            "conditions_compared": ["with_skill", "without_skill"],
+            "missing_gradings": 0,
+            "validity_warnings": [],
+            "run_summary": {
+                "with_skill": {
+                    "pass_rate": { "mean": 1.0, "stddev": 0.0, "n": 1 },
+                    "duration_ms": { "mean": 1000.0, "stddev": 0.0, "n": 1 },
+                    "total_tokens": { "mean": 5000.0, "stddev": 0.0, "n": 1 },
+                    "skill_invocation_n": 4,
+                    "skill_invocation_rate": 1.0,
+                    "skill_read_only_n": 2
+                },
+                "without_skill": {
+                    "pass_rate": { "mean": 0.0, "stddev": 0.0, "n": 1 },
+                    "duration_ms": { "mean": 1000.0, "stddev": 0.0, "n": 1 },
+                    "total_tokens": { "mean": 3000.0, "stddev": 0.0, "n": 1 }
+                }
+            },
+            "delta": { "direction": "with_skill - without_skill", "pass_rate": 1.0, "duration_ms": 0.0, "total_tokens": 2000.0 }
+        });
+        let r: Result<Value, _> =
+            validate_against_schema(SchemaName::Benchmark, &benchmark, "benchmark.json");
+        assert!(r.is_ok(), "benchmark should validate: {r:?}");
+
+        let mut negative = benchmark.clone();
+        negative["run_summary"]["with_skill"]["skill_read_only_n"] = json!(-1);
+        let r: Result<Value, _> =
+            validate_against_schema(SchemaName::Benchmark, &negative, "benchmark.json");
+        assert!(r.is_err(), "a negative read-only count must be rejected");
+    }
+
+    #[test]
     fn rejects_a_benchmark_missing_delta() {
         let mut benchmark = json!({
             "generated": "t", "mode": "new-skill",
@@ -578,7 +931,8 @@ mod tests {
                 "dispatch_prompt_path": "/w/judge-prompts/__skill_invoked.txt",
                 "evidence_bundle": {
                     "path": "/w/judge-evidence.md", "bytes": 1024,
-                    "byte_limit": 98304, "truncated": false
+                    "byte_limit": 98304, "fields_truncated": false,
+                    "bundle_cap_reached": false
                 },
                 "dispatch_prompt_bytes": 4096,
                 "dispatch_prompt_byte_limit": 131072
@@ -602,7 +956,8 @@ mod tests {
                 "response_path": "/w/r.json", "dispatch_prompt_path": "/w/p.txt",
                 "evidence_bundle": {
                     "path": "/w/judge-evidence.md", "bytes": 1024,
-                    "byte_limit": 98304, "truncated": false
+                    "byte_limit": 98304, "fields_truncated": false,
+                    "bundle_cap_reached": false
                 },
                 "dispatch_prompt_bytes": 4096,
                 "dispatch_prompt_byte_limit": 131072,

@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://eval-magic.dev/schema/calibration-fixture.schema.json",
+  "title": "Calibration fixture",
+  "description": "One calibration fixture: a supplied record of what an agent did, plus the rubric level a judge should award it. Lives at <skill>/evals/calibration/<id>.json, where the file stem is the fixture id. The task prompt is not authored here: the judge sees the prompt of the eval named by `eval`.",
+  "type": "object",
+  "required": ["eval", "assertion", "expected_points", "final_message"],
+  "additionalProperties": false,
+  "properties": {
+    "eval": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Id of an eval in the skill's evals.json."
+    },
+    "assertion": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Id of a rubric_judge assertion of that eval."
+    },
+    "expected_points": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The level the judge should award: the points of one level of that rubric."
+    },
+    "final_message": {
+      "type": "string",
+      "description": "The agent's final message, as the judge reads it. May be empty."
+    },
+    "tool_invocations": {
+      "type": "array",
+      "description": "The tool calls the agent made, in order. Each is numbered by its position, starting at 0. Omit for a run with no tool calls.",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Tool name as a harness records it (for example Bash or Read)."
+          },
+          "args": {
+            "description": "Tool arguments: an object for structured tools, a string for raw command-style tools.",
+            "type": ["object", "string", "array", "null"]
+          },
+          "result": {
+            "description": "Tool output, if any.",
+            "type": ["string", "object", "null"]
+          }
+        }
+      }
+    },
+    "patch_file": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A unified diff of what the agent changed, as UTF-8 text, named relative to the directory that holds this fixture file. It must not be absolute or contain `..`. A symlink is followed only if it resolves inside that directory. Without it the judge sees an explicit empty diff (no files changed)."
+    }
+  }
+}

@@ -54,6 +54,14 @@
         }
       }
     },
+    "cases": {
+      "type": "object",
+      "description": "Per-case pass rates, keyed by eval id then condition. Each cell holds the mean, population standard deviation and count of that eval's per-run pass_rate in that condition, over the runs that have a pass/fail endpoint, so weights apply as in run_summary. Omitted when no run has an endpoint.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": { "$ref": "#/definitions/caseSummary" }
+      }
+    },
     "codebases": {
       "type": "array",
       "description": "Codebases the compared conditions ran against, echoed from conditions.json. Absent only in historical benchmarks that predate codebase provenance.",
@@ -229,6 +237,11 @@
           "type": "integer",
           "minimum": 1,
           "description": "Number of observed assertion results in this cell."
+        },
+        "unverifiable": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many of the n results were unverifiable; omitted when none."
         }
       }
     },
@@ -293,14 +306,49 @@
         }
       }
     },
+    "roleUsage": {
+      "type": "object",
+      "required": ["dispatches", "unreported"],
+      "additionalProperties": false,
+      "description": "Totals over one role's dispatches in a condition: the sums of what the harness reported. A figure no dispatch reported is absent, never zero.",
+      "properties": {
+        "dispatches": { "type": "integer", "minimum": 1, "description": "Dispatches counted for this role." },
+        "unreported": { "type": "integer", "minimum": 0, "description": "Of those, dispatches with neither a token breakdown nor a token total (no log, no result event, killed or timed out). The totals undercount by these." },
+        "total_tokens": { "type": "integer", "description": "Sum of the harness-normalized token totals. Each harness defines its own total; compare the breakdown across harnesses." },
+        "input_tokens": { "type": "integer", "description": "Input tokens neither written to nor read from the prompt cache." },
+        "cache_write_tokens": { "type": "integer", "description": "Tokens written to the prompt cache." },
+        "cache_read_tokens": { "type": "integer", "description": "Tokens read from the prompt cache." },
+        "output_tokens": { "type": "integer", "description": "Output tokens." },
+        "cost_usd": { "type": "number", "description": "Sum of the costs the harness reported, in US dollars, rounded to six decimals. Claude Code reports list API price, not a subscription bill. eval-magic never prices tokens." }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "description": "Totals, not means, over every run of the condition, by role: the eval agent (from timing.json), judges and responders (from their captured event logs). Counts what the retained logs hold. Omitted when nothing was dispatched or recorded.",
+      "properties": {
+        "agent": { "$ref": "#/definitions/roleUsage" },
+        "judge": { "$ref": "#/definitions/roleUsage" },
+        "responder": { "$ref": "#/definitions/roleUsage" }
+      }
+    },
+    "caseSummary": {
+      "type": "object",
+      "required": ["pass_rate"],
+      "additionalProperties": false,
+      "properties": {
+        "pass_rate": { "$ref": "#/definitions/stats" }
+      }
+    },
     "conditionSummary": {
       "type": "object",
       "required": ["pass_rate", "duration_ms", "total_tokens"],
       "additionalProperties": false,
       "properties": {
         "pass_rate": { "$ref": "#/definitions/stats" },
-        "vote_proportion": { "$ref": "#/definitions/stats", "description": "Per-run equal-weight mean of substantive assertion vote proportions; present when the campaign contains sampled grading." },
-        "pass_power_k": { "$ref": "#/definitions/stats", "description": "Per-run equal-weight mean of substantive assertion pass^k values; present when the campaign contains sampled grading." },
+        "vote_proportion": { "$ref": "#/definitions/stats", "description": "Per-run weighted mean of substantive assertion vote proportions; present when the campaign contains sampled grading." },
+        "pass_power_k": { "$ref": "#/definitions/stats", "description": "Per-run weighted mean of substantive assertion pass^k values; present when the campaign contains sampled grading." },
         "rubric_score": { "$ref": "#/definitions/stats", "description": "Per-run normalized rubric score (grading.json score_summary.normalized); present when the campaign graded rubric_judge assertions. Runs with no scored rubric assertion are left out, so n counts scored runs." },
         "rubric_unverifiable": {
           "type": "object",
@@ -316,6 +364,11 @@
         "total_tokens": { "$ref": "#/definitions/stats" },
         "skill_invocation_n": { "type": "integer" },
         "skill_invocation_rate": { "type": ["number", "null"] },
+        "skill_read_only_n": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Runs counted in skill_invocation_rate only because a staged SKILL.md read was found, with no host-reported invocation. Present when the condition had the skill loaded."
+        },
         "skill_invocations": {
           "type": "object",
           "description": "Per-treatment-member invocation counts and rates for multi-skill evals.",
@@ -328,7 +381,19 @@
               "rate": { "type": "number", "minimum": 0, "maximum": 1 }
             }
           }
-        }
+        },
+        "skill_non_invocation": {
+          "type": "object",
+          "description": "Non-invocation of the skill on skill_should_trigger: false evals, kept apart from skill_invocation_rate. Present when the condition had the skill loaded and at least one such run was graded.",
+          "required": ["n", "rate", "unverifiable"],
+          "additionalProperties": false,
+          "properties": {
+            "n": { "type": "integer", "minimum": 0, "description": "Runs whose outcome was determined (confirmed unused, or used)." },
+            "rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Share of determined runs that did not use the skill; null when n is 0." },
+            "unverifiable": { "type": "integer", "minimum": 0, "description": "Runs whose non-invocation could not be checked; excluded from n and rate." }
+          }
+        },
+        "usage": { "$ref": "#/definitions/usage" }
       }
     },
     "diffScopeRun": {

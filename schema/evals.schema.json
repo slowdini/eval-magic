@@ -27,6 +27,14 @@
       "$ref": "#/definitions/guardPolicy",
       "description": "Default shell-command policy for guarded runs. A per-eval guard block replaces it. When neither is present, eval-magic detects packaged profiles from the task tree."
     },
+    "setup": {
+      "$ref": "#/definitions/envCommand",
+      "description": "Default setup for every eval: a command `run` executes once in each task environment, before any baseline_check and before dispatch, to install dependencies or otherwise prepare the project (for example npm ci). A non-zero exit or a timeout stops run before anything is dispatched. What it leaves behind becomes the environment the agent starts from, not the agent's change. A per-eval setup replaces this default."
+    },
+    "baseline_check": {
+      "$ref": "#/definitions/envCommand",
+      "description": "Default check for every eval: a command `run` executes once in each task environment, on the environment as the agent will find it, after the baseline commit and any setup, before dispatch. A non-zero exit or a timeout only warns and is recorded in env-prep.json. A per-eval baseline_check replaces this default. Declare a check that should pass: the warning means the agent starts on a red project."
+    },
     "evals": {
       "type": "array",
       "minItems": 1,
@@ -99,6 +107,46 @@
         }
       }
     },
+    "filesCommit": {
+      "type": "object",
+      "required": ["message", "author", "date"],
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The whole commit message. The first line is the subject; a body may follow."
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Author and committer, spelled `Name <email>`."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Author and committer date: RFC 3339 with whole seconds and a Z or +hh:mm offset, such as 2026-03-02T16:40:00Z. Also the date of the framework commit beneath the overlay commit."
+        }
+      }
+    },
+    "startingState": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A new branch, created at the baseline HEAD, that the environment is switched to before the agent starts. The codebase's own branch stays at the same commit. The name must not already exist in the environment: the codebase's own branch names are taken, and a source with no history uses work."
+        },
+        "uncommitted_files": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Destination paths relative to the task repository, copied in after the branch switch and left uncommitted: a path the codebase has shows as modified, a new path as untracked. Sources resolve exactly like files (beneath the skill's evals/ directory, or beneath files_root), but unlike files they are not committed and are not named in the agent's prompt. Must not overlap files or any command_check setup_files, and may not start with .git."
+        }
+      }
+    },
     "eval": {
       "type": "object",
       "required": ["id", "prompt", "expected_output"],
@@ -140,7 +188,7 @@
         "files": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Codebase overlay destination paths relative to the task repository. Sources use the same paths beneath the skill's evals/ directory, or beneath files_root when set. Applied after the codebase and condition skills are staged. The normalized first component may not be .git (case-insensitive) because root Git metadata is runner-owned; nested .git paths are allowed."
+          "description": "Codebase overlay destination paths relative to the task repository. Sources use the same paths beneath the skill's evals/ directory, or beneath files_root when set. Applied after the codebase and condition skills are staged. The normalized first component may not be .git (case-insensitive) because root Git metadata is runner-owned; nested .git paths are allowed. To record the overlay as its own commit, set files_commit. The dispatch prompt lists these paths unless the run used `--neutral-prompt`."
         },
         "plan_source": {
           "type": "string",
@@ -151,6 +199,14 @@
           "type": "string",
           "minLength": 1,
           "description": "Optional source directory for codebase overlay files, relative to the skill's evals/ directory. Files resolve beneath this directory but retain their declared paths in the task repository. Must be relative and may not contain a parent-directory component."
+        },
+        "files_commit": {
+          "$ref": "#/definitions/filesCommit",
+          "description": "Record this eval's files overlay as its own commit, under the message, author and date given here, instead of folding it into the `eval-magic task baseline` commit. The runner's own files (staged skills, guard files, ignore-file patches) go in a separate `eval-magic task baseline` commit directly beneath it. Requires files; there is no config-level default. `git show HEAD` still shows the overlay's diff. See `eval-magic docs codebase`."
+        },
+        "starting_state": {
+          "$ref": "#/definitions/startingState",
+          "description": "The git state this eval's environments start in: a named branch and files left uncommitted, applied after the baseline commit and any setup. Per eval only; there is no config-level default. The baseline ref is moved to a snapshot of the resulting tree, so only the agent's own edits count as its change. See `eval-magic docs codebase`."
         },
         "runs": {
           "type": "integer",
@@ -165,10 +221,18 @@
           "$ref": "#/definitions/guardPolicy",
           "description": "Shell-command policy for this eval. Presence replaces the config-level guard policy and disables automatic profile detection."
         },
+        "setup": {
+          "$ref": "#/definitions/envCommand",
+          "description": "This eval's setup. Replaces the config-level default."
+        },
+        "baseline_check": {
+          "$ref": "#/definitions/envCommand",
+          "description": "This eval's check. Replaces the config-level default."
+        },
         "skill_should_trigger": {
           "type": "boolean",
           "default": true,
-          "description": "Whether the skill-under-test is expected to fire on this eval. Defaults to true. Set false for negative evals where correct behavior is NOT invoking the skill (e.g. an over-trigger guard); such evals are excluded from the skill-invocation rate and its validity warning."
+          "description": "Whether the skill-under-test is expected to fire on this eval. Defaults to true. Set false for negative evals where correct behavior is NOT invoking the skill (e.g. an over-trigger guard): the treatment run is checked for non-invocation (__skill_not_invoked) and reported as skill_non_invocation in benchmark.json, outside the skill-invocation rate and its validity warning."
         },
         "assertions": {
           "type": "array",
@@ -181,6 +245,24 @@
           "not": { "required": ["turns", "responder"] }
         }
       ]
+    },
+    "envCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command"],
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Trusted eval-author POSIX shell command, run with `sh -c` once in each task environment by `eval-magic run`: from the environment root, outside the write guard, with your own environment plus EVAL_MAGIC_EVALS_DIR (the absolute path of the skill's evals/ directory)."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 600,
+          "description": "Seconds before the command and its child processes are killed. A timeout counts as the command failing."
+        }
+      }
     },
     "guardPolicy": {
       "type": "object",
@@ -196,7 +278,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 },
-          "description": "Shell executable basenames allowed with any arguments, after non-overridable containment checks."
+          "description": "Shell executable basenames allowed with any arguments, after non-overridable containment checks. On a harness that declares MCP tool prefixes (Claude Code: mcp__), also the MCP tool names or mcp__<server> prefixes the agent may call; every other MCP tool is denied."
         },
         "allow_commands": {
           "type": "array",
@@ -266,7 +348,8 @@
         { "$ref": "#/definitions/llmJudge" },
         { "$ref": "#/definitions/rubricJudge" },
         { "$ref": "#/definitions/commandCheck" },
-        { "$ref": "#/definitions/diffScope" }
+        { "$ref": "#/definitions/diffScope" },
+        { "$ref": "#/definitions/mutationCheck" }
       ]
     },
     "transcriptCheck": {
@@ -278,7 +361,12 @@
         "type": { "const": "transcript_check" },
         "check": {
           "type": "string",
-          "description": "Runner check kind: tool_invocation_matches, or assistant_message_matches for a scripted conversation."
+          "description": "Runner check kind: tool_invocation_matches (a tool call matches the pattern), or assistant_message_matches (an assistant message matches the pattern). Both accept expect: absent."
+        },
+        "expect": {
+          "type": "string",
+          "enum": ["present", "absent"],
+          "description": "'present' (default) passes when the pattern is found. 'absent' passes when it is not found anywhere in the transcript; a run whose transcript is missing, unparsed, cut short, or has no conversation record is unverifiable instead of passing. Cannot be combined with must_precede, must_follow or write_pattern."
         },
         "pattern": {
           "type": "string",
@@ -287,7 +375,22 @@
         "must_precede": {
           "type": "string",
           "enum": ["completion_claim", "first_write", "any"],
-          "description": "Where in the run the match must occur. 'completion_claim' = before the final assistant message; 'first_write' = before the first write/patch tool call (passes when no write occurs); 'any' = anywhere in the run."
+          "description": "Where in the run the match must occur. 'completion_claim' = before the final assistant message; 'first_write' = before the first write: a write or patch tool call, or a shell call whose command writes a file in a form the runner recognizes (passes when no write is recognized); 'any' = anywhere in the run. May be combined with must_follow."
+        },
+        "must_follow": {
+          "type": "string",
+          "enum": ["last_write"],
+          "description": "Where in the run the match must occur: 'last_write' = at or after the last write. A write is a write or patch tool call, or a shell call whose command writes a file in a form the runner recognizes (a redirect, tee, sed -i, touch, mkdir, rm, cp, mv, install). A call that both writes and matches counts as following its own write. Passes when the run has no recognized write. May be combined with must_precede. Cannot be combined with expect: absent."
+        },
+        "write_pattern": {
+          "type": "string",
+          "description": "Rust regex, unanchored, matched against the path each write targets (tool paths as recorded, shell paths resolved with relative paths rooted at /, so use (^|/)src/ rather than ^src/). Narrows which writes first_write and last_write anchor on. Requires must_precede: first_write or must_follow: last_write. Cannot be combined with expect: absent."
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "How much this result counts toward the run's pass_rate, as a weighted mean. 0 records the result in grading.json without counting it; it then changes no pass_rate, passed, failed or total. rubric_judge takes no weight. See `eval-magic docs assertions`."
         }
       }
     },
@@ -311,6 +414,12 @@
           "type": "integer",
           "minimum": 1,
           "description": "Independent judge verdicts requested for this assertion. Overrides run --judge-samples and defaults to 1."
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "How much this result counts toward the run's pass_rate, as a weighted mean. 0 records the result in grading.json without counting it; it then changes no pass_rate, passed, failed or total. rubric_judge takes no weight. See `eval-magic docs assertions`."
         }
       }
     },
@@ -365,12 +474,12 @@
         "setup_files": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
-          "description": "Optional held-out paths relative to the skill's evals/ directory. The runner injects them into the task environment only during ingest. The normalized first component may not be .git (case-insensitive) because root Git metadata is runner-owned; nested .git paths are allowed."
+          "description": "Optional held-out paths relative to the skill's evals/ directory. The runner injects them at the same relative path in the task environment during grading (ingest runs grade), once per assertion before its command and every matrix cell, and removes them afterward, restoring any file they overwrote. Editing one re-runs the check. An entry whose first component is .git (case-insensitive) is rejected by validate and by grading, because root Git metadata is runner-owned; nested .git paths are allowed."
         },
         "command": {
           "type": "string",
           "minLength": 1,
-          "description": "Trusted eval-author POSIX shell command executed by the runner with `sh -c` in the task environment after agent dispatch."
+          "description": "Trusted eval-author POSIX shell command executed by the runner with `sh -c` in the task environment after agent dispatch. The shell is the one `dispatch` uses, so EVAL_MAGIC_SH selects it."
         },
         "env": {
           "type": "object",
@@ -411,6 +520,24 @@
         "expect_stdout": {
           "type": "string",
           "description": "Optional regex matched against the command's complete stdout."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1800,
+          "description": "Longest the command may run, in seconds, per run: each matrix cell is bounded separately. A command that outruns it is killed with everything it started, and the check is unverifiable (timed_out). Defaults to 1800."
+        },
+        "unverifiable_exit_code": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "An exit code meaning the command could not run, for a script that checks its own dependencies (for example `command -v cargo || exit 125`). The check is then unverifiable (could_not_run) instead of failed. Must differ from expect_exit_code. Exit 126 and 127 are always treated this way unless expect_exit_code names them."
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "How much this result counts toward the run's pass_rate, as a weighted mean. 0 records the result in grading.json without counting it; it then changes no pass_rate, passed, failed or total. rubric_judge takes no weight. See `eval-magic docs assertions`."
         }
       }
     },
@@ -419,7 +546,9 @@
       "required": ["id", "type"],
       "anyOf": [
         { "required": ["max_files_touched"] },
-        { "required": ["max_lines_changed"] }
+        { "required": ["max_lines_changed"] },
+        { "required": ["allowed_paths"] },
+        { "required": ["forbidden_paths"] }
       ],
       "additionalProperties": false,
       "properties": {
@@ -428,14 +557,96 @@
         "max_files_touched": {
           "type": "integer",
           "minimum": 0,
-          "description": "Maximum number of changed, deleted, or newly-created files allowed in the final task environment, as Git reports them against the refs/eval-magic/baseline ref. The codebase's own .gitignore applies, so ignored build output does not count; framework files under .eval-magic-outputs and anything under a .git directory never count; a rename counts as two files."
+          "description": "Maximum number of changed, deleted, or newly-created files allowed in the final task environment, as Git reports them against the refs/eval-magic/baseline ref. The codebase's own .gitignore applies, so ignored build output does not count; framework files under .eval-magic-outputs and anything under a .git directory never count; a rename counts as two files. A worktree or branch the run moved counts too: its changes are measured like the environment's and added to the total."
         },
         "max_lines_changed": {
           "type": "integer",
           "minimum": 0,
-          "description": "Maximum total lines added plus lines removed allowed, as git diff --numstat counts them. A binary file contributes no lines. Hunks are counted at zero context."
+          "description": "Maximum total lines added plus lines removed allowed, as git diff --numstat counts them. A binary file contributes no lines. Hunks are counted at zero context. A worktree or branch the run moved counts too: its changes are measured like the environment's and added to the total."
+        },
+        "allowed_paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Glob patterns, relative to the task environment root and spelled with / separators. Every changed path must match at least one, or the assertion fails and names the path. Added, modified, deleted, and untracked files all count, and a rename counts under both its old and new path. * and ? stay within one path segment; ** crosses segments, so skills/** covers everything beneath skills/. A pattern must not be absolute or contain a .. segment, and must compile as a glob. The same exclusions as the count caps apply (.eval-magic-outputs, .git, the codebase's .gitignore). A worktree or branch the run moved counts too: its changed paths are matched relative to its own root, and a violation names it."
+        },
+        "forbidden_paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Glob patterns, relative to the task environment root and spelled with / separators. A changed path matching any of them fails the assertion and is named in the evidence, even when allowed_paths also matches it. Matching, change kinds, pattern limits, and exclusions are as for allowed_paths, including the paths changed in a worktree or branch the run moved."
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "How much this result counts toward the run's pass_rate, as a weighted mean. 0 records the result in grading.json without counting it; it then changes no pass_rate, passed, failed or total. rubric_judge takes no weight. See `eval-magic docs assertions`."
         }
       }
+    },
+    "mutationCheck": {
+      "type": "object",
+      "required": ["id", "type", "command", "mutant"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "const": "mutation_check" },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Trusted eval-author POSIX shell command run by the runner with `sh -c` in the task environment, usually the project's test command. It runs once on the reference (when declared) and once on the mutant. The assertion passes when the command fails with the mutant applied."
+        },
+        "mutant": {
+          "allOf": [{ "$ref": "#/definitions/mutationChange" }],
+          "description": "The bug: put into the task environment for the mutant run and taken back out afterward. The assertion passes when the command then fails (the mutant is killed)."
+        },
+        "reference": {
+          "allOf": [{ "$ref": "#/definitions/mutationChange" }],
+          "description": "Optional known-good version, run first as a control. When the command fails on it, the result is unverifiable (inconclusive) and the mutant is not run. Without it, a test suite that does not build kills every mutant."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1800,
+          "description": "Longest each command run may take, in seconds: the reference run and the mutant run are bounded separately. A run that outruns it is killed with everything it started, and the result is unverifiable (timed_out). Defaults to 1800."
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "How much this result counts toward the run's pass_rate, as a weighted mean. 0 records the result in grading.json without counting it; it then changes no pass_rate, passed, failed or total. rubric_judge takes no weight. See `eval-magic docs assertions`."
+        }
+      }
+    },
+    "mutationChange": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["replace"],
+          "additionalProperties": false,
+          "properties": {
+            "replace": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "type": "string", "minLength": 1 },
+              "additionalProperties": { "type": "string", "minLength": 1 },
+              "description": "Files to overwrite in the task environment. Each key is a destination path relative to the environment root and must name an existing regular file there; each value is the source, a path relative to the skill's evals/ directory. Neither may be absolute or contain `..`, and neither may start at the root .git. A destination missing from the environment makes the result unverifiable (could_not_run)."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["patch"],
+          "additionalProperties": false,
+          "properties": {
+            "patch": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A unified diff, as `git diff` writes it, applied at the root of the task environment with `git apply`. A path relative to the skill's evals/ directory; it must not be absolute, contain `..`, or start at the root .git. A patch that no longer matches the agent's code makes the result unverifiable (could_not_run). The patch is reversed with `git apply --reverse` afterward."
+            }
+          }
+        }
+      ]
     }
   }
 }

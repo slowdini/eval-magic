@@ -7,38 +7,37 @@
 //! [`command_run`] is a thin coordinator over four
 //! phases, each in its own submodule: [`resolve`] (validate + resolve),
 //! [`stage`] (stage the skills), [`build`] (`write_dispatch` + `post_build`),
-//! and the two print steps below. The staging and dispatch mechanics live in the
+//! and [`report`] (the two print steps). The staging and dispatch mechanics live in the
 //! sibling [`super::staging`] / [`super::dispatch`] modules, and the small
 //! stateless helpers in [`super::util`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::adapters::adapter_for;
 use crate::adapters::skill_shadow::ShadowSource;
-use crate::adapters::{CliDispatchContext, adapter_for};
-use crate::cli::command_target_args;
 use crate::core::fs::artifact_path;
 use crate::core::{
-    Assertion, CodebaseRecord, CodebaseSource, CodebaseUse, Eval, GuardPolicyConfig, Mode,
-    RunContext, SourceKind, SourceRecord,
+    CodebaseRecord, CodebaseSource, CodebaseUse, Eval, GuardPolicyConfig, Mode, RunContext,
+    SourceKind, SourceRecord,
 };
 use crate::source::ResolvedSource;
 
 use super::RunError;
-use super::statistics::{
-    format_minimum_attainable_fisher_p_value, format_minimum_attainable_rank_p_value,
-};
-use super::util::mode_str;
 
 mod build;
+mod env_prep;
 mod envs;
 mod git;
+mod report;
 mod resolve;
 mod shadow_preflight;
 mod shell;
 mod skill;
 mod stage;
+mod start_state;
 
+use report::{print_dry_run_summary, print_next_steps, print_run_plan};
 use skill::{RunSkill, TreatmentSkill};
 
 /// Run options parsed from the `run` subcommand flags (everything beyond the
@@ -50,6 +49,8 @@ pub struct RunOptions<'a> {
     pub only: Option<&'a [String]>,
     pub skip: Option<&'a [String]>,
     pub iteration: Option<u32>,
+    /// `--dry-run`: print the plan and return before any directory, file or environment is
+    /// created.
     pub dry_run: bool,
     pub no_stage: bool,
     /// Tri-state write guard: `None` = auto (the preflight resolves it to
@@ -57,6 +58,9 @@ pub struct RunOptions<'a> {
     /// active), `Some` = explicit `--guard` / `--no-guard`.
     pub guard: Option<bool>,
     pub stage_name: Option<&'a str>,
+    /// `--neutral-prompt`: omit the eval framing, overlay list and staged-identifier sentences from
+    /// every dispatch prompt, and stage every skill under test under its real name.
+    pub neutral_prompt: bool,
     /// Runs per condition cell; per-eval `runs` overrides take precedence.
     pub runs: u32,
     /// Operator-declared models + label, persisted into `conditions.json` for
@@ -189,6 +193,8 @@ struct Staged {
     /// Sibling skills' `(name, description)` — env-independent. `build` resolves
     /// the on-disk path for each private task environment.
     sibling_meta: Vec<(String, String)>,
+    /// Staging warnings for the handler to print (never printed by the library layer).
+    warnings: Vec<String>,
     bootstrap_content: Option<String>,
     guard_policies: std::collections::HashMap<PathBuf, GuardPolicyConfig>,
     /// Matching project skill sources inventoried from each sourced codebase
@@ -202,7 +208,8 @@ struct StagedTreatmentSkill {
     slug: Option<String>,
 }
 
-/// Build the iteration workspace and dispatch plan for a run.
+/// Build the iteration workspace and dispatch plan for a run. With `opts.dry_run` it prints the
+/// plan and returns before anything is written.
 pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> {
     // Git is a hard runtime dependency for task-repository isolation. Probe it
     // before resolution chooses or creates any iteration workspace.
@@ -282,250 +289,16 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
     let opts = &preflight.opts;
 
     print_run_plan(ctx, opts, &resolved);
+    if opts.dry_run {
+        print_dry_run_summary(opts, &resolved);
+        return Ok(());
+    }
     let staged = stage::stage_conditions(ctx, opts, &resolved)?;
+    for warning in &staged.warnings {
+        eprintln!("⚠ {warning}");
+    }
     let num_tasks = build::write_dispatch(ctx, opts, &resolved, &staged)?;
     build::post_build(ctx, opts, &resolved, &staged)?;
     print_next_steps(ctx, opts, &resolved, num_tasks);
     Ok(())
-}
-
-/// Print the run plan (conditions, selection, staging mode) to stdout.
-fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) {
-    println!(
-        "Preparing {} iteration-{} ({})",
-        ctx.skill_name,
-        r.iteration,
-        mode_str(r.mode)
-    );
-    let render_paths = |paths: &[(String, String)]| {
-        if paths.is_empty() {
-            "(no skill)".to_string()
-        } else if !r.skill.multi {
-            paths[0].1.clone()
-        } else {
-            paths
-                .iter()
-                .map(|(name, path)| format!("{name}: {path}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        }
-    };
-    println!("  {}: {}", r.cond_a, render_paths(&r.skill_paths_a));
-    println!("  {}: {}", r.cond_b, render_paths(&r.skill_paths_b));
-    // The conditions above name the copy; this names where the copy came from,
-    // which is what a reader of the report has to be able to find again.
-    for treatment in &r.skill.treatments {
-        let source = &treatment.source;
-        let revision = match (source.revision.as_deref(), source.dirty) {
-            (Some(sha), true) => format!(" ({}, uncommitted changes)", &sha[..7.min(sha.len())]),
-            (Some(sha), false) => format!(" ({})", &sha[..7.min(sha.len())]),
-            (None, _) => String::new(),
-        };
-        println!(
-            "  skill source{}: {}{revision}",
-            if !r.skill.multi {
-                String::new()
-            } else {
-                format!(" ({})", treatment.name)
-            },
-            source.resolved_path.as_deref().unwrap_or(&source.source)
-        );
-    }
-    // The codebases the environments are built from, in the same shape as the
-    // skill source line — and the one-checkout-per-iteration fact the caching
-    // makes true.
-    for codebase in &r.codebases {
-        let source = &codebase.source;
-        let revision = source
-            .revision
-            .as_deref()
-            .map(|sha| format!(" ({})", &sha[..7.min(sha.len())]))
-            .unwrap_or_default();
-        println!(
-            "  codebase: {}{revision} — materialized once per iteration",
-            source.resolved_path.as_deref().unwrap_or(&source.source)
-        );
-    }
-    // The two shapes are counted apart: "plan mode" alone no longer says
-    // whether the run implements anything, and that is what an operator
-    // reading the plan needs to know.
-    let then_act = r
-        .selected_evals
-        .iter()
-        .filter(|eval| eval.plan_mode.implements_the_plan())
-        .count();
-    let plan_only = r
-        .selected_evals
-        .iter()
-        .filter(|eval| {
-            eval.plan_mode.starts_in_plan_mode() && !eval.plan_mode.implements_the_plan()
-        })
-        .count();
-    if then_act > 0 {
-        println!(
-            "  plan mode: {then_act} plan-then-act eval(s) start in the harness's native plan \
-             mode and continue in act mode once the plan is approved"
-        );
-    }
-    if plan_only > 0 {
-        println!(
-            "  plan mode: {plan_only} plan-only eval(s) start in the harness's native plan mode \
-             and stop once the plan is presented, with outputs/plan.md as the output"
-        );
-    }
-    if r.selected_evals.len() != r.total_evals {
-        let (flag, ids) = match (opts.only, opts.skip) {
-            (Some(ids), _) => ("--only", ids),
-            (_, skip) => ("--skip", skip.unwrap_or(&[])),
-        };
-        println!(
-            "  selection: {} of {} evals ({flag} {})",
-            r.selected_evals.len(),
-            r.total_evals,
-            ids.join(", ")
-        );
-    }
-    let mut binary_run_counts = BTreeSet::new();
-    let mut sampled_endpoints: BTreeSet<(u32, Vec<u32>)> = BTreeSet::new();
-    // Runs per condition of each eval whose endpoint is a rubric score. Those
-    // evals are the strata of the rank test, so they leave the Fisher floor.
-    let mut rubric_runs: Vec<u32> = Vec::new();
-    for eval in &r.selected_evals {
-        let runs = eval.runs.unwrap_or(opts.runs);
-        let assertions = eval.assertions.as_deref().unwrap_or(&[]);
-        if assertions
-            .iter()
-            .any(|assertion| matches!(assertion, Assertion::RubricJudge(_)))
-        {
-            rubric_runs.push(runs);
-            continue;
-        }
-        let sample_counts: BTreeSet<u32> = eval
-            .assertions
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|assertion| match assertion {
-                Assertion::LlmJudge(judge) => {
-                    Some(judge.samples.or(opts.judge_samples).unwrap_or(1))
-                }
-                _ => None,
-            })
-            .collect();
-        if sample_counts.iter().any(|count| *count > 1) {
-            sampled_endpoints.insert((runs, sample_counts.into_iter().collect()));
-        } else {
-            binary_run_counts.insert(runs);
-        }
-    }
-    for runs in binary_run_counts {
-        let run_label = if runs == 1 { "run" } else { "runs" };
-        println!(
-            "  statistical floor: 2 conditions × {runs} {run_label}; minimum attainable \
-             two-sided Fisher exact p on a binary endpoint is {}",
-            format_minimum_attainable_fisher_p_value(runs)
-        );
-    }
-    for (runs, sample_counts) in sampled_endpoints {
-        let run_label = if runs == 1 { "run" } else { "runs" };
-        let counts = sample_counts
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        println!(
-            "  statistical endpoint: 2 conditions × {runs} {run_label}; LLM judge sample counts \
-             per assertion: {counts}; report vote proportion and pass^k; the binary Fisher exact \
-             floor does not apply"
-        );
-    }
-    if !rubric_runs.is_empty() {
-        let total: u32 = rubric_runs.iter().sum();
-        let eval_label = if rubric_runs.len() == 1 {
-            "eval"
-        } else {
-            "evals"
-        };
-        let run_label = if total == 1 { "run" } else { "runs" };
-        println!(
-            "  statistical test: {} rubric {eval_label}, 2 conditions × {total} {run_label} in \
-             all; aggregate reports a stratified Mann-Whitney test of the per-run rubric score, \
-             whose minimum attainable two-sided p is {}",
-            rubric_runs.len(),
-            format_minimum_attainable_rank_p_value(&rubric_runs)
-        );
-    }
-    if opts.no_stage {
-        println!(
-            "  staging: disabled (--no-stage) — skills will be inlined into dispatch_prompt for harnesses without project-local skill discovery"
-        );
-    }
-    if opts.guard_armed() {
-        println!(
-            "  guard: armed — the write guard blocks out-of-env writes during dispatch (--no-guard to opt out)"
-        );
-    }
-}
-
-/// Print the workspace paths, dispatch count, and the harness-specific next-step
-/// instructions.
-fn print_next_steps(ctx: &RunContext, opts: &RunOptions, r: &Resolved, num_tasks: usize) {
-    let iteration = r.iteration;
-    println!("\nWorkspace prepared: {}", r.iteration_dir.display());
-    println!(
-        "Dispatch manifest:  {}",
-        r.iteration_dir.join("dispatch-manifest.md").display()
-    );
-    println!(
-        "Dispatch tasks:     {}",
-        r.iteration_dir.join("dispatch.json").display()
-    );
-
-    println!(
-        "Runbook:            {} — a human-followed copy of the steps below.",
-        r.iteration_dir.join("RUNBOOK.md").display()
-    );
-    let run_counts: Vec<u32> = r
-        .selected_evals
-        .iter()
-        .map(|e| e.runs.unwrap_or(opts.runs))
-        .collect();
-    let uniform_runs = run_counts
-        .first()
-        .filter(|&&n| run_counts.iter().all(|&m| m == n));
-    match uniform_runs {
-        Some(1) => println!(
-            "\n{} dispatches required ({} evals × 2 conditions).",
-            num_tasks,
-            r.selected_evals.len()
-        ),
-        Some(n) => println!(
-            "\n{} dispatches required ({} evals × 2 conditions × {n} runs).",
-            num_tasks,
-            r.selected_evals.len()
-        ),
-        None => println!(
-            "\n{} dispatches required ({} evals × 2 conditions, per-eval run counts).",
-            num_tasks,
-            r.selected_evals.len()
-        ),
-    }
-
-    if opts.dry_run {
-        println!("\n--dry-run: stopping after workspace prep.");
-        return;
-    }
-    let target_args = command_target_args(ctx);
-    // One command whatever the plan holds: scripted and one-shot tasks are both
-    // runner-driven.
-    println!(
-        "{}",
-        adapter_for(ctx.harness).cli_next_steps(CliDispatchContext {
-            guard: opts.guard_armed(),
-            target_args: &target_args,
-            iteration,
-            agent_model: opts.agent_model,
-            agent_env: &opts.agent_env,
-        })
-    );
 }

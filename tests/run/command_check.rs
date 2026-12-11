@@ -1,6 +1,7 @@
 //! Runner-owned command checks across workspace construction, ingest, and finalize.
 
 use crate::helpers::*;
+use eval_magic::core::layout;
 use predicates::str::contains;
 use serde_json::{Value, json};
 use std::fs;
@@ -81,7 +82,7 @@ fn auto_isolates_and_multi_run_tasks_get_distinct_hidden_envs() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .success();
 
@@ -147,7 +148,7 @@ fn missing_setup_source_fails_before_staging() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .failure()
         .stderr(contains("command-check setup file not found"))
@@ -174,7 +175,7 @@ fn root_git_setup_path_is_rejected_before_staging() {
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
         .assert()
         .failure()
         .stderr(contains("reserved runner-owned Git metadata"))
@@ -250,9 +251,7 @@ fn runner_ready_descriptor_runs_command_checks() {
 
     for condition in ["with_skill", "without_skill"] {
         let result = read_json(
-            &iteration_dir(&cwd)
-                .join("eval-held-out")
-                .join(condition)
+            &layout::cell_dir(&iteration_dir(&cwd), "held-out", condition)
                 .join("command-checks/held-out-check.json"),
         );
         assert_eq!(result["passed"], true);
@@ -344,9 +343,7 @@ fn ingests_without_transcripts_while_guard_is_armed_and_aggregates() {
 
     for condition in ["with_skill", "without_skill"] {
         let result = read_json(
-            &iteration_dir(&cwd)
-                .join("eval-held-out")
-                .join(condition)
+            &layout::cell_dir(&iteration_dir(&cwd), "held-out", condition)
                 .join("command-checks/answer-correct.json"),
         );
         assert_eq!(result["passed"], condition == "with_skill");
@@ -357,10 +354,10 @@ fn ingests_without_transcripts_while_guard_is_armed_and_aggregates() {
             .find(|task| task["condition"] == condition)
             .unwrap();
         assert!(
-            Path::new(task["eval_root"].as_str().unwrap())
+            !Path::new(task["eval_root"].as_str().unwrap())
                 .join("holdout/expected.txt")
                 .exists(),
-            "setup is injected only once ingest grades the task"
+            "setup is injected while ingest grades the task and removed after"
         );
     }
 
@@ -371,8 +368,8 @@ fn ingests_without_transcripts_while_guard_is_armed_and_aggregates() {
         .find(|task| task["condition"] == "with_skill")
         .unwrap();
     let with_root = Path::new(with_task["eval_root"].as_str().unwrap());
-    let with_result_path =
-        iteration_dir(&cwd).join("eval-held-out/with_skill/command-checks/answer-correct.json");
+    let with_result_path = layout::cell_dir(&iteration_dir(&cwd), "held-out", "with_skill")
+        .join("command-checks/answer-correct.json");
     fs::write(with_root.join("answer.txt"), "wrong").unwrap();
     skill_eval()
         .current_dir(&cwd)
@@ -459,4 +456,6 @@ fn ingests_without_transcripts_while_guard_is_armed_and_aggregates() {
 }
 
 mod matrix;
+mod mutation;
 mod partial_dispatch;
+mod unverifiable;

@@ -394,13 +394,101 @@ fn guard_denials_append_privacy_safe_sorted_metadata_and_allows_do_not_log() {
     );
     assert_eq!(record["resolved_targets"], json!(["/etc/eval-magic-out"]));
     assert_eq!(record["input_keys"], json!(["a", "command", "z"]));
-    assert!(record.get("command").is_none(), "{record}");
+    assert_eq!(record["command"], "printf secret > /etc/eval-magic-out");
     let second: Value = serde_json::from_str(lines[1]).unwrap();
     assert_eq!(second["tool"], "Write");
     assert_eq!(second["resolved_targets"], json!(["/etc/second-out"]));
     assert_eq!(second["input_keys"], json!(["file_path"]));
-    assert!(!raw.contains("secret"), "{raw}");
+    assert!(
+        second.get("command").is_none(),
+        "only shell tools record a command: {second}"
+    );
     assert!(!raw.contains("not persisted"), "{raw}");
+}
+
+#[test]
+fn a_claude_mcp_denial_returns_the_hook_verdict_and_logs_a_record_without_a_command() {
+    let tmp = TempDir::new().unwrap();
+    let eval_root = absolutize(&tmp.path().join("eval-root"));
+    fs::create_dir_all(&eval_root).unwrap();
+    let log_path = tmp.path().join("guard-denials.jsonl");
+    fs::write(&log_path, "").unwrap();
+    let marker: GuardMarker = serde_json::from_value(json!({
+        "active": true,
+        "allowedRoots": [eval_root],
+        "denialLogPath": absolutize(&log_path),
+    }))
+    .unwrap();
+    let payload = json!({
+        "hook_event_name": "PreToolUse",
+        "cwd": eval_root,
+        "tool_name": "mcp__plugin_figma_figma__use_figma",
+        "tool_input": { "fileKey": "abc", "code": "not persisted" },
+    });
+
+    let out = verdict("claude-code", &payload.to_string(), Some(marker)).expect("should block");
+
+    let out: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert_eq!(
+        out["hookSpecificOutput"]["permissionDecisionReason"],
+        "eval guard: blocked mcp__plugin_figma_figma__use_figma (MCP tools are not permitted in \
+         this environment)"
+    );
+    let raw = fs::read_to_string(&log_path).unwrap();
+    let record: Value = serde_json::from_str(raw.lines().next().unwrap()).unwrap();
+    assert_eq!(record["tool"], "mcp__plugin_figma_figma__use_figma");
+    assert_eq!(record["resolved_targets"], json!([]));
+    assert_eq!(record["input_keys"], json!(["code", "fileKey"]));
+    assert!(
+        record.get("command").is_none(),
+        "only shell tools record a command: {record}"
+    );
+    assert!(!raw.contains("not persisted"), "{raw}");
+}
+
+#[test]
+fn guard_denial_command_is_capped_at_300_bytes_on_a_char_boundary_with_a_marker() {
+    let tmp = TempDir::new().unwrap();
+    let eval_root = absolutize(&tmp.path().join("eval-root"));
+    fs::create_dir_all(&eval_root).unwrap();
+    let log_path = tmp.path().join("guard-denials.jsonl");
+    fs::write(&log_path, "").unwrap();
+    let marker: GuardMarker = serde_json::from_value(json!({
+        "active": true,
+        "allowedRoots": [eval_root],
+        "denialLogPath": absolutize(&log_path),
+    }))
+    .unwrap();
+
+    // 'é' is two bytes, so the 297-byte cut lands inside a character.
+    let long = format!("printf {} > /etc/eval-magic-out", "é".repeat(200));
+    let payload = json!({
+        "hook_event_name": "PreToolUse",
+        "cwd": eval_root,
+        "tool_name": "Bash",
+        "tool_input": { "command": long },
+    });
+    assert!(verdict("codex", &payload.to_string(), Some(marker)).is_some());
+
+    let raw = fs::read_to_string(&log_path).unwrap();
+    let record: Value = serde_json::from_str(raw.lines().next().unwrap()).unwrap();
+    let command = record["command"].as_str().unwrap();
+    assert!(command.len() <= 300, "{} bytes", command.len());
+    assert!(command.ends_with('…'), "{command}");
+    assert!(command.starts_with("printf éé"), "{command}");
+}
+
+#[test]
+fn guard_denial_records_without_a_command_still_parse() {
+    let old = r#"{"timestamp":"t","harness":"codex","tool":"Bash","reason":"r","resolved_targets":[],"input_keys":["command"]}"#;
+    let record: GuardDenialRecord = serde_json::from_str(old).unwrap();
+    assert_eq!(record.command, None);
+    assert!(
+        !serde_json::to_string(&record)
+            .unwrap()
+            .contains("command\":")
+    );
 }
 
 #[test]

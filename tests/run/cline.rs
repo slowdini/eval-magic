@@ -8,11 +8,15 @@ use crate::helpers::*;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use std::fs;
+use std::path::Path;
 
-/// The slug the default template gives (iteration 1, with_skill, mr-review).
-/// Underscores survive: Cline 3.0.52 does not enforce the Agent Skills naming
-/// spec (verified in docs/cline-notes.md), so no slug capability is needed.
-const CLINE_SLUG: &str = "slow-powers-eval-1-with_skill__mr-review";
+/// The slug the default template gives (iteration 1, with_skill, mr-review): the
+/// condition's blind key sits where the condition name used to. Underscores
+/// survive: Cline 3.0.52 does not enforce the Agent Skills naming spec (verified
+/// in docs/cline-notes.md), so no slug capability is needed.
+fn cline_slug(cwd: &Path) -> String {
+    cli_staged_slug(cwd, "cline", "with_skill", "mr-review")
+}
 
 #[test]
 fn cline_no_stage_keeps_inline_fallback() {
@@ -30,7 +34,7 @@ fn cline_no_stage_keeps_inline_fallback() {
             "--harness",
             "cline",
             "--no-stage",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success();
@@ -54,8 +58,8 @@ fn cline_stages_repo_local_skills_under_cline_dir() {
     )
     .unwrap();
 
-    // Every enhancement is wired for Cline now, so none of the fallback
-    // preflight warnings may fire on a dry run.
+    // Every enhancement is wired for Cline, so none of the fallback preflight
+    // warnings may fire.
     skill_eval()
         .current_dir(&cwd)
         .args(["run", "--skill-dir"])
@@ -67,7 +71,7 @@ fn cline_stages_repo_local_skills_under_cline_dir() {
             "new-skill",
             "--harness",
             "cline",
-            "--dry-run",
+            "--no-guard",
         ])
         .assert()
         .success()
@@ -82,17 +86,17 @@ fn cline_stages_repo_local_skills_under_cline_dir() {
 
     // The skill-under-test stages under the underscore-preserving slug with
     // its frontmatter rewritten; the sibling skill keeps its natural name.
+    let slug = cline_slug(&cwd);
     let cline_skills = cli_env_dir(&cwd, "g1", "with_skill").join(".cline/skills");
     assert!(
-        read_str(&cline_skills.join(CLINE_SLUG).join("SKILL.md"))
-            .contains(&format!("name: {CLINE_SLUG}")),
+        read_str(&cline_skills.join(&slug).join("SKILL.md")).contains(&format!("name: {slug}")),
         "staged SKILL.md frontmatter name should be rewritten to the slug"
     );
     assert!(cline_skills.join("release-notes").join("SKILL.md").exists());
 
     // The control arm stays skill-absent.
     let control_skills = cli_env_dir(&cwd, "g1", "without_skill").join(".cline/skills");
-    assert!(!control_skills.join(CLINE_SLUG).exists());
+    assert!(!control_skills.join(&slug).exists());
 }
 
 /// Resolve a dispatch.json path (they may be cwd-relative) against `cwd`.
@@ -202,7 +206,7 @@ fn cline_warns_when_live_global_skill_shadows_staged_skill() {
         .env("CLINE_DIR", &cline_home)
         .args(["run", "--skill-dir"])
         .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--harness", "cline", "--dry-run"])
+        .args(["--skill", "mr-review", "--harness", "cline", "--no-guard"])
         .assert()
         .success()
         .stderr(contains("Skill-shadow preflight"))

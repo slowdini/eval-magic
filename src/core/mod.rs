@@ -5,8 +5,10 @@
 //! - [`context`]      — `RunContext` detection from parsed flags / environment
 //! - [`capabilities`] — per-harness run-option capabilities
 //! - [`git`]          — git spawned with the operator's configuration held off
+//! - [`layout`]       — every on-disk name derived from a skill, an iteration or a condition
 //! - [`runtime`]      — runtime helpers (plain git spawning, POSIX shell discovery)
 //! - [`timing`]       — run timing measurements and per-metric provenance
+//! - [`usage`]        — token and cost figures a dispatch reported
 //!
 //! The submodules are re-exported flat here so downstream code writes
 //! `crate::core::Eval` rather than `crate::core::types::Eval`.
@@ -16,18 +18,23 @@ pub mod context;
 pub mod fs;
 pub mod git;
 pub mod grading;
+pub mod layout;
+pub mod path_globs;
 pub mod runtime;
 pub mod timing;
 pub mod tree_profiles;
 pub mod types;
+pub mod usage;
 
 pub use capabilities::HarnessRunCapabilities;
 pub use context::{ContextError, DetectInput, Harness, RunContext, detect_run_context};
 pub use git::BASELINE_REF;
 pub(crate) use git::IsolatedGit;
 pub(crate) use runtime::{
-    GIT_ROUTING_ENV_VARS, POSIX_TOOLING_REQUIREMENT, ShellOutcome, clear_git_environment,
-    posix_shell, run_in_posix_shell, validate_agent_environment_entry,
+    CapturedRun, POSIX_TOOLING_REQUIREMENT, ShellOutcome, posix_shell, run_captured_in_posix_shell,
+    run_in_posix_shell, validate_agent_environment_entry,
 };
+pub use runtime::{GIT_ROUTING_ENV_VARS, clear_git_environment};
 pub use runtime::{GitOutput, run_git};
 pub use types::*;
+pub use usage::UsageTotals;

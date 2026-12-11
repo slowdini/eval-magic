@@ -34,8 +34,8 @@ fn write_conditions(iteration_dir: &Path, skill_md: &str) {
         serde_json::to_string(&json!({
             "mode": "new-skill",
             "conditions": [
-                {"name": "with_skill", "skill_path": skill_md},
-                {"name": "without_skill", "skill_path": null},
+                {"name": "with_skill", "blind_key": "k-with_skill", "skill_path": skill_md},
+                {"name": "without_skill", "blind_key": "k-without_skill", "skill_path": null},
             ],
             "timestamp": "2026-07-29T12:00:00.000Z",
             "harness": "claude-code",

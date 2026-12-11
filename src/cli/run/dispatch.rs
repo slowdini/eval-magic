@@ -3,7 +3,8 @@
 //! human-readable `dispatch-manifest.md`.
 //!
 //! The prompt mirrors a real session: optional bootstrap context, the
-//! harness-native available-skills block, then the eval task framing.
+//! harness-native available-skills block, then the eval task framing. Under
+//! `neutral_prompt` the framing, overlay list and staged-identifier sentences are omitted.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -20,6 +21,7 @@ use crate::core::{
 };
 
 use super::RunError;
+use super::eval_selection::{selects_eval, validate_eval_selection};
 
 mod prompt_components;
 
@@ -153,6 +155,9 @@ pub struct DispatchTaskOpts<'a> {
     pub skill_source: Option<&'a SkillSource>,
     /// The responder policy this eval declares, if any.
     pub responder: Option<&'a ResponderPolicy>,
+    /// Omit the eval framing, the overlay list, the staged-identifier sentences and the bootstrap
+    /// preamble (`run --neutral-prompt`). Default false keeps the prompt byte-identical.
+    pub neutral_prompt: bool,
 }
 
 fn render_available_skills_block_for_harness(
@@ -183,7 +188,8 @@ pub fn build_dispatch_task(opts: &DispatchTaskOpts) -> Result<DispatchTask, RunE
         &staged_skills,
     )?;
 
-    let overlay_files_block = render_overlay_files_block(&opts.files);
+    let overlay_files_block =
+        (!opts.neutral_prompt).then(|| render_overlay_files_block(&opts.files));
 
     // A condition that does not load the skill-under-test must carry zero
     // reference to it: the available-skills block auto-omits it, and a
@@ -196,7 +202,15 @@ pub fn build_dispatch_task(opts: &DispatchTaskOpts) -> Result<DispatchTask, RunE
 
     let mut sections: Vec<String> = Vec::new();
     if let Some(boot) = &effective_bootstrap {
-        sections.push(
+        sections.push(if opts.neutral_prompt {
+            [
+                "<session-start-context>",
+                boot.trim(),
+                "</session-start-context>",
+                "",
+            ]
+            .join("\n")
+        } else {
             [
                 "<session-start-context>",
                 "The following guidelines were loaded at session start by the slow-powers plugin",
@@ -206,24 +220,41 @@ pub fn build_dispatch_task(opts: &DispatchTaskOpts) -> Result<DispatchTask, RunE
                 "</session-start-context>",
                 "",
             ]
-            .join("\n"),
-        );
+            .join("\n")
+        });
     }
     let available_skills_block = render_available_skills_block_for_harness(harness, &staged_skills);
     if !available_skills_block.is_empty() {
         sections.push(format!("{available_skills_block}\n\n"));
     }
 
-    let mut task_lines = vec![
-        "You are executing a single test case for a skill evaluation framework.".to_string(),
-        "Treat this as a real user request — do NOT optimize behavior for the eval.".to_string(),
-    ];
+    let mut task_lines: Vec<String> = Vec::new();
+    if !opts.neutral_prompt {
+        task_lines.push(
+            "You are executing a single test case for a skill evaluation framework.".to_string(),
+        );
+        task_lines.push(
+            "Treat this as a real user request — do NOT optimize behavior for the eval."
+                .to_string(),
+        );
+    }
     if !skill_block.is_empty() {
-        task_lines.push(String::new());
+        if !task_lines.is_empty() {
+            task_lines.push(String::new());
+        }
         task_lines.push(skill_block);
     }
-    task_lines.push(String::new());
-    task_lines.push(overlay_files_block);
+    match overlay_files_block {
+        Some(block) => {
+            task_lines.push(String::new());
+            task_lines.push(block);
+        }
+        None => {
+            if !task_lines.is_empty() {
+                task_lines.push(String::new());
+            }
+        }
+    }
     if let Some(eval_root) = &eval_root {
         task_lines.push(super::scratch::context(eval_root));
     }
@@ -313,37 +344,13 @@ pub fn select_evals(
     only: Option<&[String]>,
     skip: Option<&[String]>,
 ) -> Result<Vec<Eval>, RunError> {
-    if only.is_some() && skip.is_some() {
-        return Err(RunError::msg("use only one of --only / --skip, not both"));
-    }
-    let Some(requested) = only.or(skip) else {
-        return Ok(evals.to_vec());
-    };
-    if requested.is_empty() {
-        return Err(RunError::msg("--only/--skip requires at least one eval id"));
-    }
-
     let available: Vec<&str> = evals.iter().map(|e| e.id.as_str()).collect();
-    let unknown: Vec<&str> = requested
+    validate_eval_selection(&available, only, skip)?;
+    Ok(evals
         .iter()
-        .filter(|id| !available.contains(&id.as_str()))
-        .map(String::as_str)
-        .collect();
-    if !unknown.is_empty() {
-        return Err(RunError::msg(format!(
-            "unknown eval id(s): {}. Available ids: {}",
-            unknown.join(", "),
-            available.join(", ")
-        )));
-    }
-
-    let requested_set: Vec<&str> = requested.iter().map(String::as_str).collect();
-    let keep = |e: &Eval| requested_set.contains(&e.id.as_str());
-    Ok(if only.is_some() {
-        evals.iter().filter(|e| keep(e)).cloned().collect()
-    } else {
-        evals.iter().filter(|e| !keep(e)).cloned().collect()
-    })
+        .filter(|e| selects_eval(&e.id, only, skip))
+        .cloned()
+        .collect())
 }
 
 /// Remove the skill-under-test's "Active Skills Directory" entry (its bullet +
@@ -521,6 +528,7 @@ mod tests {
 
     mod conversation;
     mod guard_policy;
+    mod neutral_prompt;
 
     fn mk_evals(ids: &[&str]) -> Vec<Eval> {
         ids.iter()
@@ -539,6 +547,10 @@ mod tests {
                 guard: None,
                 plan_mode: PlanMode::Off,
                 plan_source: None,
+                files_commit: None,
+                baseline_check: None,
+                setup: None,
+                starting_state: None,
             })
             .collect()
     }

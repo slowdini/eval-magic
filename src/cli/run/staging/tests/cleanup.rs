@@ -189,8 +189,7 @@ fn codebase_skill_exclusion_moves_all_discovery_roots_and_cleanup_restores_them(
     write(&tmp.path().join("CLAUDE.md"), "claude instructions");
     write(&tmp.path().join("AGENTS.md"), "agent instructions");
 
-    exclude_codebase_skill_sources(tmp.path(), "subject", Harness::resolve("opencode").unwrap())
-        .unwrap();
+    exclude_codebase_skill_sources(tmp.path(), Harness::resolve("opencode").unwrap()).unwrap();
 
     assert!(!tmp.path().join(".opencode/skills/native").exists());
     assert!(!tmp.path().join(".claude/skills").exists());
@@ -227,7 +226,6 @@ fn cleanup_rejects_undeclared_excluded_root_before_removing_native_skills() {
     write(&backup.join("subject/SKILL.md"), "SUBJECT");
     let manifest = SiblingManifest {
         created_at: "test".into(),
-        staged_under_test: "subject".into(),
         skills_dir_preexisting: Some(true),
         created_entries: Vec::new(),
         excluded_roots: vec![ExcludedRoot {
@@ -264,7 +262,6 @@ fn cleanup_rejects_unmanaged_exclusion_backup_before_removing_native_skills() {
     write(&backup.join("subject/SKILL.md"), "SUBJECT");
     let manifest = SiblingManifest {
         created_at: "test".into(),
-        staged_under_test: "subject".into(),
         skills_dir_preexisting: Some(true),
         created_entries: Vec::new(),
         excluded_roots: vec![ExcludedRoot {
@@ -288,4 +285,35 @@ fn cleanup_rejects_unmanaged_exclusion_backup_before_removing_native_skills() {
         "NATIVE"
     );
     assert!(backup.exists());
+}
+
+/// Manifests written by older versions carry a `staged_under_test` key that current
+/// code no longer writes. Cleanup must still parse such a file and restore the
+/// displaced sibling from its backup.
+#[test]
+fn cleanup_restores_from_manifest_that_still_carries_staged_under_test() {
+    let tmp = TempDir::new().unwrap();
+    let skills_dir = tmp.path().join(".claude/skills");
+    let backup = tmp.path().join("backup/alpha");
+    write(&backup.join("SKILL.md"), "USER OWNED");
+    write(&skills_dir.join("alpha/SKILL.md"), "staged");
+    write(
+        &skills_dir.join(STAGED_SIBLING_MANIFEST),
+        &serde_json::to_string_pretty(&serde_json::json!({
+            "created_at": "2026-01-01T00:00:00Z",
+            "staged_under_test": "subject",
+            "skills_dir_preexisting": true,
+            "created_entries": [{
+                "name": "alpha",
+                "preexisting": true,
+                "backup_path": backup.display().to_string(),
+            }],
+        }))
+        .unwrap(),
+    );
+
+    cleanup_staged_skills(tmp.path(), Harness::resolve("claude-code").unwrap()).unwrap();
+
+    assert_eq!(read(&skills_dir.join("alpha/SKILL.md")), "USER OWNED");
+    assert!(!skills_dir.join(STAGED_SIBLING_MANIFEST).exists());
 }

@@ -5,12 +5,11 @@ use std::collections::HashSet;
 use std::fs;
 
 use crate::adapters::adapter_for;
-use crate::cli::args::{CommonArgs, PromoteBaselineArgs, SnapshotArgs};
+use crate::cli::args::{PromoteBaselineArgs, SnapshotArgs, TeardownArgs};
 use crate::cli::{
     command_target_args, iteration_dir, resolve_iteration, run_context_from, staged_env_roots,
 };
 use crate::core::SkillNames;
-use crate::core::fs::artifact_path;
 use crate::sandbox;
 use crate::workspace;
 
@@ -138,15 +137,21 @@ pub(crate) fn run_promote_baseline(args: PromoteBaselineArgs) -> anyhow::Result<
 
 /// End-of-run teardown: disarm the write guard, remove the staged skill set (and
 /// prune a `.claude` the runner emptied), then reclaim the workspace, preserving
-/// any iteration with uncommitted results.
-pub(crate) fn run_teardown(args: CommonArgs) -> anyhow::Result<()> {
-    let ctx = run_context_from(&args)?;
+/// any iteration with uncommitted results. With `--discard`, the iteration named
+/// by `--iteration` is deleted too, results and all.
+pub(crate) fn run_teardown(args: TeardownArgs) -> anyhow::Result<()> {
+    let ctx = run_context_from(&args.common)?;
+    // `--discard` deletes for good, so a typo in `--iteration` must fail before anything is
+    // disarmed or removed.
+    if args.discard {
+        iteration_dir(&ctx, args.common.iteration)?;
+    }
     // Disarm the guard at the invocation cwd, then walk each per-(group, condition)
     // env marker (the human runs teardown from the iteration dir) before
     // `cleanup_workspace` reclaims the tree. Best-effort: a missing iteration just
     // skips the walk; `teardown_guard` is a no-op without a marker.
     let mut torn = sandbox::teardown_guard(&std::env::current_dir()?);
-    if let Ok(dir) = iteration_dir(&ctx, args.iteration) {
+    if let Ok(dir) = iteration_dir(&ctx, args.common.iteration) {
         for env in staged_env_roots(&dir) {
             torn |= sandbox::teardown_guard(&env);
             if adapter_for(ctx.harness).skills_dir(&env).is_some() {
@@ -154,7 +159,12 @@ pub(crate) fn run_teardown(args: CommonArgs) -> anyhow::Result<()> {
             }
         }
     }
-    let ws = workspace::cleanup_workspace(&ctx.workspace_root, &ctx.skill_name);
+    let discard = if args.discard {
+        args.common.iteration
+    } else {
+        None
+    };
+    let ws = workspace::cleanup_workspace(&ctx.workspace_root, &ctx.skill_name, discard);
 
     println!(
         "🧹 Eval teardown complete: staged skill set removed{}.",
@@ -172,6 +182,9 @@ pub(crate) fn run_teardown(args: CommonArgs) -> anyhow::Result<()> {
             ws.removed_snapshots.len()
         );
     }
+    for name in &ws.discarded_iterations {
+        println!("🗑 Discarded {name} (held results that were never promoted).");
+    }
     if !ws.kept_iterations.is_empty() {
         let target_args = command_target_args(&ctx);
         let lines = ws
@@ -181,9 +194,8 @@ pub(crate) fn run_teardown(args: CommonArgs) -> anyhow::Result<()> {
             .collect::<Vec<_>>()
             .join("\n");
         eprintln!(
-            "⚠ Kept {} workspace iteration(s) with results not yet committed:\n{lines}\n   Commit them, e.g.:\n     eval-magic promote-baseline{target_args} --iteration <N>\n   or delete {}/ manually to discard.",
+            "⚠ Kept {} workspace iteration(s) with results not yet committed:\n{lines}\n   Commit them, e.g.:\n     eval-magic promote-baseline{target_args} --iteration <N>\n   or throw one away:\n     eval-magic teardown{target_args} --iteration <N> --discard",
             ws.kept_iterations.len(),
-            artifact_path(&ctx.workspace_root.join(&ctx.skill_name))
         );
     }
     Ok(())

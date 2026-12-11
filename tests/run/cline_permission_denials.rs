@@ -104,6 +104,8 @@ fn cline_record_runs_reports_permission_denials_from_the_event_stream() {
         reported[0]["denials"][0]["input_keys"],
         serde_json::json!(["new_text", "path"])
     );
+    // A refused edit is not a shell tool, so no command key is recorded.
+    assert!(reported[0]["denials"][0].get("command").is_none());
 
     for task in &tasks {
         assert!(

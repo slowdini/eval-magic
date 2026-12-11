@@ -223,3 +223,80 @@ fn rejects_json_hooks_engine_with_a_plugin_file() {
     assert!(err.contains("plugin_file"), "{err}");
     assert!(err.contains("json-hooks"), "{err}");
 }
+
+#[test]
+fn accepts_json_hooks_engine_with_custom_hooks_key() {
+    let src = GUARDED.replace(
+        "hooks_file = \".demo/hooks.json\"",
+        "hooks_file = \".demo/hooks.json\"\nhooks_key = \"slow-powers-eval-guard\"",
+    );
+    let descriptor = load_descriptor(&src, "test.toml").expect("hooks_key should be valid");
+    assert_eq!(
+        descriptor.guard.unwrap().hooks_key.as_deref(),
+        Some("slow-powers-eval-guard")
+    );
+}
+
+#[test]
+fn rejects_plugin_engine_with_hooks_key() {
+    let src = PLUGIN_GUARDED.replace(
+        "engine = \"opencode-plugin\"",
+        "engine = \"opencode-plugin\"\nhooks_key = \"slow-powers-eval-guard\"",
+    );
+    let err = err_of(&src);
+    assert!(err.contains("hooks_key"), "{err}");
+    assert!(err.contains("opencode-plugin"), "{err}");
+}
+
+/// `GUARDED` with the matcher extended by a worktree tool and an MCP prefix,
+/// both declared as guard-native data: the shape the Claude Code descriptor uses.
+fn native_guarded() -> String {
+    GUARDED.replace(
+        r#"matcher = "Write|Edit|MultiEdit|NotebookEdit|Bash""#,
+        "matcher = \"^Write$|^Edit$|^MultiEdit$|^NotebookEdit$|^Bash$|^EnterWorktree$|^mcp__\"\n\
+         worktree_tools = [\"EnterWorktree\"]\n\
+         mcp_tool_prefixes = [\"mcp__\"]",
+    )
+}
+
+#[test]
+fn accepts_matcher_tokens_declared_as_worktree_tools_and_mcp_prefixes() {
+    load_descriptor(&native_guarded(), "test.toml").expect("declared native tools should load");
+}
+
+#[test]
+fn rejects_a_matcher_token_that_no_list_declares() {
+    let err = err_of(&native_guarded().replace("mcp_tool_prefixes = [\"mcp__\"]", ""));
+    assert!(err.contains("mcp__"), "{err}");
+    assert!(err.contains("mcp_tool_prefixes"), "{err}");
+
+    let err = err_of(&native_guarded().replace("worktree_tools = [\"EnterWorktree\"]", ""));
+    assert!(err.contains("EnterWorktree"), "{err}");
+    assert!(err.contains("worktree_tools"), "{err}");
+}
+
+#[test]
+fn rejects_native_tool_data_the_matcher_never_hooks() {
+    for (declared, extended, needle) in [
+        (
+            "worktree_tools = [\"EnterWorktree\"]",
+            "worktree_tools = [\"EnterWorktree\", \"ExitWorktree\"]",
+            "guard.worktree_tools",
+        ),
+        (
+            "mcp_tool_prefixes = [\"mcp__\"]",
+            "mcp_tool_prefixes = [\"mcp__\", \"other__\"]",
+            "guard.mcp_tool_prefixes",
+        ),
+    ] {
+        let err = err_of(&native_guarded().replace(declared, extended));
+        assert!(err.contains(needle), "{err}");
+        assert!(err.contains("does not hook"), "{err}");
+    }
+}
+
+#[test]
+fn accepts_native_tool_data_on_a_plugin_engine_without_a_matcher() {
+    let src = format!("{PLUGIN_GUARDED}mcp_tool_prefixes = [\"demo_\"]\n");
+    load_descriptor(&src, "test.toml").expect("plugin engines forward every call");
+}

@@ -20,6 +20,7 @@ pub mod record_runs;
 pub(crate) mod session_surface;
 pub(crate) mod shadow_verification;
 pub mod slots;
+pub mod usage;
 
 pub use aggregate::{Benchmark, aggregate};
 pub use compare::{CompareResult, compare};
@@ -28,12 +29,17 @@ pub use detect_stray_writes::{
     detect_stray_writes_report,
 };
 pub use diff_scope::{
-    DiffScopeMetrics, DiffScopeRecord, DiffScopeSummary, PatchRecord, measure_iteration_diff_scopes,
+    ContentOmission, DiffKind, DiffRecord, DiffScopeMetrics, DiffScopeRecord, DiffScopeSummary,
+    FinalContent, PatchRecord, diff_scope_from_patch, measure_iteration_diff_scopes,
 };
 pub use error::PipelineError;
 pub use grade::{
-    GradeContext, GradingInstrument, emit_judge_tasks, finalize, grade_command_checks,
+    CALIBRATION_CONDITION, CALIBRATION_FIXTURES_DIR, CalibrationInputs, CalibrationPlan,
+    CalibrationReport, FixtureResult, FixtureStatus, GradeContext, GradingInstrument,
+    PlannedFixture, ReportMeta, ReportSummary, RubricCoverage, emit_judge_tasks, finalize,
+    grade_command_checks, grade_mutation_checks, plan_calibration, report_calibration,
     resolve_grading_instrument,
 };
 pub use record_runs::{RecordRunsResult, record_runs};
 pub use slots::{RunSlot, run_slots};
+pub use usage::{ConditionUsage, RoleUsage, RunUsage, collect_run_usage};

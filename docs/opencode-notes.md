@@ -29,12 +29,17 @@ rules (a regex + length cap) — is the descriptor file `harnesses/opencode.toml
   `tool_use` parts (name at `part.tool`, args at `part.state.input`, outcome at
   `part.state.output`/`part.state.error`), sums `step_finish` `part.tokens` (cache reads excluded,
   matching codex accounting), takes the final message from the last `text` part, and derives
-  fallback duration from the envelope timestamps. Runner-driven eval duration uses the runner's
-  monotonic subprocess measurement. The declarative extract tier was not sufficient here:
+  fallback duration from the envelope timestamps. The `timing.json` `usage` breakdown comes from
+  the same parts: `part.tokens.input`, `cache.write`, `cache.read`, and `output` plus `reasoning`,
+  with `cost_usd` the sum of `part.cost` (counted even on a part that carries no `tokens`). A free
+  model reports `part.cost` `0.0`, which is a reported zero, not an absent cost. Runner-driven eval
+  duration uses the runner's monotonic subprocess measurement. The declarative extract tier was not sufficient here:
   tool args nest under `state.input` and timestamps are numbers, not RFC 3339 strings. The
   native `skill` tool (input `{name}`) is a deterministic skill-invocation event, so
   `surfaces_skill_invocation = true` with `skill_tool = "skill"` / `skill_arg = "name"` and the
-  `__skill_invoked` meta-check grades from the transcript. `[tools]` declares the verified tool
+  `__skill_invoked` meta-check grades from the transcript. A `bash` `cat` or `read` of the staged
+  `SKILL.md` is credited as well (`via: staged_read`); the result string carries no error flag, so a
+  failed read counts the same. `[tools]` declares the verified tool
   ids (`bash` = the shell tool id; `edit`/`write` take `filePath`; `apply_patch` takes
   `patchText` — the shared boundary policy reads all three spellings).
 - **Dispatch recipes + model flag:** the `[dispatch]` templates run `opencode run --dir
@@ -156,7 +161,8 @@ tool body runs — so matching it is not guessing from arbitrary result text:
   rather than reporting it twice.
 
 The report stores the refused input's *keys* — sorted, never values — so a refused `edit`/`write`
-cannot spill a file body and a refused `apply_patch` cannot spill its patch. Ordinary tool errors
+cannot spill a file body and a refused `apply_patch` cannot spill its patch. The one value kept is
+a refused `bash` call's `command`, bounded to 300 bytes. Ordinary tool errors
 (a bash `command not found`, an `edit` `oldString not found`, DNS and OS-process failures) never
 match those OpenCode-authored prefixes and are therefore not classified as permission denials.
 
@@ -220,5 +226,6 @@ OpenCode skill names must be 1–64 characters, lowercase alphanumeric with sing
 (no leading/trailing/consecutive hyphens), and match the containing directory name. `staged_slug`
 sanitizes the generated slug while preserving the `slow-powers-eval-` cleanup prefix (truncating
 the skill portion if the combination exceeds 64 chars); `validate_stage_name` applies the same
-rules to `--stage-name` overrides. Sibling skills stage at their natural names and must already
-satisfy the rules.
+rules to `--stage-name` overrides and to the real names `--neutral-prompt` stages, so a skill name
+that breaks them fails that run instead of being renamed. Sibling skills stage at their natural
+names and must already satisfy the rules.

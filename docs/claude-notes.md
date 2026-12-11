@@ -36,6 +36,69 @@ hook-entry and `hookSpecificOutput` verdict templates) is rendered by the generi
 - Scripted follow-ups use `claude -p --resume <SESSION_ID>` from the same env; the initial
   `system.session_id` supplies the id. Verified against `claude --help` on 2026-07-24.
 
+## Lean judge and responder dispatch
+
+A judge or responder reads one prompt file and writes one file, yet `exec_template` gives it the
+full agent session: every built-in tool, the skill inventory, every configured MCP server, and
+`--permission-mode bypassPermissions`. The descriptor's `judge_exec_template` and
+`responder_exec_template` differ from `exec_template` by one line and keep the `{mode_args}` slot,
+because `Write` needs the act-mode permission flag under a detached stdin:
+
+```sh
+--tools=Read,Write --disable-slash-commands --strict-mcp-config
+```
+
+- `--tools` is variadic, so it is written with `=` and followed by another flag, never by the
+  prompt.
+- `--tools=Read,Write` alone leaves MCP tools in the session: its `init` event listed 109 tools
+  on `claude` 2.1.337. `--strict-mcp-config` with no `--mcp-config` loads no MCP server.
+  `ENABLE_CLAUDEAI_MCP_SERVERS=false` removes only claude.ai connectors.
+- No other flag changed: the system prompt, session persistence, setting sources, and `--bare`
+  are untouched, because replacing what a judge is told about itself risks shifting verdicts.
+
+Verified on `claude` 2.1.339 on 2026-12-08 with `--model haiku`. Counts describe the machine the
+run used.
+
+**Stage 1** runs one responder-shaped prompt (read a prompt file, write one JSON file) from a plain
+directory with the exact flag layout above.
+
+| Check | Result |
+|---|---|
+| (a) exit status 0 | pass: 0 |
+| (b) verdict file written, parses, `verdict` is `done` | pass |
+| (c) `init.tools` lists exactly `Read` and `Write`, no `mcp__` tool | pass: 2 entries, 0 MCP tools |
+| (d) `init.skills` lists 0 entries | pass: 0 |
+| (e) `result.is_error` false, non-empty `result.text` | pass |
+| (f) stderr has no unknown-option or missing-prompt error | pass: empty |
+
+**Stage 2** runs a two-condition campaign through `run`, `dispatch`, and `ingest`, then
+`dispatch --judges` twice over the same two judge prompts: A with the judge on `exec_template`, B
+with the lean command frozen into the iteration's `dispatch.json`. B ran only after deleting A's
+verdicts.
+
+| Check | Result |
+|---|---|
+| (g) B printed `2/2 verdicts present`, exit 0 | pass |
+| (h) A and B verdicts parse and share the boolean `passed` | pass: `true` for both tasks in both runs |
+| (i) each B capture: `is_error` false, non-empty text, tools exactly `Read` and `Write`, 0 skills | pass |
+| (j) summed tokens of B at most 75% of A | pass: 54,963 against 333,586, ratio 0.165 |
+
+| `init` event count | A (`exec_template`) | B (lean) |
+|---|---|---|
+| tools | 311 | 2 |
+| of which MCP tools | 277 | 0 |
+| MCP servers | 4 | 0 |
+| skills | 85 | 0 |
+| slash commands | 124 | 0 |
+
+Cost: stage 1 $0.0016 for one call; stage 2 $0.0181 for the two eval agents, $0.0151 for variant A,
+and $0.0037 for variant B.
+
+Two prompts, both passing, show that the flags leave a judge able to read its prompt and write its
+verdict; they do not measure verdict drift across a rubric set. The responder template is verified
+by stage 1 only, a hand-written responder-shaped prompt, because the two templates are the same
+text.
+
 ## Permission mode
 
 Every act-mode dispatch — eval agent and judge alike — carries `--permission-mode
@@ -124,6 +187,9 @@ Verified against `claude` **2.1.220**:
   `permissionDecisionReason` came back as the `tool_result` content. The eval write guard denies
   exactly that way, so its blocks appear here too and are attributed by the `eval guard: ` reason
   prefix so `aggregate` does not warn about one denial twice.
+- The refused call's `tool_input.command` is recorded as the denial's `command`, bounded to 300
+  bytes, for shell tools only. Other tools' input values (a refused `Write`'s `content`) are never
+  recorded, only their keys.
 - Builds predating the field simply omit it, which degrades to "no denials reported".
 
 `ingest` turns this into `permission-denials.json` and `aggregate` into one validity warning per
@@ -138,7 +204,20 @@ and token usage — there are no per-line timestamps. Runner-driven eval duratio
 runner's monotonic subprocess measurement; this native duration remains the fallback for historical
 completion artifacts. `system`, `rate_limit_event`, and other non-message events are skipped. The
 transcript exposes Skill-tool invocations, so the `__skill_invoked` meta-check is deterministic
-here.
+here. A `Bash` `cat` or `Read` of the staged `SKILL.md` is credited too (`via: staged_read`), though
+the `tool_result` string carries no error flag, so a failed read cannot be told from a good one.
+
+The `result` event's usage becomes the `usage` breakdown in `timing.json`: `usage.input_tokens`,
+`usage.cache_creation_input_tokens` (cache write), `usage.cache_read_input_tokens` and
+`usage.output_tokens`, plus `cost_usd`, the sum of `costUSD` over the entries of
+`model_usage_since_last_result`. That key and `usage.*` are per invocation, whereas `total_cost_usd`
+and `modelUsage` are cumulative over a resumed session, so the parser never reads the cumulative
+pair: summing it across rounds would count earlier rounds again. In captures taken with Claude Code
+CLI 2.1.337, `model_usage_since_last_result` and `total_cost_usd` were present on every `result`
+event, and on a resumed second turn `total_cost_usd` (0.3955826) equalled the first turn's 0.238788
+plus the second turn's per-invocation 0.156795. A CLI without `model_usage_since_last_result` leaves `cost_usd` absent. Each entry's
+`costBasis` is `"list"`: the figure is the list API price, not a subscription bill. Re-verify this
+mapping when the CLI is upgraded.
 
 The built-in descriptor uses the named parser for this cross-event summary, selects its denial
 reader explicitly, and maps the session roster through the generic
@@ -161,13 +240,31 @@ Verified against 2.1.220/2.1.223:
   `subtype == "init"`, not `type == "system"` alone — `parse_claude_stream_json_full`'s `session_id`
   scan matches only on the latter and happens to be safe because both events carry the same id.
 - Resumed turns (`--resume`) emit their own full `init` event, so per-turn evidence exists.
+- `init.mcp_servers` is an array of `{name, status, source?}`. `status` is one of `pending`,
+  `connected`, `failed`, `needs-auth` or `disabled`; the SDK documents `name` and `status`, and
+  `source` (`claudeai`, `plugin`) is observed. `init` is written before account connectors attach:
+  130 of 162 saved captures (claude 2.1.293 and 2.1.337) listed no servers at all, although servers
+  appeared later in the stream.
+- `{"type":"system","subtype":"commands_changed","commands":[...]}` re-emits the full slash-command
+  list whenever it changes. It was observed in 2.1.337 and is not in the SDK documentation. MCP
+  prompts appear as `mcp__<server>__<prompt>`, where `<server>` is the normalized server name:
+  characters outside `A-Za-z0-9_-` become `_`, and for claude.ai names repeated underscores collapse
+  and the ends are trimmed (`claude.ai langfuse (2)` becomes `claude_ai_langfuse_2`). Only servers
+  that expose prompts appear, so this is a lower bound.
+- `parse_claude_mcp_servers` reads both events. `TranscriptSection::parse_session_surface` overlays
+  its result onto the declarative surface, because the declarative mapping has no field for MCP
+  servers. `parse_claude_session_surface` deliberately does not return them, so the differential
+  test keeps comparing skills and plugins only.
 
 ## Skill discovery & staging
 
 Staged skills live at `.claude/skills/` in each env; discovery is structural and cwd-relative, and
 envs are fully built before any dispatch runs, so there is no mid-session staging hazard. The Skill
 tool resolves the staged directory name directly: the frontmatter `name:` is **not** rewritten
-(`rewrites_frontmatter_name` is false) and the natural name is advertised.
+(`rewrites_frontmatter_name` is false) and the natural name is advertised. `run --neutral-prompt`
+stages the skill under its real directory name, which is what the Skill tool resolves and what the
+native skill listing shows, so the prompt needs no identifier sentence. The conspicuous slug is the
+default because a real name can collide with a live copy.
 
 ## Isolating from installed plugins
 
@@ -210,13 +307,44 @@ inspect the dispatch templates. The honesty rules and the per-harness traps are 
 
 A guarded run (the guard auto-arms; `--guard`/`--no-guard` make it explicit) merges a
 `PreToolUse` hook into each env's `.claude/settings.local.json` (matcher:
-`Write|Edit|MultiEdit|NotebookEdit|Bash`). Every dispatch runs from its env, so it loads and
-enforces the hook — the recipe never passes `--bare`, which would skip hook discovery. It is the
-only write boundary a dispatch has, since the session itself runs under `bypassPermissions` (see
-"Permission mode"). The hook
+`^Write$|^Edit$|^MultiEdit$|^NotebookEdit$|^Bash$|^EnterWorktree$|^mcp__`). Every dispatch runs
+from its env, so it loads and enforces the hook — the recipe never passes `--bare`, which would
+skip hook discovery. It is the only write boundary a dispatch has, since the session itself runs
+under `bypassPermissions` (see "Permission mode"). The hook
 invokes the hidden `guard` subcommand (**stable on-disk contract — never rename**), which denies
 via Claude Code's `hookSpecificOutput` JSON shape and stays silent to allow. Both layers fail open.
-A deny aborts the offending dispatch; `detect-stray-writes` remains the after-the-fact backstop.
+A deny comes back to the agent as a tool error that carries the reason, and the dispatch continues;
+`detect-stray-writes` remains the after-the-fact backstop.
 The shared cwd-aware policy allows ordinary installs, builds, tests, and in-place edits inside the
 task env, while explicit outside destinations, output escapes, repository-routing escapes, and
 remote Git mutations remain blocked.
+
+The matcher is a regular expression, because a matcher made only of letters, digits and `|` is an
+exact tool-name list that cannot express a prefix; the exact names are anchored (`^Write$`) and
+`^mcp__` hooks every MCP tool. MCP tools are named `mcp__<server>__<tool>`, and a plugin's server is
+`mcp__plugin_<plugin>_<server>`. `ENABLE_CLAUDEAI_MCP_SERVERS=false` removes only the claude.ai
+account connectors, so the arbiter denies every other MCP tool unless `guard.allow_tools` names it
+or its `mcp__<server>` prefix. `EnterWorktree` takes `{name?, path?}`: a `name` creates
+`.claude/worktrees/<name>` inside the env's own repository, so the hook allows it, and a `path`
+switches into a registered working tree and is checked against the env roots. `ExitWorktree`, the
+`Agent` tool and the MCP resource readers (`ListMcpResourcesTool`, `ReadMcpResourceTool`) are not
+hooked.
+
+Verified against `claude` **2.1.339** on 2026-12-08, headless (`-p`, stdin detached),
+`--permission-mode bypassPermissions`, with the hook in the project's `.claude/settings.local.json`
+under the matcher above:
+
+- The hook fires for MCP tools (seen with `mcp__plugin_context7_context7__resolve-library-id`), and
+  its deny blocks the call. The model receives `PreToolUse:<tool> hook error: <reason>` as the tool
+  result.
+- The hook fires for `EnterWorktree`. A call by name arrives with this `tool_input`:
+  `{"name": "probe-wt"}`.
+- `EnterWorktree` with a `name` creates the working tree at `<cwd>/.claude/worktrees/<name>`, on a
+  new branch `worktree-<name>` at the current `HEAD` commit. Uncommitted changes in the original
+  tree are not carried over.
+- Hooks keep firing after the switch. `Bash` and `Write` calls still reach the hook, a deny is
+  still enforced, and the payload `cwd` is the working-tree path. That path is inside the original
+  project, so inside the task env. This is why `EnterWorktree` is checked by `path` instead of
+  denied outright.
+- `EnterWorktree` was a deferred tool in that session: the model loaded it through `ToolSearch`
+  before calling it.

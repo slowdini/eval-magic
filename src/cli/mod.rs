@@ -31,12 +31,17 @@ use crate::core::fs::artifact_path;
 use crate::core::{DetectInput, Harness, RunContext, detect_run_context};
 
 mod args;
+mod calibrate_args;
 mod commands;
 mod compare_args;
+mod fixture_args;
+mod harness_args;
 mod help;
 mod init_args;
+mod pipeline_args;
 mod run;
 mod run_args;
+mod workspace_args;
 
 use args::{Cli, Commands, CommonArgs, RunArgs};
 use commands::*;
@@ -88,7 +93,6 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
             workspace_dir: None,
             only: None,
             skip: None,
-            overwrite: false,
         },
         baseline: None,
         bootstrap: None,
@@ -97,6 +101,7 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
         guard: false,
         no_guard: false,
         stage_name: None,
+        neutral_prompt: false,
         runs: 1,
         agent_model: None,
         agent_env: Vec::new(),
@@ -111,13 +116,14 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
         Commands::Dispatch(args) => run_dispatch(args),
         Commands::Ingest(args) => run_ingest(args),
         Commands::Compare(args) => run_compare(args),
+        Commands::Calibrate(args) => run_calibrate(args),
         Commands::Finalize(args) => run_finalize(args),
         Commands::Init(args) => run_init(args),
         Commands::Validate(args) => run_validate(args),
         Commands::TeardownGuard(args) => run_teardown_guard(args),
-        Commands::Guard { marker } => run_guard(marker),
+        Commands::Guard { check, marker } => run_guard(marker, check),
         Commands::GuardCodex { marker } => run_guard_codex(marker),
-        Commands::GuardHook { harness, marker } => run_guard_hook(&harness, marker),
+        Commands::GuardHook { harness, marker } => run_guard_hook(&harness, marker, false),
         Commands::Fixture(args) => run_fixture(args),
         Commands::RecordRuns(args) => run_record_runs(args),
         Commands::DetectStrayWrites(args) => run_detect_stray_writes(args),
@@ -218,27 +224,95 @@ pub(crate) fn command_target_args(ctx: &RunContext) -> String {
 /// mid-campaign while the iteration's artifacts keep the prep-time
 /// declarations. Returns the warning when this invocation's resolved
 /// descriptor differs from the one the iteration was prepared with; `None`
-/// when they match, or when the iteration predates descriptor provenance.
-pub(crate) fn harness_descriptor_drift_warning(
-    ctx: &RunContext,
-    iteration_dir: &Path,
-) -> Option<String> {
+/// when they match, when the operator accepted the resolved digest with
+/// `--accept-harness-drift`, or when the iteration predates descriptor
+/// provenance.
+fn harness_descriptor_drift_warning(ctx: &RunContext, iteration_dir: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(iteration_dir.join("conditions.json")).ok()?;
     let conditions: crate::core::ConditionsRecord = serde_json::from_str(&raw).ok()?;
     let prepared = conditions.harness_descriptor_digest?;
     let current = crate::adapters::registry::descriptor_digest(ctx.harness);
-    if prepared == current {
+    if prepared == current
+        || conditions
+            .harness_descriptor_acknowledged
+            .contains(&current)
+    {
         return None;
     }
     let label = ctx.harness.name();
     Some(match (&conditions.harness_file, &ctx.harness_file) {
         (Some(file), None) => format!(
-            "harness descriptor drift: this iteration was prepared with --harness-file {file} (descriptor digest {prepared}), but this invocation resolved '{label}' as digest {current}. Re-run with --harness-file {file}: the iteration's dispatch templates and shadow declarations came from that descriptor."
+            "harness descriptor drift: this iteration was prepared with --harness-file {file} (descriptor digest {prepared}), but this invocation resolved '{label}' as digest {current}. Re-run with --harness-file {file}: the iteration's dispatch templates and shadow declarations came from that descriptor. If the change was deliberate, pass --accept-harness-drift to record it and silence this warning."
         ),
         _ => format!(
-            "harness descriptor drift: '{label}' resolves to digest {current}, but this iteration was prepared with digest {prepared} — descriptor files changed since prep. Stages resolve the descriptor by label, so continuing mixes two descriptors in one comparison."
+            "harness descriptor drift: '{label}' resolves to digest {current}, but this iteration was prepared with digest {prepared} — descriptor files changed since prep. Stages resolve the descriptor by label, so continuing mixes two descriptors in one comparison. If the change was deliberate, pass --accept-harness-drift to record it and silence this warning."
         ),
     })
+}
+
+/// Record the descriptor digest this invocation resolved as accepted for the iteration, when it
+/// differs from the prepared one and is not already recorded. Returns the confirmation line to
+/// show, or `None` when there was nothing to record: no drift, an already-accepted digest, or a
+/// record that predates descriptor provenance. An unreadable `conditions.json` is an error,
+/// because the operator asked for something that cannot be done.
+fn acknowledge_harness_descriptor_drift(
+    ctx: &RunContext,
+    iteration_dir: &Path,
+    iteration: u32,
+) -> anyhow::Result<Option<String>> {
+    let path = iteration_dir.join("conditions.json");
+    let raw = std::fs::read_to_string(&path).map_err(|error| {
+        anyhow!(
+            "--accept-harness-drift: cannot read {}: {error}",
+            path.display()
+        )
+    })?;
+    let mut conditions: crate::core::ConditionsRecord =
+        serde_json::from_str(&raw).map_err(|error| {
+            anyhow!(
+                "--accept-harness-drift: {} is not a readable conditions record: {error}",
+                path.display()
+            )
+        })?;
+    let Some(prepared) = conditions.harness_descriptor_digest.clone() else {
+        return Ok(None);
+    };
+    let current = crate::adapters::registry::descriptor_digest(ctx.harness);
+    if prepared == current
+        || conditions
+            .harness_descriptor_acknowledged
+            .contains(&current)
+    {
+        return Ok(None);
+    }
+    conditions
+        .harness_descriptor_acknowledged
+        .push(current.clone());
+    crate::core::fs::write_json(&path, &conditions)?;
+    Ok(Some(format!(
+        "ℹ Acknowledged harness descriptor drift for iteration-{iteration}: '{}' now resolves to digest {current} (prepared with {prepared}); recorded in conditions.json.",
+        ctx.harness.name()
+    )))
+}
+
+/// Report descriptor drift for a stage that resolves the descriptor by label. With `accept`, a
+/// drifted digest is recorded as acknowledged first, so the invocation that accepts it is silent
+/// about it too; then any remaining drift warns.
+pub(crate) fn report_harness_descriptor_drift(
+    ctx: &RunContext,
+    iteration_dir: &Path,
+    iteration: u32,
+    accept: bool,
+) -> anyhow::Result<()> {
+    if accept
+        && let Some(line) = acknowledge_harness_descriptor_drift(ctx, iteration_dir, iteration)?
+    {
+        eprintln!("{line}");
+    }
+    if let Some(warning) = harness_descriptor_drift_warning(ctx, iteration_dir) {
+        eprintln!("⚠ {warning}");
+    }
+    Ok(())
 }
 
 /// Resolve the explicit iteration, or default to the latest existing
@@ -287,14 +361,24 @@ pub(crate) fn iteration_dir(ctx: &RunContext, iteration: Option<u32>) -> anyhow:
     Ok(dir)
 }
 
-/// The env directories a run staged under `iteration_dir`: one
-/// `env-<group>-<condition>/` per `(group, condition)`. A best-effort directory
-/// scan (returns empty when the dir can't be read), used by `teardown`/`finalize`
-/// to walk every env's write guard. Preferred over reading `dispatch.json` because
-/// it has no parse-failure mode, needs no path re-basing (recorded env dirs can be
-/// relative), and the only `env-*` children of an iteration dir are the staged envs.
+/// The env directories a run staged for the iteration at `iteration_dir`: one
+/// `env-<group>-<key>[-run-<k>]/` per task, listed from the iteration's scope
+/// directory in the workspace's envs directory (`core::layout::envs_dir`). A
+/// best-effort directory scan (returns empty when the dir can't be read), used by
+/// `teardown`/`finalize` to walk every env's write guard. Preferred over reading
+/// `dispatch.json` because it has no parse-failure mode, needs no path re-basing
+/// (recorded env dirs can be relative), and the only `env-*` children of the scope
+/// directory are the staged envs.
 pub(crate) fn staged_env_roots(iteration_dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(iteration_dir) else {
+    env_roots_in(&crate::core::layout::envs_dir(iteration_dir))
+}
+
+/// The staged env directories directly inside one scope directory (a
+/// `<workspace>/.envs/<scope>`): its `env` and `env-*` subdirectories. Never
+/// looks outside `scope_dir`, so envs of other iterations and skills are not
+/// listed.
+fn env_roots_in(scope_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(scope_dir) else {
         return Vec::new();
     };
     entries
@@ -307,6 +391,61 @@ pub(crate) fn staged_env_roots(iteration_dir: &Path) -> Vec<PathBuf> {
         })
         .map(|e| e.path())
         .collect()
+}
+
+/// The task envs of one iteration, reached from a working directory.
+pub(crate) struct EnvsInReach {
+    pub(crate) iteration: u32,
+    pub(crate) envs: Vec<PathBuf>,
+}
+
+/// The iteration whose task envs `start` stands in, found from the path alone.
+///
+/// Walks `start` and its ancestors, nearest first, and returns at the first of:
+///
+/// * a scope directory: its parent is the workspace's envs directory and its name
+///   is an env scope (`core::layout::parse_env_scope`). This is the case for a task
+///   env, a directory below one, or the scope directory itself.
+/// * an iteration directory: named `iteration-<N>` and holding a `dispatch.json`.
+///   This is the case for the iteration directory or a directory below it, such as
+///   a cell. The `dispatch.json` requirement keeps a stray directory that merely
+///   carries such a name from reading as a run with no envs.
+///
+/// An env's path does not name its skill or iteration directory (the scope hashes
+/// the skill name), so nothing here goes from an env back to its iteration
+/// directory; the envs are the scope directory's own children.
+pub(crate) fn envs_in_reach(start: &Path) -> Option<EnvsInReach> {
+    use crate::core::layout::{ENVS_DIR_NAME, parse_env_scope};
+
+    for dir in start.ancestors() {
+        let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let in_envs_dir =
+            dir.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(ENVS_DIR_NAME));
+        if in_envs_dir && let Some(iteration) = parse_env_scope(name) {
+            return Some(EnvsInReach {
+                iteration,
+                envs: env_roots_in(dir),
+            });
+        }
+        let iteration = name
+            .strip_prefix("iteration-")
+            .filter(|number| number.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|number| number.parse::<u32>().ok());
+        // `layout::envs_dir` derives the workspace from two parent hops.
+        let has_workspace = dir.parent().and_then(Path::parent).is_some();
+        if let Some(iteration) = iteration
+            && has_workspace
+            && dir.join("dispatch.json").is_file()
+        {
+            return Some(EnvsInReach {
+                iteration,
+                envs: staged_env_roots(dir),
+            });
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -326,6 +465,237 @@ mod tests {
         )
         .unwrap();
         subdir
+    }
+
+    /// Environments live under the iteration's scope in the workspace's `.envs`
+    /// directory, not among the iteration's own children.
+    #[test]
+    fn staged_env_roots_lists_the_envs_under_the_iterations_scope() {
+        let tmp = TempDir::new().unwrap();
+        let iter = tmp.path().join("mr-review").join("iteration-2");
+        let envs = crate::core::layout::envs_dir(&iter);
+        fs::create_dir_all(&iter).unwrap();
+        fs::create_dir_all(envs.join("env-g1-c1")).unwrap();
+        fs::create_dir_all(envs.join("env-g1-c2-run-2")).unwrap();
+        fs::write(envs.join("env-file"), "not a directory").unwrap();
+        fs::create_dir_all(iter.join("env-g9-c3")).unwrap();
+
+        let mut roots = staged_env_roots(&iter);
+        roots.sort();
+
+        assert_eq!(
+            roots,
+            vec![envs.join("env-g1-c1"), envs.join("env-g1-c2-run-2")]
+        );
+    }
+
+    /// An iteration at `<tmp>/ws/mr-review/iteration-2` with two staged envs in its scope;
+    /// returns `(iteration_dir, [env_a, env_b])`. Every path comes from `core::layout`.
+    fn iteration_with_two_envs(tmp: &Path) -> (PathBuf, [PathBuf; 2]) {
+        let iter = tmp.join("ws").join("mr-review").join("iteration-2");
+        let scope = crate::core::layout::envs_dir(&iter);
+        let envs = [scope.join("env-g1-a"), scope.join("env-g1-b")];
+        fs::create_dir_all(&iter).unwrap();
+        for env in &envs {
+            fs::create_dir_all(env).unwrap();
+        }
+        (iter, envs)
+    }
+
+    fn reached(start: &Path) -> Option<(u32, Vec<PathBuf>)> {
+        envs_in_reach(start).map(|found| {
+            let mut envs = found.envs;
+            envs.sort();
+            (found.iteration, envs)
+        })
+    }
+
+    /// Write `<dir>/conditions.json` as an iteration prepared with descriptor digest `prepared`,
+    /// listing `acknowledged` digests. An empty list leaves the key out, so the file also reads
+    /// as a record written before acknowledgement existed.
+    fn write_conditions(dir: &Path, prepared: &str, acknowledged: &[&str]) {
+        let mut record = serde_json::json!({
+            "mode": "new-skill",
+            "conditions": [],
+            "timestamp": "2026-01-01T00:00:00Z",
+            "harness_descriptor_digest": prepared,
+        });
+        if !acknowledged.is_empty() {
+            record["harness_descriptor_acknowledged"] = serde_json::json!(acknowledged);
+        }
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("conditions.json"), record.to_string()).unwrap();
+    }
+
+    /// A resolved context, the iteration directory it prepared, and the digest of the descriptor
+    /// the context resolves.
+    fn drift_fixture(tmp: &TempDir) -> (RunContext, PathBuf, String) {
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let skill_subdir = make_skill(&root, "skills", "mr-review");
+        let ctx = detect_run_context(DetectInput {
+            cwd: Some(skill_subdir),
+            ..Default::default()
+        })
+        .unwrap();
+        let current = crate::adapters::registry::descriptor_digest(ctx.harness);
+        (ctx, root.join("iteration-3"), current)
+    }
+
+    fn acknowledged_in(dir: &Path) -> Vec<String> {
+        let raw = fs::read_to_string(dir.join("conditions.json")).unwrap();
+        let record: crate::core::ConditionsRecord = serde_json::from_str(&raw).unwrap();
+        record.harness_descriptor_acknowledged
+    }
+
+    #[test]
+    fn drift_warning_is_silent_for_an_acknowledged_digest() {
+        let tmp = TempDir::new().unwrap();
+        let (ctx, dir, current) = drift_fixture(&tmp);
+        write_conditions(&dir, "deadbeef", &[&current]);
+
+        assert_eq!(harness_descriptor_drift_warning(&ctx, &dir), None);
+    }
+
+    #[test]
+    fn drift_warning_fires_for_a_digest_that_was_not_acknowledged_and_names_the_flag() {
+        let tmp = TempDir::new().unwrap();
+        let (ctx, dir, _current) = drift_fixture(&tmp);
+        write_conditions(&dir, "deadbeef", &["cafe"]);
+
+        let warning = harness_descriptor_drift_warning(&ctx, &dir).expect("drift warns");
+
+        assert!(warning.contains("pass --accept-harness-drift"), "{warning}");
+    }
+
+    #[test]
+    fn acknowledging_drift_records_the_current_digest_once() {
+        let tmp = TempDir::new().unwrap();
+        let (ctx, dir, current) = drift_fixture(&tmp);
+        write_conditions(&dir, "deadbeef", &[]);
+
+        let line = acknowledge_harness_descriptor_drift(&ctx, &dir, 3)
+            .unwrap()
+            .expect("a differing digest is recorded");
+
+        assert!(line.contains("iteration-3"), "{line}");
+        assert!(line.contains("recorded in conditions.json"), "{line}");
+        assert_eq!(acknowledged_in(&dir), vec![current]);
+        let recorded = fs::read(dir.join("conditions.json")).unwrap();
+
+        assert_eq!(
+            acknowledge_harness_descriptor_drift(&ctx, &dir, 3).unwrap(),
+            None
+        );
+        assert_eq!(fs::read(dir.join("conditions.json")).unwrap(), recorded);
+    }
+
+    #[test]
+    fn acknowledging_without_drift_leaves_the_file_untouched() {
+        let tmp = TempDir::new().unwrap();
+        let (ctx, dir, current) = drift_fixture(&tmp);
+        write_conditions(&dir, &current, &[]);
+        let before = fs::read(dir.join("conditions.json")).unwrap();
+
+        assert_eq!(
+            acknowledge_harness_descriptor_drift(&ctx, &dir, 3).unwrap(),
+            None
+        );
+        assert_eq!(fs::read(dir.join("conditions.json")).unwrap(), before);
+
+        // A record that predates descriptor provenance has nothing to compare.
+        let legacy = serde_json::json!({
+            "mode": "new-skill",
+            "conditions": [],
+            "timestamp": "2026-01-01T00:00:00Z",
+        });
+        fs::write(dir.join("conditions.json"), legacy.to_string()).unwrap();
+        let before = fs::read(dir.join("conditions.json")).unwrap();
+
+        assert_eq!(
+            acknowledge_harness_descriptor_drift(&ctx, &dir, 3).unwrap(),
+            None
+        );
+        assert_eq!(fs::read(dir.join("conditions.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn acknowledging_with_a_missing_conditions_file_is_an_error() {
+        let tmp = TempDir::new().unwrap();
+        let (ctx, dir, _current) = drift_fixture(&tmp);
+        fs::create_dir_all(&dir).unwrap();
+
+        let error = acknowledge_harness_descriptor_drift(&ctx, &dir, 3).unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("--accept-harness-drift: cannot read"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn envs_in_reach_finds_every_sibling_env_from_an_env_its_scope_or_below() {
+        let tmp = TempDir::new().unwrap();
+        let (iter, envs) = iteration_with_two_envs(tmp.path());
+        let scope = crate::core::layout::envs_dir(&iter);
+        let below = envs[0].join("sub").join("deeper");
+        fs::create_dir_all(&below).unwrap();
+
+        for start in [&envs[0], &below, &scope] {
+            assert_eq!(
+                reached(start),
+                Some((2, envs.to_vec())),
+                "from {}",
+                start.display()
+            );
+        }
+    }
+
+    #[test]
+    fn envs_in_reach_from_the_iteration_directory_uses_dispatch_json() {
+        let tmp = TempDir::new().unwrap();
+        let (iter, envs) = iteration_with_two_envs(tmp.path());
+        fs::write(iter.join("dispatch.json"), "{}").unwrap();
+        let cell = crate::core::layout::cell_dir(&iter, "e1", "with_skill");
+        fs::create_dir_all(&cell).unwrap();
+
+        for start in [&iter, &cell] {
+            assert_eq!(
+                reached(start),
+                Some((2, envs.to_vec())),
+                "from {}",
+                start.display()
+            );
+        }
+
+        fs::remove_file(iter.join("dispatch.json")).unwrap();
+        assert_eq!(
+            reached(&cell),
+            None,
+            "a directory that only happens to be named iteration-2 is not a run"
+        );
+        assert_eq!(reached(&iter), None);
+    }
+
+    #[test]
+    fn envs_in_reach_is_none_outside_a_run() {
+        let tmp = TempDir::new().unwrap();
+        let (iter, _envs) = iteration_with_two_envs(tmp.path());
+        fs::write(iter.join("dispatch.json"), "{}").unwrap();
+        let unrelated = tmp.path().join("elsewhere");
+        let not_numbered = tmp.path().join("other").join("iteration-x");
+        fs::create_dir_all(&unrelated).unwrap();
+        fs::create_dir_all(&not_numbered).unwrap();
+        fs::write(not_numbered.join("dispatch.json"), "{}").unwrap();
+        let workspace = tmp.path().join("ws");
+        let envs_dir = workspace.join(crate::core::layout::ENVS_DIR_NAME);
+
+        for start in [&unrelated, &envs_dir, &workspace, &not_numbered] {
+            assert_eq!(reached(start), None, "from {}", start.display());
+        }
+        // No grandparent to derive a workspace from: must answer, not panic.
+        assert_eq!(reached(Path::new("iteration-3")), None);
     }
 
     /// The selector must be copy-pasteable *and* behavior-preserving (#294):

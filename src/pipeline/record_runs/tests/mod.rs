@@ -3,12 +3,14 @@
 //! writers, the `dispatch.json` builder, and the artifact readers.
 
 use super::*;
+use crate::core::layout;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
 mod assembly;
 mod conversation;
+mod mcp_servers;
 mod permission_denials;
 mod prompt_read;
 mod skips;
@@ -83,6 +85,18 @@ fn write_claude_events(outputs_dir: &Path, final_text: &str) {
     write_transcript_file(outputs_dir, "claude-events.jsonl", jsonl(&lines));
 }
 
+/// [`write_claude_events`] whose `result` event also reports `cost` for this
+/// invocation under `model_usage_since_last_result`.
+fn write_claude_events_with_cost(outputs_dir: &Path, final_text: &str, cost: f64) {
+    let lines = vec![
+        json!({"type": "system", "subtype": "init", "cwd": "/env"}),
+        json!({"type": "assistant", "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "bun test"}}]}}),
+        json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": final_text, "duration_ms": 30_000, "usage": {"input_tokens": 100, "output_tokens": 20, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 5}, "model_usage_since_last_result": {"claude-opus-4-8": {"costUSD": cost}}}),
+    ];
+    write_transcript_file(outputs_dir, "claude-events.jsonl", jsonl(&lines));
+}
+
 /// An `opencode run --format json` events fixture: a final `text` part and a
 /// `step_finish` carrying token usage (input 1 + output 1 + reasoning 0). Tokens
 /// sum to 2, matching the codex/claude base fixtures' minimal shape.
@@ -133,9 +147,7 @@ fn write_iteration(iteration_dir: &Path, tasks: &[FixtureTask]) -> Vec<TaskPaths
     let mut serialized = Vec::new();
     let mut paths = Vec::new();
     for t in tasks {
-        let cond_dir = iteration_dir
-            .join(format!("eval-{}", t.eval_id))
-            .join(t.condition);
+        let cond_dir = layout::cell_dir(iteration_dir, t.eval_id, t.condition);
         let outputs_dir = cond_dir.join("outputs");
         fs::create_dir_all(&outputs_dir).unwrap();
         let conversation_path = outputs_dir.join("conversation.json");
@@ -173,39 +185,27 @@ fn write_iteration(iteration_dir: &Path, tasks: &[FixtureTask]) -> Vec<TaskPaths
 }
 
 fn read_run(iteration_dir: &Path, eval_id: &str, condition: &str) -> RunRecord {
-    let raw = fs::read_to_string(
-        iteration_dir
-            .join(format!("eval-{eval_id}"))
-            .join(condition)
-            .join("run.json"),
-    )
-    .unwrap();
+    let raw =
+        fs::read_to_string(layout::cell_dir(iteration_dir, eval_id, condition).join("run.json"))
+            .unwrap();
     serde_json::from_str(&raw).unwrap()
 }
 
 fn read_timing_value(iteration_dir: &Path, eval_id: &str, condition: &str) -> Value {
-    let raw = fs::read_to_string(
-        iteration_dir
-            .join(format!("eval-{eval_id}"))
-            .join(condition)
-            .join("timing.json"),
-    )
-    .unwrap();
+    let raw =
+        fs::read_to_string(layout::cell_dir(iteration_dir, eval_id, condition).join("timing.json"))
+            .unwrap();
     serde_json::from_str(&raw).unwrap()
 }
 
 fn timing_exists(iteration_dir: &Path, eval_id: &str, condition: &str) -> bool {
-    iteration_dir
-        .join(format!("eval-{eval_id}"))
-        .join(condition)
+    layout::cell_dir(iteration_dir, eval_id, condition)
         .join("timing.json")
         .exists()
 }
 
 fn run_exists(iteration_dir: &Path, eval_id: &str, condition: &str) -> bool {
-    iteration_dir
-        .join(format!("eval-{eval_id}"))
-        .join(condition)
+    layout::cell_dir(iteration_dir, eval_id, condition)
         .join("run.json")
         .exists()
 }

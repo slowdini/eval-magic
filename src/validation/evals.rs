@@ -7,7 +7,11 @@ use std::path::{Component, Path, PathBuf};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::core::{Assertion, DeliverWhen, EvalsConfig};
+use crate::core::path_globs::compile_path_globs;
+use crate::core::{
+    Assertion, DeliverWhen, Eval, EvalsConfig, MustFollow, MustPrecede, MutationChange,
+    TranscriptExpectation,
+};
 use crate::sandbox::command_policy::validate_policy_syntax;
 use crate::sandbox::guard_profiles::has_profile;
 use crate::validation::error::ValidationError;
@@ -27,6 +31,12 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
     if let Some(policy) = &validated.guard {
         validate_guard_policy(policy, source, "guard")?;
     }
+    if let Some(check) = &validated.baseline_check {
+        validate_env_command(check, source, "baseline_check")?;
+    }
+    if let Some(command) = &validated.setup {
+        validate_env_command(command, source, "setup")?;
+    }
 
     let mut seen = HashSet::new();
     for (index, ev) in validated.evals.iter().enumerate() {
@@ -39,6 +49,14 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
         }
         if let Some(policy) = &ev.guard {
             validate_guard_policy(policy, source, &format!("eval '{}', guard", ev.id))?;
+        }
+        validate_files_commit(ev, source)?;
+        validate_starting_state(ev, source)?;
+        if let Some(check) = &ev.baseline_check {
+            validate_env_command(check, source, &format!("eval '{}', baseline_check", ev.id))?;
+        }
+        if let Some(command) = &ev.setup {
+            validate_env_command(command, source, &format!("eval '{}', setup", ev.id))?;
         }
 
         for (turn_index, turn) in ev.turns.as_deref().unwrap_or(&[]).iter().enumerate() {
@@ -73,7 +91,18 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
             }
         }
 
-        let visible = ev.files.as_deref().unwrap_or(&[]);
+        // Everything the agent can see in its environment from the start: the committed
+        // overlay and the files a `starting_state` leaves uncommitted.
+        let visible: Vec<&String> = ev
+            .files
+            .iter()
+            .flatten()
+            .chain(
+                ev.starting_state
+                    .iter()
+                    .flat_map(|state| state.uncommitted_files.iter().flatten()),
+            )
+            .collect();
         for assertion in ev.assertions.as_deref().unwrap_or(&[]) {
             if let Assertion::RubricJudge(rubric) = assertion {
                 let mut points = HashSet::new();
@@ -102,16 +131,43 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                 }
             }
             if let Assertion::TranscriptCheck(check) = assertion {
-                if check.check == "assistant_message_matches"
-                    && ev.turns.is_none()
-                    && ev.responder.is_none()
+                if check.expect == Some(TranscriptExpectation::Absent)
+                    && (check.must_precede.is_some()
+                        || check.must_follow.is_some()
+                        || check.write_pattern.is_some())
                 {
                     return Err(ValidationError::InvalidConfig {
                         path: source.to_string(),
                         message: format!(
-                            "eval '{}', transcript_check '{}': assistant_message_matches \
-                             requires a multi-turn conversation — a non-empty turns array or a \
-                             responder",
+                            "eval '{}', transcript_check '{}': `expect: absent` cannot be \
+                             combined with `must_precede`, `must_follow` or `write_pattern` — \
+                             absence has no position to order against",
+                            ev.id, check.id
+                        ),
+                    });
+                }
+                if check.write_pattern.is_some()
+                    && check.must_precede != Some(MustPrecede::FirstWrite)
+                    && check.must_follow != Some(MustFollow::LastWrite)
+                {
+                    return Err(ValidationError::InvalidConfig {
+                        path: source.to_string(),
+                        message: format!(
+                            "eval '{}', transcript_check '{}': `write_pattern` narrows the \
+                             writes that `first_write` and `last_write` anchor on, so it needs \
+                             `must_precede: first_write` or `must_follow: last_write`",
+                            ev.id, check.id
+                        ),
+                    });
+                }
+                if let Some(write_pattern) = &check.write_pattern
+                    && let Err(error) = Regex::new(write_pattern)
+                {
+                    return Err(ValidationError::InvalidConfig {
+                        path: source.to_string(),
+                        message: format!(
+                            "eval '{}', transcript_check '{}': invalid write_pattern regex \
+                             {write_pattern:?}: {error}",
                             ev.id, check.id
                         ),
                     });
@@ -129,6 +185,36 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                     });
                 }
             }
+            if let Assertion::DiffScope(check) = assertion {
+                for (field, patterns) in [
+                    ("allowed_paths", &check.allowed_paths),
+                    ("forbidden_paths", &check.forbidden_paths),
+                ] {
+                    if let Some(patterns) = patterns
+                        && let Err(error) = compile_path_globs(patterns)
+                    {
+                        return Err(ValidationError::InvalidConfig {
+                            path: source.to_string(),
+                            message: format!(
+                                "eval '{}', diff_scope '{}': {field}: {error}",
+                                ev.id, check.id
+                            ),
+                        });
+                    }
+                }
+                continue;
+            }
+            if let Assertion::MutationCheck(check) = assertion {
+                for (role, change) in [
+                    ("mutant", Some(&check.mutant)),
+                    ("reference", check.reference.as_ref()),
+                ] {
+                    if let Some(change) = change {
+                        validate_mutation_change(source, &ev.id, &check.id, role, change)?;
+                    }
+                }
+                continue;
+            }
             let Assertion::CommandCheck(check) = assertion else {
                 continue;
             };
@@ -142,6 +228,15 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                     validate_environment_value(source, &ev.id, &check.id, "matrix", name, value)?;
                 }
             }
+            if check.unverifiable_exit_code == Some(check.expect_exit_code) {
+                return Err(ValidationError::InvalidConfig {
+                    path: source.to_string(),
+                    message: format!(
+                        "eval '{}', command_check '{}': unverifiable_exit_code {} equals expect_exit_code; a command cannot both succeed and be unable to run",
+                        ev.id, check.id, check.expect_exit_code
+                    ),
+                });
+            }
             for setup in check.setup_files.as_deref().unwrap_or(&[]) {
                 let setup_path = normalize_relative(setup).map_err(|()| {
                     ValidationError::InvalidConfig {
@@ -152,7 +247,16 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                         ),
                     }
                 })?;
-                for overlay in visible {
+                if crate::core::git::is_root_git_metadata(&setup_path) {
+                    return Err(ValidationError::InvalidConfig {
+                        path: source.to_string(),
+                        message: format!(
+                            "eval '{}', command_check '{}': setup_files path '{}' uses reserved runner-owned Git metadata (.git) at task root",
+                            ev.id, check.id, setup
+                        ),
+                    });
+                }
+                for overlay in &visible {
                     let Ok(overlay_path) = normalize_relative(overlay) else {
                         continue;
                     };
@@ -216,6 +320,120 @@ fn validate_effective_codebases(config: &Value, source: &str) -> Result<(), Vali
             message: format!(
                 "eval '{id}': no effective codebase; set top-level 'codebase' or this eval's 'codebase'"
             ),
+        });
+    }
+    Ok(())
+}
+
+/// Whole-second RFC 3339 with a `Z` or numeric offset: narrower than RFC 3339
+/// itself, which also allows fractional seconds and a lowercase `t` or `z`.
+/// `[0-9]` rather than `\d`, because the `regex` crate here is built without
+/// Unicode tables. Calendar validity (month 13 and the like) is checked
+/// separately by `chrono`.
+static FILES_COMMIT_DATE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+    Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$")
+        .expect("the files_commit date pattern is valid")
+});
+
+/// What the schema leaves to code: that `files_commit` has an overlay to
+/// commit, and that its message, author and date are ones Git accepts. Missing
+/// and unknown keys are the schema's.
+fn validate_files_commit(ev: &Eval, source: &str) -> Result<(), ValidationError> {
+    let Some(files_commit) = &ev.files_commit else {
+        return Ok(());
+    };
+    let invalid = |message: String| ValidationError::InvalidConfig {
+        path: source.to_string(),
+        message,
+    };
+    let id = &ev.id;
+    if ev.files.as_deref().is_none_or(<[String]>::is_empty) {
+        return Err(invalid(format!(
+            "eval '{id}': files_commit needs files; there is no overlay to commit"
+        )));
+    }
+    if files_commit.message.trim().is_empty() || files_commit.message.contains('\0') {
+        return Err(invalid(format!(
+            "eval '{id}': files_commit.message must be non-empty text without NUL characters"
+        )));
+    }
+    if files_commit.identity().is_none() {
+        return Err(invalid(format!(
+            "eval '{id}': files_commit.author {:?} must be 'Name <email>'",
+            files_commit.author
+        )));
+    }
+    let date = &files_commit.date;
+    if !FILES_COMMIT_DATE.is_match(date) || chrono::DateTime::parse_from_rfc3339(date).is_err() {
+        return Err(invalid(format!(
+            "eval '{id}': files_commit.date {date:?} must be an RFC 3339 timestamp with whole seconds and a Z or +hh:mm offset, such as 2026-03-02T16:40:00Z"
+        )));
+    }
+    Ok(())
+}
+
+/// What the schema leaves to code: that the branch is usable and the uncommitted paths stay
+/// inside the environment and do not collide with the committed overlay. An empty object, an
+/// empty list, an empty string and unknown keys are the schema's. Whether git accepts the branch
+/// name is asked at `run`, which has git; a path that overlaps a `command_check`'s
+/// `setup_files` is rejected by that check's own validation.
+fn validate_starting_state(ev: &Eval, source: &str) -> Result<(), ValidationError> {
+    let Some(state) = &ev.starting_state else {
+        return Ok(());
+    };
+    let invalid = |message: String| ValidationError::InvalidConfig {
+        path: source.to_string(),
+        message,
+    };
+    let id = &ev.id;
+    if let Some(branch) = &state.branch {
+        if branch.trim().is_empty() {
+            return Err(invalid(format!(
+                "eval '{id}': starting_state.branch must be non-empty text"
+            )));
+        }
+        if branch.starts_with('-') {
+            return Err(invalid(format!(
+                "eval '{id}': starting_state.branch {branch:?} must not start with '-'"
+            )));
+        }
+    }
+    for path in state.uncommitted_files.as_deref().unwrap_or(&[]) {
+        let Ok(normalized) = normalize_relative(path) else {
+            return Err(invalid(format!(
+                "eval '{id}': starting_state.uncommitted_files path must be relative and stay within the task environment: {path}"
+            )));
+        };
+        if crate::core::git::is_root_git_metadata(&normalized) {
+            return Err(invalid(format!(
+                "eval '{id}': starting_state.uncommitted_files path '{path}' uses reserved runner-owned Git metadata (.git) at task root"
+            )));
+        }
+        for file in ev.files.as_deref().unwrap_or(&[]) {
+            let Ok(file_path) = normalize_relative(file) else {
+                continue;
+            };
+            if paths_overlap(&file_path, &normalized) {
+                return Err(invalid(format!(
+                    "eval '{id}': starting_state.uncommitted_files path '{path}' and files path '{file}' overlap; a file is either committed in the overlay or left uncommitted, not both"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The schema requires a non-empty command; a command of only whitespace
+/// would pass it and then run nothing, so say so here.
+fn validate_env_command(
+    command: &crate::core::EnvCommand,
+    source: &str,
+    label: &str,
+) -> Result<(), ValidationError> {
+    if command.command.trim().is_empty() {
+        return Err(ValidationError::InvalidConfig {
+            path: source.to_string(),
+            message: format!("{label}: command must contain non-whitespace text"),
         });
     }
     Ok(())
@@ -448,6 +666,62 @@ fn validate_environment_value(
     Ok(())
 }
 
+/// Check the paths of one `mutation_check` change. Destinations live in the task
+/// environment and sources under `<skill>/evals/`; both must stay inside their
+/// root and stay clear of root Git metadata. Unlike `setup_files`, a destination
+/// may overlap an agent-visible file: swapping one in is what the check is for.
+fn validate_mutation_change(
+    source: &str,
+    eval_id: &str,
+    check_id: &str,
+    role: &str,
+    change: &MutationChange,
+) -> Result<(), ValidationError> {
+    let invalid = |message: String| ValidationError::InvalidConfig {
+        path: source.to_string(),
+        message: format!("eval '{eval_id}', mutation_check '{check_id}': {message}"),
+    };
+    match change {
+        MutationChange::Replace { replace } => {
+            for (destination, origin) in replace {
+                let destination_path = normalize_relative(destination).map_err(|()| {
+                    invalid(format!(
+                        "{role} replace destination must be relative and stay within the task environment: {destination}"
+                    ))
+                })?;
+                if crate::core::git::is_root_git_metadata(&destination_path) {
+                    return Err(invalid(format!(
+                        "{role} replace destination '{destination}' uses reserved runner-owned Git metadata (.git) at task root"
+                    )));
+                }
+                let origin_path = normalize_relative(origin).map_err(|()| {
+                    invalid(format!(
+                        "{role} replace source must be relative and stay within the skill's evals directory: {origin}"
+                    ))
+                })?;
+                if crate::core::git::is_root_git_metadata(&origin_path) {
+                    return Err(invalid(format!(
+                        "{role} replace source '{origin}' uses reserved Git metadata (.git) at the root of the evals directory"
+                    )));
+                }
+            }
+        }
+        MutationChange::Patch { patch } => {
+            let patch_path = normalize_relative(patch).map_err(|()| {
+                invalid(format!(
+                    "{role} patch must be relative and stay within the skill's evals directory: {patch}"
+                ))
+            })?;
+            if crate::core::git::is_root_git_metadata(&patch_path) {
+                return Err(invalid(format!(
+                    "{role} patch '{patch}' uses reserved Git metadata (.git) at the root of the evals directory"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn normalize_relative(value: &str) -> Result<PathBuf, ()> {
     let mut normalized = PathBuf::new();
     for component in Path::new(value).components() {
@@ -465,659 +739,19 @@ fn paths_overlap(left: &Path, right: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::validate_evals_config;
-    use crate::core::Assertion;
-    use serde_json::{Value, json};
-
-    /// The minimal valid config the cases below mutate.
-    fn base() -> Value {
-        json!({
-            "skill_name": "demo",
-            "codebase": { "path": "." },
-            "evals": [
-                {
-                    "id": "e1",
-                    "prompt": "do the thing",
-                    "expected_output": "the thing is done"
-                }
-            ]
-        })
-    }
-
-    #[test]
-    fn accepts_a_boolean_skill_should_trigger() {
-        let mut config = base();
-        config["evals"][0]["skill_should_trigger"] = json!(false);
-        let parsed = validate_evals_config(&config, "evals.json").unwrap();
-        assert_eq!(parsed.evals[0].skill_should_trigger, Some(false));
-    }
-
-    #[test]
-    fn accepts_evals_with_no_skill_should_trigger() {
-        let config = base();
-        let parsed = validate_evals_config(&config, "evals.json").unwrap();
-        assert_eq!(parsed.skill_name, "demo");
-        assert_eq!(parsed.evals[0].skill_should_trigger, None);
-    }
-
-    #[test]
-    fn llm_judge_accepts_a_positive_sample_count() {
-        let mut config = base();
-        config["evals"][0]["assertions"] = json!([{
-            "id": "quality",
-            "type": "llm_judge",
-            "rubric": "Is the implementation well designed?",
-            "samples": 10
-        }]);
-
-        let parsed = validate_evals_config(&config, "evals.json").unwrap();
-        let Assertion::LlmJudge(judge) = &parsed.evals[0].assertions.as_ref().unwrap()[0] else {
-            panic!("expected llm_judge assertion");
-        };
-        assert_eq!(judge.samples, Some(10));
-    }
-
-    fn rubric_assertion(levels: Value) -> Value {
-        json!([{
-            "id": "tested",
-            "type": "rubric_judge",
-            "question": "How well is the change tested?",
-            "levels": levels
-        }])
-    }
-
-    #[test]
-    fn rubric_judge_accepts_distinct_levels_in_any_order() {
-        let mut config = base();
-        config["evals"][0]["assertions"] = rubric_assertion(json!([
-            {"points": 0, "criteria": "No tests."},
-            {"points": 5, "criteria": "Edge cases covered."},
-            {"points": 3, "criteria": "Happy path only."}
-        ]));
-        let parsed = validate_evals_config(&config, "evals.json").unwrap();
-        let Assertion::RubricJudge(rubric) = &parsed.evals[0].assertions.as_ref().unwrap()[0]
-        else {
-            panic!("expected rubric_judge assertion");
-        };
-        assert_eq!(rubric.point_range(), (0, 5));
-    }
-
-    #[test]
-    fn rubric_judge_rejects_duplicate_point_values() {
-        let mut config = base();
-        config["evals"][0]["assertions"] = rubric_assertion(json!([
-            {"points": 1, "criteria": "Some tests."},
-            {"points": 1, "criteria": "Other tests."}
-        ]));
-        let error = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("two levels award 1 points"), "{error}");
-        assert!(error.contains("'tested'"), "{error}");
-    }
-
-    #[test]
-    fn rubric_judge_rejects_a_single_level_and_blank_criteria() {
-        let mut config = base();
-        config["evals"][0]["assertions"] =
-            rubric_assertion(json!([{"points": 1, "criteria": "Tested."}]));
-        assert!(validate_evals_config(&config, "evals.json").is_err());
-
-        config["evals"][0]["assertions"] = rubric_assertion(json!([
-            {"points": 1, "criteria": "Tested."},
-            {"points": 0, "criteria": "   "}
-        ]));
-        let error = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("0-point level needs criteria"), "{error}");
-    }
-
-    #[test]
-    fn rubric_judge_rejects_negative_points() {
-        let mut config = base();
-        config["evals"][0]["assertions"] = rubric_assertion(json!([
-            {"points": -1, "criteria": "Broke things."},
-            {"points": 1, "criteria": "Tested."}
-        ]));
-        assert!(validate_evals_config(&config, "evals.json").is_err());
-    }
-
-    #[test]
-    fn llm_judge_rejects_zero_samples() {
-        let mut config = base();
-        config["evals"][0]["assertions"] = json!([{
-            "id": "quality",
-            "type": "llm_judge",
-            "rubric": "Is the implementation well designed?",
-            "samples": 0
-        }]);
-
-        let error = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("samples"), "error was: {error}");
-    }
-
-    #[test]
-    fn rejects_an_empty_files_root() {
-        let mut config = base();
-        config["evals"][0]["files_root"] = json!("");
-
-        let error = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("files_root"), "error was: {error}");
-    }
-
-    #[test]
-    fn rejects_a_non_boolean_skill_should_trigger() {
-        let mut config = base();
-        config["evals"][0]["skill_should_trigger"] = json!("false");
-        let err = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("skill_should_trigger"), "error was: {err}");
-    }
-
-    #[test]
-    fn rejects_a_non_kebab_case_id() {
-        let mut config = base();
-        config["evals"][0]["id"] = json!("Not Kebab");
-        assert!(validate_evals_config(&config, "evals.json").is_err());
-    }
-
-    #[test]
-    fn rejects_duplicate_eval_ids() {
-        let mut config = base();
-        let dup = config["evals"][0].clone();
-        config["evals"] = json!([dup.clone(), dup]);
-        let err = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("duplicate"), "error was: {err}");
-    }
-
-    #[test]
-    fn rejects_an_empty_evals_array() {
-        let mut config = base();
-        config["evals"] = json!([]);
-        assert!(validate_evals_config(&config, "evals.json").is_err());
-    }
-
-    #[test]
-    fn accepts_ordered_scripted_follow_up_turns() {
-        let mut config = base();
-        config["evals"][0]["turns"] = json!([
-            {
-                "prompt": "Which users are affected?",
-                "deliver_when": "always"
-            },
-            {
-                "prompt": "They are all in US timezones and this is a date-only field.",
-                "deliver_when": "agent_asks",
-                "agent_response_matches": "(?i)(time ?zone|date-only)"
-            }
-        ]);
-
-        let parsed = validate_evals_config(&config, "evals.json").unwrap();
-        let turns = parsed.evals[0].turns.as_ref().unwrap();
-        assert_eq!(turns.len(), 2);
-        assert_eq!(turns[0].prompt, "Which users are affected?");
-        assert_eq!(turns[0].deliver_when, crate::core::DeliverWhen::Always);
-        assert_eq!(turns[1].deliver_when, crate::core::DeliverWhen::AgentAsks);
-        assert_eq!(
-            turns[1].agent_response_matches.as_deref(),
-            Some("(?i)(time ?zone|date-only)")
-        );
-    }
-
-    #[test]
-    fn rejects_assistant_message_check_without_scripted_turns() {
-        let mut config = base();
-        config["evals"][0]["assertions"] = json!([{
-            "id": "asked",
-            "type": "transcript_check",
-            "check": "assistant_message_matches",
-            "pattern": "timezone"
-        }]);
-        let err = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("assistant_message_matches"), "{err}");
-        assert!(err.contains("turns"), "{err}");
-    }
-
-    #[test]
-    fn rejects_invalid_scripted_turn_shapes() {
-        for (turn, expected) in [
-            (json!({"prompt": "", "deliver_when": "always"}), "prompt"),
-            (
-                json!({"prompt": "answer", "deliver_when": "sometimes"}),
-                "deliver_when",
-            ),
-            (
-                json!({
-                    "prompt": "answer",
-                    "deliver_when": "always",
-                    "agent_response_matches": "topic"
-                }),
-                "agent_response_matches",
-            ),
-            (
-                json!({
-                    "prompt": "answer",
-                    "deliver_when": "agent_asks",
-                    "agent_response_matches": "("
-                }),
-                "agent_response_matches",
-            ),
-        ] {
-            let mut config = base();
-            config["evals"][0]["turns"] = json!([turn]);
-            let error = validate_evals_config(&config, "evals.json")
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains(expected), "{expected}: {error}");
-        }
-    }
-
-    #[test]
-    fn accepts_an_eval_declaring_only_a_responder() {
-        let mut config = base();
-        config["evals"][0]["responder"] = json!({ "type": "llm", "max_turns": 3 });
-
-        let parsed = validate_evals_config(&config, "evals.json").unwrap();
-        let responder = parsed.evals[0].responder.as_ref().unwrap();
-        assert_eq!(responder.kind, crate::core::ResponderKind::Llm);
-        assert_eq!(responder.max_turns, Some(3));
-    }
-
-    /// The two ways to drive a conversation are alternatives, not layers: a
-    /// scripted array says exactly what the user says, a responder derives it.
-    #[test]
-    fn rejects_responder_and_turns_together() {
-        let mut config = base();
-        config["evals"][0]["responder"] = json!({ "type": "llm" });
-        config["evals"][0]["turns"] = json!([{ "prompt": "go on", "deliver_when": "always" }]);
-
-        let error = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("responder"), "{error}");
-        assert!(error.contains("turns"), "{error}");
-    }
-
-    /// A plan-only eval stops the moment its plan is presented, so scripted
-    /// follow-ups could never be delivered. Saying so beats silently dropping
-    /// turns the author wrote.
-    #[test]
-    fn rejects_plan_only_with_scripted_turns() {
-        let mut config = base();
-        config["evals"][0]["plan_mode"] = json!("plan_only");
-        config["evals"][0]["turns"] = json!([{ "prompt": "go on", "deliver_when": "always" }]);
-
-        let error = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("plan_only"), "{error}");
-        assert!(error.contains("turns"), "{error}");
-    }
-
-    /// A responder is still welcome on a plan-only eval: it answers the agent's
-    /// questions during the planning phase, which is the phase that runs.
-    #[test]
-    fn accepts_plan_only_with_a_responder() {
-        let mut config = base();
-        config["evals"][0]["plan_mode"] = json!("plan_only");
-        config["evals"][0]["responder"] = json!({ "type": "llm" });
-
-        validate_evals_config(&config, "evals.json")
-            .expect("a plan-only eval may have a responder");
-    }
-
-    /// Plan-then-act still scripts follow-ups after the approval, so it keeps
-    /// working exactly as it did.
-    #[test]
-    fn accepts_plan_then_act_with_scripted_turns() {
-        let mut config = base();
-        config["evals"][0]["plan_mode"] = json!(true);
-        config["evals"][0]["turns"] = json!([{ "prompt": "go on", "deliver_when": "always" }]);
-
-        validate_evals_config(&config, "evals.json")
-            .expect("a plan-then-act eval scripts turns after its approval");
-    }
-
-    /// A run either writes its own plan or is handed one. Declaring both asks
-    /// the agent to plan from scratch while holding a plan it was already given.
-    #[test]
-    fn rejects_plan_source_together_with_plan_mode() {
-        let mut config = base();
-        config["evals"][0]["plan_mode"] = json!(true);
-        config["evals"][0]["plan_source"] = json!("plans/add-cache.md");
-
-        let error = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("plan_source"), "{error}");
-        assert!(error.contains("plan_mode"), "{error}");
-    }
-
-    /// A misspelled `plan_mode` is the schema's error to report, so the
-    /// exclusivity check must not claim the eval declared plan mode and mask it.
-    #[test]
-    fn an_unknown_plan_mode_spelling_is_reported_as_such_beside_a_plan_source() {
-        let mut config = base();
-        config["evals"][0]["plan_mode"] = json!("planning");
-        config["evals"][0]["plan_source"] = json!("plans/add-cache.md");
-
-        let error = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-
-        assert!(
-            error.contains("plan_then_act") || error.contains("plan_only"),
-            "the spelling is the problem to report: {error}"
-        );
-    }
-
-    /// On its own, a plan source is an ordinary act-mode eval.
-    #[test]
-    fn accepts_a_plan_source_without_plan_mode() {
-        let mut config = base();
-        config["evals"][0]["plan_source"] = json!("plans/add-cache.md");
-
-        validate_evals_config(&config, "evals.json")
-            .expect("an eval handed a plan runs in act mode");
-    }
-
-    /// A bound of zero would dispatch turn 1 and refuse to answer anything,
-    /// which is a one-shot eval written the long way round.
-    #[test]
-    fn rejects_a_zero_max_turns() {
-        let mut config = base();
-        config["evals"][0]["responder"] = json!({ "type": "llm", "max_turns": 0 });
-
-        let error = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("max_turns"), "{error}");
-    }
-
-    /// The check needs a multi-turn conversation to read, and a responder
-    /// produces one just as a scripted array does.
-    #[test]
-    fn assistant_message_matches_accepts_a_responder_eval() {
-        let mut config = base();
-        config["evals"][0]["responder"] = json!({ "type": "llm" });
-        config["evals"][0]["assertions"] = json!([{
-            "id": "asked",
-            "type": "transcript_check",
-            "check": "assistant_message_matches",
-            "pattern": "timezone"
-        }]);
-
-        validate_evals_config(&config, "evals.json").unwrap();
-    }
-
-    #[test]
-    fn rejects_an_empty_scripted_turns_array() {
-        let mut config = base();
-        config["evals"][0]["turns"] = json!([]);
-        let error = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("turns"), "{error}");
-    }
-
-    #[test]
-    fn accepts_command_check_with_optional_setup_stdout_and_exit_code() {
-        let mut config = base();
-        config["evals"][0]["assertions"] = json!([
-            {
-                "id": "default-exit",
-                "type": "command_check",
-                "command": "cargo test"
-            },
-            {
-                "id": "full",
-                "type": "command_check",
-                "setup_files": ["holdout/test.rs"],
-                "command": "cargo test --test holdout",
-                "expect_exit_code": 2,
-                "expect_stdout": "2 tests passed"
-            }
-        ]);
-
-        let parsed = validate_evals_config(&config, "evals.json").unwrap();
-        let assertions = parsed.evals[0].assertions.as_ref().unwrap();
-        let crate::core::Assertion::CommandCheck(defaulted) = &assertions[0] else {
-            panic!("expected command_check");
-        };
-        assert_eq!(defaulted.expect_exit_code, 0);
-        let crate::core::Assertion::CommandCheck(full) = &assertions[1] else {
-            panic!("expected command_check");
-        };
-        assert_eq!(
-            full.setup_files.as_deref(),
-            Some(&["holdout/test.rs".into()][..])
-        );
-        assert_eq!(full.expect_exit_code, 2);
-        assert_eq!(full.expect_stdout.as_deref(), Some("2 tests passed"));
-    }
-
-    #[test]
-    fn accepts_command_check_environment_and_matrix() {
-        let mut config = base();
-        config["evals"][0]["assertions"] = json!([{
-            "id": "timezone-matrix",
-            "type": "command_check",
-            "command": "bun test",
-            "env": {
-                "CI": "1",
-                "EMPTY": "",
-                "TZ": "UTC"
-            },
-            "matrix": {
-                "LOCALE": ["en_US", "de_DE"],
-                "MODE": ["", "strict"],
-                "TZ": ["UTC", "America/Los_Angeles"]
-            }
-        }]);
-
-        let parsed = validate_evals_config(&config, "evals.json").unwrap();
-        let crate::core::Assertion::CommandCheck(check) =
-            &parsed.evals[0].assertions.as_ref().unwrap()[0]
-        else {
-            panic!("expected command_check");
-        };
-        assert_eq!(check.env.as_ref().unwrap()["CI"], "1");
-        assert_eq!(check.env.as_ref().unwrap()["EMPTY"], "");
-        assert_eq!(check.matrix.as_ref().unwrap()["MODE"][0], "");
-        assert_eq!(
-            check.matrix.as_ref().unwrap()["TZ"],
-            ["UTC", "America/Los_Angeles"]
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_command_check_environment_names_and_nul_values() {
-        for (field, value) in [
-            ("env", json!({ "BAD=NAME": "value" })),
-            ("env", json!({ "GOOD_NAME": "bad\u{0}value" })),
-            ("matrix", json!({ "BAD=NAME": ["value"] })),
-            ("matrix", json!({ "GOOD_NAME": ["bad\u{0}value"] })),
-        ] {
-            let mut config = base();
-            config["evals"][0]["assertions"] = json!([{
-                "id": "environment",
-                "type": "command_check",
-                "command": "true",
-                field: value
-            }]);
-
-            let error = validate_evals_config(&config, "evals.json")
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains(field), "{field}: {error}");
-            assert!(error.contains("environment"), "{field}: {error}");
-        }
-    }
-
-    #[test]
-    fn rejects_empty_or_duplicate_command_check_environment_collections() {
-        for (field, value) in [
-            ("env", json!({})),
-            ("matrix", json!({})),
-            ("matrix", json!({ "TZ": [] })),
-            ("matrix", json!({ "TZ": ["UTC", "UTC"] })),
-        ] {
-            let mut config = base();
-            config["evals"][0]["assertions"] = json!([{
-                "id": "environment",
-                "type": "command_check",
-                "command": "true",
-                field: value
-            }]);
-
-            let error = validate_evals_config(&config, "evals.json")
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains(field), "{field}: {error}");
-        }
-    }
-
-    #[test]
-    fn rejects_non_string_command_check_environment_values() {
-        for (field, value) in [
-            ("env", json!({ "CI": 1 })),
-            ("env", json!({ "CI": null })),
-            ("matrix", json!({ "TZ": ["UTC", 1] })),
-            ("matrix", json!({ "TZ": "UTC" })),
-        ] {
-            let mut config = base();
-            config["evals"][0]["assertions"] = json!([{
-                "id": "environment",
-                "type": "command_check",
-                "command": "true",
-                field: value
-            }]);
-
-            let error = validate_evals_config(&config, "evals.json")
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains(field), "{field}: {error}");
-        }
-    }
-
-    #[test]
-    fn accepts_diff_scope_with_either_or_both_thresholds() {
-        for assertion in [
-            json!({
-                "id": "files",
-                "type": "diff_scope",
-                "max_files_touched": 1
-            }),
-            json!({
-                "id": "lines",
-                "type": "diff_scope",
-                "max_lines_changed": 8
-            }),
-            json!({
-                "id": "both",
-                "type": "diff_scope",
-                "max_files_touched": 1,
-                "max_lines_changed": 8
-            }),
-        ] {
-            let mut config = base();
-            config["evals"][0]["assertions"] = json!([assertion]);
-            validate_evals_config(&config, "evals.json").unwrap();
-        }
-    }
-
-    #[test]
-    fn rejects_diff_scope_without_a_threshold() {
-        let mut config = base();
-        config["evals"][0]["assertions"] = json!([{
-            "id": "report-only",
-            "type": "diff_scope"
-        }]);
-        let error = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("diff_scope"), "{error}");
-    }
-
-    fn with_command_check(files: &[&str], setup_files: &[&str]) -> Value {
-        let mut config = base();
-        config["evals"][0]["files"] = json!(files);
-        config["evals"][0]["assertions"] = json!([{
-            "id": "held-out",
-            "type": "command_check",
-            "setup_files": setup_files,
-            "command": "test -f holdout/test.txt"
-        }]);
-        config
-    }
-
-    #[test]
-    fn rejects_exact_visible_and_setup_file_overlap() {
-        let config = with_command_check(&["holdout/test.txt"], &["holdout/test.txt"]);
-        let err = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("overlap"), "error was: {err}");
-        assert!(err.contains("holdout/test.txt"), "error was: {err}");
-    }
-
-    #[test]
-    fn rejects_visible_directory_ancestor_of_setup_file() {
-        let config = with_command_check(&["holdout"], &["holdout/test.txt"]);
-        let err = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("overlap"), "error was: {err}");
-        assert!(err.contains("holdout"), "error was: {err}");
-    }
-
-    #[test]
-    fn rejects_setup_directory_ancestor_of_visible_file() {
-        let config = with_command_check(&["src/main.rs"], &["src"]);
-        let err = validate_evals_config(&config, "evals.json")
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("overlap"), "error was: {err}");
-        assert!(err.contains("src"), "error was: {err}");
-    }
-
-    #[test]
-    fn rejects_absolute_and_escaping_setup_paths() {
-        for setup in ["/tmp/holdout.txt", "../holdout.txt", "holdout/../../escape"] {
-            let config = with_command_check(&["src/main.rs"], &[setup]);
-            let err = validate_evals_config(&config, "evals.json")
-                .unwrap_err()
-                .to_string();
-            assert!(err.contains("setup_files"), "{setup}: {err}");
-            assert!(err.contains("relative"), "{setup}: {err}");
-        }
-    }
-
-    #[test]
-    fn accepts_disjoint_visible_and_setup_paths() {
-        let config = with_command_check(&["src/main.rs"], &["holdout/test.txt"]);
-        validate_evals_config(&config, "evals.json").unwrap();
-    }
-}
+mod tests;
 
 #[cfg(test)]
 mod codebase_tests;
 
 #[cfg(test)]
+mod env_command_tests;
+
+#[cfg(test)]
 mod multi_skill_tests;
+
+#[cfg(test)]
+mod mutation_check_tests;
+
+#[cfg(test)]
+mod starting_state_tests;

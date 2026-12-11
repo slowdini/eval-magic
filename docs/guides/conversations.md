@@ -127,7 +127,8 @@ inside the eval-agent harness subprocess. For a multi-turn task, it is the sum o
 dispatch and every resumed round.
 
 The measurement excludes responder consultations, judge dispatches, time waiting in the task
-queue, and runner bookkeeping. A timeout retains the elapsed time spent waiting for the killed
+queue, and runner bookkeeping. Their token and cost usage is totalled separately by `aggregate`
+(see `eval-magic docs judging`). A timeout retains the elapsed time spent waiting for the killed
 harness process, while a harness command that fails writes no completion artifact.
 
 During `ingest`, `timing.json` becomes the canonical location for the measurement. New timing files
@@ -135,15 +136,30 @@ record provenance per metric: transcript-normalized tokens use `token_source: "t
 runner duration uses `duration_source: "runner"`. `run.json` does not duplicate the runner timing.
 Historical or externally produced completion artifacts without `duration_ms` fall back to a native
 transcript duration when the harness exposes one; existing `timing.json` files are preserved unless
-you pass `--overwrite`.
+you pass `--overwrite` to `ingest` or `record-runs`, which regenerates `run.json` and `timing.json`
+for every task. `ingest --overwrite` does not rerun command or mutation checks; use
+`grade --overwrite` for those.
+
+`timing.json` also carries a `usage` object when the harness's transcript reports a breakdown
+beneath the token total: `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, and
+`output_tokens`, plus `cost_usd` where the harness reports one. It shares `token_source`. A figure
+the harness does not report is absent from `usage`, never `0`, and a harness that reports no
+breakdown writes no `usage` at all. A multi-turn run combines its rounds the way it combines
+`total_tokens`: the rounds are summed, or the last round's figures are used for a harness whose
+resumed turns report cumulative usage. `cost_usd` is the figure the harness reports and is never
+computed by eval-magic; for Claude Code it is the CLI's list-price figure, not a subscription bill.
+A `timing.json` written without `usage` keeps no `usage` until you re-ingest with
+`ingest --overwrite`.
+`aggregate` totals these figures per condition and role; see `eval-magic docs judging`.
 
 ## Cross-harness behaviour
 
 The responder needs no per-harness support and no descriptor field. It reads
 `TranscriptSummary::final_text`, which every harness's parser already
 normalizes, replies through the existing `{prompt_arg}` slot, and runs its own
-consultations through the same `[dispatch].exec_template` a judge uses. Any
-harness that can resume a session can run a responder eval.
+consultations through `[dispatch].responder_exec_template` when the harness
+declares one, else `[dispatch].exec_template`. Any harness that can resume a
+session can run a responder eval.
 
 Nothing is read from a harness-native question tool, and nothing needs to be: a
 dispatch runs headless with stdin detached, so a tool that asks the user has no
@@ -248,7 +264,7 @@ Three signals, tried in this order:
 
 | Signal | When it applies |
 | --- | --- |
-| `plan_file` | The harness writes the plan it presents to a file, and its descriptor declares where (`[plan_mode.plan_file]`). A planning round that wrote one has presented its plan, and the file's content is the plan: the runner rebuilds it by replaying the round's writes and in-place edits to that file. If an edit cannot be reproduced, the final message is used instead and the signal records `final_message`. Claude Code writes to `~/.claude/plans`. |
+| `plan_file` | The harness writes the plan it presents to a file, and its descriptor declares where (`[plan_mode.plan_file]`). A planning round that wrote one has presented its plan, and the file's content is the plan: the runner rebuilds it by replaying the round's writes and in-place edits to that file. If an edit cannot be reproduced, the final message is used instead and the signal records `final_message`. Claude Code writes to `~/.claude/plans`; Antigravity and OpenCode write no plan file and rely on `responder` or `final_message`. |
 | `responder` | The eval declares a `responder`, which is told the agent is planning. Its `done` verdict means the plan is ready, and the agent's last message is the plan. |
 | `final_message` | Neither of the above was available. The planning round's final message is the plan, which is what the dispatch prompt asked the agent to close with. |
 
