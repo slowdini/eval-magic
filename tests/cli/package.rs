@@ -86,6 +86,9 @@ fn release_workflow_publishes_homebrew_formula_to_tap() {
     assert!(dist_config.contains(r#"installers = ["shell", "homebrew"]"#));
     assert!(dist_config.contains(r#"tap = "slowdini/homebrew-tap""#));
 
+    let readme = read_repo_file("README.md");
+    assert!(readme.contains("brew install slowdini/tap/eval-magic"));
+
     // `allow-dirty = ["ci"]` stops dist from checking release.yml against the
     // config, so the hand-ported Homebrew job can drift without dist noticing.
     let release = read_repo_file(".github/workflows/release.yml");
