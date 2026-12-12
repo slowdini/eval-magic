@@ -66,6 +66,18 @@ fn source_files_advertise_crates_io_publish_channel() {
     assert!(workflow.contains("rust-lang/crates-io-auth-action"));
     assert!(workflow.contains("id-token: write"));
     assert!(workflow.contains("cargo publish --locked"));
+
+    // crates.io matches the trusted publisher on the workflow's file name, whatever the
+    // ref, so a `publish-crates.yml` pushed to any branch could mint a token it accepts.
+    // The publisher also requires the crates-io environment, which only release tags
+    // may deploy to; a job that doesn't name it gets no token at all.
+    let (_, publish_job) = workflow
+        .split_once("\n  publish:\n")
+        .expect("publish-crates.yml should define the publish job");
+    let (publish_header, _) = publish_job
+        .split_once("    steps:\n")
+        .expect("the publish job should have steps");
+    assert!(publish_header.contains("    environment: crates-io\n"));
 }
 
 #[test]
