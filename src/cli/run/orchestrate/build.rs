@@ -178,12 +178,12 @@ pub(super) fn write_dispatch(
     // so it is read once here rather than per condition and repetition.
     let mut plan_text_by_eval: HashMap<&str, String> = HashMap::new();
     for ev in &r.selected_evals {
-        let dests = overlay_file_pairs(ev, &ctx.skill_subdir)?
+        let dests = overlay_file_pairs(ev, &ctx.evals_dir)?
             .into_iter()
             .map(|(dest, _source)| dest)
             .collect();
         overlay_files_by_eval.insert(ev.id.as_str(), dests);
-        if let Some(plan) = plan_source_text(ev, &ctx.skill_subdir)? {
+        if let Some(plan) = plan_source_text(ev, &ctx.evals_dir)? {
             plan_text_by_eval.insert(ev.id.as_str(), plan);
         }
     }

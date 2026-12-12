@@ -5,7 +5,7 @@ use super::*;
 fn grade(world: &World, config: EvalsConfig, overwrite: bool) -> CheckSummary {
     grade_mutation_checks(
         &world.iteration_dir,
-        &GradingInstrument::frozen(config, &world.skill_dir),
+        &GradingInstrument::frozen(config, &world.evals_dir),
         overwrite,
     )
     .unwrap()
@@ -57,7 +57,7 @@ fn editing_the_mutant_source_executes_again() {
     let config = || config_with(vec![check_json("catches", &counting_command())]);
     grade(&world, config(), false);
 
-    fs::write(world.skill_dir.join("evals/mutants/bad.txt"), "worse").unwrap();
+    fs::write(world.evals_dir.join("mutants/bad.txt"), "worse").unwrap();
 
     assert_eq!(grade(&world, config(), false).executed, 1);
 }
@@ -162,7 +162,7 @@ fn a_shared_eval_root_is_rejected_with_fresh_iteration_guidance() {
         &world.iteration_dir,
         &GradingInstrument::frozen(
             config_with(vec![check_json("catches", &counting_command())]),
-            &world.skill_dir,
+            &world.evals_dir,
         ),
         false,
     )
@@ -227,7 +227,7 @@ fn an_error_in_a_later_stage_still_restores_the_environment() {
 
     let error = grade_mutation_checks(
         &world.iteration_dir,
-        &GradingInstrument::frozen(config_with(vec![check]), &world.skill_dir),
+        &GradingInstrument::frozen(config_with(vec![check]), &world.evals_dir),
         false,
     )
     .unwrap_err()

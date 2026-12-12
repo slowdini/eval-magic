@@ -121,7 +121,7 @@ fn shared_eval_root_is_rejected_with_fresh_iteration_guidance() {
 
     let error = grade_command_checks(
         &iteration_dir,
-        &GradingInstrument::frozen(evals(&exit_command(0)), &skill_dir),
+        &GradingInstrument::frozen(evals(&exit_command(0)), &skill_dir.join("evals")),
         false,
     )
     .unwrap_err()
@@ -370,7 +370,7 @@ fn an_error_before_the_command_launches_still_restores_the_env() {
 
     let error = grade_command_checks(
         &iteration_dir,
-        &GradingInstrument::frozen(config, &skill_dir),
+        &GradingInstrument::frozen(config, &skill_dir.join("evals")),
         false,
     )
     .unwrap_err()
@@ -398,7 +398,7 @@ fn git_metadata_setup_file_is_rejected_at_grade_time_before_anything_is_written(
 
     let error = grade_command_checks(
         &iteration_dir,
-        &GradingInstrument::frozen(config, &skill_dir),
+        &GradingInstrument::frozen(config, &skill_dir.join("evals")),
         false,
     )
     .unwrap_err()
@@ -468,7 +468,7 @@ fn a_task_without_an_eval_root_is_rejected_with_fresh_iteration_guidance() {
 
     let error = grade_command_checks(
         &iteration_dir,
-        &GradingInstrument::frozen(evals(&exit_command(0)), &skill_dir),
+        &GradingInstrument::frozen(evals(&exit_command(0)), &skill_dir.join("evals")),
         false,
     )
     .unwrap_err()
@@ -497,7 +497,7 @@ fn an_assertion_id_that_is_not_one_path_component_is_rejected() {
 
     let error = grade_command_checks(
         &iteration_dir,
-        &GradingInstrument::frozen(config, &skill_dir),
+        &GradingInstrument::frozen(config, &skill_dir.join("evals")),
         false,
     )
     .unwrap_err()

@@ -246,7 +246,11 @@ pub(super) fn stage_conditions(
         // Apply this eval's authored files on top of the staged codebase.
         for eval_id in &target.eval_ids {
             if let Some(ev) = r.selected_evals.iter().find(|e| &e.id == eval_id) {
-                copy_overlay_files(ev, &skills.join(&ctx.skill_name), &target.root)?;
+                copy_overlay_files(
+                    ev,
+                    &skills.join(&ctx.skill_name).join("evals"),
+                    &target.root,
+                )?;
             }
         }
 
@@ -334,7 +338,7 @@ fn copy_skill_dir(source: &Path, dest: &Path, root: &Path) -> Result<(), RunErro
         }
         copy_entry_materialized(&path, &dest.join(entry.file_name()))?;
     }
-    let fixtures = dest.join(CALIBRATION_FIXTURES_DIR);
+    let fixtures = dest.join("evals").join(CALIBRATION_FIXTURES_DIR);
     match fs::symlink_metadata(&fixtures) {
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(&fixtures)?,
         Ok(_) => fs::remove_file(&fixtures)?,

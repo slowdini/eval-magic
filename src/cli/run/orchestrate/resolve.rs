@@ -35,7 +35,7 @@ fn resolve_codebases(
 ) -> Result<Vec<RunCodebase>, RunError> {
     // A declared relative path is relative to the config that declares it, so a
     // committed `evals.json` means the same thing in every clone of the skill.
-    let base_dir = ctx.skill_subdir.join("evals");
+    let base_dir = ctx.evals_dir.clone();
     let mut codebases: Vec<RunCodebase> = Vec::new();
 
     for eval in selected {
@@ -91,7 +91,7 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
         return Err(RunError::msg("--runs must be at least 1"));
     }
 
-    let evals_path = ctx.skill_subdir.join("evals").join("evals.json");
+    let evals_path = ctx.evals_dir.join("evals.json");
     if !evals_path.exists() {
         return Err(RunError::msg(format!(
             "evals.json not found: {}",
@@ -212,9 +212,9 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
     for ev in &selected_evals {
         for assertion in ev.assertions.as_deref().unwrap_or(&[]) {
             if let Assertion::CommandCheck(check) = assertion {
-                setup_file_pairs(check, &ctx.skill_subdir)?;
+                setup_file_pairs(check, &ctx.evals_dir)?;
             } else if let Assertion::MutationCheck(check) = assertion {
-                check_mutation_sources(check, &ctx.skill_subdir)?;
+                check_mutation_sources(check, &ctx.evals_dir)?;
             }
         }
     }
@@ -224,8 +224,8 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
     // what a `starting_state` declares: its sources, and a branch name git rejects. A name
     // that is already taken can only be known once the environment exists.
     for eval in &selected_evals {
-        overlay_file_pairs(eval, &ctx.skill_subdir)?;
-        starting_state_file_pairs(eval, &ctx.skill_subdir)?;
+        overlay_file_pairs(eval, &ctx.evals_dir)?;
+        starting_state_file_pairs(eval, &ctx.evals_dir)?;
         if let Some(branch) = eval
             .starting_state
             .as_ref()

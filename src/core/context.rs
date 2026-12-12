@@ -51,6 +51,11 @@ pub struct RunContext {
     pub skill_subdir: PathBuf,
     pub sibling_skill_names: Vec<String>,
     pub stage_siblings: bool,
+    /// The suite directory: the one holding `evals.json` and every file the suite
+    /// references by a relative path (overlays, setup and mutation sources, plans,
+    /// calibration fixtures, the promoted `baseline/`). Every suite lookup reads it
+    /// from here: `<skill_subdir>/evals`.
+    pub evals_dir: PathBuf,
     pub workspace_root: PathBuf,
     pub stage_root: PathBuf,
     pub bootstrap_path: Option<PathBuf>,
@@ -354,12 +359,15 @@ pub fn detect_run_context(input: DetectInput) -> Result<RunContext, ContextError
 
     let harness = input.harness.unwrap_or_default();
 
+    let evals_dir = skill_subdir.join("evals");
+
     Ok(RunContext {
         skill_dir,
         skill_name,
         skill_subdir,
         sibling_skill_names,
         stage_siblings,
+        evals_dir,
         workspace_root,
         stage_root,
         bootstrap_path,

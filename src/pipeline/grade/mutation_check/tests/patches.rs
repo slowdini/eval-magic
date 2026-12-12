@@ -71,11 +71,8 @@ fn patch_world(root: &Path) -> World {
     let world = world(root);
     write_file(&world.lib(), GOOD);
     write_file(&world.eval_root.join("expected.txt"), GOOD);
-    write_file(
-        &world.skill_dir.join("evals/patches/bad.patch"),
-        GOOD_TO_BAD,
-    );
-    write_file(&world.skill_dir.join("evals/reference/good.txt"), GOOD);
+    write_file(&world.evals_dir.join("patches/bad.patch"), GOOD_TO_BAD);
+    write_file(&world.evals_dir.join("reference/good.txt"), GOOD);
     init_repository(&IsolatedGit::new().unwrap(), &world.eval_root);
     world
 }
@@ -167,11 +164,11 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Entry> {
 }
 
 fn verdict(world: &World, check: &AssertionMutationCheck) -> MutationVerdict {
-    execute_mutation_check(check, &world.skill_dir, &world.eval_root, &world.outputs()).unwrap()
+    execute_mutation_check(check, &world.evals_dir, &world.eval_root, &world.outputs()).unwrap()
 }
 
 fn error(world: &World, check: &AssertionMutationCheck) -> String {
-    execute_mutation_check(check, &world.skill_dir, &world.eval_root, &world.outputs())
+    execute_mutation_check(check, &world.evals_dir, &world.eval_root, &world.outputs())
         .unwrap_err()
         .to_string()
 }
@@ -323,7 +320,7 @@ fn patches_that_create_delete_rename_chmod_or_rewrite_binary_files_are_fully_und
         let root = tempfile::TempDir::new().unwrap();
         let world = patch_world(root.path());
         write_file(&world.eval_root.join("blob.bin"), "a\0b");
-        write_file(&world.skill_dir.join("evals/patches/case.patch"), &text);
+        write_file(&world.evals_dir.join("patches/case.patch"), &text);
         let before = tree(&world.eval_root);
 
         let verdict = verdict(
@@ -388,7 +385,7 @@ fn a_patch_reaching_outside_the_environment_or_into_git_metadata_is_refused() {
         let root = tempfile::TempDir::new().unwrap();
         let world = patch_world(root.path());
         write_file(
-            &world.skill_dir.join("evals/patches/escape.patch"),
+            &world.evals_dir.join("patches/escape.patch"),
             &escaping(path),
         );
         let before = tree(&world.eval_root);
@@ -492,7 +489,7 @@ fn editing_the_patch_file_executes_the_check_again() {
     let grade = |config| {
         grade_mutation_checks(
             &world.iteration_dir,
-            &GradingInstrument::frozen(config, &world.skill_dir),
+            &GradingInstrument::frozen(config, &world.evals_dir),
             false,
         )
         .unwrap()
@@ -504,7 +501,7 @@ fn editing_the_patch_file_executes_the_check_again() {
     assert_eq!((second.executed, second.reused), (0, 1));
 
     let worse = GOOD_TO_BAD.replace("+bad", "+worse");
-    write_file(&world.skill_dir.join("evals/patches/bad.patch"), &worse);
+    write_file(&world.evals_dir.join("patches/bad.patch"), &worse);
 
     let third = grade(config());
     assert_eq!((third.executed, third.reused), (1, 0));

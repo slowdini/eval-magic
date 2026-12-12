@@ -103,7 +103,7 @@ fn evals_with(command: &str, extra: serde_json::Value) -> EvalsConfig {
 }
 
 /// Run every command check in `config` against the iteration, resolving
-/// held-out setup files from `skill_dir`. No live tree, so nothing refreshes.
+/// held-out setup files from `<skill_dir>/evals`. No live suite, so nothing refreshes.
 fn grade_frozen(
     iteration_dir: &Path,
     config: EvalsConfig,
@@ -112,7 +112,7 @@ fn grade_frozen(
 ) -> CheckSummary {
     grade_command_checks(
         iteration_dir,
-        &GradingInstrument::frozen(config, skill_dir),
+        &GradingInstrument::frozen(config, &skill_dir.join("evals")),
         overwrite,
     )
     .unwrap()

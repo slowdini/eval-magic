@@ -45,7 +45,8 @@ fn setup_files_for_an_assertion_added_after_the_run_come_from_the_live_tree() {
     .unwrap();
     fs::write(live_dir.join("evals/holdout/secret.txt"), "held out").unwrap();
 
-    let instrument = resolve_grading_instrument(&frozen_dir, &live_dir).unwrap();
+    let instrument =
+        resolve_grading_instrument(&frozen_dir.join("evals"), &live_dir.join("evals")).unwrap();
     let summary = grade_command_checks(&iteration_dir, &instrument, false).unwrap();
 
     assert_eq!(summary.executed, 1);

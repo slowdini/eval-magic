@@ -31,7 +31,8 @@ fn suite(expected: &str) -> String {
 
 /// The directories one task is graded in.
 struct World {
-    skill_dir: PathBuf,
+    /// The suite directory: mutant and reference sources resolve beneath it.
+    evals_dir: PathBuf,
     iteration_dir: PathBuf,
     eval_root: PathBuf,
 }
@@ -54,17 +55,17 @@ impl World {
 /// A skill with a bad and a good replacement file, and a finished task whose `src/lib.txt` holds
 /// `good`.
 fn world(root: &Path) -> World {
-    let skill_dir = root.join("skill");
+    let evals_dir = root.join("skill/evals");
     let iteration_dir = root.join("iteration-1");
     let eval_root = iteration_dir.join("env-g1-with_skill");
-    fs::create_dir_all(skill_dir.join("evals/mutants")).unwrap();
-    fs::create_dir_all(skill_dir.join("evals/reference")).unwrap();
-    fs::write(skill_dir.join("evals/mutants/bad.txt"), "bad").unwrap();
-    fs::write(skill_dir.join("evals/reference/good.txt"), "good").unwrap();
+    fs::create_dir_all(evals_dir.join("mutants")).unwrap();
+    fs::create_dir_all(evals_dir.join("reference")).unwrap();
+    fs::write(evals_dir.join("mutants/bad.txt"), "bad").unwrap();
+    fs::write(evals_dir.join("reference/good.txt"), "good").unwrap();
     fs::create_dir_all(eval_root.join("src")).unwrap();
     fs::write(eval_root.join("src/lib.txt"), "good").unwrap();
     let world = World {
-        skill_dir,
+        evals_dir,
         iteration_dir,
         eval_root,
     };

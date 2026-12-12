@@ -21,7 +21,7 @@ pub(crate) fn run_snapshot(args: SnapshotArgs) -> anyhow::Result<()> {
     let label = args.label.unwrap_or_else(|| "baseline".to_string());
     let reference = args.reference.as_deref();
 
-    let evals_path = ctx.skill_subdir.join("evals/evals.json");
+    let evals_path = ctx.evals_dir.join("evals.json");
     let (skill_names, multi_skill) =
         if evals_path.exists() {
             let value: serde_json::Value = serde_json::from_str(&fs::read_to_string(&evals_path)?)?;

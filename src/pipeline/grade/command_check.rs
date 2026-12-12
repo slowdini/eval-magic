@@ -157,14 +157,14 @@ fn grade_command_check(
     Ok(())
 }
 
-/// Resolve one `setup_files` entry to its source under `<skill_dir>/evals`.
+/// Resolve one `setup_files` entry to its source under the suite directory `evals_dir`.
 /// Injection and the cache digest share this, so they see the same files.
 pub(super) fn resolve_setup_source(
     relative: &str,
-    skill_dir: &Path,
+    evals_dir: &Path,
 ) -> Result<PathBuf, PipelineError> {
     validate_setup_relative("command_check setup path", relative)?;
-    let source = skill_dir.join("evals").join(relative);
+    let source = evals_dir.join(relative);
     if !source.exists() {
         return Err(PipelineError::Message(format!(
             "command-check setup file not found during grading: {}",
@@ -192,11 +192,11 @@ impl Injection {
     pub(super) fn inject(
         &mut self,
         check: &AssertionCommandCheck,
-        skill_dir: &Path,
+        evals_dir: &Path,
         eval_root: &Path,
     ) -> Result<(), PipelineError> {
         for relative in check.setup_files.as_deref().unwrap_or(&[]) {
-            let source = resolve_setup_source(relative, skill_dir)?;
+            let source = resolve_setup_source(relative, evals_dir)?;
             self.copy_entry(&source, &eval_root.join(relative))?;
         }
         Ok(())
