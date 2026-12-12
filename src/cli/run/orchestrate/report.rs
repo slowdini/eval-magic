@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::adapters::{CliDispatchContext, adapter_for};
 use crate::cli::command_target_args;
-use crate::core::{Assertion, RunContext};
+use crate::core::{Assertion, BootstrapScope, RunContext};
 use crate::pipeline::grade::judge_sample_count;
 
 use super::super::statistics::{
@@ -206,6 +206,11 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
     if opts.neutral_prompt {
         println!(
             "  prompt: neutral (--neutral-prompt) — no eval framing, overlay list or staged identifier in the prompt; staged skills keep their real names (eval-magic docs isolation)"
+        );
+    }
+    if ctx.bootstrap_path.is_some() && opts.bootstrap_scope == BootstrapScope::Treatment {
+        println!(
+            "  bootstrap: treatment arms only (--bootstrap-scope treatment) — a condition without the treatment gets no session-start context"
         );
     }
     if opts.guard_armed() {

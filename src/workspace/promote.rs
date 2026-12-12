@@ -453,7 +453,13 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
     let codebase_rows = codebase_rows(conditions);
     let skill_source_row = skill_source_row(conditions);
 
-    let lines = [
+    // Only a run that had a bootstrap gets the row, so a baseline promoted from a run without one
+    // reads exactly as it always has.
+    let bootstrap_scope_row = conditions
+        .and_then(|c| c.bootstrap_scope)
+        .map(|scope| format!("| Bootstrap scope | {} |", scope.as_str()));
+
+    let mut lines = vec![
         format!("# Baseline — {}", opts.skill_name),
         String::new(),
         "Committed reference output from a canonical eval run. Regenerate with".to_string(),
@@ -473,6 +479,9 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
         format!("| Iteration | iteration-{} |", opts.iteration),
         format!("| Harness | {harness} |"),
         format!("| Guard armed | {guard_armed} |"),
+    ];
+    lines.extend(bootstrap_scope_row);
+    lines.extend([
         format!("| Agent model | {agent_model} |"),
         format!("| Judge model | {judge_model} |"),
         format!("| Responder model | {responder_model} |"),
@@ -493,7 +502,7 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
         "- `NOTES.md` — operator-authored observations for this baseline (never overwritten by promote)."
             .to_string(),
         String::new(),
-    ];
+    ]);
     format!("{}\n", lines.join("\n"))
 }
 

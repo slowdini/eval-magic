@@ -2,15 +2,16 @@ use std::fs;
 use std::path::Path;
 
 use crate::adapters::adapter_for;
-use crate::core::AvailableSkill;
+use crate::core::{AvailableSkill, BootstrapScope};
 
-use super::{DispatchTaskOpts, RunError, is_truthy, redact_skill_from_bootstrap};
+use super::{DispatchTaskOpts, RunError, redact_skill_from_bootstrap};
 
 pub(super) fn render_skill_block(
     opts: &DispatchTaskOpts<'_>,
     skill_path: Option<&str>,
     staged_skill_path: Option<&str>,
     staged_skills: &[AvailableSkill],
+    bootstrap_delivered: bool,
 ) -> Result<String, RunError> {
     if let Some(skills) = opts.skills {
         if skills.is_empty() {
@@ -90,7 +91,7 @@ pub(super) fn render_skill_block(
         .join("\n"));
     }
 
-    if opts.neutral_prompt || !staged_skills.is_empty() || is_truthy(opts.bootstrap_content) {
+    if opts.neutral_prompt || !staged_skills.is_empty() || bootstrap_delivered {
         // In a realistic skill-absent arm, the available-skills block already
         // communicates the environment; extra commentary would announce the eval.
         Ok(String::new())
@@ -114,10 +115,16 @@ pub(super) fn render_overlay_files_block(files: &[String]) -> String {
     }
 }
 
+/// The bootstrap content this condition's prompt carries, if any: the file as given to a
+/// condition that loads the treatment; for a skill-free condition, the file with every treatment
+/// bullet redacted, or nothing at all under [`BootstrapScope::Treatment`].
 pub(super) fn effective_bootstrap(
     opts: &DispatchTaskOpts<'_>,
     skill_absent: bool,
 ) -> Option<String> {
+    if skill_absent && opts.bootstrap_scope == BootstrapScope::Treatment {
+        return None;
+    }
     match opts.bootstrap_content {
         Some(content) if !content.is_empty() => Some(if skill_absent {
             opts.treatment_names.map_or_else(

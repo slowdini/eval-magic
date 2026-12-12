@@ -102,6 +102,7 @@ pub(super) fn write_dispatch(
         harness_descriptor_digest: Some(crate::adapters::registry::descriptor_digest(ctx.harness)),
         guard_armed: Some(opts.guard_armed()),
         neutral_prompt: opts.neutral_prompt,
+        bootstrap_scope: ctx.bootstrap_path.is_some().then_some(opts.bootstrap_scope),
         harness_descriptor_acknowledged: Vec::new(),
     };
     write_json(&r.iteration_dir.join("conditions.json"), &conditions)?;
@@ -272,6 +273,7 @@ pub(super) fn write_dispatch(
                         outputs_dir: &outputs_dir_str,
                         cond_dir: &run_dir_str,
                         bootstrap_content: staged.bootstrap_content.as_deref(),
+                        bootstrap_scope: opts.bootstrap_scope,
                         skill_name: &ctx.skill_name,
                         available_skills: available_skills.clone(),
                         harness: ctx.harness,

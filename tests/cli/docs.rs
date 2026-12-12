@@ -216,6 +216,23 @@ fn docs_isolation_documents_the_neutral_prompt() {
 }
 
 #[test]
+fn docs_isolation_documents_the_bootstrap_scope() {
+    skill_eval()
+        .args(["docs", "isolation"])
+        .assert()
+        .success()
+        .stdout(contains("## Session-start context and its scope"))
+        .stdout(contains("--bootstrap-scope treatment"))
+        .stdout(contains("bootstrap_scope"));
+
+    let help = skill_eval().args(["run", "--help"]).assert().success();
+    let help = String::from_utf8_lossy(&help.get_output().stdout).into_owned();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("--bootstrap-scope <SCOPE>"), "{help}");
+    assert!(help.contains("[possible values: all, treatment]"), "{help}");
+}
+
+#[test]
 fn docs_isolation_explains_nested_codex_sandboxes_and_remedies() {
     skill_eval()
         .args(["docs", "isolation"])

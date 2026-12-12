@@ -2,6 +2,7 @@ use super::*;
 use serde_json::Value;
 use tempfile::TempDir;
 
+mod bootstrap_provenance;
 mod guard_provenance;
 
 /// Write `body` to `path`, creating parent dirs.

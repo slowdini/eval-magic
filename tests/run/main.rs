@@ -12,6 +12,7 @@ mod helpers;
 mod agent_env;
 mod antigravity;
 mod baseline_commit;
+mod bootstrap_scope;
 mod byoh;
 mod calibrate;
 mod claude_cli;

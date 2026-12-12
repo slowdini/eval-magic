@@ -96,6 +96,7 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
         },
         baseline: None,
         bootstrap: None,
+        bootstrap_scope: None,
         dry_run: false,
         no_stage: false,
         guard: false,

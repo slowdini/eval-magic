@@ -899,6 +899,11 @@ pub struct ConditionsRecord {
     /// flag (or before it existed) reads as framed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub neutral_prompt: bool,
+    /// Which conditions received the `--bootstrap` file (`run --bootstrap-scope`). Present exactly
+    /// when the run had one, so its absence also says no bootstrap was inlined (or the record
+    /// predates the field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bootstrap_scope: Option<BootstrapScope>,
     /// Descriptor digests the operator accepted with `--accept-harness-drift` after a deliberate
     /// edit mid-iteration. A digest listed here no longer raises the drift warning. Omitted when
     /// empty, so a record written before this field existed round-trips unchanged.
@@ -912,6 +917,42 @@ pub struct ConditionsRecord {
 pub enum Mode {
     NewSkill,
     Revision,
+}
+
+/// Which conditions receive the `run --bootstrap` file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BootstrapScope {
+    /// Every condition: a skill-free arm gets the file with the treatment's bullets redacted.
+    #[default]
+    All,
+    /// Only a condition that loads the treatment skill set. A skill-free arm gets no
+    /// `<session-start-context>` block, so its prompt reads as one built without `--bootstrap`.
+    Treatment,
+}
+
+impl BootstrapScope {
+    /// The `--bootstrap-scope` value, which is also the serialized form.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BootstrapScope::All => "all",
+            BootstrapScope::Treatment => "treatment",
+        }
+    }
+}
+
+impl std::str::FromStr for BootstrapScope {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "all" => Ok(BootstrapScope::All),
+            "treatment" => Ok(BootstrapScope::Treatment),
+            other => Err(format!(
+                "unknown bootstrap scope '{other}': expected 'all' or 'treatment'"
+            )),
+        }
+    }
 }
 
 /// One tool call captured from a run transcript.

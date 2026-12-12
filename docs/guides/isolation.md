@@ -338,6 +338,35 @@ direct one. Aliases are the ordinary case rather than an evasion: on macOS `$TMP
 `/var`, itself a link to `/private/var`, so a dispatch that builds an absolute path from its own
 environment spells one directory a different way than the runner recorded it.
 
+## Session-start context and its scope
+
+`eval-magic run --bootstrap <file>` inlines a Markdown file at the top of a dispatch prompt,
+inside a `<session-start-context>` block, standing in for what a SessionStart hook would inject.
+By default (`--bootstrap-scope all`) every condition receives it. A condition that does not load
+the treatment receives a copy with each treatment skill's bullet removed (a line such as
+``* **`my-skill`**`` and its indented continuation lines); any other text about the treatment
+still reaches that arm.
+
+When the file belongs to the treatment, the control should not see it at all. A whole-plugin eval
+is the usual case: its bootstrap is the plugin's own session-start text, and its control is
+meant to have no plugin. Delivering the file to that control makes it a partial plugin run, and
+the control shifts every time the bootstrap is revised. `--bootstrap-scope treatment` gives the
+file only to conditions that load the treatment skill set:
+
+| Mode | Gets the bootstrap under `--bootstrap-scope treatment` |
+| --- | --- |
+| `new-skill` | `with_skill` only |
+| `revision` | `old_skill` and `new_skill`, since each loads a version of the treatment |
+
+A condition without the treatment then carries no `<session-start-context>` block, and its prompt
+reads exactly as a run without `--bootstrap` would build it, including the `No skill is loaded.`
+line when it has no inventory. The scope works with `--neutral-prompt`, with a multi-skill
+treatment and with `--no-stage`, where the treatment is inlined rather than staged.
+
+`conditions.json` records `bootstrap_scope` (`all` or `treatment`) whenever the run had a
+bootstrap, and `promote-baseline` adds a `Bootstrap scope` row to `BASELINE.md`. A run without
+`--bootstrap` records neither; `--bootstrap-scope` without `--bootstrap` is rejected.
+
 ## Neutral dispatch prompt
 
 By default the dispatch prompt tells both arms that the task is a skill evaluation, lists the
