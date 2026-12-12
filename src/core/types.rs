@@ -660,6 +660,13 @@ pub struct SkillSource {
     pub eval_owner: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<Vec<SkillSourceEntry>>,
+    /// The suite the run measured when `--evals-dir` placed it outside every skill:
+    /// `name` is the suite directory's name, and the source is that directory. No
+    /// member owns such a suite, so `eval_owner` is absent; for a multi-skill suite
+    /// the flattened fields describe its first member, and `skills` is the roster.
+    /// Absent for a suite in a skill's own `evals/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite: Option<SkillSourceEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

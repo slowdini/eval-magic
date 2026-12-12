@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 mod calibration;
 mod codebase;
+mod evals_dir;
 mod overwrite;
 
 fn repo_root() -> &'static Path {

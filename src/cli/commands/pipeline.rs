@@ -36,6 +36,7 @@ fn run_step(step: &run::steps::StepCommand) -> anyhow::Result<()> {
     let common = CommonArgs {
         skill_dir: step.skill_dir.clone(),
         skill: step.skill.clone(),
+        evals_dir: step.evals_dir.clone(),
         iteration: Some(step.iteration),
         mode: None,
         harness: Some(step.harness.name().to_string()),
@@ -73,6 +74,7 @@ pub(crate) fn run_ingest(args: IngestArgs) -> anyhow::Result<()> {
     let steps = run::steps::build_ingest_commands(&run::steps::StepParams {
         skill_dir: args.common.skill_dir.as_deref(),
         skill: args.common.skill.as_deref(),
+        evals_dir: args.common.evals_dir.as_deref(),
         iteration,
         harness: ctx.harness,
         workspace_dir: args.common.workspace_dir.as_deref(),
@@ -113,6 +115,7 @@ pub(crate) fn run_finalize(args: CommonArgs) -> anyhow::Result<()> {
     let steps = run::steps::build_finalize_commands(&run::steps::StepParams {
         skill_dir: args.skill_dir.as_deref(),
         skill: args.skill.as_deref(),
+        evals_dir: args.evals_dir.as_deref(),
         iteration,
         harness: ctx.harness,
         workspace_dir: args.workspace_dir.as_deref(),
@@ -264,9 +267,18 @@ pub(crate) fn run_detect_stray_writes(args: CommonArgs) -> anyhow::Result<()> {
 /// instrument, not the treatment. Live-source detection is the other exception —
 /// it needs the live path precisely because that is what it is looking for.
 fn graded_evals_dir(ctx: &RunContext, iteration_dir: &Path) -> PathBuf {
-    let copied = iteration_dir.join(".skills").join(&ctx.skill_name);
+    // A standalone suite (`--evals-dir`) is frozen on its own; a skill's suite
+    // inside that skill's copy.
+    let copied = if ctx.suite_name.is_some() {
+        crate::core::layout::suite_copy_dir(iteration_dir)
+    } else {
+        iteration_dir
+            .join(".skills")
+            .join(&ctx.skill_name)
+            .join("evals")
+    };
     if copied.is_dir() {
-        copied.join("evals")
+        copied
     } else {
         ctx.evals_dir.clone()
     }

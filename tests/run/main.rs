@@ -31,6 +31,7 @@ mod diff_scope;
 mod env_layout;
 mod env_prep;
 mod env_setup;
+mod evals_dir;
 mod git_isolation;
 mod grouping;
 mod guard_policy;

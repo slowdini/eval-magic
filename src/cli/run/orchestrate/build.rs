@@ -56,6 +56,13 @@ pub(super) fn write_dispatch(
         path.as_deref().map(|p| artifact_path(Path::new(p)))
     };
     let multi_skill = r.skill.multi;
+    // The single skill the scalar prompt and record fields name. A standalone multi-skill suite
+    // has none; every place that reads this is then on the roster path instead.
+    let subject = r
+        .skill
+        .subject()
+        .or_else(|| r.skill.treatments.first().map(|skill| skill.name.as_str()))
+        .expect("a treatment has at least one member");
     let treatment_names = r
         .skill
         .treatments
@@ -159,7 +166,7 @@ pub(super) fn write_dispatch(
                 Some(slug) if adapter_for(ctx.harness).advertises_staged_slug_name() => {
                     slug.to_string()
                 }
-                _ => ctx.skill_name.clone(),
+                _ => subject.to_string(),
             };
             skills.push(AvailableSkill {
                 name,
@@ -274,7 +281,7 @@ pub(super) fn write_dispatch(
                         cond_dir: &run_dir_str,
                         bootstrap_content: staged.bootstrap_content.as_deref(),
                         bootstrap_scope: opts.bootstrap_scope,
-                        skill_name: &ctx.skill_name,
+                        skill_name: subject,
                         available_skills: available_skills.clone(),
                         harness: ctx.harness,
                         run_tag: Some(&r.run_tag),
@@ -303,7 +310,7 @@ pub(super) fn write_dispatch(
     fs::write(
         &manifest_path,
         build_manifest(
-            &ctx.skill_name,
+            ctx.suite_label(),
             r.mode,
             r.baseline.as_deref(),
             r.iteration,
@@ -328,7 +335,7 @@ pub(super) fn write_dispatch(
         "skill_name": if multi_skill {
             json!(r.skill.treatments.iter().map(|skill| &skill.name).collect::<Vec<_>>())
         } else {
-            json!(ctx.skill_name)
+            json!(subject)
         },
         "iteration": r.iteration,
         "run_nonce": r.run_nonce,
@@ -425,7 +432,11 @@ pub(super) fn write_dispatch(
         .collect::<Vec<_>>();
     let runbook = build_runbook(&RunbookContext {
         harness: ctx.harness,
-        skill_name: &ctx.skill_name,
+        skill_name: ctx.suite_label(),
+        suite_treatment: ctx
+            .suite_name
+            .is_some()
+            .then_some(treatment_names.as_slice()),
         iteration: r.iteration,
         iteration_dir: &r.iteration_dir,
         mode: r.mode,

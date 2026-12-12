@@ -8,7 +8,7 @@ pub(super) const ABOUT: &str = "Check a rubric's lower levels against hand-writt
 
 pub(super) const LONG_ABOUT: &str = "Check a rubric's lower levels against hand-written outputs.
 
-Judge a supplied record against the level you expect for it, so a rubric's lower levels can be tested without waiting for a real run to land on them. Each fixture is a JSON file in `<skill>/evals/calibration/` naming an eval, one of its `rubric_judge` assertions, the points the judge should award, and the final message (optionally the tool calls and a patch file) to judge. `calibrate` builds the judge prompt `grade` would build for a run with that record, dispatches it through the harness, judge model and sample count the iteration was prepared with, and compares every verdict with the expected points.
+Judge a supplied record against the level you expect for it, so a rubric's lower levels can be tested without waiting for a real run to land on them. Each fixture is a JSON file in `<skill>/evals/calibration/` (or `<evals-dir>/calibration/`) naming an eval, one of its `rubric_judge` assertions, the points the judge should award, and the final message (optionally the tool calls and a patch file) to judge. `calibrate` builds the judge prompt `grade` would build for a run with that record, dispatches it through the harness, judge model and sample count the iteration was prepared with, and compares every verdict with the expected points.
 
 Requires a prepared iteration: run `eval-magic run` first; `--iteration` defaults to the latest. Dispatch, ingest and grading are not required. Assertions and the task prompt are read from the live `evals.json`, so an edited rubric is judged as edited.
 

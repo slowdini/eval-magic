@@ -47,15 +47,27 @@ impl Serialize for Harness {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunContext {
     pub skill_dir: PathBuf,
+    /// The workspace namespace (`<workspace_root>/<skill_name>/iteration-N`). For a suite in a
+    /// skill's own `evals/` this is that skill's name; for a standalone suite (`suite_name`) it
+    /// is the suite's directory name plus a digest of its path, so it names the suite rather than
+    /// any one of its skills.
     pub skill_name: String,
+    /// The skill whose `evals/` holds the suite. With a standalone suite no skill does, and this
+    /// is the skills directory itself: every reader that needs one skill handles `suite_name`
+    /// first.
     pub skill_subdir: PathBuf,
     pub sibling_skill_names: Vec<String>,
     pub stage_siblings: bool,
     /// The suite directory: the one holding `evals.json` and every file the suite
     /// references by a relative path (overlays, setup and mutation sources, plans,
     /// calibration fixtures, the promoted `baseline/`). Every suite lookup reads it
-    /// from here: `<skill_subdir>/evals`.
+    /// from here: `<skill_subdir>/evals`, or the `--evals-dir` given.
     pub evals_dir: PathBuf,
+    /// The suite's own name when `--evals-dir` named a suite that belongs to no single skill (a
+    /// plugin-level suite): its directory's name. Its `skill_name` is then the whole treatment
+    /// roster, no member owns it, and reports and the promoted baseline name it. `None` for a
+    /// skill's own `evals/`.
+    pub suite_name: Option<String>,
     pub workspace_root: PathBuf,
     pub stage_root: PathBuf,
     pub bootstrap_path: Option<PathBuf>,
@@ -78,6 +90,9 @@ pub struct RunContext {
 pub struct DetectInput {
     pub skill_dir: Option<String>,
     pub skill: Option<String>,
+    /// `--evals-dir`: a suite directory outside every skill. Needs `skill_dir` and excludes
+    /// `skill`.
+    pub evals_dir: Option<String>,
     pub bootstrap: Option<String>,
     pub workspace_dir: Option<String>,
     pub harness: Option<Harness>,
@@ -106,6 +121,16 @@ pub enum ContextError {
     SkillNotFound(String),
     #[error("--bootstrap file not found: {0}")]
     BootstrapNotFound(String),
+    #[error("--evals-dir is not a directory: {0}")]
+    EvalsDirNotDirectory(String),
+    #[error(
+        "--evals-dir needs --skill-dir: the suite's skill_name names skills, and --skill-dir is where they are"
+    )]
+    EvalsDirNeedsSkillDir,
+    #[error(
+        "--evals-dir and --skill are mutually exclusive: a suite given by --evals-dir belongs to no single skill, and its skill_name lists the treatment"
+    )]
+    EvalsDirWithSkill,
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -286,11 +311,14 @@ fn legacy_workspace_notice(cwd: &Path, workspace_root: &Path) -> Option<String> 
 /// single skill selected from `--skill <path-or-name>` / the current directory,
 /// validates `SKILL.md`, an optional existing `--bootstrap`, and defaults the
 /// workspace/stage roots from the current directory.
-pub fn detect_run_context(input: DetectInput) -> Result<RunContext, ContextError> {
-    let cwd = input.cwd.map_or_else(std::env::current_dir, Ok)?;
+pub fn detect_run_context(mut input: DetectInput) -> Result<RunContext, ContextError> {
+    let cwd = input.cwd.take().map_or_else(std::env::current_dir, Ok)?;
     // Every root below derives from this one path, so resolving the alias here
     // is what keeps a run's paths and an agent's paths comparable at all.
     let cwd = crate::core::fs::real_path(&cwd)?;
+    if let Some(evals_dir) = input.evals_dir.take() {
+        return detect_suite_context(&cwd, &evals_dir, input);
+    }
     let (skill_dir, skill_name, skill_subdir, sibling_skill_names, stage_siblings) =
         match input.skill_dir {
             Some(skill_dir_raw) => {
@@ -330,35 +358,8 @@ pub fn detect_run_context(input: DetectInput) -> Result<RunContext, ContextError
         return Err(ContextError::SkillNotFound(skill_md.display().to_string()));
     }
 
-    let bootstrap_path = match input.bootstrap {
-        Some(raw) => {
-            let resolved = absolutize(&cwd, &raw)?;
-            if !resolved.exists() {
-                return Err(ContextError::BootstrapNotFound(
-                    resolved.display().to_string(),
-                ));
-            }
-            Some(resolved)
-        }
-        None => None,
-    };
-
-    // The eval home derives from the skill directory, not the cwd: artifacts
-    // belong to the skill under test, not to wherever the operator was standing.
-    let (workspace_root, warnings) = match input.workspace_dir {
-        Some(raw) => (absolutize(&cwd, &raw)?, Vec::new()),
-        None => {
-            let root = absolutize(&cwd, &default_workspace_root(&skill_dir).to_string_lossy())?;
-            let warnings = legacy_workspace_notice(&cwd, &root)
-                .map(|notice| vec![notice])
-                .unwrap_or_default();
-            (root, warnings)
-        }
-    };
-    let stage_root = cwd;
-
-    let harness = input.harness.unwrap_or_default();
-
+    let bootstrap_path = resolve_bootstrap(&cwd, input.bootstrap)?;
+    let (workspace_root, warnings) = resolve_workspace_root(&cwd, input.workspace_dir, &skill_dir)?;
     let evals_dir = skill_subdir.join("evals");
 
     Ok(RunContext {
@@ -368,13 +369,108 @@ pub fn detect_run_context(input: DetectInput) -> Result<RunContext, ContextError
         sibling_skill_names,
         stage_siblings,
         evals_dir,
+        suite_name: None,
         workspace_root,
-        stage_root,
+        stage_root: cwd,
         bootstrap_path,
-        harness,
+        harness: input.harness.unwrap_or_default(),
         harness_file: input.harness_file,
         warnings,
     })
+}
+
+/// [`detect_run_context`] for `--evals-dir`: a suite that lives in no skill's `evals/`.
+///
+/// `--skill-dir` supplies the skills and the suite's `skill_name` is the whole treatment, so no
+/// skill is selected here and none needs to own the suite. The suite owns the workspace
+/// namespace instead, named as [`workspace_slug`] names a skills directory: its directory name
+/// plus a digest of its path, which keeps two suites called `plugin` apart and keeps a suite from
+/// sharing a namespace with a skill of the same name.
+fn detect_suite_context(
+    cwd: &Path,
+    evals_dir_raw: &str,
+    input: DetectInput,
+) -> Result<RunContext, ContextError> {
+    if input.skill.is_some() {
+        return Err(ContextError::EvalsDirWithSkill);
+    }
+    let skill_dir_raw = input
+        .skill_dir
+        .as_deref()
+        .ok_or(ContextError::EvalsDirNeedsSkillDir)?;
+    let skill_dir = absolutize(cwd, skill_dir_raw)?;
+    if !skill_dir.is_dir() {
+        return Err(ContextError::SkillDirNotDirectory(
+            skill_dir.display().to_string(),
+        ));
+    }
+    let evals_dir = absolutize(cwd, evals_dir_raw)?;
+    if !evals_dir.is_dir() {
+        return Err(ContextError::EvalsDirNotDirectory(
+            evals_dir.display().to_string(),
+        ));
+    }
+    let suite_name = skill_name_from_dir(&evals_dir)?;
+    let bootstrap_path = resolve_bootstrap(cwd, input.bootstrap)?;
+    let (workspace_root, warnings) = resolve_workspace_root(cwd, input.workspace_dir, &skill_dir)?;
+
+    Ok(RunContext {
+        skill_name: workspace_slug(&evals_dir),
+        skill_subdir: skill_dir.clone(),
+        sibling_skill_names: enumerate_skill_children(&skill_dir)?,
+        stage_siblings: true,
+        skill_dir,
+        evals_dir,
+        suite_name: Some(suite_name),
+        workspace_root,
+        stage_root: cwd.to_path_buf(),
+        bootstrap_path,
+        harness: input.harness.unwrap_or_default(),
+        harness_file: input.harness_file,
+        warnings,
+    })
+}
+
+/// The `--bootstrap` file, absolutized, when one was given and exists.
+fn resolve_bootstrap(cwd: &Path, raw: Option<String>) -> Result<Option<PathBuf>, ContextError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let resolved = absolutize(cwd, &raw)?;
+    if !resolved.exists() {
+        return Err(ContextError::BootstrapNotFound(
+            resolved.display().to_string(),
+        ));
+    }
+    Ok(Some(resolved))
+}
+
+/// The eval home and any notice about how it resolved.
+///
+/// The eval home derives from the skill directory, not the cwd: artifacts belong to the skill
+/// under test, not to wherever the operator was standing.
+fn resolve_workspace_root(
+    cwd: &Path,
+    workspace_dir: Option<String>,
+    skill_dir: &Path,
+) -> Result<(PathBuf, Vec<String>), ContextError> {
+    Ok(match workspace_dir {
+        Some(raw) => (absolutize(cwd, &raw)?, Vec::new()),
+        None => {
+            let root = absolutize(cwd, &default_workspace_root(skill_dir).to_string_lossy())?;
+            let warnings = legacy_workspace_notice(cwd, &root)
+                .map(|notice| vec![notice])
+                .unwrap_or_default();
+            (root, warnings)
+        }
+    })
+}
+
+impl RunContext {
+    /// What reports call the suite: a standalone suite's own name, else the skill that owns it.
+    pub fn suite_label(&self) -> &str {
+        self.suite_name.as_deref().unwrap_or(&self.skill_name)
+    }
 }
 
 #[cfg(test)]

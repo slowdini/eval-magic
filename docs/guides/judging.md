@@ -105,7 +105,7 @@ treatment. They are the measuring instrument, and the loop above authors them fr
 evidence, after the dispatch they grade.
 
 So `grade` splits the file. `assertions` and `skill_should_trigger` come from the live
-`<skill>/evals/evals.json`, matched per eval id. Everything the run was defined by — `prompt`,
+`<skill>/evals/evals.json` (or `<evals-dir>/evals.json`), matched per eval id. Everything the run was defined by — `prompt`,
 `files`, `turns`, `plan_mode`, `codebase`, `guard`, `runs` — stays as the run captured it. An eval added after
 the run is different: this iteration never dispatched it, so `grade` warns and grades only the
 evals the iteration holds.

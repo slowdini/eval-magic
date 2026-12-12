@@ -39,6 +39,7 @@ pub struct StepCommand {
     pub kind: StepKind,
     pub skill_dir: Option<String>,
     pub skill: Option<String>,
+    pub evals_dir: Option<String>,
     pub iteration: u32,
     pub harness: Harness,
     pub workspace_dir: Option<String>,
@@ -49,6 +50,8 @@ pub struct StepCommand {
 pub struct StepParams<'a> {
     pub skill_dir: Option<&'a str>,
     pub skill: Option<&'a str>,
+    /// `--evals-dir`, for a suite that lives in no skill's own `evals/`.
+    pub evals_dir: Option<&'a str>,
     pub iteration: u32,
     pub harness: Harness,
     pub workspace_dir: Option<&'a str>,
@@ -63,6 +66,7 @@ impl StepParams<'_> {
             kind,
             skill_dir: self.skill_dir.map(str::to_string),
             skill: self.skill.map(str::to_string),
+            evals_dir: self.evals_dir.map(str::to_string),
             iteration: self.iteration,
             harness: self.harness,
             workspace_dir: self.workspace_dir.map(str::to_string),
@@ -147,6 +151,26 @@ mod tests {
         }
     }
 
+    /// A suite given by `--evals-dir` has to reach every stage, or a stage would look for the
+    /// suite in a skill's own `evals/` and the workspace namespace a skill would own.
+    #[test]
+    fn both_chains_thread_the_evals_dir_through_every_step() {
+        let params = StepParams {
+            skill: None,
+            evals_dir: Some("/repo/evals/plugin"),
+            ..params()
+        };
+        for steps in [
+            build_ingest_commands(&params),
+            build_finalize_commands(&params),
+        ] {
+            for step in &steps {
+                assert_eq!(step.evals_dir.as_deref(), Some("/repo/evals/plugin"));
+                assert_eq!(step.skill, None);
+            }
+        }
+    }
+
     #[test]
     fn ingest_forwards_overwrite_to_the_record_runs_step_only() {
         let steps = build_ingest_commands(&StepParams {
@@ -209,6 +233,7 @@ mod tests {
             kind: StepKind::Aggregate,
             skill_dir: None,
             skill: None,
+            evals_dir: None,
             iteration: 0,
             harness: Harness::resolve("claude-code").unwrap(),
             workspace_dir: None,

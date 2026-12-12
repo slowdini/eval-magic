@@ -4,6 +4,7 @@ use tempfile::TempDir;
 
 mod bootstrap_provenance;
 mod guard_provenance;
+mod suite_provenance;
 
 /// Write `body` to `path`, creating parent dirs.
 fn write(path: &Path, body: &str) {
@@ -14,6 +15,7 @@ fn write(path: &Path, body: &str) {
 struct Fixture {
     _tmp: TempDir,
     skill_subdir: PathBuf,
+    evals_dir: PathBuf,
     workspace_root: PathBuf,
     iteration_dir: PathBuf,
 }
@@ -33,6 +35,7 @@ fn fixture(iteration: u32) -> Fixture {
     fs::create_dir_all(&iteration_dir).unwrap();
     Fixture {
         _tmp: tmp,
+        evals_dir: skill_subdir.join("evals"),
         skill_subdir,
         workspace_root,
         iteration_dir,
@@ -44,6 +47,7 @@ fn opts<'a>(f: &'a Fixture, iteration: u32) -> PromoteOptions<'a> {
         workspace_root: &f.workspace_root,
         skill_name: "mr-review",
         skill_subdir: &f.skill_subdir,
+        evals_dir: &f.evals_dir,
         iteration,
         harness: Harness::resolve("claude-code").unwrap(),
         label: None,

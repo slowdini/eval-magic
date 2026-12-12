@@ -200,13 +200,17 @@
         },
         "eval_owner": {
           "type": "string",
-          "description": "CLI-selected skill that owns the eval definitions and workspace namespace. Present for multi-skill treatments."
+          "description": "CLI-selected skill that owns the eval definitions and workspace namespace. Present for multi-skill treatments whose suite is a skill's own evals/."
         },
         "skills": {
           "type": "array",
           "minItems": 1,
           "items": { "$ref": "#/definitions/skillSourceEntry" },
           "description": "Ordered resolved source and revision for every multi-skill treatment member."
+        },
+        "suite": {
+          "$ref": "#/definitions/skillSourceEntry",
+          "description": "The eval suite when --evals-dir placed it outside every skill: name is the suite directory's name, and the source fields describe that directory. No skill owns such a suite, so eval_owner is absent, and for a multi-skill suite the flattened fields describe its first treatment member. Absent for a suite in a skill's own evals/."
         }
       }
     },
