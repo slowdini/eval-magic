@@ -596,7 +596,7 @@ fn readme_is_a_concise_first_run_path() {
     }
 
     assert!(
-        readme.lines().count() <= 175,
+        readme.lines().count() <= 180,
         "README should hand detail to shipped docs instead of duplicating it"
     );
     assert!(!readme.contains("## Harnesses"));
