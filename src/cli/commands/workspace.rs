@@ -21,7 +21,7 @@ pub(crate) fn run_snapshot(args: SnapshotArgs) -> anyhow::Result<()> {
     let label = args.label.unwrap_or_else(|| "baseline".to_string());
     let reference = args.reference.as_deref();
 
-    let evals_path = ctx.skill_subdir.join("evals/evals.json");
+    let evals_path = ctx.evals_dir.join("evals.json");
     let (skill_names, multi_skill) =
         if evals_path.exists() {
             let value: serde_json::Value = serde_json::from_str(&fs::read_to_string(&evals_path)?)?;
@@ -35,7 +35,7 @@ pub(crate) fn run_snapshot(args: SnapshotArgs) -> anyhow::Result<()> {
                     if names.is_empty() || names.iter().any(|name| !unique.insert(name)) {
                         anyhow::bail!("skill_name list must be non-empty and contain unique names");
                     }
-                    if !names.contains(&ctx.skill_name) {
+                    if ctx.suite_name.is_none() && !names.contains(&ctx.skill_name) {
                         anyhow::bail!(
                             "eval owner '{}' must be listed in skill_name",
                             ctx.skill_name
@@ -43,8 +43,12 @@ pub(crate) fn run_snapshot(args: SnapshotArgs) -> anyhow::Result<()> {
                     }
                     (names, true)
                 }
+                // A standalone suite has no selected skill: its one name is the treatment.
+                SkillNames::One(name) if ctx.suite_name.is_some() => (vec![name], false),
                 SkillNames::One(_) => (vec![ctx.skill_name.clone()], false),
             }
+        } else if ctx.suite_name.is_some() {
+            anyhow::bail!("evals.json not found: {}", evals_path.display());
         } else {
             (vec![ctx.skill_name.clone()], false)
         };
@@ -59,10 +63,15 @@ pub(crate) fn run_snapshot(args: SnapshotArgs) -> anyhow::Result<()> {
             reference,
         )?
     } else {
+        // The skill to snapshot: the selected one, or a standalone suite's only member.
+        let skill_subdir = match ctx.suite_name {
+            Some(_) => ctx.skill_dir.join(&skill_names[0]),
+            None => ctx.skill_subdir.clone(),
+        };
         workspace::snapshot(
             &ctx.workspace_root,
             &ctx.skill_name,
-            &ctx.skill_subdir,
+            &skill_subdir,
             &label,
             reference,
         )?
@@ -71,10 +80,10 @@ pub(crate) fn run_snapshot(args: SnapshotArgs) -> anyhow::Result<()> {
     match reference {
         Some(reference) => println!(
             "Snapshotted {} at {reference} → {}",
-            ctx.skill_name,
+            ctx.suite_label(),
             dest.display()
         ),
-        None => println!("Snapshotted {} → {}", ctx.skill_name, dest.display()),
+        None => println!("Snapshotted {} → {}", ctx.suite_label(), dest.display()),
     }
     Ok(())
 }
@@ -89,6 +98,7 @@ pub(crate) fn run_promote_baseline(args: PromoteBaselineArgs) -> anyhow::Result<
         workspace_root: &ctx.workspace_root,
         skill_name: &ctx.skill_name,
         skill_subdir: &ctx.skill_subdir,
+        evals_dir: &ctx.evals_dir,
         iteration,
         harness: ctx.harness,
         label: args.label.as_deref(),
@@ -101,7 +111,7 @@ pub(crate) fn run_promote_baseline(args: PromoteBaselineArgs) -> anyhow::Result<
     let evidence = result.evidence_copied;
     println!(
         "Promoted baseline for {} → {} (benchmark.json + {n} grading file{} + {evidence} evidence bundle{} + BASELINE.md)",
-        ctx.skill_name,
+        ctx.suite_label(),
         result.baseline_dir.display(),
         if n == 1 { "" } else { "s" },
         if evidence == 1 { "" } else { "s" }

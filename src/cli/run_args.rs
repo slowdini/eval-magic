@@ -1,8 +1,10 @@
 //! Arguments and help text for preparing an eval run.
 
 use clap::Args;
+use clap::builder::TypedValueParser;
 
 use super::args::CommonArgs;
+use crate::core::BootstrapScope;
 
 /// `run` adds the build-time flags (mode/baseline selection, staging toggles,
 /// guard, bootstrap) on top of the common set.
@@ -23,8 +25,38 @@ pub(crate) struct RunArgs {
     /// hook would inject. It does NOT enumerate skills (the auto-built
     /// available-skills block is the single source of the skill list). Omit it and
     /// dispatches carry only that inventory.
+    ///
+    /// By default (`--bootstrap-scope all`) every condition gets the file, and a
+    /// condition without the treatment gets it with each treatment skill's bullet
+    /// redacted. See `--bootstrap-scope` to keep it out of a skill-free arm.
     #[arg(long)]
     pub bootstrap: Option<String>,
+    /// Which conditions receive the `--bootstrap` file: `all` (default) or `treatment`.
+    ///
+    /// `all` inlines it into every condition, redacting each treatment skill's
+    /// bullet from the copy a condition without the treatment receives. Text that
+    /// describes the treatment in any other form still reaches that arm.
+    ///
+    /// `treatment` gives the file only to the conditions that load the treatment
+    /// skill set: `with_skill` in `--mode new-skill`, both arms in `--mode
+    /// revision`, since each stages a version of it. A condition without the
+    /// treatment gets no `<session-start-context>` block at all, so its prompt
+    /// reads exactly as a run without `--bootstrap` would build it. Use it when the
+    /// bootstrap belongs to the treatment, such as a plugin's own session-start
+    /// text in a whole-plugin eval whose control has no plugin: the control then
+    /// stays fixed when the bootstrap is revised. Works with `--neutral-prompt`,
+    /// a multi-skill treatment and `--no-stage` (where the treatment is inlined
+    /// rather than staged). Requires `--bootstrap`. Recorded as `bootstrap_scope`
+    /// in `conditions.json` whenever a bootstrap is given, and in the provenance
+    /// table `promote-baseline` writes to `BASELINE.md`.
+    #[arg(
+        long,
+        value_name = "SCOPE",
+        requires = "bootstrap",
+        value_parser = clap::builder::PossibleValuesParser::new(["all", "treatment"])
+            .map(|value| value.parse::<BootstrapScope>().expect("a listed scope parses"))
+    )]
+    pub bootstrap_scope: Option<BootstrapScope>,
     /// Print the run plan and exit, writing nothing.
     ///
     /// Validates the configuration and resolves the codebase, overlays and

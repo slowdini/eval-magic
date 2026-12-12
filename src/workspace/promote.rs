@@ -28,8 +28,12 @@ use source_row::multi_skill_source_row;
 /// Inputs for [`promote_baseline`]. Borrowed for the duration of the call.
 pub struct PromoteOptions<'a> {
     pub workspace_root: &'a Path,
+    /// The workspace namespace the iteration lives under.
     pub skill_name: &'a str,
     pub skill_subdir: &'a Path,
+    /// The suite directory to promote into when the iteration recorded neither a skill nor a
+    /// suite: the baseline lands in `<evals_dir>/baseline`.
+    pub evals_dir: &'a Path,
     pub iteration: u32,
     pub harness: Harness,
     pub label: Option<&'a str>,
@@ -110,13 +114,21 @@ pub fn promote_baseline(opts: &PromoteOptions) -> Result<PromoteResult, Workspac
         .map(|entry| entry.name.as_str())
         .collect();
 
-    // The baseline belongs to the skill this iteration measured, which the run
-    // recorded. Deriving it from the operator's current selection instead would
-    // write one skill's baseline into another whenever the two disagree — and the
-    // operator can promote from anywhere, long after the run.
-    let skill_subdir = recorded_skill_subdir(Some(&conditions))?
-        .unwrap_or_else(|| opts.skill_subdir.to_path_buf());
-    let baseline_dir = skill_subdir.join("evals").join("baseline");
+    // The baseline belongs to the suite this iteration measured, which the run
+    // recorded: a standalone suite itself, else the skill whose `evals/` holds it.
+    // Deriving it from the operator's current selection instead would write one
+    // suite's baseline into another whenever the two disagree — and the operator
+    // can promote from anywhere, long after the run.
+    let (baseline_dir, head_dir) = match recorded_suite_dir(&conditions)? {
+        Some(suite) => (suite.join("baseline"), suite),
+        None => match recorded_skill_subdir(Some(&conditions))? {
+            Some(skill_subdir) => (skill_subdir.join("evals").join("baseline"), skill_subdir),
+            None => (
+                opts.evals_dir.join("baseline"),
+                opts.skill_subdir.to_path_buf(),
+            ),
+        },
+    };
     let grading_dir = baseline_dir.join("grading");
     let evidence_dir = baseline_dir.join("evidence");
     fs::create_dir_all(&grading_dir)?;
@@ -129,13 +141,13 @@ pub fn promote_baseline(opts: &PromoteOptions) -> Result<PromoteResult, Workspac
     let (evidence_copied, missing_evidence) =
         copy_evidence(&iteration_dir, &condition_names, &evidence_dir)?;
 
-    let head = git_head(&skill_subdir);
+    let head = git_head(&head_dir);
     fs::write(
         baseline_dir.join("BASELINE.md"),
         provenance(opts, Some(&conditions), &head),
     )?;
 
-    let notes = write_or_retain_notes(&baseline_dir, opts)?;
+    let notes = write_or_retain_notes(&baseline_dir, opts, baseline_name(opts, Some(&conditions)))?;
 
     // Mark the iteration as committed so `teardown` can safely reclaim its
     // workspace — without this marker teardown preserves it as uncommitted.
@@ -163,6 +175,7 @@ pub fn promote_baseline(opts: &PromoteOptions) -> Result<PromoteResult, Workspac
 fn write_or_retain_notes(
     baseline_dir: &Path,
     opts: &PromoteOptions,
+    name: &str,
 ) -> Result<NotesStatus, WorkspaceError> {
     let notes_path = baseline_dir.join("NOTES.md");
     if notes_path.exists() {
@@ -173,7 +186,7 @@ fn write_or_retain_notes(
         format!(
             "# Notes — {}\n\nPromoted from iteration-{} at {}.\n\nRecord operator observations \
              for this baseline here (judge quirks, flaky evals, context for the deltas).\n",
-            opts.skill_name,
+            name,
             opts.iteration,
             now_iso8601(),
         ),
@@ -299,6 +312,67 @@ fn label(value: &impl Serialize) -> String {
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// The standalone suite directory the run recorded (`--evals-dir`), when it recorded one. Like a
+/// recorded skill, one that has since moved is a hard failure.
+fn recorded_suite_dir(conditions: &ConditionsRecord) -> Result<Option<PathBuf>, WorkspaceError> {
+    let Some(suite) = conditions
+        .skill_source
+        .as_ref()
+        .and_then(|skill| skill.suite.as_ref())
+    else {
+        return Ok(None);
+    };
+    let recorded = suite
+        .source
+        .resolved_path
+        .as_deref()
+        .unwrap_or(&suite.source.source);
+    let path = PathBuf::from(recorded);
+    if !path.is_dir() {
+        return Err(WorkspaceError::Message(format!(
+            "the eval suite this iteration measured is no longer at {recorded}. Restore it, or \
+             promote from a workspace whose run recorded the suite you mean."
+        )));
+    }
+    Ok(Some(path))
+}
+
+/// What the baseline is a baseline of: a recorded standalone suite's name, else the skill.
+fn baseline_name<'a>(
+    opts: &'a PromoteOptions,
+    conditions: Option<&'a ConditionsRecord>,
+) -> &'a str {
+    conditions
+        .and_then(|c| c.skill_source.as_ref())
+        .and_then(|skill| skill.suite.as_ref())
+        .map_or(opts.skill_name, |suite| suite.name.as_str())
+}
+
+/// The provenance-table row naming a standalone suite (`--evals-dir`), or nothing for a suite in
+/// a skill's own `evals/`, which the skill-source row already covers.
+fn suite_row(conditions: Option<&ConditionsRecord>) -> Option<String> {
+    let suite = conditions
+        .and_then(|c| c.skill_source.as_ref())
+        .and_then(|skill| skill.suite.as_ref())?;
+    let source = &suite.source;
+    let mut cell = format!(
+        "{}: {}",
+        suite.name,
+        source.resolved_path.as_deref().unwrap_or(&source.source)
+    );
+    if let Some(revision) = &source.revision {
+        let short: String = revision.chars().take(7).collect();
+        cell.push_str(&format!(" ({short})"));
+    }
+    if source.dirty {
+        cell.push_str(" — uncommitted changes were in what ran");
+    }
+    if let Some(origin) = &source.origin_url {
+        cell.push_str(&format!("; origin {origin}"));
+    }
+    Some(format!("| Eval suite | {cell} |"))
 }
 
 /// The skill directory the run recorded, when it recorded one.
@@ -453,8 +527,14 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
     let codebase_rows = codebase_rows(conditions);
     let skill_source_row = skill_source_row(conditions);
 
-    let lines = [
-        format!("# Baseline — {}", opts.skill_name),
+    // Only a run that had a bootstrap gets the row, so a baseline promoted from a run without one
+    // reads exactly as it always has.
+    let bootstrap_scope_row = conditions
+        .and_then(|c| c.bootstrap_scope)
+        .map(|scope| format!("| Bootstrap scope | {} |", scope.as_str()));
+
+    let mut lines = vec![
+        format!("# Baseline — {}", baseline_name(opts, conditions)),
         String::new(),
         "Committed reference output from a canonical eval run. Regenerate with".to_string(),
         format!(
@@ -473,12 +553,18 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
         format!("| Iteration | iteration-{} |", opts.iteration),
         format!("| Harness | {harness} |"),
         format!("| Guard armed | {guard_armed} |"),
+    ];
+    lines.extend(bootstrap_scope_row);
+    lines.extend([
         format!("| Agent model | {agent_model} |"),
         format!("| Judge model | {judge_model} |"),
         format!("| Responder model | {responder_model} |"),
         format!("| Conditions | {conditions_cell} |"),
         format!("| Run timestamp | {timestamp} |"),
         format!("| Label | {run_label} |"),
+    ]);
+    lines.extend(suite_row(conditions));
+    lines.extend([
         skill_source_row,
         codebase_rows,
         format!("| Promoted from commit | {head} |"),
@@ -493,7 +579,7 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
         "- `NOTES.md` — operator-authored observations for this baseline (never overwritten by promote)."
             .to_string(),
         String::new(),
-    ];
+    ]);
     format!("{}\n", lines.join("\n"))
 }
 

@@ -123,6 +123,23 @@ The config-level `codebase` is a default. Any eval can override it:
 }
 ```
 
+## Where suite-relative paths resolve
+
+The directory holding `evals.json` is the suite directory: a skill's `evals/`, or the directory
+`--evals-dir` names for a suite that lives outside every skill (see `eval-magic docs isolation`).
+Every relative path the suite declares resolves against it:
+
+| Field | Source |
+| --- | --- |
+| `codebase.path` | `<suite>/<path>`. It may also be absolute or point outside the suite. |
+| `files`, `starting_state.uncommitted_files`, `plan_source` | `<suite>/<files_root>/<path>` when the eval sets `files_root`, otherwise `<suite>/<path>` |
+| `command_check` `setup_files` | `<suite>/<path>` |
+| `mutation_check` `replace` sources and `patch` | `<suite>/<path>` |
+
+`setup` and `baseline_check` commands receive the suite directory's absolute path as
+`EVAL_MAGIC_EVALS_DIR`. `calibrate` reads its fixtures from `<suite>/calibration/`, and
+`promote-baseline` writes `<suite>/baseline/`.
+
 ## `ref` is required
 
 A git source must name a branch, tag, or full commit SHA. The runner resolves it and records the
@@ -361,8 +378,8 @@ that declares a check runs it: both arms and every repetition, so `--runs 10` ru
 **Where it runs.** From the environment root, outside the write guard. The guard governs the
 agent's tool calls from dispatch on, and `run`'s own processes are not tool calls. The command gets
 your environment, your `HOME`, your Git configuration, and your network, plus one variable:
-`EVAL_MAGIC_EVALS_DIR`, the absolute path of the skill's `evals/` directory, for files kept beside
-the suite. Guard profile detection runs before the command does, so a marker file the command
+`EVAL_MAGIC_EVALS_DIR`, the absolute path of the suite directory (the skill's `evals/`, or the
+`--evals-dir` given), for files kept beside the suite. Guard profile detection runs before the command does, so a marker file the command
 generates is not seen; declare `guard.profiles` when the profile depends on one.
 
 **What a failure does.** It warns, and the run continues. A non-zero exit, a timeout, a signal, or a
@@ -728,8 +745,8 @@ error: eval 'finish-someone-elses-work': starting_state.branch "a..b" is rejecte
 A name the environment already has is known only once the environment exists, so that failure comes
 during preparation.
 
-**The files.** Sources resolve as `files` do: at the same relative path beneath the skill's
-`evals/` directory, or beneath `files_root` when the eval sets it. A missing source stops `run`
+**The files.** Sources resolve as `files` do: at the same relative path beneath the suite
+directory, or beneath `files_root` when the eval sets it. A missing source stops `run`
 before anything is built:
 
 ```

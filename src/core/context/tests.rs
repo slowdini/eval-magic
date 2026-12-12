@@ -519,3 +519,5 @@ fn harness_opencode_accepted() {
     .unwrap();
     assert_eq!(ctx.harness, Harness::resolve("opencode").unwrap());
 }
+
+mod standalone_suite;

@@ -46,14 +46,15 @@ pub use report::{
 /// The `condition` of every synthesized run record.
 pub const CALIBRATION_CONDITION: &str = "calibration";
 
-/// Where a skill keeps its calibration fixtures, relative to the skill directory.
-pub const CALIBRATION_FIXTURES_DIR: &str = "evals/calibration";
+/// Where a suite keeps its calibration fixtures, relative to the suite directory (a skill's
+/// `evals/`).
+pub const CALIBRATION_FIXTURES_DIR: &str = "calibration";
 
 /// What [`plan_calibration`] reads.
 pub struct CalibrationInputs<'a> {
     /// The live `evals.json`, already validated.
     pub evals: &'a EvalsConfig,
-    /// `<skill>/evals/calibration`: every `*.json` file directly inside is a fixture.
+    /// `<evals-dir>/calibration`: every `*.json` file directly inside is a fixture.
     pub fixtures_dir: &'a Path,
     /// Where cells, prompts, `judge-tasks.json` and `calibration.json` are written.
     pub calibration_dir: &'a Path,

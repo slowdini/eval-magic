@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 
 use crate::adapters::{CliDispatchContext, adapter_for};
 use crate::cli::command_target_args;
-use crate::core::{Assertion, RunContext};
+use crate::core::{Assertion, BootstrapScope, RunContext};
 use crate::pipeline::grade::judge_sample_count;
+use crate::source::ResolvedSource;
 
 use super::super::statistics::{
     format_minimum_attainable_fisher_p_value, format_minimum_attainable_rank_p_value,
@@ -14,6 +15,16 @@ use super::super::statistics::{
 };
 use super::super::util::mode_str;
 use super::{Resolved, RunOptions};
+
+/// ` (<short sha>)`, with `, uncommitted changes` when the copy carries some, or nothing for a
+/// source in no repository.
+fn revision_note(source: &ResolvedSource) -> String {
+    match (source.revision.as_deref(), source.dirty) {
+        (Some(sha), true) => format!(" ({}, uncommitted changes)", &sha[..7.min(sha.len())]),
+        (Some(sha), false) => format!(" ({})", &sha[..7.min(sha.len())]),
+        (None, _) => String::new(),
+    }
+}
 
 /// Print the run plan (conditions, selection, staging mode) to stdout.
 pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) {
@@ -24,10 +35,19 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
     };
     println!(
         "{verb} {} iteration-{} ({}){note}",
-        ctx.skill_name,
+        ctx.suite_label(),
         r.iteration,
         mode_str(r.mode)
     );
+    // A standalone suite is named apart from its skills: no member owns it, and a
+    // reader has to be able to find it again.
+    if let Some(suite) = &r.skill.suite {
+        println!(
+            "  eval suite: {}{}",
+            suite.resolved_path.as_deref().unwrap_or(&suite.source),
+            revision_note(suite)
+        );
+    }
     let render_paths = |paths: &[(String, String)]| {
         if paths.is_empty() {
             "(no skill)".to_string()
@@ -47,11 +67,7 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
     // which is what a reader of the report has to be able to find again.
     for treatment in &r.skill.treatments {
         let source = &treatment.source;
-        let revision = match (source.revision.as_deref(), source.dirty) {
-            (Some(sha), true) => format!(" ({}, uncommitted changes)", &sha[..7.min(sha.len())]),
-            (Some(sha), false) => format!(" ({})", &sha[..7.min(sha.len())]),
-            (None, _) => String::new(),
-        };
+        let revision = revision_note(source);
         println!(
             "  skill source{}: {}{revision}",
             if !r.skill.multi {
@@ -206,6 +222,11 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
     if opts.neutral_prompt {
         println!(
             "  prompt: neutral (--neutral-prompt) — no eval framing, overlay list or staged identifier in the prompt; staged skills keep their real names (eval-magic docs isolation)"
+        );
+    }
+    if ctx.bootstrap_path.is_some() && opts.bootstrap_scope == BootstrapScope::Treatment {
+        println!(
+            "  bootstrap: treatment arms only (--bootstrap-scope treatment) — a condition without the treatment gets no session-start context"
         );
     }
     if opts.guard_armed() {

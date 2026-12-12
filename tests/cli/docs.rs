@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 mod calibration;
 mod codebase;
+mod evals_dir;
 mod overwrite;
 
 fn repo_root() -> &'static Path {
@@ -213,6 +214,23 @@ fn docs_isolation_documents_the_neutral_prompt() {
     let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(help.contains("--neutral-prompt"), "{help}");
     assert!(help.contains("real name"), "{help}");
+}
+
+#[test]
+fn docs_isolation_documents_the_bootstrap_scope() {
+    skill_eval()
+        .args(["docs", "isolation"])
+        .assert()
+        .success()
+        .stdout(contains("## Session-start context and its scope"))
+        .stdout(contains("--bootstrap-scope treatment"))
+        .stdout(contains("bootstrap_scope"));
+
+    let help = skill_eval().args(["run", "--help"]).assert().success();
+    let help = String::from_utf8_lossy(&help.get_output().stdout).into_owned();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("--bootstrap-scope <SCOPE>"), "{help}");
+    assert!(help.contains("[possible values: all, treatment]"), "{help}");
 }
 
 #[test]

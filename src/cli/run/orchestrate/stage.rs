@@ -6,8 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::adapters::adapter_for;
-use crate::core::RunContext;
 use crate::core::fs::copy_entry_materialized;
+use crate::core::{RunContext, layout};
 use crate::pipeline::CALIBRATION_FIXTURES_DIR;
 use crate::sandbox::guard_profiles::{detect_profiles, expand_policy};
 use crate::sandbox::teardown_guard;
@@ -33,9 +33,11 @@ pub(super) fn stage_conditions(
     // even under `--no-stage`, where the dispatch prompt inlines the skill body
     // by reading the same path.
     let skills = materialize_skills(ctx, r)?;
+    let frozen_evals_dir = materialize_suite(ctx, r)?;
     if !r.skill.multi {
+        let subject = r.skill.subject().expect("a scalar treatment has a subject");
         fs::copy(
-            skills.join(&ctx.skill_name).join("SKILL.md"),
+            skills.join(subject).join("SKILL.md"),
             r.iteration_dir.join("skill-snapshot.md"),
         )?;
     }
@@ -175,7 +177,7 @@ pub(super) fn stage_conditions(
                 .map(|skill| skill.name.clone())
                 .collect::<Vec<_>>();
             let sibling_opts = StageSiblingOpts {
-                skill_under_test: &ctx.skill_name,
+                skill_under_test: &treatment_names[0],
                 skills_source_dir: &skills,
                 repo_root: &target.root,
                 harness: ctx.harness,
@@ -232,13 +234,13 @@ pub(super) fn stage_conditions(
                 cond_a_skills = staged_condition;
                 cond_a_slug = cond_a_skills
                     .iter()
-                    .find(|skill| skill.name == ctx.skill_name)
+                    .find(|skill| Some(skill.name.as_str()) == r.skill.subject())
                     .and_then(|skill| skill.slug.clone());
             } else {
                 cond_b_skills = staged_condition;
                 cond_b_slug = cond_b_skills
                     .iter()
-                    .find(|skill| skill.name == ctx.skill_name)
+                    .find(|skill| Some(skill.name.as_str()) == r.skill.subject())
                     .and_then(|skill| skill.slug.clone());
             }
         }
@@ -246,7 +248,7 @@ pub(super) fn stage_conditions(
         // Apply this eval's authored files on top of the staged codebase.
         for eval_id in &target.eval_ids {
             if let Some(ev) = r.selected_evals.iter().find(|e| &e.id == eval_id) {
-                copy_overlay_files(ev, &skills.join(&ctx.skill_name), &target.root)?;
+                copy_overlay_files(ev, &frozen_evals_dir, &target.root)?;
             }
         }
 
@@ -307,6 +309,36 @@ fn materialize_skills(ctx: &RunContext, r: &Resolved) -> Result<PathBuf, RunErro
     Ok(root)
 }
 
+/// The suite every environment's overlays come from: the iteration's frozen copy.
+///
+/// A skill's own suite is already frozen inside the skill copy ([`materialize_skills`]). A
+/// standalone suite (`--evals-dir`) is copied to [`layout::suite_copy_dir`] the same way, minus
+/// its `.git`, its calibration fixtures and whatever holds the iteration (see
+/// [`copy_skill_dir`]).
+fn materialize_suite(ctx: &RunContext, r: &Resolved) -> Result<PathBuf, RunError> {
+    if ctx.suite_name.is_none() {
+        return Ok(skills_copy_root(&r.iteration_dir)
+            .join(&ctx.skill_name)
+            .join("evals"));
+    }
+    let dest = layout::suite_copy_dir(&r.iteration_dir);
+    if dest.exists() {
+        fs::remove_dir_all(&dest)?;
+    }
+    fs::create_dir_all(&dest)?;
+    for entry in fs::read_dir(&ctx.evals_dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name();
+        if name == ".git" || name == CALIBRATION_FIXTURES_DIR || r.iteration_dir.starts_with(&path)
+        {
+            continue;
+        }
+        copy_entry_materialized(&path, &dest.join(name))?;
+    }
+    Ok(dest)
+}
+
 /// Copy one skill directory, minus its `.git`, its calibration fixtures and
 /// whatever holds `root`.
 ///
@@ -334,7 +366,7 @@ fn copy_skill_dir(source: &Path, dest: &Path, root: &Path) -> Result<(), RunErro
         }
         copy_entry_materialized(&path, &dest.join(entry.file_name()))?;
     }
-    let fixtures = dest.join(CALIBRATION_FIXTURES_DIR);
+    let fixtures = dest.join("evals").join(CALIBRATION_FIXTURES_DIR);
     match fs::symlink_metadata(&fixtures) {
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(&fixtures)?,
         Ok(_) => fs::remove_file(&fixtures)?,

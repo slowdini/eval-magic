@@ -11,8 +11,8 @@ verdict with that level. It is repeatable, so run it again after every rubric ed
 
 ## The fixture file
 
-Each fixture is one JSON file in `<skill>/evals/calibration/`. Every `*.json` file directly in that
-directory is a fixture, its file name without `.json` is its id, and anything else there is
+Each fixture is one JSON file in `<skill>/evals/calibration/`, or in `<evals-dir>/calibration/` for
+a suite given by `--evals-dir`. Every `*.json` file directly in that directory is a fixture, its file name without `.json` is its id, and anything else there is
 ignored. This fixture, saved as `level-1-vague.json`, expects the `finds-defect` rubric above to
 award level 1:
 
@@ -109,8 +109,9 @@ select the iteration. It must be a prepared one: run `eval-magic run` first. Dis
 grading are not required. `calibrate` judges through the harness descriptor, `agent_env`, judge
 model and judge samples the iteration froze, so its judges run as the campaign's judges do. An
 assertion's own `model` and `samples` still take precedence, as in `grade`. Assertions and prompts
-come from the live `evals.json`, and fixtures from the live `<skill>/evals/calibration/`, never from
-the copy `run` made, so an edited rubric is judged as edited.
+come from the live `evals.json`, and fixtures from the live `<skill>/evals/calibration/` (or
+`<evals-dir>/calibration/`), never from the copy `run` made, so an edited rubric is judged as
+edited.
 
 `--dry-run` writes the prompts and `judge-tasks.json`, prints how many judge calls the plan holds
 and which levels and rubrics have no fixture, and stops before any judge runs. It leaves an earlier
@@ -186,7 +187,8 @@ keeps. A removed or renamed fixture leaves its old cell there until `teardown`; 
 
 Cell names are opaque hashes, so a path a judge can see never carries a fixture name; the report
 maps each fixture to its cell. `run` leaves `evals/calibration/` out of the skill copy it puts in
-the iteration (`.skills/<skill>/`), so no fixture and no `expected_points` is in the iteration
+the iteration (`.skills/<skill>/`), and `calibration/` out of a standalone suite's copy (`.suite/`),
+so no fixture and no `expected_points` is in the iteration
 directory. An iteration made by an older eval-magic still holds them until `teardown`.
 
 ## Reuse, limits and cost

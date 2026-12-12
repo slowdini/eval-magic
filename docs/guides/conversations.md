@@ -307,8 +307,9 @@ the harness puts it in any session; `plan.md` is the copy the judge reads.
 ## Starting from a plan someone already wrote
 
 The mirror of a plan-only eval: `plan_source` hands the agent a finished plan
-and asks it to carry the plan out. The path is relative to the skill's `evals/`
-directory, under `files_root` when the eval sets one:
+and asks it to carry the plan out. The path is relative to the suite directory
+(the skill's `evals/`, or the `--evals-dir` given), under `files_root` when the
+eval sets one:
 
 ```json
 {

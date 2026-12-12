@@ -43,14 +43,14 @@ pub(crate) fn run_calibrate(args: CalibrateArgs) -> anyhow::Result<()> {
     .with_context(|| format!("failed to parse {}", conditions_path.display()))?;
 
     // The live files, never the iteration's frozen copies: an edited rubric is judged as edited.
-    let evals_path = ctx.skill_subdir.join("evals").join("evals.json");
+    let evals_path = ctx.evals_dir.join("evals.json");
     let evals_value: Value = serde_json::from_str(
         &std::fs::read_to_string(&evals_path)
             .with_context(|| format!("failed to read {}", evals_path.display()))?,
     )
     .with_context(|| format!("failed to parse {}", evals_path.display()))?;
     let evals = validate_evals_config(&evals_value, &evals_path.to_string_lossy())?;
-    let fixtures_dir = ctx.skill_subdir.join(CALIBRATION_FIXTURES_DIR);
+    let fixtures_dir = ctx.evals_dir.join(CALIBRATION_FIXTURES_DIR);
     let calibration_dir = layout::calibration_dir(&iteration_dir);
 
     let only = parse_id_list(args.common.only.as_deref());

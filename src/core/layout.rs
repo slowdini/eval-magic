@@ -63,6 +63,13 @@ pub fn envs_dir(iteration_dir: &Path) -> PathBuf {
     workspace.join(ENVS_DIR_NAME).join(env_scope(iteration_dir))
 }
 
+/// Where an iteration keeps its frozen copy of a standalone suite (`--evals-dir`): the
+/// `evals.json` grading compares with the live one, and every file the suite's environments were
+/// built from. A sibling of `.skills/`, above every environment root.
+pub fn suite_copy_dir(iteration_dir: &Path) -> PathBuf {
+    iteration_dir.join(".suite")
+}
+
 /// The directory `eval-magic calibrate` writes into: `<iteration>/calibration`.
 ///
 /// It sits beside the iteration's `eval-*` directories and is not one of them, so the stages

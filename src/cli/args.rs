@@ -85,6 +85,25 @@ pub struct CommonArgs {
     /// directory. Omit it when running from inside the skill directory.
     #[arg(long)]
     pub skill: Option<String>,
+    /// Suite directory: read `evals.json` here instead of from a skill's own `evals/`.
+    ///
+    /// For a suite that belongs to no single skill, such as a whole-plugin suite at
+    /// `evals/plugin/` beside a `skills/` directory. Needs `--skill-dir`, which supplies the
+    /// skills, and excludes `--skill`: the suite's `skill_name` (one name or a list) is the
+    /// whole treatment, and no member has to own the suite. Every suite-relative path resolves
+    /// against this directory: overlay `files` and `files_root`, `setup_files`, `starting_state`
+    /// files, `plan_source`, mutation sources, `EVAL_MAGIC_EVALS_DIR`, `calibration/` fixtures and
+    /// the `baseline/` that `promote-baseline` writes. The suite also names the workspace
+    /// namespace (its directory name plus a path digest), `conditions.json` (`skill_source.suite`)
+    /// and `BASELINE.md`. Pass the same value to every command of a run; every command the run
+    /// prints carries it. See `eval-magic docs isolation`.
+    #[arg(
+        long,
+        value_name = "DIR",
+        requires = "skill_dir",
+        conflicts_with = "skill"
+    )]
+    pub evals_dir: Option<String>,
     /// Iteration number for post-dispatch steps (defaults to latest existing).
     #[arg(long)]
     pub iteration: Option<u32>,
@@ -146,11 +165,20 @@ pub struct CommonArgs {
 #[derive(Debug, Args)]
 pub struct ValidateArgs {
     /// Directory whose child skills' `evals.json` files should be batch validated.
+    ///
+    /// With `--evals-dir`, the skills the suite's `skill_name` has to name instead: each member
+    /// must be a skill directory here, as `run --skill-dir` will need it to be.
     #[arg(long)]
     pub skill_dir: Option<String>,
     /// Skill directory to validate when `--skill-dir` is omitted.
     #[arg(long)]
     pub skill: Option<String>,
+    /// Suite directory to validate: its `evals.json`, which lives in no skill's own `evals/`.
+    ///
+    /// The same directory `run --evals-dir` reads. Add `--skill-dir` to check the suite's
+    /// treatment roster against the skills too.
+    #[arg(long, value_name = "DIR", conflicts_with = "skill")]
+    pub evals_dir: Option<String>,
 }
 
 /// Every subcommand on the CLI.
@@ -571,7 +599,7 @@ pub(crate) enum Commands {
     ///
     /// Assertions come from the live `evals.json`, not the copy the iteration froze:
     /// `assertions` and `skill_should_trigger` are read from `<skill>/evals/evals.json`
-    /// per eval id, while everything the run was defined by — prompt, files, turns,
+    /// (or `<evals-dir>/evals.json` with `--evals-dir`) per eval id, while everything the run was defined by — prompt, files, turns,
     /// codebase, guard, runs — stays as the run captured it. The judging loop authors
     /// assertions from the run's own evidence, after the dispatch they grade. Every
     /// invocation prints the file it read them from, and each `grading.json` records it
@@ -690,7 +718,8 @@ pub(crate) enum Commands {
     /// Promote a benchmark, gradings, and judge evidence into a committed baseline.
     ///
     /// Copies the iteration's `benchmark.json`, per-run `grading.json`, and exact
-    /// bounded `judge-evidence.md` bundles to `<skill>/evals/baseline/`. The
+    /// bounded `judge-evidence.md` bundles to `<skill>/evals/baseline/`, or to
+    /// `<evals-dir>/baseline/` for an iteration run with `--evals-dir`. The
     /// benchmark stays at that directory's root, gradings land under `grading/`,
     /// evidence bundles land under `evidence/`, and `BASELINE.md` records
     /// provenance. Missing bundles from compatible legacy iterations warn without

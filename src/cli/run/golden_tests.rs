@@ -131,6 +131,7 @@ fn golden_runbook_per_harness() {
         let book = build_runbook(&RunbookContext {
             harness,
             skill_name: "widget-skill",
+            suite_treatment: None,
             iteration: 2,
             iteration_dir: &dir,
             mode: Mode::Revision,

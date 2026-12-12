@@ -4,11 +4,11 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 
 fn verdict(world: &World, check: &AssertionMutationCheck) -> MutationVerdict {
-    execute_mutation_check(check, &world.skill_dir, &world.eval_root, &world.outputs()).unwrap()
+    execute_mutation_check(check, &world.evals_dir, &world.eval_root, &world.outputs()).unwrap()
 }
 
 fn error(world: &World, check: &AssertionMutationCheck) -> String {
-    execute_mutation_check(check, &world.skill_dir, &world.eval_root, &world.outputs())
+    execute_mutation_check(check, &world.evals_dir, &world.eval_root, &world.outputs())
         .unwrap_err()
         .to_string()
 }
