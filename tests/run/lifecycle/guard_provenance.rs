@@ -30,8 +30,7 @@ fn default_run_auto_arms_guard_in_each_env() {
             "guard hook staged in the {condition} env"
         );
         assert!(
-            env.join(".claude/skills/.slow-powers-eval-guard.json")
-                .exists(),
+            env.join(".claude/skills/.write-guard.json").exists(),
             "guard marker armed in the {condition} env"
         );
     }
@@ -50,10 +49,7 @@ fn no_guard_run_installs_no_guard() {
         .success();
     let env = cli_env_dir(&cwd, "g1", "with_skill");
     assert!(!env.join(".claude/settings.local.json").exists());
-    assert!(
-        !env.join(".claude/skills/.slow-powers-eval-guard.json")
-            .exists()
-    );
+    assert!(!env.join(".claude/skills/.write-guard.json").exists());
     let iteration = iteration_dir(&cwd);
     let conditions = read_json(&iteration.join("conditions.json"));
     let dispatch = read_json(&iteration.join("dispatch.json"));

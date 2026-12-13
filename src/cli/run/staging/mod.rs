@@ -3,7 +3,7 @@
 //! staging back down — restoring any pre-existing skills the runner displaced.
 //!
 //! The sibling-staging manifest
-//! (`.slow-powers-eval-manifest.json`) records what the runner created and what
+//! (`.skills-manifest.json`) records what the runner created and what
 //! it backed up, so [`cleanup_staged_skills`] can surgically undo only its own
 //! changes and leave the user's own project skills intact.
 
@@ -34,7 +34,7 @@ pub use links::sibling_links_into_subject;
 pub const STAGED_SKILL_PREFIX: &str = "slow-powers-eval-";
 
 /// Filename of the sibling-staging manifest written under the harness skills dir.
-pub const STAGED_SIBLING_MANIFEST: &str = ".slow-powers-eval-manifest.json";
+pub const STAGED_SIBLING_MANIFEST: &str = ".skills-manifest.json";
 
 /// One entry in a [`SiblingManifest`]: a dir the runner created, whether it
 /// displaced a pre-existing entry, and (if so) where the original was backed up.

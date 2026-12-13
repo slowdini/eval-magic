@@ -708,9 +708,8 @@ fn the_write_guard_allows_the_declared_plan_file_root() {
         .assert()
         .success();
 
-    let marker = read_json(
-        &cli_env_dir(&cwd, "g1", "with_skill").join(".claude/skills/.slow-powers-eval-guard.json"),
-    );
+    let marker =
+        read_json(&cli_env_dir(&cwd, "g1", "with_skill").join(".claude/skills/.write-guard.json"));
     let roots: Vec<String> = marker["allowedRoots"]
         .as_array()
         .unwrap()

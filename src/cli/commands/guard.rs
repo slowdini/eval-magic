@@ -187,7 +187,7 @@ pub(crate) fn run_teardown_guard(args: CommonArgs) -> anyhow::Result<()> {
 }
 
 /// The marker path a guard hook reads when argv carries none: the harness's
-/// skills dir under the cwd, e.g. `<cwd>/.claude/skills/.slow-powers-eval-guard.json`.
+/// skills dir under the cwd, e.g. `<cwd>/.claude/skills/.write-guard.json`.
 /// `None` (fail open) for a harness that declares no skills dir.
 fn default_marker_path(adapter: &dyn HarnessAdapter) -> Option<PathBuf> {
     Some(

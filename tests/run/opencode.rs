@@ -199,8 +199,7 @@ fn opencode_guard_installs_project_plugin() {
             "{condition}: the plugin hooks tool.execute.before: {content}"
         );
         assert!(
-            env.join(".opencode/skills/.slow-powers-eval-guard.json")
-                .exists(),
+            env.join(".opencode/skills/.write-guard.json").exists(),
             "{condition}: guard marker staged"
         );
     }
@@ -275,10 +274,7 @@ fn opencode_no_guard_installs_no_plugin() {
         !env.join(".opencode/plugins/slow-powers-eval-guard.js")
             .exists()
     );
-    assert!(
-        !env.join(".opencode/skills/.slow-powers-eval-guard.json")
-            .exists()
-    );
+    assert!(!env.join(".opencode/skills/.write-guard.json").exists());
 }
 
 #[test]
