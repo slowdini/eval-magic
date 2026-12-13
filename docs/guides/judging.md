@@ -585,12 +585,12 @@ jq '{files_touched, lines_added, lines_removed, hunks, diffs}' diff-scope.json
 
 ## Retain the evidence behind a baseline
 
-`promote-baseline` copies each exact bounded bundle into `<skill>/evals/baseline/evidence/` beside
-the retained benchmark and gradings. A single-run bundle is named
-`<eval-id>__<condition>.md`; multi-run bundles add `__rN`. Baseline files carry the real condition
-name, mapped from the iteration's `conditions.json`; only the directories inside an iteration use
-keys. This preserves the primary judge input without copying unbounded transcripts, patches, or
-task environments into the skill repository.
+`promote-baseline` copies each bounded bundle, with local paths replaced as described below, into
+`<skill>/evals/baseline/evidence/` beside the retained benchmark and gradings. A single-run bundle
+is named `<eval-id>__<condition>.md`; multi-run bundles add `__rN`. Baseline files carry the real
+condition name, mapped from the iteration's `conditions.json`; only the directories inside an
+iteration use keys. This preserves the primary judge input without copying unbounded transcripts,
+patches, or task environments into the skill repository.
 
 Every promoted file is meant to be committed, so promotion replaces local paths and the user name
 with placeholders in `benchmark.json`, the gradings, the evidence bundles and `BASELINE.md`. A path

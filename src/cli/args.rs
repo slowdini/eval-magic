@@ -717,7 +717,7 @@ pub(crate) enum Commands {
     Init(InitArgs),
     /// Promote a benchmark, gradings, and judge evidence into a committed baseline.
     ///
-    /// Copies the iteration's `benchmark.json`, per-run `grading.json`, and exact
+    /// Copies the iteration's `benchmark.json`, per-run `grading.json`, and
     /// bounded `judge-evidence.md` bundles to `<skill>/evals/baseline/`, or to
     /// `<evals-dir>/baseline/` for an iteration run with `--evals-dir`. The
     /// benchmark stays at that directory's root, gradings land under `grading/`,
