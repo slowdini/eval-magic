@@ -237,8 +237,9 @@ pub(crate) struct RunArgs {
     /// Before staging, a fully binary run summary prints the minimum attainable
     /// two-sided Fisher exact p-value for each effective run count, assuming
     /// perfect separation between the two conditions. A run with sampled LLM
-    /// assertions instead identifies vote proportion and pass^k as non-binary
-    /// endpoints. Evals with `rubric_judge` assertions leave the Fisher line;
+    /// assertions that count toward the pass rate instead identify vote
+    /// proportion and pass^k as non-binary endpoints. Evals with
+    /// `rubric_judge` assertions leave the Fisher line;
     /// one line gives the smallest two-sided p the stratified Mann-Whitney test
     /// of their rubric score can reach, which multiplies across evals. Only that
     /// rubric test reports an observed p-value, in `benchmark.json`; eval-magic
