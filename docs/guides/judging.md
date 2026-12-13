@@ -202,9 +202,9 @@ No judge runs under the write guard, so what a judge can write depends on its ha
 | Cline | `exec_template`: `--act --auto-approve true` | through a shell, anywhere the user can write |
 | Antigravity | `exec_template`: `--mode accept-edits --dangerously-skip-permissions` | through a shell, anywhere the user can write |
 
-A judge's working directory, the iteration directory, holds every cell's evidence and verdicts, so
-a judge with a shell can overwrite another cell's verdict. A `judge_exec_template` that narrows a harness's tools is the
-way to limit that; see `eval-magic docs byoh`.
+A judge's working directory, the iteration directory, holds every cell's evidence and verdicts, so a
+judge with a shell can overwrite another cell's verdict. A `judge_exec_template` that narrows a
+harness's tools is the way to limit that; see `eval-magic docs byoh`.
 
 From the iteration directory a judge can read:
 
