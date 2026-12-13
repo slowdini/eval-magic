@@ -36,7 +36,10 @@ so the denial never points at a fix that cannot unblock the command:
   `-t`/`--target-directory` destinations against the invocation directory; because `mv` unlinks
   what it moves, its sources are checked too. A glob or brace confined to one path component under
   an in-task directory is allowed, since it can only expand to entries of that directory; a
-  variable or command expansion names no path and is blocked.
+  variable or command expansion names no path and is blocked. The classifier also finds the command
+  after leading shell reserved words such as `then`, `do`, `else`, and `!`, so
+  `if test -f a; then cp a /outside/b; fi` is checked as a `cp`, and the command policy finds a
+  claimed tool the same way.
 
 These families are recognized for containment only. Creating a directory or copying a file inside
 the task environment needs no allowance, so `guard` configuration is unchanged by them. The same
@@ -113,11 +116,11 @@ The `guard` object accepts three arrays:
 
 Command rules cannot contain pipes, separators, redirects, variable expansions, or command
 substitutions. Eval validation rejects those shapes. Matching normalizes an executable path to its
-basename, skips leading environment assignments, and understands the `env`, `command`, `exec`,
-`nice`, and `timeout` wrappers. A literal command passed to `sh`, `bash`, `dash`, `ksh`, or `zsh`
-with `-c`, or with a flag cluster that contains `c` such as `-lc`, is matched recursively. Commands
-inside an unquoted `( … )` group or `$( … )` substitution are matched as segments of their own.
-Every segment of a compound command must be allowed independently.
+basename, skips leading environment assignments and shell reserved words, and understands the `env`,
+`command`, `exec`, `nice`, and `timeout` wrappers. A literal command passed to `sh`, `bash`, `dash`,
+`ksh`, or `zsh` with `-c`, or with a flag cluster that contains `c` such as `-lc`, is matched
+recursively. Commands inside an unquoted `( … )` group or `$( … )` substitution are matched as
+segments of their own. Every segment of a compound command must be allowed independently.
 
 For example, this policy permits the listed Next.js lifecycle scripts but claims no other npm
 subcommands:

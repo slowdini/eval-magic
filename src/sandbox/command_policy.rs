@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::core::GuardPolicyConfig;
 
 use super::policy::BashClassification;
-use super::shell_targets::{ShellToken, ShellWord, lex_shell};
+use super::shell_targets::{ShellToken, ShellWord, is_leading_reserved_word, lex_shell};
 
 pub(super) const COMMAND_POLICY_REASON: &str = "command not allowed by eval guard policy";
 
@@ -118,7 +118,9 @@ enum NormalizedCommand {
 }
 
 fn normalized_command(words: &[ShellWord]) -> Option<NormalizedCommand> {
-    let command_index = words.iter().position(|word| !is_assignment(word))?;
+    let command_index = words
+        .iter()
+        .position(|word| !is_assignment(word) && !is_leading_reserved_word(word))?;
     let mut literal = Vec::with_capacity(words.len() - command_index);
     literal.push(executable_name(&words[command_index])?.to_string());
     for word in &words[command_index + 1..] {

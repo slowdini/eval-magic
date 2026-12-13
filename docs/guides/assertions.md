@@ -256,9 +256,11 @@ A write in one of these forms is not seen, so a check that depends on it can pas
 - a script or tool that writes files: `./gen.sh`, `make`, `npm run format`, `cargo fmt`,
   `prettier --write`, `eslint --fix`, `gofmt -w`;
 - `git apply`, `patch`, `git checkout -- f`, `git restore`, `git stash pop`, `curl -o`, `wget -O`,
-  `dd of=`, `ln`, and archive extraction;
-- `touch`, `mkdir`, `rm`, `cp`, `mv`, `install`, or `sed -i` inside a `for`, `while`, or `if` body.
-  A redirect in the same body is still seen.
+  `dd of=`, `ln`, and archive extraction.
+
+The filesystem mutators (`touch`, `mkdir`, `rm`, `cp`, `mv`, `install`, and `sed -i`) and redirects
+are seen inside a `for`, `while`, or `if` body as they are elsewhere. A reserved word such as `do`
+or `then` does not hide the command after it.
 
 The target paths of a shell write are resolved without a task-environment root, because a run
 record does not carry one:

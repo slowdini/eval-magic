@@ -11,7 +11,7 @@ use std::path::Path;
 
 use crate::sandbox::command_policy::is_assignment;
 use crate::sandbox::policy::BashClassification;
-use crate::sandbox::shell_targets::ShellWord;
+use crate::sandbox::shell_targets::{ShellWord, is_leading_reserved_word};
 
 use super::{is_command, target_denial};
 
@@ -301,7 +301,9 @@ const WRAPPERS: &[WrapperSpec] = &[
 /// Step past leading assignments and any chain of wrappers to the index of the
 /// executable the segment actually runs.
 fn executable_index(words: &[&ShellWord]) -> Option<usize> {
-    let mut index = words.iter().position(|word| !is_assignment(word))?;
+    let mut index = words
+        .iter()
+        .position(|word| !is_assignment(word) && !is_leading_reserved_word(word))?;
     while let Some(wrapper) = WRAPPERS
         .iter()
         .find(|wrapper| is_command(words[index], wrapper.name))

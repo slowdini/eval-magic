@@ -32,6 +32,18 @@ pub(crate) fn literal_words(command: &str) -> Vec<String> {
         .collect()
 }
 
+/// Shell reserved words a compound command puts in front of its body. A
+/// segment's executable is the first word after these, not the reserved word.
+pub(super) const LEADING_RESERVED_WORDS: &[&str] = &[
+    "!", "{", "if", "then", "elif", "else", "while", "until", "do",
+];
+
+/// Whether `word` is one of [`LEADING_RESERVED_WORDS`]. Matches on the value
+/// only: `{` lexes as dynamic, and must still be skipped.
+pub(super) fn is_leading_reserved_word(word: &ShellWord) -> bool {
+    LEADING_RESERVED_WORDS.contains(&word.value.as_str())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ShellWord {
     pub(super) value: String,

@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use super::{DynamicKind, DynamicPrefix, ShellToken, ShellWord, lex_shell};
+use super::{
+    DynamicKind, DynamicPrefix, ShellToken, ShellWord, is_leading_reserved_word, lex_shell,
+};
 
 /// Whether a shell command runs one of `read_commands` with `expected` as a
 /// complete, literal argument. Literal wrapper scripts (for example
@@ -164,7 +166,13 @@ fn segments(tokens: Vec<ShellToken>) -> Vec<Vec<ShellWord>> {
 }
 
 fn segment_reads_staged(words: &[ShellWord], staged: &str) -> bool {
-    let Some(command_index) = words.iter().position(|word| !is_assignment(word)) else {
+    // A leading `!` is not skipped: it inverts the exit status, so a successful
+    // `! cat` means the read failed, and the segment's command is `!`.
+    let skippable = |word: &ShellWord| is_leading_reserved_word(word) && word.value != "!";
+    let Some(command_index) = words
+        .iter()
+        .position(|word| !is_assignment(word) && !skippable(word))
+    else {
         return false;
     };
     let command = &words[command_index];
@@ -322,6 +330,32 @@ mod tests {
             format!("grep -rn foo src; cat src/domain/storage.test.ts | head -60; cat {STAGED}");
         assert!(!command_reads_literal_path(
             &command,
+            STAGED,
+            &read_commands
+        ));
+    }
+
+    #[test]
+    fn staged_read_matches_inside_if_and_for_bodies() {
+        assert!(reads(&format!("if true; then cat {REL}; fi")));
+        assert!(reads(&format!("for f in x; do cat {REL}; done")));
+        assert!(reads(&format!(
+            "if test -f a; then true; else sed -n 1p {REL}; fi"
+        )));
+    }
+
+    #[test]
+    fn staged_read_ignores_a_negated_read() {
+        // `!` inverts the exit status, so a successful `! cat` means cat failed.
+        assert!(!reads(&format!("! cat {REL}")));
+        assert!(!reads(&format!("if true; then ! cat {REL}; fi")));
+    }
+
+    #[test]
+    fn literal_read_rejects_a_leading_negation() {
+        let read_commands = vec!["cat".to_string()];
+        assert!(!command_reads_literal_path(
+            &format!("! cat {STAGED}"),
             STAGED,
             &read_commands
         ));
