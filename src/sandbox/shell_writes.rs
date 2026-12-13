@@ -179,18 +179,34 @@ mod tests {
             // `sed` is an argument here, not the command run.
             "echo sed -i a b",
             "printf '%s' sed -i x y",
-            // The next four document limits: an interpreter writing a file, and a
-            // mutator (`sed -i` included) inside a loop or `if` body, are not
-            // recognized.
+            // A documented limit: an interpreter writing a file is not recognized.
             "python -c \"open('f', 'w').write('x')\"",
-            "for f in *.rs; do cp $f x; done",
-            "for f in a; do sed -i s/x/y/ $f; done",
-            "if t; then sed -i s/x/y/ f; fi",
         ] {
             assert!(
                 shell_writes(command).is_empty(),
                 "{command}: {:?}",
                 shell_writes(command)
+            );
+        }
+    }
+
+    #[test]
+    fn recognizes_writes_inside_loop_and_if_bodies() {
+        for (command, reason) in [
+            ("for f in *.rs; do cp $f x; done", "file copy (cp)"),
+            (
+                "for f in a; do sed -i s/x/y/ $f; done",
+                "in-place file edit (sed -i)",
+            ),
+            (
+                "if t; then sed -i s/x/y/ f; fi",
+                "in-place file edit (sed -i)",
+            ),
+        ] {
+            let writes = shell_writes(command);
+            assert!(
+                writes.iter().any(|write| write.reason == reason),
+                "{command}: {writes:?}"
             );
         }
     }
