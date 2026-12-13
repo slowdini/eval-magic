@@ -53,7 +53,7 @@ const ANSWER: &str = r#"{\"points\":2,\"evidence\":\"stub\",\"confidence\":0.9}"
 fn answering_stub(log: &Path) -> String {
     fixture(&[
         "--write",
-        "<outputs_dir>.json",
+        "verdict.json",
         "--append",
         log.to_str().unwrap(),
         "--newline",
@@ -386,8 +386,8 @@ fn calibrate_replaces_the_previous_report() {
     assert_eq!(report["summary"]["unverifiable"], 2, "{report}");
 }
 
-/// A judge runs with the iteration as its cwd, so an earlier report there is readable by it. The
-/// stub exits 0 only while that report exists, so a judge that reports "exited with" saw none.
+/// A judge's cwd is its own directory, so the stub reaches the report by absolute path; it exits
+/// zero only while that report exists, so a judge that reports "exited with" saw none.
 #[test]
 fn calibrate_removes_the_previous_report_before_any_judge_runs() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -404,7 +404,7 @@ fn calibrate_removes_the_previous_report_before_any_judge_runs() {
             "--require-file",
             report.to_str().unwrap(),
             "--write",
-            "<outputs_dir>.json",
+            "verdict.json",
             "--text",
             ANSWER,
         ]),
@@ -412,6 +412,41 @@ fn calibrate_removes_the_previous_report_before_any_judge_runs() {
     calibrate(&cwd, &skill_dir, &["--overwrite"])
         .failure()
         .stderr(contains("judge command exited with"));
+}
+
+/// A calibration judge cannot tell from where it runs, or from what it can list, that it is
+/// judging a fixture: its directory is named like any other judge's, and it holds the cell's judge
+/// files and the prompt copy under the same names a real run's judge sees.
+#[test]
+fn a_calibration_judge_runs_from_a_directory_that_names_nothing() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = prepared(tmp.path(), RUBRIC_EVALS, &probing_judge_command(ANSWER));
+    write_fixture(&skill_dir, "level-2-names-it", 2);
+
+    calibrate(&cwd, &skill_dir, &[]).success();
+
+    let tasks = read_json(&calibration_dir(&cwd).join("judge-tasks.json"));
+    let tasks = tasks["tasks"].as_array().unwrap();
+    assert!(!tasks.is_empty());
+    for task in tasks {
+        let capture = resolve_task_path(&cwd, &task["response_path"]).with_extension("");
+        let judge_cwd = fs::read_to_string(capture.join("cwd.txt")).unwrap();
+        let listing = fs::read_to_string(capture.join("files.txt")).unwrap();
+        for (what, text) in [("working directory", &judge_cwd), ("file list", &listing)] {
+            for needle in ["calibration", "fixture-"] {
+                assert!(!text.contains(needle), "the {what} names {needle}: {text}");
+            }
+        }
+        let cell = resolve_task_path(&cwd, &task["run_record_path"])
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        assert_eq!(
+            listing.lines().collect::<Vec<_>>(),
+            judge_directory_files(&cell),
+            "exactly the calibration cell's judge files and the prompt copy"
+        );
+    }
 }
 
 #[test]

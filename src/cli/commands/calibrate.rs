@@ -99,8 +99,8 @@ pub(crate) fn run_calibrate(args: CalibrateArgs) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    // A judge runs with the iteration as its cwd, so the previous report must be gone before any
-    // judge starts.
+    // A judge's cwd is its own directory, but it can still reach the previous report by absolute
+    // path, so the report must be gone before any judge starts.
     plan.remove_stale_report()?;
     // `--timeout 0` means "no deadline", which is the only way to say it with a plain seconds flag.
     let timeout = (args.timeout > 0).then(|| Duration::from_secs(args.timeout));

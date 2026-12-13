@@ -4,6 +4,7 @@
 //! concurrency, per-task failure accounting, and deciding what a rerun may skip
 //! — so no operator drives tasks one at a time from a generated recipe.
 
+mod judge_dir;
 pub mod judges;
 
 use std::collections::BTreeMap;

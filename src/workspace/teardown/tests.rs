@@ -167,6 +167,101 @@ fn a_kept_iteration_keeps_its_environments() {
     assert!(env.join("marker.txt").exists());
 }
 
+/// A judge directory of the iteration at `iter`: the per-task scratch a judge runs from.
+fn make_judge_dir(iter: &Path) -> PathBuf {
+    let dir = layout::judges_dir(iter).join("j0123456789abcdef");
+    write(&dir.join("prompt.txt"), "left by an interrupted judge\n");
+    dir
+}
+
+#[test]
+fn removing_an_iteration_removes_its_judge_directories_and_prunes_the_judges_dir() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path().join(".eval-magic");
+    fs::create_dir_all(&ws).unwrap();
+    let iter = make_iteration(
+        &ws,
+        "mr-review",
+        "iteration-1",
+        IterOpts {
+            promoted: true,
+            benchmark: true,
+            ..Default::default()
+        },
+    );
+    let judge = make_judge_dir(&iter);
+    let scope = judge.parent().unwrap().to_path_buf();
+    assert!(scope.is_dir());
+
+    cleanup_workspace(&ws, "mr-review", None);
+
+    assert!(!judge.exists());
+    assert!(!scope.exists());
+    assert!(!ws.join(layout::JUDGES_DIR_NAME).exists());
+    assert!(!ws.exists());
+}
+
+#[test]
+fn a_kept_iteration_loses_its_judge_directories() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path().join(".eval-magic");
+    fs::create_dir_all(&ws).unwrap();
+    let iter = make_iteration(
+        &ws,
+        "mr-review",
+        "iteration-1",
+        IterOpts {
+            benchmark: true,
+            ..Default::default()
+        },
+    );
+    let judge = make_judge_dir(&iter);
+
+    let summary = cleanup_workspace(&ws, "mr-review", None);
+
+    assert_eq!(kept_names(&summary), vec!["iteration-1"]);
+    assert!(iter.join("benchmark.json").exists());
+    assert!(
+        !judge.exists(),
+        "scratch of an interrupted judge is not a result"
+    );
+    assert!(!ws.join(layout::JUDGES_DIR_NAME).exists());
+}
+
+#[test]
+fn another_skills_judge_directories_survive_cleanup() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path().join(".eval-magic");
+    fs::create_dir_all(&ws).unwrap();
+    let cleaned = make_iteration(
+        &ws,
+        "mr-review",
+        "iteration-1",
+        IterOpts {
+            promoted: true,
+            benchmark: true,
+            ..Default::default()
+        },
+    );
+    let other = make_iteration(
+        &ws,
+        "other-skill",
+        "iteration-1",
+        IterOpts {
+            benchmark: true,
+            ..Default::default()
+        },
+    );
+    let cleaned_judge = make_judge_dir(&cleaned);
+    let other_judge = make_judge_dir(&other);
+
+    cleanup_workspace(&ws, "mr-review", None);
+
+    assert!(!cleaned_judge.exists());
+    assert!(other_judge.join("prompt.txt").exists());
+    assert!(ws.join(layout::JUDGES_DIR_NAME).is_dir());
+}
+
 #[test]
 fn teardown_removes_calibration_from_a_kept_iteration() {
     let tmp = TempDir::new().unwrap();
