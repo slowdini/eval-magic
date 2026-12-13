@@ -718,7 +718,7 @@ fn final_text_for_round(round: u32, summary: &TranscriptSummary) -> anyhow::Resu
 
 /// Render a one-shot dispatch command: the exec template with its task
 /// placeholders bound and no session to resume. Judge dispatch uses this too,
-/// binding the iteration directory and the judge prompt.
+/// binding the judge's own directory and its prompt copy.
 pub fn render_dispatch_command(
     template: &str,
     eval_root: &str,

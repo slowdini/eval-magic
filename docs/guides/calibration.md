@@ -94,11 +94,9 @@ at the usual three lines of context it can be lower than the zero-context count 
 reports. A patch over 1 MiB is cut at the cap a real run's patch is cut at and flagged as truncated,
 and the counts still cover all of it.
 
-Two differences from a real run are worth knowing. The artifact paths in the bundle contain
-`calibration`, which a real run's do not; the word is the same for every fixture, so it says nothing
-about the level. And a fixture is always judged as a one-shot run, so an eval that declares turns, a
-responder, or plan mode is judged without that conversation or plan, and `calibrate` warns once for
-each such eval.
+One difference from a real run is worth knowing: a fixture is always judged as a one-shot run, so
+an eval that declares turns, a responder, or plan mode is judged without that conversation or
+plan, and `calibrate` warns once for each such eval.
 
 ## Run it
 
@@ -186,6 +184,11 @@ prompts and verdicts. Nothing is written to the iteration's `eval-*` directories
 `judge-tasks.json`, `grading.json` or `benchmark.json`, or to `evals/baseline/`, and
 `promote-baseline` never copies the directory. `teardown` deletes it, even from an iteration it
 keeps. A removed or renamed fixture leaves its old cell there until `teardown`; nothing reads it.
+
+A judge runs from its own directory under `<workspace>/.judges/`, exactly as in a real run: a copy
+of its cell's judge files and of its prompt, removed once the verdict is copied to the cell's
+`judge-responses/`. Neither the directory nor the files in it are named for calibration or a
+fixture. See "What a judge can read" in `eval-magic docs judging`.
 
 Cell names are opaque hashes, so a path a judge can see never carries a fixture name; the report
 maps each fixture to its cell. `run` leaves `evals/calibration/` out of the skill copy it puts in

@@ -500,19 +500,21 @@ That closes the routes by which a path reaches the agent: `pwd`, the `Task envir
 first message (`.eval-magic-outputs/task/dispatch-prompt.txt`), `git config` and `git reflog` name
 nothing about the arm or the skill.
 
-Cell directories, where a judge's evidence, verdict and artifact paths live, are named by the same
-key: `eval-<id>/<key>/`. To open one by hand, take its path from `dispatch.json`
-(`tasks[].run_record_path`) or the key from `conditions.json`.
+Cell directories, where a judge's evidence and verdicts are kept, are named by the same key:
+`eval-<id>/<key>/`. To open one by hand, take its path from `dispatch.json`
+(`tasks[].run_record_path`) or the key from `conditions.json`. A judge does not run in one: it runs
+from a scratch directory of its own that holds copies of the cell's judge files.
 
 It does not stop the agent reading further up. The write guard blocks an agent's writes, not its
 reads, and no judge runs under it, so a dispatch or a judge that lists the parents of its working
 directory finds the skill's directory in the workspace root. `<workspace>/<skill>/iteration-N/`
 holds `conditions.json`, which maps each key to its condition, along with `dispatch.json` and the
-skill copy (without its calibration fixtures); a judge's working directory is that iteration
-directory. The workspace root is named for the skills directory plus a digest, so a skills directory
-named after one skill carries that name into the root. Keys are a stable digest of the skill, the
-iteration and the condition, not a secret. Closing these reads takes read denial in the harness
-sandbox, which eval-magic does not provide.
+skill copy (without its calibration fixtures). A judge's working directory is
+`<workspace>/.judges/<scope>/j<hash>/`, which holds none of those files; see "What a judge can
+read" in `eval-magic docs judging`. The workspace root is named for the skills directory plus a
+digest, so a skills directory named after one skill carries that name into the root. Keys are a
+stable digest of the skill, the iteration and the condition, not a secret. Closing these reads
+takes read denial in the harness sandbox, which eval-magic does not provide.
 
 The staged skill's directory name is built from the iteration, the condition's key and the skill's
 name, never the condition's name. Which arm an environment belongs to is still inferable from what

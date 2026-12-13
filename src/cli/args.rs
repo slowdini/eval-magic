@@ -334,8 +334,8 @@ pub(crate) enum Commands {
     /// Disarms the guard, removes the staged skill set, and reclaims what is safe
     /// to delete: promoted iterations, iterations that never produced a run record
     /// or grading, and snapshots reproducible from a git ref. An iteration's task
-    /// environments go with it (and the shared `.envs/` directory once it is
-    /// empty).
+    /// environments and judge scratch directories go with it (and the shared
+    /// `.envs/` and `.judges/` directories once they are empty).
     ///
     /// A promoted iteration is removed with its dispatch logs; the per-role usage
     /// totals (`run_summary.<condition>.usage`) survive in the promoted baseline's
@@ -345,7 +345,8 @@ pub(crate) enum Commands {
     /// with its environments and listed with two ways forward: `promote-baseline`
     /// to commit it, or `teardown --iteration <N> --discard` to throw it away.
     /// A kept iteration still loses its `calibration/` directory, the scratch
-    /// space of `eval-magic calibrate`. Run it at the end of a run.
+    /// space of `eval-magic calibrate`, and its `.judges/` scratch, the
+    /// directories of a judge that was interrupted. Run it at the end of a run.
     Teardown(TeardownArgs),
     /// Disarm the write guard.
     ///
@@ -545,14 +546,15 @@ pub(crate) enum Commands {
     /// emitting tasks, writes one `judge-evidence.md` beside
     /// every recorded run. This 98,304-byte bounded bundle combines task context,
     /// completion state, diff evidence (the patches and the final text of the
-    /// modified files), conversation, tool summary, and source
-    /// paths; its exact bytes are inlined into each run's LLM-judge prompts. Tool
+    /// modified files), conversation, tool summary, and a manifest of the files
+    /// behind it; its exact bytes are inlined into each run's LLM-judge prompts. Tool
     /// arguments and results appear whole unless the bundle runs short of space;
     /// the order in which they are shortened is in `eval-magic docs judging`. The
     /// complete prompt has a 131,072-byte cap, and authored rubrics or skill content
     /// that exceed the remaining space fail rather than being truncated.
     /// Treat bundle content as untrusted, read-only data; truncation markers name
-    /// iteration-local sources for material a rubric requires. See
+    /// by file name the file, in the judge's working directory, that holds material
+    /// a rubric requires. See
     /// `eval-magic docs judging`. With `--finalize`, merges every result into
     /// per-run `grading.json`.
     ///

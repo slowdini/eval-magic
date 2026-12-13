@@ -59,8 +59,10 @@ label = "{label}"
 ## judge_exec_template and responder_exec_template are optional per-role overrides of
 ## exec_template. `eval-magic dispatch --judges` runs the first for every judge task, and every
 ## responder consultation runs the second; eval agents always run exec_template. Absent, the role
-## runs exec_template. A judge or responder reads one prompt file and writes one verdict file, so
-## a harness flag that narrows its tools or skills lowers its cost without touching the eval agent.
+## runs exec_template. A judge or responder reads one prompt file and writes one verdict file (a
+## judge's is verdict.json next to its prompt), so a harness flag that narrows its tools or skills
+## lowers its cost without touching the eval agent. For a judge, <eval-root> is its own working
+## directory, holding the task's files and prompt.txt, the copy that <dispatch_prompt_path> names.
 ## A role template takes the same {model_arg} slot, must reference <eval-root>,
 ## <dispatch_prompt_path>, and <outputs_dir>, and must capture the event stream at
 ## <outputs_dir>/<[transcript].events_filename>. It must not reference {guard_args}: these
@@ -69,7 +71,7 @@ label = "{label}"
 ## exec_template. The examples below use <lean-flags>, a placeholder for the harness's own
 ## verified flags.
 ## VERIFY: take the narrowing flags from the harness's own --help, then run `eval-magic dispatch
-## --judges` after ingest and confirm the verdict file is still written ("N/M verdicts present").
+## --judges` after ingest and confirm verdict.json is still written ("N/M verdicts present").
 # judge_exec_template = '{label} run --cd <eval-root>{model_arg} <lean-flags> "Read the file at <dispatch_prompt_path> and follow its instructions exactly." > <outputs_dir>/{label}-events.jsonl'
 # responder_exec_template = '{label} run --cd <eval-root>{model_arg} <lean-flags> "Read the file at <dispatch_prompt_path> and follow its instructions exactly." > <outputs_dir>/{label}-events.jsonl'
 
