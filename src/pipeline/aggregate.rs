@@ -41,8 +41,8 @@ use crate::core::fs::write_json;
 use crate::core::layout;
 use crate::core::{
     CodebaseUse, ConditionsRecord, ConversationEvent, ConversationRecord, GradingResult, Mode,
-    ResponderEnding, ResponderStopCause, SessionMode, SkillSource, SkillUseVia, TimingRecord,
-    TimingSource,
+    ResponderEnding, ResponderStopCause, SKILL_INVOCATION_OBSERVED_META_ID, SessionMode,
+    SkillSource, SkillUseVia, TimingRecord, TimingSource,
 };
 use crate::pipeline::DiffScopeMetrics;
 use crate::pipeline::error::PipelineError;
@@ -413,7 +413,16 @@ pub fn aggregate(
                     bucket.vote_proportions.push(vote_proportion);
                     bucket.pass_power_k.push(pass_power_k);
                 }
-                if let Some(meta) = &grading.meta_summary
+                // An observe-only run (skill_should_trigger: null) records use without
+                // grading it: it stays out of the invocation rate and its warning, but its
+                // verified per-skill results still count below.
+                let observed_run = grading.meta_results.as_deref().is_some_and(|results| {
+                    results
+                        .iter()
+                        .any(|result| result.id == SKILL_INVOCATION_OBSERVED_META_ID)
+                });
+                if !observed_run
+                    && let Some(meta) = &grading.meta_summary
                     && let Some(invoked) = meta.skill_invoked
                 {
                     bucket.skill_invoked.push(invoked);
@@ -424,11 +433,16 @@ pub fn aggregate(
                             .iter()
                             .any(|result| result.passed && result.via == Some(via))
                     };
-                    if passed_via(SkillUseVia::StagedRead) && !passed_via(SkillUseVia::Signature) {
+                    if !observed_run
+                        && passed_via(SkillUseVia::StagedRead)
+                        && !passed_via(SkillUseVia::Signature)
+                    {
                         bucket.skill_read_only += 1;
                     }
                     for result in results {
-                        if let Some(skill_name) = &result.skill_name {
+                        if let Some(skill_name) = &result.skill_name
+                            && (!observed_run || result.unverifiable.is_none())
+                        {
                             bucket
                                 .skill_invoked_by_skill
                                 .entry(skill_name.clone())

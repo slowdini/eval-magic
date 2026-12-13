@@ -25,6 +25,51 @@ pub const SKILL_INVOKED_META_ID: &str = "__skill_invoked";
 /// evals: it passes when the treatment run never used the skill.
 pub const SKILL_NOT_INVOKED_META_ID: &str = "__skill_not_invoked";
 
+/// Meta-assertion id reserved for the observe-only invocation record on
+/// `skill_should_trigger: null` evals: `passed` means the skill was seen in use, and
+/// neither outcome is a failure.
+pub const SKILL_INVOCATION_OBSERVED_META_ID: &str = "__skill_invocation_observed";
+
+/// What an eval expects of the skill-under-test, from its `skill_should_trigger` key:
+/// `true` ([`Self::Expected`]), `false` ([`Self::NotExpected`]) or `null`
+/// ([`Self::Observed`], which records invocation without grading it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillTrigger {
+    Expected,
+    NotExpected,
+    Observed,
+}
+
+impl Serialize for SkillTrigger {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Expected => serializer.serialize_bool(true),
+            Self::NotExpected => serializer.serialize_bool(false),
+            Self::Observed => serializer.serialize_none(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SkillTrigger {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match Option::<bool>::deserialize(deserializer)? {
+            Some(true) => Self::Expected,
+            Some(false) => Self::NotExpected,
+            None => Self::Observed,
+        })
+    }
+}
+
+/// A key that is present, even as `null`, becomes `Some`; the stock `Option` impl
+/// would read `null` as an absent key, which for `skill_should_trigger` is the
+/// opposite meaning.
+fn deserialize_present_trigger<'de, D>(deserializer: D) -> Result<Option<SkillTrigger>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    SkillTrigger::deserialize(deserializer).map(Some)
+}
+
 /// A single assertion attached to an eval, tagged on `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -318,10 +363,16 @@ pub struct Eval {
     pub files_root: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assertions: Option<Vec<Assertion>>,
-    /// Whether the skill-under-test is expected to fire on this eval. Defaults to
-    /// true; set false for negative evals where not invoking the skill is correct.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub skill_should_trigger: Option<bool>,
+    /// Whether the skill-under-test is expected to fire on this eval. Absent means
+    /// expected; `false` is a negative eval where not invoking the skill is correct;
+    /// `null` records which skills fire without grading it. Read through
+    /// [`Self::skill_trigger`].
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_trigger"
+    )]
+    pub skill_should_trigger: Option<SkillTrigger>,
     /// Runs per condition for this eval; overrides the `--runs` flag. Defaults
     /// to the flag's value (1 unless raised).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -731,6 +782,13 @@ impl std::fmt::Display for SkillNames {
 impl PartialEq<&str> for SkillNames {
     fn eq(&self, other: &&str) -> bool {
         matches!(self, Self::One(name) if name == other)
+    }
+}
+
+impl Eval {
+    /// The eval's invocation expectation, with an absent key read as expected.
+    pub fn skill_trigger(&self) -> SkillTrigger {
+        self.skill_should_trigger.unwrap_or(SkillTrigger::Expected)
     }
 }
 

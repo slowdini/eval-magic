@@ -20,8 +20,9 @@ use crate::core::layout;
 use crate::core::{
     Assertion, AssertionResult, CheckUnverifiable, GradedAssertionResult, Grader, GradingResult,
     GradingSummary, JudgeSampleResult, JudgeVotes, MetaResult, MetaSummary, RunRecord,
-    SKILL_INVOKED_META_ID, SKILL_NOT_INVOKED_META_ID, SampledAssertionResult, ScoreSummary,
-    SkillUseVia, ToolInvocation, TranscriptExpectation,
+    SKILL_INVOCATION_OBSERVED_META_ID, SKILL_INVOKED_META_ID, SKILL_NOT_INVOKED_META_ID,
+    SampledAssertionResult, ScoreSummary, SkillTrigger, SkillUseVia, ToolInvocation,
+    TranscriptExpectation,
 };
 use crate::pipeline::DiffScopeRecord;
 use crate::pipeline::error::PipelineError;
@@ -396,10 +397,16 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                 }
 
                 // Mirror the emit gate: a positive eval is graded by `__skill_invoked`, a
-                // negative one (skill_should_trigger: false) by `__skill_not_invoked`.
-                let negative = ev.skill_should_trigger == Some(false);
+                // negative one (skill_should_trigger: false) by `__skill_not_invoked`, and an
+                // observe-only one (skill_should_trigger: null) is recorded by
+                // `__skill_invocation_observed` and never fails.
+                let trigger = ev.skill_trigger();
+                let negative = trigger == SkillTrigger::NotExpected;
+                let observed = trigger == SkillTrigger::Observed;
                 let meta_id = if negative {
                     SKILL_NOT_INVOKED_META_ID
+                } else if observed {
+                    SKILL_INVOCATION_OBSERVED_META_ID
                 } else {
                     SKILL_INVOKED_META_ID
                 };
@@ -426,12 +433,17 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                             if response.unverifiable.is_none() {
                                 summary.total_meta_graded += 1;
                             }
-                            scalar_meta_failed |= !negative && !*multi_skill && !passed;
+                            scalar_meta_failed |=
+                                !negative && !observed && !*multi_skill && !passed;
                         } else {
                             // A missing response is a gap in the evidence. For a negative eval
-                            // that makes the member unverifiable, never a pass.
+                            // that makes the member unverifiable, never a pass; so is it
+                            // for an observe-only eval.
+                            let code_checked = negative || observed;
                             let (kind, source) = if negative {
                                 ("skill-non-invocation", "meta")
+                            } else if observed {
+                                ("skill-invocation-observed", "meta")
                             } else {
                                 ("skill-invocation", "meta judge")
                             };
@@ -448,12 +460,12 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 via: None,
                                 evidence: format!("{source} response missing at {path}"),
                                 confidence: Some(0.0),
-                                grader: Some(if negative {
+                                grader: Some(if code_checked {
                                     Grader::TranscriptCheck
                                 } else {
                                     Grader::LlmJudge
                                 }),
-                                unverifiable: negative
+                                unverifiable: code_checked
                                     .then_some(CheckUnverifiable::EvidenceIncomplete),
                             });
                         }
@@ -484,9 +496,22 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                 // some member was seen in use, `null` when that is undetermined.
                 let skill_invoked = match non_invocation {
                     Some(run) => run.skill_invoked(),
+                    // Observe-only: the fact is whether a verified member was seen in use,
+                    // undetermined when every member is unverifiable.
+                    None if observed => {
+                        let mut verified = meta_results
+                            .iter()
+                            .filter(|r| r.unverifiable.is_none())
+                            .peekable();
+                        verified
+                            .peek()
+                            .is_some()
+                            .then(|| verified.any(|r| r.passed))
+                    }
                     None => has_meta.then(|| meta_results.iter().any(|r| r.passed)),
                 };
                 if !negative
+                    && !observed
                     && ((*multi_skill && skill_invoked == Some(false)) || scalar_meta_failed)
                 {
                     summary.meta_failures += 1;

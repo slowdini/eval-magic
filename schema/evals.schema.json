@@ -230,9 +230,9 @@
           "description": "This eval's check. Replaces the config-level default."
         },
         "skill_should_trigger": {
-          "type": "boolean",
+          "type": ["boolean", "null"],
           "default": true,
-          "description": "Whether the skill-under-test is expected to fire on this eval. Defaults to true. Set false for negative evals where correct behavior is NOT invoking the skill (e.g. an over-trigger guard): the treatment run is checked for non-invocation (__skill_not_invoked) and reported as skill_non_invocation in benchmark.json, outside the skill-invocation rate and its validity warning."
+          "description": "Whether the skill-under-test is expected to fire on this eval. Defaults to true. Set false for negative evals where correct behavior is NOT invoking the skill (e.g. an over-trigger guard): the treatment run is checked for non-invocation (__skill_not_invoked) and reported as skill_non_invocation in benchmark.json, outside the skill-invocation rate and its validity warning. Set null to observe without grading (multi-skill treatments only): each staged skill records whether it was used under __skill_invocation_observed, which is never a failure, stays outside the skill-invocation rate and its validity warning, and feeds the per-skill counts in skill_invocations."
         },
         "assertions": {
           "type": "array",
