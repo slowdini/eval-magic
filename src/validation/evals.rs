@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::core::path_globs::compile_path_globs;
 use crate::core::{
     Assertion, DeliverWhen, Eval, EvalsConfig, MustFollow, MustPrecede, MutationChange,
-    TranscriptExpectation,
+    SkillTrigger, TranscriptExpectation,
 };
 use crate::sandbox::command_policy::validate_policy_syntax;
 use crate::sandbox::guard_profiles::has_profile;
@@ -49,6 +49,17 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
         }
         if let Some(policy) = &ev.guard {
             validate_guard_policy(policy, source, &format!("eval '{}', guard", ev.id))?;
+        }
+        if ev.skill_should_trigger == Some(SkillTrigger::Observed)
+            && !validated.skill_name.is_multi()
+        {
+            return Err(ValidationError::InvalidConfig {
+                path: source.to_string(),
+                message: format!(
+                    "eval '{}': skill_should_trigger: null records which skills fire, so it needs a multi-skill treatment (skill_name as a list)",
+                    ev.id
+                ),
+            });
         }
         validate_files_commit(ev, source)?;
         validate_starting_state(ev, source)?;

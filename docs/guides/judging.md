@@ -272,6 +272,30 @@ that used the skill is a false trigger, reported by `finalize` on stderr and in 
 validity warning. Unverifiable runs do add a validity warning, because a rate that silently drops
 them can read better than the evidence supports.
 
+## Observe-only evals
+
+An eval with `"skill_should_trigger": null` observes invocation without grading it. Use it in a
+routing suite, where several skills are staged and the question is which of them fire; invoking
+nothing can be the right answer. It needs a multi-skill treatment (`skill_name` as a list), because
+nothing would be recorded per skill otherwise, and `eval-magic validate` rejects it on a single
+skill.
+
+Each treatment member gets a `__skill_invocation_observed` result, written by `grade` from the
+transcript to `judge-responses/__skill_invocation_observed__skill-N.json` with the member's
+`skill_name`. It uses the same evidence as `__skill_invoked`, including the staged `SKILL.md` read
+check, and `passed: true` means the skill was seen in use. Neither outcome is a failure: an
+observe-only run never adds to the meta-check failures `finalize` reports.
+
+The check is never judged. A member with no deterministic skill signal to look for (the conditions
+listed under "Negative evals") is `unverifiable` with `unverifiable: "evidence_incomplete"`, and
+no judge task is emitted for it. `meta_summary.skill_invoked` is `true` when a verified member was
+seen in use, `false` when none was, and `null` when every member is unverifiable.
+
+`benchmark.json` keeps these runs out of `skill_invocation_rate`, `skill_invocation_n` and the
+"had skill loaded but invocation rate" validity warning. Their verified results do count in the
+per-skill `skill_invocations` rollup, which is where a routing result is read; unverifiable members
+are left out of those counts.
+
 ## Sample an LLM judge
 
 An authored `llm_judge` assertion can request several independent verdicts for the same run:

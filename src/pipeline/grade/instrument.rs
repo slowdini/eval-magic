@@ -11,10 +11,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::core::fs::fnv1a_hex;
-use crate::core::{AssertionSource, EvalsConfig};
+use crate::core::{AssertionSource, EvalsConfig, SkillTrigger};
 use crate::pipeline::error::PipelineError;
 use crate::validation::validate_evals_config;
 
@@ -91,10 +91,19 @@ fn instrument_digest(config: &EvalsConfig) -> String {
         .evals
         .iter()
         .map(|eval| {
+            // Absent, true and false encode as they always have, so saved digests
+            // hold; `json!` of the `Option` alone would write `null` for both
+            // absent and observe-only.
+            let trigger = match eval.skill_should_trigger {
+                Some(SkillTrigger::Observed) => json!("observed"),
+                Some(SkillTrigger::Expected) => json!(true),
+                Some(SkillTrigger::NotExpected) => json!(false),
+                None => Value::Null,
+            };
             json!({
                 "id": eval.id,
                 "assertions": eval.assertions,
-                "skill_should_trigger": eval.skill_should_trigger,
+                "skill_should_trigger": trigger,
             })
         })
         .collect::<Vec<_>>();
@@ -306,7 +315,10 @@ mod tests {
         assert_eq!(eval.files.as_deref().unwrap(), ["fixture.txt"]);
         // skill_should_trigger picks which skill meta-check a run gets and is
         // read only at grade time, so it refreshes with the assertions.
-        assert_eq!(eval.skill_should_trigger, Some(false));
+        assert_eq!(
+            eval.skill_should_trigger,
+            Some(crate::core::SkillTrigger::NotExpected)
+        );
     }
 
     /// A `command_check` added after the run names a held-out setup file that
@@ -539,5 +551,26 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    fn digest_for(trigger: Option<Value>) -> String {
+        let mut cfg = config(json!([]));
+        cfg["skill_name"] = json!(["mr-review", "helper"]);
+        if let Some(value) = trigger {
+            cfg["evals"][0]["skill_should_trigger"] = value;
+        }
+        let parsed = crate::validation::validate_evals_config(&cfg, "t").unwrap();
+        super::instrument_digest(&parsed)
+    }
+
+    /// The digest keys saved gradings to the instrument, so the three
+    /// established states must keep today's values; `null` must differ.
+    #[test]
+    fn digest_distinguishes_observed_and_keeps_the_established_states() {
+        let digest = |value| digest_for(value);
+        assert_eq!(digest(None), "a7aa7a8640e78c74");
+        assert_eq!(digest(Some(json!(true))), "d43eb3ca419ac641");
+        assert_eq!(digest(Some(json!(false))), "b5a2a05cbb284ef0");
+        assert_ne!(digest(Some(json!(null))), digest(None));
     }
 }

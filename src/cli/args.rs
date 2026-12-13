@@ -597,7 +597,11 @@ pub(crate) enum Commands {
     /// the transcript is incomplete. A missing or incomplete transcript (`timed_out`,
     /// no conversation record, a round with no events) or a harness with no
     /// deterministic signal is `unverifiable`, never a pass. `finalize` prints a
-    /// line for each case. See `eval-magic docs judging`.
+    /// line for each case. For an eval with `skill_should_trigger: null` (multi-skill
+    /// treatments only), `grade` writes a `__skill_invocation_observed` result per
+    /// member the same way: `passed` means the skill was seen in use, neither outcome
+    /// is a failure, and a member with no deterministic signal is `unverifiable`
+    /// rather than judged. See `eval-magic docs judging`.
     ///
     /// Assertions come from the live `evals.json`, not the copy the iteration froze:
     /// `assertions` and `skill_should_trigger` are read from `<skill>/evals/evals.json`
@@ -667,7 +671,9 @@ pub(crate) enum Commands {
     /// outcome was determined (skill unused or used), `rate` the share that did
     /// not use the skill (`null` when `n` is 0), and `unverifiable` the runs that
     /// could not be checked, which `n` and `rate` leave out. Unverifiable runs add
-    /// a validity warning; a run that used the skill does not. See
+    /// a validity warning; a run that used the skill does not. Runs of a
+    /// `skill_should_trigger: null` eval are also outside the rate and its warning,
+    /// but their verified per-skill results count in `skill_invocations`. See
     /// `eval-magic docs judging`.
     ///
     /// Read `validity_warnings` before trusting the delta. Raw `diff_scope` entries

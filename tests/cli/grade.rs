@@ -12,6 +12,7 @@ mod blind_cell_paths;
 mod finalize;
 mod judge_tasks;
 mod negative_invocation;
+mod observed_invocation;
 mod rubric;
 mod sampling;
 mod staged_read;

@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 mod negative_invocation;
+mod observed_invocation;
 mod skill_evidence;
 
 fn add_skill(skill_dir: &Path, name: &str) {

@@ -375,7 +375,7 @@
         },
         "skill_invocations": {
           "type": "object",
-          "description": "Per-treatment-member invocation counts and rates for multi-skill evals.",
+          "description": "Per-treatment-member invocation counts and rates for multi-skill evals. Includes the verified results of skill_should_trigger: null (__skill_invocation_observed) evals, which are otherwise outside skill_invocation_rate.",
           "additionalProperties": {
             "type": "object",
             "required": ["n", "rate"],

@@ -21,8 +21,9 @@ use crate::adapters::SkillEvidenceSignature;
 use crate::core::fs::{artifact_path, write_json};
 use crate::core::layout;
 use crate::core::{
-    Assertion, AssertionRubricJudge, ConditionSkill, RunRecord, SKILL_INVOKED_META_ID,
-    SKILL_NOT_INVOKED_META_ID, SkillUseVia,
+    Assertion, AssertionRubricJudge, CheckUnverifiable, ConditionSkill, RunRecord,
+    SKILL_INVOCATION_OBSERVED_META_ID, SKILL_INVOKED_META_ID, SKILL_NOT_INVOKED_META_ID,
+    SkillTrigger, SkillUseVia,
 };
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::io::now_iso8601;
@@ -427,13 +428,19 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
 
                 // Skill meta-check. A positive eval asserts the skill was used
                 // (`__skill_invoked`); a negative one (skill_should_trigger: false)
-                // asserts it was not (`__skill_not_invoked`). Only the former can fall
-                // back to a judge task: absence is never judged, only code-checked.
+                // asserts it was not (`__skill_not_invoked`); an observe-only one
+                // (skill_should_trigger: null) records use (`__skill_invocation_observed`).
+                // Only a positive eval can fall back to a judge task: absence and
+                // observation are never judged, only code-checked.
                 if !condition_skills.is_empty() {
-                    let negative = ev.skill_should_trigger == Some(false);
+                    let trigger = ev.skill_trigger();
+                    let negative = trigger == SkillTrigger::NotExpected;
+                    let observed = trigger == SkillTrigger::Observed;
                     for (index, treatment) in condition_skills.iter().enumerate() {
                         let meta_id = if negative {
                             SKILL_NOT_INVOKED_META_ID
+                        } else if observed {
+                            SKILL_INVOCATION_OBSERVED_META_ID
                         } else {
                             SKILL_INVOKED_META_ID
                         };
@@ -491,6 +498,24 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                                     ev.id, treatment.name
                                 ));
                             }
+                            continue;
+                        }
+                        if observed && !deterministic_target_available {
+                            let mut response = json!({
+                                "passed": false,
+                                "evidence": format!(
+                                    "No deterministic signal to observe skill '{}' with.",
+                                    treatment.name
+                                ),
+                                "confidence": 1.0,
+                                "grader": "transcript_check",
+                                "unverifiable": CheckUnverifiable::EvidenceIncomplete,
+                            });
+                            if *multi_skill {
+                                response["skill_name"] = json!(treatment.name);
+                            }
+                            write_json(&response_path, &response)?;
+                            summary.meta_code_checked += 1;
                             continue;
                         }
                         if deterministic_target_available {

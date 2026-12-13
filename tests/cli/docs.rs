@@ -343,6 +343,7 @@ fn docs_judging_keeps_bundle_bounds_truncation_and_retention_contract() {
         .stdout(contains("Which evals.json grade reads"))
         .stdout(contains("evals/evals.json"))
         .stdout(contains("skill_should_trigger"))
+        .stdout(contains("__skill_invocation_observed"))
         .stdout(contains("assertion_source"))
         .stdout(contains("eval-magic grade --overwrite"))
         .stdout(contains("exact `run.json` digest"))
