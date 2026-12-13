@@ -163,3 +163,125 @@ fn a_run_without_a_plan_omits_the_section() {
 
     assert!(!bundle.content.contains("## Plan"), "{}", bundle.content);
 }
+
+/// The plan is cut at its own limit, and the marker names the file the judge holds, not the path
+/// the plan was read from.
+#[test]
+fn the_plan_section_names_the_cells_plan_file_when_it_is_cut() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
+    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    let elsewhere = temp.path().join("env-g1-with_skill/.eval-magic-outputs");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let plan_path = elsewhere.join("plan.md");
+    fs::write(&plan_path, "1. Add an LRU\n".repeat(PLAN_BYTE_LIMIT)).unwrap();
+    let record = record_with_plan(Some(&plan_path.to_string_lossy()));
+
+    let bundle = bundle_with(&record, &run_dir);
+
+    assert!(bundle.reference.fields_truncated);
+    assert!(
+        bundle.content.contains("full source: plan.md"),
+        "{}",
+        bundle.content
+    );
+    assert!(
+        !bundle.content.contains("/plan.md"),
+        "no path leads to the plan"
+    );
+}
+
+#[test]
+fn an_unreadable_plan_says_unavailable_without_a_path() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
+    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    let missing = temp
+        .path()
+        .join("env-g1-with_skill/.eval-magic-outputs/plan.md");
+    let record = record_with_plan(Some(&missing.to_string_lossy()));
+
+    let bundle = bundle_with(&record, &run_dir);
+
+    assert!(
+        bundle
+            .content
+            .contains("[eval-magic] plan artifact unavailable"),
+        "{}",
+        bundle.content
+    );
+    assert!(
+        !bundle.content.contains("env-g1-with_skill"),
+        "the missing path is not named: {}",
+        bundle.content
+    );
+}
+
+/// Every manifest entry of `content`, in order, without the closing line about the working
+/// directory.
+fn manifest_entries(content: &str) -> Vec<&str> {
+    let manifest = content
+        .split_once("## Artifact manifest\n\n")
+        .expect("bundle has an artifact manifest")
+        .1
+        .split_once("\n\n## ")
+        .expect("a section follows the manifest")
+        .0;
+    let mut lines: Vec<&str> = manifest.lines().collect();
+    lines.pop();
+    lines
+}
+
+#[test]
+fn the_manifest_lists_the_plan_file_after_the_patches() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
+    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::write(run_dir.join("diff.patch"), "+a\n").unwrap();
+    let elsewhere = temp.path().join("env-g1-with_skill/.eval-magic-outputs");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::write(elsewhere.join("plan.md"), "1. Add an LRU\n").unwrap();
+    let record = record_with_plan(Some(&elsewhere.join("plan.md").to_string_lossy()));
+
+    let without = bundle_with(&record, &run_dir);
+    assert!(
+        !manifest_entries(&without.content)
+            .iter()
+            .any(|line| line.starts_with("- Complete plan")),
+        "no plan.md in the cell, no entry"
+    );
+
+    fs::write(run_dir.join("plan.md"), "1. Add an LRU\n").unwrap();
+    let with = bundle_with(&record, &run_dir);
+
+    let entries = manifest_entries(&with.content);
+    let position = |prefix: &str| {
+        entries
+            .iter()
+            .position(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no {prefix:?} entry in {entries:#?}"))
+    };
+    assert_eq!(
+        entries[position("- Complete plan")],
+        "- Complete plan: plan.md"
+    );
+    assert!(position("- Complete captured patch") < position("- Complete plan"));
+    assert!(position("- Complete plan") < position("- Raw harness outputs"));
+}
+
+/// The path the plan is read from: the record's own, else the outputs directory's `plan.md`,
+/// and none for a run that presented no plan.
+#[test]
+fn plan_source_follows_the_record_then_the_outputs_directory() {
+    let outputs_dir = Path::new("/cell/outputs");
+
+    assert_eq!(plan_source(&realistic_record(), outputs_dir), None);
+    assert_eq!(
+        plan_source(&record_with_plan(Some("/env/out/plan.md")), outputs_dir),
+        Some(PathBuf::from("/env/out/plan.md"))
+    );
+    assert_eq!(
+        plan_source(&record_with_plan(None), outputs_dir),
+        Some(PathBuf::from("/cell/outputs/plan.md"))
+    );
+}

@@ -17,9 +17,11 @@ use crate::pipeline::diff_scope::{
 use crate::pipeline::error::PipelineError;
 
 pub use judge_record::JUDGE_RUN_RECORD_FILE;
-pub(crate) use judge_record::write_judge_run_record;
+pub(crate) use judge_record::{write_judge_plan, write_judge_run_record};
 
-use super::judge_files::{DIFF_SCOPE_FILE, PATCH_FILE, judge_files, load_diff_scope};
+use super::judge_files::{
+    DIFF_SCOPE_FILE, JUDGE_PLAN_FILE, PATCH_FILE, judge_files, load_diff_scope,
+};
 use bounds::{Rendered, bounded_excerpt, bounded_fenced};
 use budget::{
     FinalFile, PatchInput, ToolLog, final_files_demand, max_min_shares, patch_demand,
@@ -160,7 +162,11 @@ pub fn build_evidence_bundle(
     ]);
     // The files are named by their own names: a judge runs from a directory that holds copies of
     // them, so no line names where the originals live.
-    for file in judge_files(captured_diff.as_ref(), outputs_dir.is_dir()) {
+    for file in judge_files(
+        captured_diff.as_ref(),
+        outputs_dir.is_dir(),
+        run_dir.join(JUDGE_PLAN_FILE).is_file(),
+    ) {
         sections.push(format!("- {}: {}", file.label, file.name));
     }
     sections.push("- The files above are in your working directory.".to_string());
@@ -470,31 +476,33 @@ fn final_files(record: &DiffScopeRecord) -> (Vec<FinalFile>, bool) {
     (files, capped)
 }
 
-/// The approved plan of a plan-mode run: how it was presented and approved,
-/// then the plan text the driver saved as `plan.md` beside the round outputs.
-/// `None` for a run that never approved a plan.
+/// Where the plan text of a plan-mode run is read from; `None` for a run that never approved a
+/// plan.
+///
+/// The driver saved the plan inside the task environment's outputs and recorded where. That is not
+/// the directory the judge stage resolves for raw harness outputs, so the record's own path
+/// locates the file; a record that names none falls back to `plan.md` in `outputs_dir`.
+pub(crate) fn plan_source(run_record: &RunRecord, outputs_dir: &Path) -> Option<PathBuf> {
+    let plan = run_record.conversation.as_ref()?.plan.as_ref()?;
+    Some(
+        plan.artifact_path
+            .as_deref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| outputs_dir.join("plan.md")),
+    )
+}
+
+/// The approved plan of a plan-mode run: how it was presented and approved, then the plan text
+/// read from [`plan_source`]. `None` for a run that never approved a plan.
+///
+/// The section names the plan by [`JUDGE_PLAN_FILE`], the copy `grade` puts beside the bundle,
+/// and never by the path the text was read from.
 fn render_plan(run_record: &RunRecord, outputs_dir: &Path) -> Option<Rendered> {
     let plan = run_record.conversation.as_ref()?.plan.as_ref()?;
-    // The driver saved the plan inside the task environment's outputs and
-    // recorded where; that is not the directory the judge stage resolves for
-    // raw harness outputs, so the record's own path locates the file.
-    let plan_path = plan
-        .artifact_path
-        .as_deref()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| outputs_dir.join("plan.md"));
-    let text = fs::read_to_string(&plan_path).unwrap_or_else(|_| {
-        format!(
-            "[eval-magic] plan artifact unavailable at {}",
-            artifact_path(&plan_path)
-        )
-    });
-    let body = bounded_fenced(
-        "markdown",
-        &text,
-        PLAN_BYTE_LIMIT,
-        &artifact_path(&plan_path),
-    );
+    let text = plan_source(run_record, outputs_dir)
+        .and_then(|source| fs::read_to_string(source).ok())
+        .unwrap_or_else(|| "[eval-magic] plan artifact unavailable".to_string());
+    let body = bounded_fenced("markdown", &text, PLAN_BYTE_LIMIT, JUDGE_PLAN_FILE);
     let outcome = match plan.approved_in_round {
         Some(round) => format!("approved in round {round}"),
         None => "the session ended after planning".to_string(),
