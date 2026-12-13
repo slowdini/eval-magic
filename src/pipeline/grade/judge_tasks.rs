@@ -30,7 +30,9 @@ use crate::pipeline::slots::run_slots;
 use crate::validation::{SchemaName, validate_against_schema};
 
 use super::GradeContext;
-use super::evidence::{EvidenceBundleRef, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle};
+use super::evidence::{
+    EvidenceBundleRef, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle, write_judge_run_record,
+};
 use super::judge_sample_count;
 use super::stale_verdicts;
 
@@ -344,9 +346,10 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                     &run_record_path.to_string_lossy(),
                 )?;
                 let evidence_path = slot.dir.join("judge-evidence.md");
+                let judge_record_path = write_judge_run_record(&run_record, &slot.dir)?;
                 let evidence = build_evidence_bundle(
                     &run_record,
-                    &run_record_path,
+                    &judge_record_path,
                     &outputs_dir,
                     &evidence_path,
                 )?;

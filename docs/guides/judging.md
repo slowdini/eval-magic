@@ -151,9 +151,10 @@ what it changed:
 - run identity (eval, completion state, timing, and token counts) and codebase provenance. Timing
   and token counts come from the cell's `timing.json` and read `unavailable` only when that file is
   absent; a `timing.json` that cannot be parsed fails bundle construction instead
-- an artifact manifest pointing to `run.json`, `diff-scope.json`, and each captured patch
+- an artifact manifest pointing to `judge-run.json`, `diff-scope.json`, and each captured patch
   (`diff.patch` is the environment's), plus the raw harness outputs directory when it exists; the
-  outputs entry is omitted when that directory is absent
+  outputs entry is omitted when that directory is absent. `judge-run.json` is a copy of the cell's
+  `run.json` without the condition, the skill fields, and the token and timing counts
 - the original task `prompt` and the agent's `final_message`
 - the approved plan, when the eval started in plan mode
 - changed-file metrics, a changed-file list, and the captured patch for each diff: the environment's
@@ -175,7 +176,8 @@ what it changed:
 The bundle and the judge prompt that inlines it do not state the condition or the resolved skill
 source. The paths do not name it either: a cell's directory is named by the condition's opaque key
 (`blind_key` in `conditions.json`), so the verdict path and the manifest's artifact paths read
-`eval-<id>/<key>/...`. A judge starts in the iteration directory, where `conditions.json` holds the
+`eval-<id>/<key>/...`. The run record the manifest names is `judge-run.json`, which does not carry
+the condition. A judge starts in the iteration directory, where `conditions.json` holds the
 mapping; see "What a judge can read" below.
 
 A one-shot run has an explicit “no conversation record” entry. Missing diff evidence is also
@@ -197,13 +199,18 @@ From the iteration directory a judge can read:
 - `conditions.json`, which maps each cell key to its condition
 - `dispatch.json`
 - every cell's evidence and verdicts
+- every cell's `run.json`, which states its condition
+- `judge-tasks.json`
 - the skill copy `.skills/<skill>/`, including `evals/evals.json` with every assertion and rubric
-  of the suite. The calibration fixtures are not in the copy.
+  of the suite. The calibration fixtures are not in the copy
+- for an `--evals-dir` run, the frozen suite copy `.suite/`, with every assertion and rubric of the
+  suite
 
 The write guard blocks writes, not reads, and an absolute path reaches anything the user can read.
 
 During `calibrate`, a judge that looks can tell it is being calibrated: its cell is under
-`calibration/` with a `fixture-<hash>` name, and its run record has `condition: "calibration"`.
+`calibration/` with a `fixture-<hash>` name, and the cell's `run.json` has
+`condition: "calibration"`. The `judge-run.json` the bundle names does not.
 
 See `eval-magic docs isolation` for what an agent can read.
 
@@ -516,10 +523,10 @@ A shortened result or argument keeps its beginning and its end. Between them it 
 that names where the whole text is, and the marker does not count toward the ceiling:
 
 ```text
-[eval-magic] 4480 bytes omitted from the middle; full text: run.json, tool_invocations ordinal 7, result
+[eval-magic] 4480 bytes omitted from the middle; full text: judge-run.json, tool_invocations ordinal 7, result
 ```
 
-`run.json` is the complete run record the artifact manifest lists, `ordinal` is the invocation's
+`judge-run.json` is the run record the artifact manifest lists, `ordinal` is the invocation's
 own, and the last word is `args` or `result`.
 
 A shortened summary names what was done on the line after its invocation counts:
@@ -527,7 +534,7 @@ A shortened summary names what was done on the line after its invocation counts:
 in the order above: `results over N bytes`, `arguments over N bytes`, `invocations A-B omitted`.
 Invocations are dropped only after results and arguments are at their 256-byte and 1,024-byte
 ceilings, and a line where they were reads
-`[eval-magic] invocations 41-118 omitted (78 of 160); full text: run.json, tool_invocations`.
+`[eval-magic] invocations 41-118 omitted (78 of 160); full text: judge-run.json, tool_invocations`.
 Because the markers come on top of the ceilings, a run with many large results can lose
 invocations from the middle even when every result is cut to 256 bytes.
 

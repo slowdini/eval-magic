@@ -2,6 +2,7 @@
 
 mod bounds;
 mod budget;
+mod judge_record;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,9 @@ use crate::pipeline::diff_scope::{
 };
 use crate::pipeline::error::PipelineError;
 use crate::validation::{SchemaName, validate_against_schema};
+
+pub use judge_record::JUDGE_RUN_RECORD_FILE;
+pub(crate) use judge_record::write_judge_run_record;
 
 use bounds::{Rendered, bounded_excerpt, bounded_fenced};
 use budget::{
@@ -70,6 +74,9 @@ struct DiffEvidence {
 }
 
 /// Render the bounded evidence persisted for one recorded run.
+///
+/// `run_record_path` is the judge-facing record's path (`judge-run.json`), not `run.json`: the
+/// bundle names it, and its parent is the cell directory holding `diff-scope.json` and the patches.
 pub fn build_evidence_bundle(
     run_record: &RunRecord,
     run_record_path: &Path,
@@ -158,7 +165,7 @@ pub fn build_evidence_bundle(
         "## Artifact manifest".to_string(),
         String::new(),
         format!("- This bounded bundle: {}", artifact_path(bundle_path)),
-        format!("- Complete run record: {}", artifact_path(run_record_path)),
+        format!("- Run record: {}", artifact_path(run_record_path)),
         format!(
             "- Diff metrics and file list: {}",
             artifact_path(&diff_scope_path)

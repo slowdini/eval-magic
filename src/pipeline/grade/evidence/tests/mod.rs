@@ -124,6 +124,7 @@ pub(super) fn bundle_with(record: &RunRecord, run_dir: &Path) -> EvidenceBundle 
 }
 
 mod diffs;
+mod judge_record;
 mod plan;
 mod sections;
 mod truncation;
