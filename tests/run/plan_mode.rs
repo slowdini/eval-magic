@@ -131,6 +131,7 @@ fn the_run_plan_names_each_plan_mode_shape() {
 // user text it must have received. Pointed at a responder prompt it copies a
 // canned verdict into place instead, the way the responder tests do.
 
+use eval_magic::core::layout;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -366,6 +367,76 @@ fn a_presented_plan_is_approved_and_the_session_continues_in_act_mode() {
     assert!(
         !outputs.join("turn-3").exists(),
         "a one-shot eval ends after the act round"
+    );
+}
+
+/// `grade` copies the plan a plan-mode run saved into the cell as `plan.md`, so the judge finds it
+/// in its own directory. The judge-facing record and the bundle name that file, never the path
+/// inside the task environment; `run.json` keeps that path.
+#[test]
+fn a_plan_mode_run_hands_the_judge_its_plan_as_a_cell_file() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd, rounds) = prepare(tmp.path(), ONE_PLAN_EVAL, "claude-code", &[]);
+    let plan = "1. Fix add()\n2. Add a regression test\n";
+    round(&rounds, "initial", "plan", None, &plan_write_events(plan));
+    round(
+        &rounds,
+        "resume-2",
+        "bypassPermissions",
+        Some(APPROVAL),
+        &edit_events("Done."),
+    );
+    dispatch(&skill_dir, &cwd, "claude-code", tmp.path()).success();
+    let (task, _) = conversation_of(&cwd);
+    let outputs = Path::new(task["outputs_dir"].as_str().unwrap());
+
+    for command in ["ingest", "grade"] {
+        skill_eval()
+            .current_dir(&cwd)
+            .args([command, "--skill-dir"])
+            .arg(&skill_dir)
+            .args([
+                "--skill",
+                "mr-review",
+                "--iteration",
+                "1",
+                "--harness",
+                "claude-code",
+            ])
+            .assert()
+            .success();
+    }
+
+    let condition = task["condition"].as_str().unwrap();
+    let cell = layout::cell_dir(&iteration_dir(&cwd), "plan-first", condition);
+    assert_eq!(read_str(&cell.join("plan.md")), plan);
+    assert_eq!(
+        read_str(&cell.join("plan.md")),
+        read_str(&outputs.join("plan.md"))
+    );
+    let judge_record = read_json(&cell.join("judge-run.json"));
+    assert_eq!(
+        judge_record["conversation"]["plan"]["artifact_path"],
+        "plan.md"
+    );
+    let run_record = read_json(&cell.join("run.json"));
+    assert_eq!(
+        run_record["conversation"]["plan"]["artifact_path"],
+        wire_path(&outputs.join("plan.md")),
+        "run.json keeps the runner's path"
+    );
+    let bundle = read_str(&cell.join("judge-evidence.md"));
+    assert!(bundle.contains("- Complete plan: plan.md"), "{bundle}");
+    assert!(bundle.contains("2. Add a regression test"), "{bundle}");
+    // The agent's own tool calls name paths it saw (its home directory); the plan's location is
+    // the one thing the bundle must not add.
+    assert!(
+        !bundle.contains(&*outputs.to_string_lossy()),
+        "the bundle names no path of the task environment: {bundle}"
+    );
+    assert!(
+        !bundle.contains(&format!("{}plan.md", std::path::MAIN_SEPARATOR)),
+        "no path leads to the plan: {bundle}"
     );
 }
 

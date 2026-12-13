@@ -224,7 +224,7 @@ pub fn probing_judge_command(verdict: &str) -> String {
 
 /// What a judge's working directory holds before the judge writes anything, for the cell at
 /// `cell`, sorted: the bundle, the judge-facing run record, the diff metrics and each patch they
-/// name (those the cell has), and the copy of the prompt.
+/// name, the plan of a plan-mode run (those the cell has), and the copy of the prompt.
 pub fn judge_directory_files(cell: &Path) -> Vec<String> {
     let mut names = vec![
         "judge-evidence.md".to_string(),
@@ -239,6 +239,7 @@ pub fn judge_directory_files(cell: &Path) -> Vec<String> {
     } else {
         names.push("diff.patch".to_string());
     }
+    names.push("plan.md".to_string());
     names.retain(|name| cell.join(name).exists());
     names.push("prompt.txt".to_string());
     names.sort();

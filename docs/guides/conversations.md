@@ -282,8 +282,9 @@ any environment is built.
 
 ### What is recorded
 
-- `outputs/plan.md` holds the plan, and the judge evidence bundle renders it in
-  a section of its own.
+- `outputs/plan.md` holds the plan. `grade` copies it into the cell as
+  `plan.md`, which the judge reads from its own directory, and the judge
+  evidence bundle renders it in a section of its own.
 - Every user message in `conversation.json` carries `mode` (`plan` or `act`),
   and the approval turn carries `origin.runner: plan_approval`.
 - `conversation.json`'s `plan` names the round the plan was presented in, which

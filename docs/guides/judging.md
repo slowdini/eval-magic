@@ -153,13 +153,18 @@ what it changed:
   and token counts come from the cell's `timing.json` and read `unavailable` only when that file is
   absent; a `timing.json` that cannot be parsed fails bundle construction instead
 - an artifact manifest naming `judge-run.json`, `diff-scope.json`, and each captured patch
-  (`diff.patch` is the environment's), plus the raw harness outputs directory when it exists; the
-  outputs entry is omitted when that directory is absent. Every entry is a bare file name, and the
-  manifest ends by saying the files are in the judge's working directory (see "What a judge can
-  read"). `judge-run.json` is a copy of the cell's `run.json` without the condition, the skill
-  fields, and the token and timing counts
+  (`diff.patch` is the environment's), plus `plan.md` when `grade` copied a plan into the cell and
+  the raw harness outputs directory when it exists; an entry is omitted when its file or directory
+  is absent. Every entry is a bare file name, and the manifest ends by saying the files are in the
+  judge's working directory (see "What a judge can read"). `judge-run.json` is a copy of the cell's
+  `run.json` without the condition, the skill fields, and the token and timing counts; a plan's
+  `artifact_path` in it is `plan.md`, not the path inside the task environment
 - the original task `prompt` and the agent's `final_message`
-- the approved plan, when the eval started in plan mode
+- the approved plan, when the eval started in plan mode. `grade` copies the plan the runner saved
+  as `outputs/plan.md` into the cell as `plan.md`, which the manifest lists and the judge finds in
+  its working directory; a plan too long for the bundle is cut with a marker naming `plan.md`. A
+  plan `grade` cannot read leaves the cell without a `plan.md`, and the section says the plan
+  artifact is unavailable
 - changed-file metrics, a changed-file list, and the captured patch for each diff: the environment's
   and those of any worktree or branch the agent moved (see `eval-magic docs codebase`). When the run
   has more than one diff, each is named under its own heading above its changed files and above its
@@ -201,6 +206,7 @@ it with copies of the files the manifest names and a copy of the judge prompt:
 - `prompt.txt`, the prompt `grade` wrote
 - `judge-evidence.md` and `judge-run.json`
 - `diff-scope.json` and each captured patch, when the cell has them
+- `plan.md`, the approved plan of a plan-mode run, when the cell has one
 - the raw harness outputs directory, when the cell has one
 
 Nothing else from the cell is copied: not `run.json`, `grading.json`, any verdict, or the other

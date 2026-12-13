@@ -160,10 +160,10 @@ scratch repository with one bug:
   shared by every concurrent task, and by the operator's own sessions. That is not a collision:
   the plan text is read from the write's `content` argument in the round's own transcript, not
   from the file, so tasks cannot read each other's plans. The write guard and the stray-write
-  audit allow that root; eval-magic keeps the copy the judge reads as `outputs/plan.md`. When a task
-  ends, `dispatch` removes the files that task's own write calls created under the root and
-  nothing else — never a file that existed before the task, since concurrent tasks and the
-  operator share the directory.
+  audit allow that root. The runner keeps the plan as `outputs/plan.md`, and `grade` copies it into
+  the cell as `plan.md`, the copy the judge reads. When a task ends, `dispatch` removes the files
+  that task's own write calls created under the root and nothing else — never a file that existed
+  before the task, since concurrent tasks and the operator share the directory.
 - **Plan mode refuses writes into the task environment**, which is why the plan artifact cannot be
   a file eval-magic asks the agent to write there. The harness-neutral half of the contract is the
   agent's final message: `src/cli/run/plan_prompt.rs` asks every planning round to close with its

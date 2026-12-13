@@ -32,7 +32,8 @@ use crate::validation::{SchemaName, validate_against_schema};
 
 use super::GradeContext;
 use super::evidence::{
-    EvidenceBundleRef, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle, write_judge_run_record,
+    EvidenceBundleRef, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle, write_judge_plan,
+    write_judge_run_record,
 };
 use super::judge_files::{JUDGE_EVIDENCE_FILE, JUDGE_VERDICT_FILE};
 use super::judge_sample_count;
@@ -340,6 +341,7 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                 )?;
                 let evidence_path = slot.dir.join(JUDGE_EVIDENCE_FILE);
                 let judge_record_path = write_judge_run_record(&run_record, &slot.dir)?;
+                write_judge_plan(&run_record, &outputs_dir, &slot.dir)?;
                 let evidence = build_evidence_bundle(
                     &run_record,
                     &judge_record_path,

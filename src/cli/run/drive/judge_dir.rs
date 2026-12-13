@@ -276,6 +276,23 @@ mod tests {
     }
 
     #[test]
+    fn stage_copies_the_plan_file_when_the_cell_has_one() {
+        let staged = Staged::new();
+        let without = staged.stage().unwrap();
+        assert!(!names_below(without.path()).contains("plan.md"));
+        drop(without);
+        write(&staged.cell.join("plan.md"), "1. Add an LRU\n");
+
+        let with = staged.stage().unwrap();
+
+        assert!(names_below(with.path()).contains("plan.md"));
+        assert_eq!(
+            fs::read_to_string(with.path().join("plan.md")).unwrap(),
+            "1. Add an LRU\n"
+        );
+    }
+
+    #[test]
     fn stage_leaves_no_trace_of_another_cell() {
         let staged = Staged::new();
         let other = staged.iteration.join("eval-reviewed/k9z8y7x6w");
