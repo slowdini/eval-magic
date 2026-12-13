@@ -26,6 +26,10 @@ alias.
 - The approval policy must come **before** `exec`: `codex --ask-for-approval never exec …`
   (codex-cli rejects it after `exec`).
 - `--cd <eval-root>` sets the dispatch cwd (no shell `cd` needed, unlike Claude Code).
+- `--skip-git-repo-check` lets the command run where `<eval-root>` is not a Git repository: a
+  judge's working directory never is, and without the flag `codex exec` exits with "Not inside a
+  trusted directory and --skip-git-repo-check was not specified". A task environment is always a
+  Git repository, so the flag changes nothing for an agent.
 - `--sandbox workspace-write` bounds writes to the env.
 - `--json` streams events to stdout — captured as `outputs/codex-events.jsonl`; stderr goes to
   `codex-stderr.log` so progress/status text (e.g. stdin notices) stays out of the JSONL.
