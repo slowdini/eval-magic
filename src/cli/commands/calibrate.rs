@@ -57,6 +57,7 @@ pub(crate) fn run_calibrate(args: CalibrateArgs) -> anyhow::Result<()> {
     let skip = parse_id_list(args.common.skip.as_deref());
     let plan = plan_calibration(&CalibrationInputs {
         evals: &evals,
+        codebases: &conditions.codebases,
         fixtures_dir: &fixtures_dir,
         calibration_dir: &calibration_dir,
         judge_model: conditions.judge_model.as_deref(),

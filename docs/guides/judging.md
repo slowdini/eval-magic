@@ -149,9 +149,7 @@ That task must not be resumed; build a fresh iteration.
 The bundle combines the evidence that establishes what the agent was asked to do, what it did, and
 what it changed:
 
-- run identity (eval, completion state, timing, and token counts) and codebase provenance. Timing
-  and token counts come from the cell's `timing.json` and read `unavailable` only when that file is
-  absent; a `timing.json` that cannot be parsed fails bundle construction instead
+- run identity (eval and completion state) and codebase provenance
 - an artifact manifest naming `judge-run.json`, `diff-scope.json`, and each captured patch
   (`diff.patch` is the environment's), plus `plan.md` when `grade` copied a plan into the cell and
   the raw harness outputs directory when it exists; an entry is omitted when its file or directory
@@ -189,8 +187,9 @@ condition. `conditions.json`, which maps each cell's
 opaque key (`blind_key`) to its condition, is not in the judge's directory; see "What a judge can
 read" below.
 
-A one-shot run has an explicit “no conversation record” entry. Missing diff evidence is also
-explicit; it is never presented as an empty successful change.
+A record that holds no conversation (one written before conversations were recorded) has an explicit
+“no conversation record” entry. Missing diff evidence is also explicit; it is never presented as an
+empty successful change.
 
 Held-out `command_check` and `mutation_check` results are not included. Diff capture happens before
 command-check setup files are injected or a mutation check swaps a file, and keeping the bundle at

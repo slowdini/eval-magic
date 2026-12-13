@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::adapters::adapter_for;
-use crate::core::{Harness, RunRecord, UnverifiableReason};
+use crate::core::{CodebaseUse, Harness, RunRecord, UnverifiableReason};
 use crate::validation::{SchemaName, validate_against_schema, validate_evals_config};
 
 /// A fixture id no other file, path or prompt may contain.
@@ -73,6 +73,8 @@ struct Env {
     temp: TempDir,
     fixtures: PathBuf,
     calibration: PathBuf,
+    /// The codebases `conditions.json` would record; none unless a test sets them.
+    codebases: Vec<CodebaseUse>,
 }
 
 impl Env {
@@ -85,6 +87,7 @@ impl Env {
             temp,
             fixtures,
             calibration,
+            codebases: Vec::new(),
         }
     }
 
@@ -95,6 +98,7 @@ impl Env {
     fn inputs<'a>(&'a self, evals: &'a EvalsConfig) -> CalibrationInputs<'a> {
         CalibrationInputs {
             evals,
+            codebases: &self.codebases,
             fixtures_dir: &self.fixtures,
             calibration_dir: &self.calibration,
             judge_model: None,
@@ -185,6 +189,7 @@ fn sampled_evals(criteria_of_one: &str) -> EvalsConfig {
     evals_with(vec![eval_json("second-eval", vec![sampled])])
 }
 
+mod bundle_parity;
 mod fixture_links;
 mod patch_fixtures;
 mod plan;

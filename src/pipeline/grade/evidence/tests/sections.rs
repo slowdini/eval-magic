@@ -1,4 +1,4 @@
-//! What a bundle holds: task, diff, conversation, tools, timing and the outputs manifest.
+//! What a bundle holds: task, diff, conversation, tools and the outputs manifest.
 
 use super::*;
 
@@ -97,15 +97,10 @@ fn bundle_does_not_state_the_condition_or_the_skill_source() {
     );
 }
 
-fn timing_line(content: &str) -> &str {
-    content
-        .lines()
-        .find(|line| line.starts_with("- Timing:"))
-        .expect("bundle has a timing line")
-}
-
+/// A real run's duration and token count sit in `timing.json` beside its record. A calibration
+/// fixture has neither, so a bundle that printed them would tell the two apart.
 #[test]
-fn timing_line_reports_the_values_in_timing_json() {
+fn the_bundle_has_no_timing_line_even_when_timing_json_exists() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
     fs::create_dir_all(run_dir.join("outputs")).unwrap();
@@ -123,47 +118,8 @@ fn timing_line_reports_the_values_in_timing_json() {
     )
     .unwrap();
 
-    assert_eq!(
-        timing_line(&bundle.content),
-        "- Timing: 56789 ms; tokens: 1234"
-    );
-}
-
-#[test]
-fn timing_line_is_unavailable_only_when_timing_json_is_absent() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
-
-    let bundle = build_evidence_bundle(
-        &realistic_record(),
-        &run_dir.join("run.json"),
-        &run_dir.join("outputs"),
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
-
-    assert_eq!(
-        timing_line(&bundle.content),
-        "- Timing: unavailable ms; tokens: unavailable"
-    );
-}
-
-#[test]
-fn an_unparseable_timing_json_is_an_error_not_unavailable() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
-    fs::write(run_dir.join("timing.json"), "{not json").unwrap();
-
-    let result = build_evidence_bundle(
-        &realistic_record(),
-        &run_dir.join("run.json"),
-        &run_dir.join("outputs"),
-        &run_dir.join("judge-evidence.md"),
-    );
-
-    assert!(result.is_err(), "a corrupt timing.json must surface");
+    assert!(!bundle.content.contains("Timing"), "{}", bundle.content);
+    assert!(!bundle.content.contains("56789"), "{}", bundle.content);
 }
 
 fn outputs_entry(content: &str) -> Option<&str> {

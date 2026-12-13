@@ -581,7 +581,7 @@ fn calibrate_prints_a_plan_warning_once() {
     let (skill_dir, cwd) = prepared(tmp.path(), RUBRIC_EVALS, &answering_stub(&log));
     write_fixture(&skill_dir, "level-2-names-it", 2);
 
-    // Turns added to the live file after `run`: a fixture judges the eval as a one-shot run.
+    // Turns added to the live file after `run`: a fixture judges the eval as a one-round run.
     let mut config: Value = read_json(&live_evals_path(&skill_dir));
     config["evals"][0]["turns"] = json!([{"prompt": "go on", "deliver_when": "always"}]);
     fs::write(live_evals_path(&skill_dir), config.to_string()).unwrap();

@@ -1,6 +1,7 @@
 //! What `plan_calibration` accepts, rejects and writes.
 
 use super::*;
+use crate::core::ConversationStatus;
 
 #[test]
 fn plan_reports_every_fixture_problem_at_once() {
@@ -166,13 +167,111 @@ fn plan_writes_a_valid_run_record_per_fixture() {
         .iter()
         .map(|call| call.ordinal)
         .collect();
-    assert_eq!(ordinals, [0, 1]);
+    assert_eq!(ordinals, [1, 2]);
     assert_eq!(record.tool_invocations[0].name, "Read");
     assert_eq!(
         record.tool_invocations[0].args,
         Some(json!({"file_path": "src/loop.rs"}))
     );
     assert_eq!(record.tool_invocations[1].result, None);
+}
+
+/// The built conversation counts events from 0 with the user message, so the run record's tool
+/// numbers are the events' ordinals; if they differed, the transcript's `[tool N: ...]` markers
+/// and the tool log would disagree.
+#[test]
+fn a_calibration_run_record_carries_a_built_one_round_conversation() {
+    let env = Env::new();
+    let mut body = fixture("review-loop", "finds-defect", 2, "The bound is off by one.");
+    body["tool_invocations"] = json!([
+        {"name": "Read", "args": {"file_path": "src/loop.rs"}, "result": "fn main() {}"},
+        {"name": "Bash", "args": "cargo test"}
+    ]);
+    env.write(FIXTURE_ID, body);
+
+    let plan = env.plan(&standard_evals());
+
+    let run_json = planned(&plan, FIXTURE_ID).cell_dir.join("run.json");
+    let record: RunRecord = serde_json::from_value(read_json(&run_json)).unwrap();
+    let conversation = record.conversation.expect("a built conversation");
+    assert_eq!(conversation.status, ConversationStatus::Completed);
+    assert_eq!(conversation.delivered_followups, 0);
+    assert_eq!(conversation.stop_reason, None);
+    assert_eq!(conversation.stopped_before_followup, None);
+    assert_eq!(conversation.timed_out_in_round, None);
+    assert_eq!(conversation.duration_ms, None);
+    assert_eq!(conversation.responder_outcome, None);
+    assert_eq!(conversation.plan, None);
+    let events: Vec<Value> = serde_json::to_value(&conversation.events)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    let shape: Vec<(&str, u64, u64)> = events
+        .iter()
+        .map(|event| {
+            (
+                event["type"].as_str().unwrap(),
+                event["ordinal"].as_u64().unwrap(),
+                event["round"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("user_message", 0, 1),
+            ("tool_invocation", 1, 1),
+            ("tool_invocation", 2, 1),
+            ("assistant_message", 3, 1),
+        ]
+    );
+    assert_eq!(events[0]["text"], "Prompt of review-loop.");
+    assert!(events[0].get("origin").is_none(), "{}", events[0]);
+    assert!(events[0].get("mode").is_none(), "{}", events[0]);
+    assert_eq!(events[1]["name"], "Read");
+    assert_eq!(events[1]["args"], json!({"file_path": "src/loop.rs"}));
+    assert_eq!(events[1]["result"], "fn main() {}");
+    assert_eq!(events[2]["name"], "Bash");
+    assert_eq!(events[3]["text"], "The bound is off by one.");
+    for (call, event) in record.tool_invocations.iter().zip(&events[1..3]) {
+        assert_eq!(u64::from(call.ordinal), event["ordinal"].as_u64().unwrap());
+        assert_eq!(call.name, event["name"].as_str().unwrap());
+    }
+}
+
+/// An empty final message still ends the conversation: the judge's transcript has an assistant
+/// turn, as a real run's does.
+#[test]
+fn a_calibration_conversation_ends_with_the_final_message_even_when_empty() {
+    let env = Env::new();
+    env.write(FIXTURE_ID, fixture("review-loop", "finds-defect", 1, ""));
+
+    let plan = env.plan(&standard_evals());
+
+    let run_json = planned(&plan, FIXTURE_ID).cell_dir.join("run.json");
+    let run = read_json(&run_json);
+    let events = run["conversation"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2, "{run}");
+    assert_eq!(events[1]["type"], "assistant_message");
+    assert_eq!(events[1]["text"], "");
+}
+
+#[test]
+fn a_calibration_run_record_carries_the_evals_declared_files() {
+    let env = Env::new();
+    let mut with_files = eval_json("review-loop", vec![rubric("finds-defect", &[3, 2, 1, 0])]);
+    with_files["files"] = json!(["TASK.md"]);
+    let evals = evals_with(vec![with_files]);
+    env.write(FIXTURE_ID, fixture("review-loop", "finds-defect", 1, "x"));
+
+    let plan = env.plan(&evals);
+
+    let cell = &planned(&plan, FIXTURE_ID).cell_dir;
+    for record in ["run.json", "judge-run.json"] {
+        let run = read_json(&cell.join(record));
+        assert_eq!(run["files"], json!(["TASK.md"]), "{record}: {run}");
+    }
 }
 
 #[test]
