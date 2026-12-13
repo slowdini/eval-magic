@@ -14,10 +14,7 @@ pub(crate) fn command_reads_literal_path(
     read_commands: &[String],
 ) -> bool {
     fn segment_reads(words: &[ShellWord], expected: &str, read_commands: &[String]) -> bool {
-        let Some(command_index) = words
-            .iter()
-            .position(|word| !is_assignment(word) && !is_leading_reserved_word(word))
-        else {
+        let Some(command_index) = words.iter().position(|word| !is_assignment(word)) else {
             return false;
         };
         let command = &words[command_index];
@@ -79,9 +76,7 @@ fn is_assignment(word: &ShellWord) -> bool {
 }
 
 fn literal_wrapper_script(words: &[ShellWord]) -> Option<&str> {
-    let command_index = words
-        .iter()
-        .position(|word| !is_assignment(word) && !is_leading_reserved_word(word))?;
+    let command_index = words.iter().position(|word| !is_assignment(word))?;
     let command = &words[command_index];
     if command.dynamic {
         return None;
@@ -171,9 +166,12 @@ fn segments(tokens: Vec<ShellToken>) -> Vec<Vec<ShellWord>> {
 }
 
 fn segment_reads_staged(words: &[ShellWord], staged: &str) -> bool {
+    // A leading `!` is not skipped: it inverts the exit status, so a successful
+    // `! cat` means the read failed, and the segment's command is `!`.
+    let skippable = |word: &ShellWord| is_leading_reserved_word(word) && word.value != "!";
     let Some(command_index) = words
         .iter()
-        .position(|word| !is_assignment(word) && !is_leading_reserved_word(word))
+        .position(|word| !is_assignment(word) && !skippable(word))
     else {
         return false;
     };
@@ -347,9 +345,16 @@ mod tests {
     }
 
     #[test]
-    fn literal_read_matches_after_a_leading_negation() {
+    fn staged_read_ignores_a_negated_read() {
+        // `!` inverts the exit status, so a successful `! cat` means cat failed.
+        assert!(!reads(&format!("! cat {REL}")));
+        assert!(!reads(&format!("if true; then ! cat {REL}; fi")));
+    }
+
+    #[test]
+    fn literal_read_rejects_a_leading_negation() {
         let read_commands = vec!["cat".to_string()];
-        assert!(command_reads_literal_path(
+        assert!(!command_reads_literal_path(
             &format!("! cat {STAGED}"),
             STAGED,
             &read_commands

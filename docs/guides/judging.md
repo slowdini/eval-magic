@@ -293,9 +293,10 @@ declared signal did not match, and it credits the run when:
 - a shell call runs `cat`, `head`, `tail`, `sed`, `less`, `more`, `bat`, `nl`, `tac`, `awk`, `grep`
   or `rg` as the command of any one segment of a `;`, `&&`, `||` or `|` chain, or of a `bash -lc
   "..."` script, and names the member's staged `SKILL.md`. A segment that starts with a shell
-  reserved word, such as `then` or `do`, is read as the command that follows that word. The
-  name may be the absolute path, a relative path such as `.claude/skills/<slug>/SKILL.md` (a leading
-  `./` is ignored), or a glob that matches it, such as `.claude/skills/*mr-review/SKILL.md`; or
+  reserved word other than `!`, such as `then` or `do`, is read as the command that follows that
+  word; a `!` segment does not count, because it inverts the exit status. The name may be the
+  absolute path, a relative path such as `.claude/skills/<slug>/SKILL.md` (a leading `./` is
+  ignored), or a glob that matches it, such as `.claude/skills/*mr-review/SKILL.md`; or
 - a read tool's path argument is that exact staged path.
 
 The call must be one the descriptor's `[tools]` table lists under `shell` or `read`, and it must
