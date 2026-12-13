@@ -19,10 +19,7 @@ use crate::pipeline::error::PipelineError;
 pub use judge_record::JUDGE_RUN_RECORD_FILE;
 pub(crate) use judge_record::write_judge_run_record;
 
-use super::judge_files::{
-    DIFF_SCOPE_FILE, JUDGE_EVIDENCE_FILE, JudgeFile, OUTPUTS_DIR, PATCH_FILE, judge_files,
-    load_diff_scope,
-};
+use super::judge_files::{DIFF_SCOPE_FILE, PATCH_FILE, judge_files, load_diff_scope};
 use bounds::{Rendered, bounded_excerpt, bounded_fenced};
 use budget::{
     FinalFile, PatchInput, ToolLog, final_files_demand, max_min_shares, patch_demand,
@@ -78,8 +75,12 @@ struct DiffEvidence {
 
 /// Render the bounded evidence persisted for one recorded run.
 ///
-/// `run_record_path` is the judge-facing record's path (`judge-run.json`), not `run.json`: the
-/// bundle names it, and its parent is the cell directory holding `diff-scope.json` and the patches.
+/// `run_record_path` is the judge-facing record's path (`judge-run.json`), not `run.json`; its
+/// parent is the cell directory holding `diff-scope.json` and the patches.
+///
+/// The text of the bundle names every file by its bare name (the manifest, and the source in each
+/// truncation marker), because the judge reads it from a directory holding copies of them. Only
+/// [`EvidenceBundleRef::path`] is a path.
 pub fn build_evidence_bundle(
     run_record: &RunRecord,
     run_record_path: &Path,
@@ -92,7 +93,6 @@ pub fn build_evidence_bundle(
             run_record_path.display()
         ))
     })?;
-    let diff_scope_path = run_dir.join(DIFF_SCOPE_FILE);
     let captured_diff: Option<DiffScopeRecord> = load_diff_scope(run_dir)?;
     let patch_paths: Vec<PathBuf> = match &captured_diff {
         Some(record) => record
@@ -158,43 +158,28 @@ pub fn build_evidence_bundle(
         "## Artifact manifest".to_string(),
         String::new(),
     ]);
-    // The bundle, the run record and the outputs show the paths the caller passed; every other
-    // file is named in the cell directory.
-    let shown = |file: &JudgeFile| -> PathBuf {
-        match file.name.as_str() {
-            JUDGE_EVIDENCE_FILE => bundle_path.to_path_buf(),
-            JUDGE_RUN_RECORD_FILE => run_record_path.to_path_buf(),
-            OUTPUTS_DIR => outputs_dir.to_path_buf(),
-            name => run_dir.join(name),
-        }
-    };
+    // The files are named by their own names: a judge runs from a directory that holds copies of
+    // them, so no line names where the originals live.
     for file in judge_files(captured_diff.as_ref(), outputs_dir.is_dir()) {
-        sections.push(format!(
-            "- {}: {}",
-            file.label,
-            artifact_path(&shown(&file))
-        ));
+        sections.push(format!("- {}: {}", file.label, file.name));
     }
-    sections.push(
-        "- These source paths are valid in the grading iteration and may not survive teardown."
-            .to_string(),
-    );
+    sections.push("- The files above are in your working directory.".to_string());
 
     let prompt = bounded_fenced(
         "text",
         &run_record.prompt,
         TASK_PROMPT_BYTE_LIMIT,
-        &artifact_path(run_record_path),
+        JUDGE_RUN_RECORD_FILE,
     );
     let final_message = bounded_fenced(
         "text",
         &run_record.final_message,
         FINAL_MESSAGE_BYTE_LIMIT,
-        &artifact_path(run_record_path),
+        JUDGE_RUN_RECORD_FILE,
     );
-    let diff = render_diff(captured_diff.as_ref(), &diff_scope_path, &patch_paths)?;
+    let diff = render_diff(captured_diff.as_ref(), &patch_paths)?;
     let plan = render_plan(run_record, outputs_dir);
-    let conversation = render_conversation(run_record, run_record_path);
+    let conversation = render_conversation(run_record);
     let tool_log = ToolLog::new(&run_record.tool_invocations);
 
     sections.extend([
@@ -365,22 +350,20 @@ fn changed_file_lines(diff: &DiffRecord) -> String {
 /// per-diff headings; with several, each diff is named wherever it appears.
 fn render_diff(
     captured: Option<&DiffScopeRecord>,
-    diff_scope_path: &Path,
     patch_paths: &[PathBuf],
 ) -> Result<DiffEvidence, PipelineError> {
     let Some(record) = captured else {
         return Ok(DiffEvidence {
             summary: Rendered {
                 content: format!(
-                    "## Diff evidence\n\n[eval-magic] diff evidence is unavailable; no {} was captured.",
-                    diff_scope_path.display()
+                    "## Diff evidence\n\n[eval-magic] diff evidence is unavailable; no {DIFF_SCOPE_FILE} was captured."
                 ),
                 truncated: false,
             },
             patches: vec![PatchInput {
                 heading: None,
                 text: PATCH_UNAVAILABLE.to_string(),
-                source: artifact_path(&patch_paths[0]),
+                source: PATCH_FILE.to_string(),
             }],
             final_files: Vec::new(),
             source_truncated: false,
@@ -431,12 +414,7 @@ fn render_diff(
     } else {
         changed_file_lines(&record.diffs[0])
     };
-    let files = bounded_fenced(
-        "text",
-        &files,
-        CHANGED_FILES_BYTE_LIMIT,
-        &artifact_path(diff_scope_path),
-    );
+    let files = bounded_fenced("text", &files, CHANGED_FILES_BYTE_LIMIT, DIFF_SCOPE_FILE);
     lines.push(files.content);
 
     let mut patches = Vec::with_capacity(record.diffs.len());
@@ -449,7 +427,7 @@ fn render_diff(
         patches.push(PatchInput {
             heading: several.then(|| diff_heading(diff)),
             text,
-            source: artifact_path(patch_path),
+            source: diff.patch.path.clone(),
         });
     }
     let (final_files, capture_capped) = final_files(record);
@@ -532,7 +510,7 @@ fn render_plan(run_record: &RunRecord, outputs_dir: &Path) -> Option<Rendered> {
     })
 }
 
-fn render_conversation(run_record: &RunRecord, run_record_path: &Path) -> Rendered {
+fn render_conversation(run_record: &RunRecord) -> Rendered {
     let Some(conversation) = &run_record.conversation else {
         return Rendered {
             content: "## Conversation transcript\n\n(one-shot run; no conversation record)"
@@ -560,10 +538,7 @@ fn render_conversation(run_record: &RunRecord, run_record_path: &Path) -> Render
                 let text = bounded_excerpt(
                     text,
                     CONVERSATION_EVENT_BYTE_LIMIT,
-                    &format!(
-                        "{} conversation event {ordinal}",
-                        artifact_path(run_record_path)
-                    ),
+                    &format!("{JUDGE_RUN_RECORD_FILE} conversation event {ordinal}"),
                 );
                 truncated |= text.truncated;
                 body.push(format!(
@@ -579,10 +554,7 @@ fn render_conversation(run_record: &RunRecord, run_record_path: &Path) -> Render
                 let text = bounded_excerpt(
                     text,
                     CONVERSATION_EVENT_BYTE_LIMIT,
-                    &format!(
-                        "{} conversation event {ordinal}",
-                        artifact_path(run_record_path)
-                    ),
+                    &format!("{JUDGE_RUN_RECORD_FILE} conversation event {ordinal}"),
                 );
                 truncated |= text.truncated;
                 body.push(format!(
@@ -603,7 +575,7 @@ fn render_conversation(run_record: &RunRecord, run_record_path: &Path) -> Render
         "text",
         body.join("\n").trim_end(),
         CONVERSATION_BYTE_LIMIT,
-        &artifact_path(run_record_path),
+        JUDGE_RUN_RECORD_FILE,
     );
     Rendered {
         content: format!("## Conversation transcript\n\n{}", body.content),

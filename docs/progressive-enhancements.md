@@ -542,8 +542,11 @@ Templates carry `{model_arg}`/`{guard_args}` slots the renderer fills for eval-a
 plus `{mode_args}` when a `[plan_mode]` table backs it. A judge or responder dispatch runs its own
 role template when the descriptor declares one and `exec_template` otherwise, always with
 `guard_args` deliberately empty, because judges and responders run outside every guarded task env.
-A role template must reference `<eval-root>`, `<dispatch_prompt_path>`, and `<outputs_dir>`, must
-not reference `{guard_args}`, and requires `exec_template`. `env` contains non-secret defaults,
+A judge's `<eval-root>` is its own working directory, made for that one task: copies of the task's
+files and `prompt.txt`, a copy of the judge prompt, which `<dispatch_prompt_path>` names. The judge
+writes `verdict.json` there and the runner copies it to the verdict path. A role template must
+reference `<eval-root>`, `<dispatch_prompt_path>`, and `<outputs_dir>`, must not reference
+`{guard_args}`, and requires `exec_template`. `env` contains non-secret defaults,
 applied per task when the runner spawns an eval-agent, responder, or judge command; unset keys
 inherit the host environment and no timezone default is imposed. Validation rejects a template
 whose placeholder has no backing field.

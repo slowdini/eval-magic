@@ -173,7 +173,7 @@ fn outputs_entry(content: &str) -> Option<&str> {
 }
 
 #[test]
-fn manifest_names_the_real_outputs_directory() {
+fn manifest_names_the_outputs_directory_by_bare_name() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
     let outputs_dir = run_dir.join("outputs");
@@ -189,7 +189,7 @@ fn manifest_names_the_real_outputs_directory() {
 
     assert_eq!(
         outputs_entry(&bundle.content),
-        Some(format!("- Raw harness outputs: {}", artifact_path(&outputs_dir)).as_str())
+        Some("- Raw harness outputs: outputs")
     );
 }
 
@@ -210,12 +210,12 @@ fn manifest_omits_the_outputs_entry_when_the_directory_is_missing() {
     assert_eq!(outputs_entry(&bundle.content), None);
 }
 
-/// Every line of the manifest, in order, with the paths the caller passed: the bundle, the run
-/// record and the outputs directory are deliberately not at their usual names, so a manifest that
-/// recomputed them from the cell directory would differ. The patch lines come from
-/// `diff-scope.json`, one per captured diff, the environment's unlabelled.
+/// Every line of the manifest, in order, by bare file name: the bundle, the run record and the
+/// outputs directory are deliberately passed at paths other than their usual ones, so a manifest
+/// that printed them would differ. The patch lines come from `diff-scope.json`, one per captured
+/// diff, the environment's unlabelled. The last bullet says where the named files are.
 #[test]
-fn the_manifest_lists_its_files_in_order_with_their_paths() {
+fn the_manifest_lists_its_files_in_order_by_bare_name() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
     let outputs_dir = run_dir.join("harness-outputs");
@@ -272,24 +272,61 @@ fn the_manifest_lists_its_files_in_order_with_their_paths() {
         .expect("a section follows the manifest")
         .0;
     let expected = [
-        format!("- This bounded bundle: {}", artifact_path(&bundle_path)),
-        format!("- Run record: {}", artifact_path(&run_record_path)),
-        format!(
-            "- Diff metrics and file list: {}",
-            artifact_path(&run_dir.join("diff-scope.json"))
-        ),
-        format!(
-            "- Complete captured patch: {}",
-            artifact_path(&run_dir.join("diff.patch"))
-        ),
-        format!(
-            "- Complete captured patch, worktree .claude/worktrees/add-cache: {}",
-            artifact_path(&run_dir.join("diff.worktree-add-cache.patch"))
-        ),
-        format!("- Raw harness outputs: {}", artifact_path(&outputs_dir)),
-        "- These source paths are valid in the grading iteration and may not survive teardown."
-            .to_string(),
+        "- This bounded bundle: judge-evidence.md",
+        "- Run record: judge-run.json",
+        "- Diff metrics and file list: diff-scope.json",
+        "- Complete captured patch: diff.patch",
+        "- Complete captured patch, worktree .claude/worktrees/add-cache: diff.worktree-add-cache.patch",
+        "- Raw harness outputs: outputs",
+        "- The files above are in your working directory.",
     ]
     .join("\n");
     assert_eq!(manifest, expected);
+}
+
+/// A judge reads the manifest from its own working directory, so no line may name a location:
+/// each entry is `- {label}: {name}` and the name is one path component.
+#[test]
+fn manifest_names_files_by_bare_name() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
+    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+
+    let bundle = build_evidence_bundle(
+        &realistic_record(),
+        &run_dir.join("run.json"),
+        &run_dir.join("outputs"),
+        &run_dir.join("judge-evidence.md"),
+    )
+    .unwrap();
+
+    let manifest = bundle
+        .content
+        .split_once("## Artifact manifest\n\n")
+        .expect("bundle has an artifact manifest")
+        .1
+        .split_once("\n\n## ")
+        .expect("a section follows the manifest")
+        .0;
+    let (entries, last) = manifest
+        .rsplit_once('\n')
+        .expect("a manifest has several lines");
+    assert_eq!(last, "- The files above are in your working directory.");
+    for line in entries.lines() {
+        let (label, name) = line
+            .strip_prefix("- ")
+            .and_then(|rest| rest.split_once(": "))
+            .unwrap_or_else(|| panic!("not a `- label: name` line: {line:?}"));
+        assert!(!label.is_empty());
+        assert!(
+            !name.contains('/') && !name.contains('\\'),
+            "a manifest names a file, not a path: {line:?}"
+        );
+    }
+    assert!(
+        !bundle
+            .content
+            .contains(&temp.path().to_string_lossy().into_owned()),
+        "the bundle names no directory of the cell"
+    );
 }

@@ -189,8 +189,11 @@ fn a_calibration_cell_names_a_record_without_its_condition() {
     assert!(judge_run.get("condition").is_none(), "{judge_run}");
     assert_eq!(judge_run["eval_id"], "review-loop");
     let evidence = fs::read_to_string(cell.join("judge-evidence.md")).unwrap();
-    assert!(evidence.contains("/judge-run.json"), "{evidence}");
-    assert!(!evidence.contains("/run.json"), "{evidence}");
+    assert!(evidence.contains("judge-run.json"), "{evidence}");
+    assert!(
+        !evidence.replace("judge-run.json", "").contains("run.json"),
+        "{evidence}"
+    );
 }
 
 #[test]
@@ -317,10 +320,13 @@ fn plan_writes_judge_tasks_matching_the_samples() {
         assert_eq!(task["dispatch_prompt_bytes"], prompt.len());
         let prompt = String::from_utf8(prompt).unwrap();
         assert!(
-            prompt.contains(&format!(
-                "Write your verdict as a JSON file to: {}",
-                response_file(fixture, &stem).display()
-            )),
+            prompt.contains(
+                "Write your verdict as a JSON file named `verdict.json` in the same directory as this prompt file."
+            ),
+            "{prompt}"
+        );
+        assert!(
+            !prompt.contains(&response_file(fixture, &stem).display().to_string()),
             "{prompt}"
         );
         assert!(

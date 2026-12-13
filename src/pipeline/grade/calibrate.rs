@@ -416,10 +416,9 @@ fn plan_sample(
     let capture_dir = cell_dir.join("judge-responses").join(&stem);
     let prompt_path = cell_dir.join("judge-prompts").join(format!("{stem}.txt"));
 
-    let dispatch_prompt = build_rubric_judge_prompt(rubric, &bundle.content, &response_path)
-        .map_err(|error| {
-            PipelineError::Message(format!("fixture '{}': {error}", fixture.loaded.id))
-        })?;
+    let dispatch_prompt = build_rubric_judge_prompt(rubric, &bundle.content).map_err(|error| {
+        PipelineError::Message(format!("fixture '{}': {error}", fixture.loaded.id))
+    })?;
     let reused = settle_verdict(
         inputs.overwrite,
         inputs.dry_run,

@@ -8,8 +8,8 @@ use clap::Args;
 ///
 /// Each flag stands in for a POSIX construct a test would otherwise spawn.
 /// The fixture emits one output string built from `--pad`, then `--text`, then
-/// `--echo-env` (in that order, joined by `--separator`), sends it to stdout and
-/// optionally to `--write`/`--append`, and exits with `--exit` — or `1` when any
+/// `--echo-env`, `--emit-cwd`, `--list-dir` (in that order, joined by `--separator`), sends it to
+/// stdout and optionally to `--write`/`--append`, and exits with `--exit` — or `1` when any
 /// `--require-*` check failed.
 ///
 /// Requirements never suppress the effects. The matrix suites read their append
@@ -29,6 +29,13 @@ pub struct FixtureArgs {
     /// an unset variable contributes an empty fragment.
     #[arg(long)]
     pub default: Option<String>,
+    /// Emit the process's current working directory.
+    #[arg(long = "emit-cwd")]
+    pub emit_cwd: bool,
+    /// Emit the name of everything below this directory, recursively: sorted by path, one per
+    /// line, directories suffixed `/`, relative to the directory, `/` separated.
+    #[arg(long = "list-dir")]
+    pub list_dir: Option<PathBuf>,
     /// Emit this many `x` bytes ahead of the other fragments, for exercising
     /// output larger than the diagnostic truncation limit.
     #[arg(long)]

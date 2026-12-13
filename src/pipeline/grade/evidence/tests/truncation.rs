@@ -296,3 +296,135 @@ fn excerpt_marker_never_exceeds_a_tiny_budget() {
     assert!(rendered.content.len() <= 32);
     assert!(!rendered.content.contains('\u{fffd}'));
 }
+
+/// A judge reads a truncation marker from inside its own directory, so the marker names the file
+/// there rather than the location the original lives at.
+#[test]
+fn truncation_markers_name_the_file_not_its_path() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
+    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    let mut record = realistic_record();
+    record.prompt = format!("PROMPT-BEGIN\n{}PROMPT-END", "prompt line\n".repeat(2_000));
+    record.final_message = format!("FINAL-BEGIN\n{}FINAL-END", "final line\n".repeat(2_000));
+    record.conversation.as_mut().unwrap().events = vec![
+        ConversationEvent::UserMessage {
+            ordinal: 0,
+            round: 1,
+            text: "short".to_string(),
+            origin: None,
+            mode: None,
+        },
+        ConversationEvent::AssistantMessage {
+            ordinal: 1,
+            round: 1,
+            text: format!("ASSISTANT-BEGIN\n{}", "assistant line\n".repeat(1_000)),
+        },
+    ];
+    let long_path = "src/very-long-changed-file-name/".repeat(20);
+    let files = (0..200)
+        .map(|index| file_json(&format!("{long_path}file-{index:04}.rs"), "modified", 1, 1))
+        .collect::<Vec<_>>();
+    fs::write(run_dir.join("diff.patch"), "+a\n").unwrap();
+    write_diff_scope(
+        &run_dir,
+        &diff_scope_json(vec![diff_json(
+            "environment",
+            ".",
+            None,
+            files,
+            1,
+            "diff.patch",
+            4,
+        )]),
+    );
+
+    let bundle = bundle_with(&record, &run_dir);
+
+    assert!(bundle.reference.fields_truncated);
+    let markers: Vec<&str> = bundle
+        .content
+        .lines()
+        .filter(|line| line.contains("full source:") || line.contains("full text:"))
+        .collect();
+    assert!(
+        markers.len() >= 4,
+        "prompt, final message, conversation event and changed files are all marked: {markers:#?}"
+    );
+    for marker in &markers {
+        assert!(
+            marker.contains("full source: judge-run.json")
+                || marker.contains("full source: diff-scope.json"),
+            "a marker names its file: {marker:?}"
+        );
+    }
+    assert!(
+        !bundle.content.contains("/judge-run.json"),
+        "no path leads to the run record"
+    );
+    assert!(
+        !bundle.content.contains("/diff-scope.json"),
+        "no path leads to the diff metrics"
+    );
+}
+
+/// The captured patch is named by its own file name in the marker that cuts it, for the legacy
+/// single patch and for each patch a diff-scope record names.
+#[test]
+fn a_patch_marker_names_the_patch_file_not_its_path() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
+    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    let huge = |marker: &str| -> String {
+        (0..30_000)
+            .map(|n| format!("+{marker} patch line {n:06}\n"))
+            .collect()
+    };
+    let env_patch = huge("env");
+    let worktree_patch = huge("wt");
+    fs::write(run_dir.join("diff.patch"), &env_patch).unwrap();
+    fs::write(
+        run_dir.join("diff.worktree-add-cache.patch"),
+        &worktree_patch,
+    )
+    .unwrap();
+    write_diff_scope(
+        &run_dir,
+        &diff_scope_json(vec![
+            diff_json(
+                "environment",
+                ".",
+                None,
+                vec![file_json("env.txt", "added", 30_000, 0)],
+                1,
+                "diff.patch",
+                env_patch.len(),
+            ),
+            diff_json(
+                "worktree",
+                ".claude/worktrees/add-cache",
+                None,
+                vec![file_json("wt.txt", "added", 30_000, 0)],
+                1,
+                "diff.worktree-add-cache.patch",
+                worktree_patch.len(),
+            ),
+        ]),
+    );
+
+    let bundle = bundle_with(&realistic_record(), &run_dir);
+
+    assert!(bundle.reference.bundle_cap_reached);
+    assert!(
+        bundle.content.contains("full source: diff.patch"),
+        "the environment patch marker"
+    );
+    assert!(
+        bundle
+            .content
+            .contains("full source: diff.worktree-add-cache.patch"),
+        "the worktree patch marker"
+    );
+    assert!(!bundle.content.contains("/diff.patch"));
+    assert!(!bundle.content.contains("/diff.worktree-add-cache.patch"));
+}

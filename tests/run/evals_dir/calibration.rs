@@ -7,7 +7,7 @@ use super::*;
 fn answering_stub() -> String {
     fixture(&[
         "--write",
-        "<outputs_dir>.json",
+        "verdict.json",
         "--text",
         r#"{\"points\":2,\"evidence\":\"stub\",\"confidence\":0.9}"#,
     ])

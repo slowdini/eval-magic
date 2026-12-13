@@ -2,10 +2,15 @@
 //!
 //! A judge task is a one-shot dispatch like any other: the harness's
 //! `judge_exec_template`, or its `exec_template` when none is declared, with the
-//! placeholders bound differently — the iteration directory instead of a private
-//! task env, the judge prompt instead of the task prompt, and a per-task capture
-//! directory derived from the response path. What makes a judge a judge is the
-//! prompt `grade` wrote, not the command line.
+//! placeholders bound differently — the judge's own directory instead of a private
+//! task env, the copy of the judge prompt in it instead of the task prompt, and a
+//! per-task capture directory derived from the response path. What makes a judge a
+//! judge is the prompt `grade` wrote, not the command line.
+//!
+//! Each judge runs from a scratch directory made for its one task (see
+//! `judge_dir`), not from the iteration: it holds copies of that task's files and
+//! nothing of the other cells. The judge writes `verdict.json` there, and the
+//! runner copies it to the task's response path once the process ends.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -21,6 +26,7 @@ use crate::cli::run::drive::{DispatchEnvelope, check_plan_selection};
 use crate::cli::run::eval_selection::selects_eval;
 use crate::core::{DispatchRole, ShellOutcome, posix_shell, run_in_posix_shell};
 
+use super::judge_dir::JudgeDir;
 use super::{Describe, run_pool};
 
 /// The parts of `judge-tasks.json` a dispatch needs.
@@ -37,6 +43,10 @@ struct JudgeTask {
     assertion_id: String,
     #[serde(default)]
     model: Option<String>,
+    /// The cell's run record, whose directory holds the files the judge is given. Absent from
+    /// a task `grade` wrote before a judge ran from its own directory.
+    #[serde(default)]
+    run_record_path: Option<String>,
     response_path: String,
     dispatch_prompt_path: String,
     #[serde(default)]
@@ -235,7 +245,11 @@ fn run_judge_batch(
     Ok(summary)
 }
 
-/// Run one judge task through the harness's judge command.
+/// Run one judge task through the harness's judge command, from a directory staged for it.
+///
+/// The directory is removed when this returns, whatever happened. The verdict is copied out
+/// after the process ends however it ended: a judge that wrote its verdict and then failed or
+/// timed out has still judged.
 fn dispatch_judge(
     adapter: &DescriptorAdapter,
     task: &JudgeTask,
@@ -254,16 +268,28 @@ fn dispatch_judge(
     std::fs::create_dir_all(&capture_dir)
         .map_err(|error| format!("failed to create {}: {error}", capture_dir.display()))?;
 
+    let judge_dir = JudgeDir::stage(
+        iteration_dir,
+        &task.response_path,
+        &task.dispatch_prompt_path,
+        task.run_record_path.as_deref(),
+    )?;
     let command = render_dispatch_command(
         &template,
-        &iteration_dir.to_string_lossy(),
-        &task.dispatch_prompt_path,
+        &judge_dir.path().to_string_lossy(),
+        &judge_dir.prompt_path().to_string_lossy(),
         &capture_dir,
     );
-    match run_in_posix_shell(&command, iteration_dir, agent_env, timeout) {
+    let process = match run_in_posix_shell(&command, judge_dir.path(), agent_env, timeout) {
         Ok(ShellOutcome::Exited(status)) if status.success() => Ok(()),
         Ok(ShellOutcome::Exited(status)) => Err(format!("judge command exited with {status}")),
         Ok(ShellOutcome::TimedOut) => Err("judge command timed out".to_string()),
         Err(message) => Err(message),
+    };
+    let collected = judge_dir.collect_verdict(Path::new(&task.response_path));
+    match (process, collected) {
+        (Ok(()), collected) => collected,
+        (Err(process), Ok(())) => Err(process),
+        (Err(process), Err(copy)) => Err(format!("{process}; {copy}")),
     }
 }

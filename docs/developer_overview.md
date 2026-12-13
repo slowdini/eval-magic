@@ -30,8 +30,9 @@ focused internal notes instead of duplicating their details.
 5. `eval-magic grade` evaluates runner-owned assertions, writes one bounded `judge-evidence.md`
    per recorded run, and emits one or more tasks for assertions that require an LLM. Every sample
    inlines the exact same bundle for its run. `eval-magic dispatch --judges` runs those judge tasks
-   through the selected harness. `eval-magic calibrate` is the one command that judges supplied
-   records instead of recorded runs; its results never enter an iteration's grading
+   through the selected harness, each from its own scratch directory that holds copies of only that
+   task's files (`src/cli/run/drive/judge_dir.rs`). `eval-magic calibrate` is the one command that
+   judges supplied records instead of recorded runs; its results never enter an iteration's grading
    (`src/pipeline/grade/calibrate.rs`).
 6. `eval-magic finalize` checks that required work is complete and writes the final per-run and
    benchmark artifacts. `eval-magic aggregate` combines campaigns when a larger comparison is
@@ -60,10 +61,13 @@ preconditions, handoffs, and recovery commands.
   Environment directories live in `<workspace>/.envs/<scope>`, outside the iteration directory,
   and `eval-magic teardown` removes them with their iteration; the staged skill's slug takes the
   same key in place of the condition name. A cell directory (`<iteration>/eval-<id>/<key>/`) is
-  named by the condition's blind key too, so the paths a judge reads do not name the arm; it is
+  named by the condition's blind key too, so the paths into an iteration do not name the arm; it is
   always recomputed from the iteration directory and the condition, never read back from
   `conditions.json`. `promote-baseline` maps the keys back to condition names through
-  `conditions.json`.
+  `conditions.json`. A judge task runs from `<workspace>/.judges/<scope>/j<hash>`, beside `.envs/`
+  and scoped the same way; the name digests the task's response path alone, so run cells and
+  calibration cells follow one rule and the name carries nothing about the skill, eval, assertion
+  or condition. `eval-magic teardown` removes those directories too.
 - `schema/` contains the JSON schemas for user input and generated artifacts.
 - `harnesses/` contains built-in descriptors, descriptor scaffolding, and embedded harness assets.
 - `guard-profiles/` contains packaged command-policy defaults discovered and embedded by `build.rs`.
