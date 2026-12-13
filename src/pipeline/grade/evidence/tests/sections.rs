@@ -209,3 +209,87 @@ fn manifest_omits_the_outputs_entry_when_the_directory_is_missing() {
 
     assert_eq!(outputs_entry(&bundle.content), None);
 }
+
+/// Every line of the manifest, in order, with the paths the caller passed: the bundle, the run
+/// record and the outputs directory are deliberately not at their usual names, so a manifest that
+/// recomputed them from the cell directory would differ. The patch lines come from
+/// `diff-scope.json`, one per captured diff, the environment's unlabelled.
+#[test]
+fn the_manifest_lists_its_files_in_order_with_their_paths() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
+    let outputs_dir = run_dir.join("harness-outputs");
+    fs::create_dir_all(&outputs_dir).unwrap();
+    let env_patch = "diff --git a/NOTES.md b/NOTES.md\n+env-line\n";
+    let worktree_patch = "diff --git a/src/cache.rs b/src/cache.rs\n+wt-line\n";
+    fs::write(run_dir.join("diff.patch"), env_patch).unwrap();
+    fs::write(
+        run_dir.join("diff.worktree-add-cache.patch"),
+        worktree_patch,
+    )
+    .unwrap();
+    write_diff_scope(
+        &run_dir,
+        &diff_scope_json(vec![
+            diff_json(
+                "environment",
+                ".",
+                Some("main"),
+                vec![file_json("NOTES.md", "modified", 1, 0)],
+                1,
+                "diff.patch",
+                env_patch.len(),
+            ),
+            diff_json(
+                "worktree",
+                ".claude/worktrees/add-cache",
+                Some("worktree-add-cache"),
+                vec![file_json("src/cache.rs", "added", 1, 0)],
+                1,
+                "diff.worktree-add-cache.patch",
+                worktree_patch.len(),
+            ),
+        ]),
+    );
+    let run_record_path = run_dir.join("run.json");
+    let bundle_path = temp.path().join("bundles").join("judge-evidence.md");
+
+    let bundle = build_evidence_bundle(
+        &realistic_record(),
+        &run_record_path,
+        &outputs_dir,
+        &bundle_path,
+    )
+    .unwrap();
+
+    let after_heading = bundle
+        .content
+        .split_once("## Artifact manifest\n\n")
+        .expect("bundle has an artifact manifest")
+        .1;
+    let manifest = after_heading
+        .split_once("\n\n## ")
+        .expect("a section follows the manifest")
+        .0;
+    let expected = [
+        format!("- This bounded bundle: {}", artifact_path(&bundle_path)),
+        format!("- Run record: {}", artifact_path(&run_record_path)),
+        format!(
+            "- Diff metrics and file list: {}",
+            artifact_path(&run_dir.join("diff-scope.json"))
+        ),
+        format!(
+            "- Complete captured patch: {}",
+            artifact_path(&run_dir.join("diff.patch"))
+        ),
+        format!(
+            "- Complete captured patch, worktree .claude/worktrees/add-cache: {}",
+            artifact_path(&run_dir.join("diff.worktree-add-cache.patch"))
+        ),
+        format!("- Raw harness outputs: {}", artifact_path(&outputs_dir)),
+        "- These source paths are valid in the grading iteration and may not survive teardown."
+            .to_string(),
+    ]
+    .join("\n");
+    assert_eq!(manifest, expected);
+}
