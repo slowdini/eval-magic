@@ -176,11 +176,7 @@ fn claude_cli_guard_installs_project_hook() {
         hook["matcher"].as_str().unwrap().contains("Write"),
         "hook matches write tools: {settings}"
     );
-    assert!(
-        with_env
-            .join(".claude/skills/.slow-powers-eval-guard.json")
-            .exists()
-    );
+    assert!(with_env.join(".claude/skills/.write-guard.json").exists());
 
     // The control arm's env is independently guarded too, and — the gap fix — holds
     // no staged skill slug at all (the skill is physically absent, not just unlisted).

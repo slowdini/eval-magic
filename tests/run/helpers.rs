@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use assert_cmd::Command;
 use serde_json::{Value, json};
 
-pub const STAGED_MANIFEST: &str = ".slow-powers-eval-manifest.json";
+pub const STAGED_MANIFEST: &str = ".skills-manifest.json";
 pub const DEFAULT_EVALS: &str = r#"{ "skill_name": "mr-review", "evals": [ { "id": "e1", "prompt": "review this MR", "expected_output": "a review" } ] }"#;
 pub const RUNNER_READY_NO_RESUME_DESCRIPTOR: &str = r#"label = "cool-custom-harness"
 

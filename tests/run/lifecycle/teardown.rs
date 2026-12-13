@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 /// The guard marker `run --guard` arms in an env's skills directory.
 fn guard_marker(cwd: &Path, condition: &str) -> PathBuf {
-    cli_env_dir(cwd, "g1", condition).join(".claude/skills/.slow-powers-eval-guard.json")
+    cli_env_dir(cwd, "g1", condition).join(".claude/skills/.write-guard.json")
 }
 
 /// Run `mr-review` with the write guard armed in every env; returns `(skill_dir, cwd)`.

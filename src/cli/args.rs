@@ -770,7 +770,7 @@ pub(crate) enum Commands {
         #[arg(long)]
         check: bool,
         /// Path to the guard marker file. Defaults to
-        /// `<cwd>/.claude/skills/.slow-powers-eval-guard.json`.
+        /// `<cwd>/.claude/skills/.write-guard.json`.
         marker: Option<String>,
     },
     /// Internal Codex PreToolUse hook entry point. Invoked by the installed
@@ -779,7 +779,7 @@ pub(crate) enum Commands {
     #[command(hide = true)]
     GuardCodex {
         /// Path to the guard marker file. Defaults to
-        /// `<cwd>/.agents/skills/.slow-powers-eval-guard.json`.
+        /// `<cwd>/.agents/skills/.write-guard.json`.
         marker: Option<String>,
     },
     /// Internal test fixture. A predictable child process for the suite to
@@ -799,7 +799,7 @@ pub(crate) enum Commands {
         #[arg(long)]
         harness: String,
         /// Path to the guard marker file. Defaults to the harness's
-        /// `<skills_dir>/.slow-powers-eval-guard.json` under the cwd.
+        /// `<skills_dir>/.write-guard.json` under the cwd.
         marker: Option<String>,
     },
 }

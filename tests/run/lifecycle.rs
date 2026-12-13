@@ -77,7 +77,7 @@ fn guard_installs_pretooluse_hook_under_env() {
     assert!(!settings.exists(), "env guard survived teardown-guard");
     assert!(
         !cli_env_dir(&cwd, "g1", "with_skill")
-            .join(".claude/skills/.slow-powers-eval-guard.json")
+            .join(".claude/skills/.write-guard.json")
             .exists(),
         "env guard marker survived teardown-guard"
     );
@@ -98,8 +98,7 @@ fn finalize_warns_about_armed_per_env_guard_for_default_run() {
     // the reworked finalize walks the per-env markers, so it reminds the operator the
     // guard is still armed. (finalize only warns; `teardown` disarms — the marker
     // survives finalize.)
-    let marker =
-        cli_env_dir(&cwd, "g1", "with_skill").join(".claude/skills/.slow-powers-eval-guard.json");
+    let marker = cli_env_dir(&cwd, "g1", "with_skill").join(".claude/skills/.write-guard.json");
 
     skill_eval()
         .current_dir(&cwd)
@@ -624,9 +623,9 @@ fn teardown_disarms_per_group_condition_cli_guards() {
         .success();
 
     let with_marker =
-        cli_env_dir(&cwd, "g1", "with_skill").join(".claude/skills/.slow-powers-eval-guard.json");
-    let without_marker = cli_env_dir(&cwd, "g1", "without_skill")
-        .join(".claude/skills/.slow-powers-eval-guard.json");
+        cli_env_dir(&cwd, "g1", "with_skill").join(".claude/skills/.write-guard.json");
+    let without_marker =
+        cli_env_dir(&cwd, "g1", "without_skill").join(".claude/skills/.write-guard.json");
     assert!(with_marker.exists());
     assert!(without_marker.exists());
 

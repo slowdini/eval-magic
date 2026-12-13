@@ -67,9 +67,8 @@ fn automatic_profiles_compose_and_are_frozen_into_dispatch_and_marker() {
             })
     );
 
-    let marker = read_json(
-        &cli_env_dir(&cwd, "g1", "with_skill").join(".claude/skills/.slow-powers-eval-guard.json"),
-    );
+    let marker =
+        read_json(&cli_env_dir(&cwd, "g1", "with_skill").join(".claude/skills/.write-guard.json"));
     assert_eq!(marker["guardPolicy"], *policy);
 }
 
@@ -196,7 +195,7 @@ fn a_guarded_claude_run_hooks_native_tools_and_freezes_an_mcp_allowance() {
     let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
     let policy = &dispatch["tasks"][0]["guard_policy"];
     assert_eq!(policy["allow_tools"], serde_json::json!(["mcp__github"]));
-    let marker = read_json(&env.join(".claude/skills/.slow-powers-eval-guard.json"));
+    let marker = read_json(&env.join(".claude/skills/.write-guard.json"));
     assert_eq!(marker["guardPolicy"], *policy);
 }
 

@@ -309,9 +309,7 @@ fn ingests_without_transcripts_while_guard_is_armed_and_aggregates() {
         let eval_root = Path::new(task["eval_root"].as_str().unwrap());
         assert!(!eval_root.join("holdout/expected.txt").exists());
         assert!(
-            eval_root
-                .join(".claude/skills/.slow-powers-eval-guard.json")
-                .exists(),
+            eval_root.join(".claude/skills/.write-guard.json").exists(),
             "guard is armed while command checks later run"
         );
         fs::write(

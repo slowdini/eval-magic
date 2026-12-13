@@ -298,7 +298,7 @@ environment's report. Pass `--check` to test a policy safely:
 
 ```bash
 echo '{"tool_name":"Bash","tool_input":{"command":"echo x > /etc/out"}}' \
-  | eval-magic guard --check .claude/skills/.slow-powers-eval-guard.json
+  | eval-magic guard --check .claude/skills/.write-guard.json
 ```
 
 `--check` reads the same payload from stdin and prints the same verdict with the same exit code, but

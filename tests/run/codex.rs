@@ -171,11 +171,7 @@ fn codex_guard_installs_project_hook() {
             .unwrap()
             .contains("guard-codex")
     );
-    assert!(
-        with_env
-            .join(".agents/skills/.slow-powers-eval-guard.json")
-            .exists()
-    );
+    assert!(with_env.join(".agents/skills/.write-guard.json").exists());
     // The control arm's env is guarded too.
     assert!(
         cli_env_dir(&cwd, "g1", "without_skill")

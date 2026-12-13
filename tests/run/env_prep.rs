@@ -484,7 +484,7 @@ fn a_check_that_cannot_be_started_warns_and_the_run_succeeds() {
 
 /// The guard marker's `expiresAt` minus the moment it was written, as seconds.
 pub(super) fn guard_lifetime_seconds(env: &Path) -> i64 {
-    let marker = env.join(".claude/skills/.slow-powers-eval-guard.json");
+    let marker = env.join(".claude/skills/.write-guard.json");
     let expires =
         chrono::DateTime::parse_from_rfc3339(read_json(&marker)["expiresAt"].as_str().unwrap())
             .unwrap();

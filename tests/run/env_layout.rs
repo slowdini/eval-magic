@@ -267,7 +267,7 @@ fn every_dispatch_has_a_private_env_and_a_post_guard_baseline_ref() {
         assert!(
             tracked
                 .lines()
-                .any(|path| path.ends_with(".slow-powers-eval-guard.json")),
+                .any(|path| path.ends_with(".write-guard.json")),
             "the baseline ref must be written after guard installation: {tracked}"
         );
     }
@@ -858,7 +858,7 @@ fn guard_marker_scopes_allowed_roots_to_private_env() {
     // mode. The iteration metadata tree above the env and the host temp
     // directory that contains this test are not independently writable roots.
     let env = cli_env_dir(&cwd, "g1", "with_skill");
-    let marker = read_json(&env.join(".claude/skills/.slow-powers-eval-guard.json"));
+    let marker = read_json(&env.join(".claude/skills/.write-guard.json"));
     let roots: Vec<String> = marker["allowedRoots"]
         .as_array()
         .unwrap()
@@ -882,4 +882,50 @@ fn guard_marker_scopes_allowed_roots_to_private_env() {
         !roots.iter().any(|root| iter.starts_with(root)),
         "allowedRoots {roots:?} must not cover the meta tree above env at {iter:?}"
     );
+}
+
+/// The guard and the sibling staging leave files in every task environment, control arm
+/// included. Their file names, and the settings that point at the guard marker, must not
+/// spell the eval or the project: an agent that reads its settings sees neither word.
+#[test]
+fn guard_and_staging_files_carry_no_eval_or_project_name() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--guard"])
+        .assert()
+        .success();
+
+    for condition in ["with_skill", "without_skill"] {
+        let env = cli_env_dir(&cwd, "g1", condition);
+        let files: Vec<String> = fs::read_dir(env.join(".claude/skills"))
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().is_file())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            files.iter().any(|name| name == ".write-guard.json"),
+            "{condition}: the guard marker is missing from {files:?}"
+        );
+        for name in &files {
+            assert!(
+                !name.contains("eval") && !name.contains("slow-powers"),
+                "{condition}: a guard or staging file names the eval or the project: {name}"
+            );
+        }
+
+        let settings = fs::read_to_string(env.join(".claude/settings.local.json")).unwrap();
+        assert!(
+            settings.contains(".write-guard.json"),
+            "{condition}: settings.local.json does not name the guard marker: {settings}"
+        );
+        assert!(
+            !settings.contains("slow-powers-eval-guard"),
+            "{condition}: settings.local.json names the old guard marker: {settings}"
+        );
+    }
 }

@@ -26,9 +26,9 @@ use super::now_ms;
 use super::{guard::read_marker, marker_is_armed};
 
 /// Marker file (under the staged skills dir) that arms the guard.
-pub const GUARD_MARKER: &str = ".slow-powers-eval-guard.json";
+pub const GUARD_MARKER: &str = ".write-guard.json";
 /// Manifest recording what install changed, so teardown can restore it.
-pub const GUARD_MANIFEST: &str = ".slow-powers-eval-guard-manifest.json";
+pub const GUARD_MANIFEST: &str = ".write-guard-manifest.json";
 /// Per-task raw denial log directory, relative to the guarded eval root.
 pub(crate) const GUARD_DENIALS_DIR: &str = ".eval-magic-outputs";
 /// Per-task raw denial log filename.
