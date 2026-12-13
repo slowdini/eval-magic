@@ -185,6 +185,7 @@ fn sampled_evals(criteria_of_one: &str) -> EvalsConfig {
     evals_with(vec![eval_json("second-eval", vec![sampled])])
 }
 
+mod fixture_links;
 mod patch_fixtures;
 mod plan;
 mod report;

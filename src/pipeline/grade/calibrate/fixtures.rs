@@ -90,6 +90,14 @@ pub(super) fn load_fixtures(paths: &[PathBuf], problems: &mut Vec<String>) -> Ve
         let id = path
             .file_stem()
             .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+        let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        // A fixture that is a link out of the calibration directory is not read at all.
+        if !resolves_inside(path, directory) {
+            problems.push(format!(
+                "  - {file_name}: the fixture file resolves outside the calibration directory"
+            ));
+            continue;
+        }
         let parsed = fs::read_to_string(path)
             .map_err(|error| error.to_string())
             .and_then(|raw| serde_json::from_str::<Value>(&raw).map_err(|error| error.to_string()));
@@ -108,7 +116,6 @@ pub(super) fn load_fixtures(paths: &[PathBuf], problems: &mut Vec<String>) -> Ve
             Ok(body) => {
                 // A bad patch is one more problem, and the fixture still goes on to be resolved,
                 // so its other problems are reported in the same pass.
-                let directory = path.parent().unwrap_or_else(|| Path::new("."));
                 let patch = match body
                     .patch_file
                     .as_deref()
@@ -159,13 +166,7 @@ fn resolve_patch_file(directory: &Path, value: &str) -> Result<String, String> {
             "patch_file '{value}' does not exist or is not a file"
         ));
     }
-    // Canonicalize both sides: the directory may itself sit behind an alias, such as macOS's
-    // /var -> /private/var, and a path that cannot be resolved counts as outside.
-    let inside = match (fs::canonicalize(&path), fs::canonicalize(directory)) {
-        (Ok(path), Ok(directory)) => path.starts_with(directory),
-        _ => false,
-    };
-    if !inside {
+    if !resolves_inside(&path, directory) {
         return Err(format!(
             "patch_file '{value}' resolves outside the calibration directory"
         ));
@@ -173,6 +174,17 @@ fn resolve_patch_file(directory: &Path, value: &str) -> Result<String, String> {
     let bytes = fs::read(&path)
         .map_err(|error| format!("patch_file '{value}' could not be read: {error}"))?;
     String::from_utf8(bytes).map_err(|_| format!("patch_file '{value}' is not valid UTF-8 text"))
+}
+
+/// Whether `path` resolves, through any links, to a location inside `directory`.
+///
+/// Both sides are canonicalized: the directory may itself sit behind an alias, such as macOS's
+/// /var -> /private/var, and a path that cannot be resolved counts as outside.
+fn resolves_inside(path: &Path, directory: &Path) -> bool {
+    match (fs::canonicalize(path), fs::canonicalize(directory)) {
+        (Ok(path), Ok(directory)) => path.starts_with(directory),
+        _ => false,
+    }
 }
 
 /// Match every fixture to its eval and rubric. Each miss adds a line to `problems`.
