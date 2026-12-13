@@ -176,6 +176,24 @@ fn plan_writes_a_valid_run_record_per_fixture() {
 }
 
 #[test]
+fn a_calibration_cell_names_a_record_without_its_condition() {
+    let env = Env::new();
+    env.write(FIXTURE_ID, fixture("review-loop", "finds-defect", 1, "x"));
+
+    let plan = env.plan(&standard_evals());
+
+    let cell = &planned(&plan, FIXTURE_ID).cell_dir;
+    let run: Value = read_json(&cell.join("run.json"));
+    assert_eq!(run["condition"], "calibration");
+    let judge_run: Value = read_json(&cell.join("judge-run.json"));
+    assert!(judge_run.get("condition").is_none(), "{judge_run}");
+    assert_eq!(judge_run["eval_id"], "review-loop");
+    let evidence = fs::read_to_string(cell.join("judge-evidence.md")).unwrap();
+    assert!(evidence.contains("/judge-run.json"), "{evidence}");
+    assert!(!evidence.contains("/run.json"), "{evidence}");
+}
+
+#[test]
 fn a_fixture_without_a_patch_shows_an_explicit_empty_diff() {
     let env = Env::new();
     env.write(FIXTURE_ID, fixture("review-loop", "finds-defect", 1, "x"));

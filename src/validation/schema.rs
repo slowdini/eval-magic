@@ -38,6 +38,7 @@ pub enum SchemaName {
     EnvPrep,
     CalibrationFixture,
     CalibrationReport,
+    JudgeRunRecord,
 }
 
 impl SchemaName {
@@ -61,6 +62,7 @@ impl SchemaName {
         SchemaName::EnvPrep,
         SchemaName::CalibrationFixture,
         SchemaName::CalibrationReport,
+        SchemaName::JudgeRunRecord,
     ];
 
     /// The schema's kebab-case name, as used in error messages and the on-disk
@@ -85,6 +87,7 @@ impl SchemaName {
             SchemaName::EnvPrep => "env-prep",
             SchemaName::CalibrationFixture => "calibration-fixture",
             SchemaName::CalibrationReport => "calibration-report",
+            SchemaName::JudgeRunRecord => "judge-run-record",
         }
     }
 
@@ -124,6 +127,9 @@ impl SchemaName {
             }
             SchemaName::CalibrationReport => {
                 include_str!("../../schema/calibration-report.schema.json")
+            }
+            SchemaName::JudgeRunRecord => {
+                include_str!("../../schema/judge-run-record.schema.json")
             }
         }
     }
