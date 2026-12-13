@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::path::PathBuf;
 
 use crate::adapters::adapter_for;
 use crate::cli::args::{PromoteBaselineArgs, SnapshotArgs, TeardownArgs};
@@ -94,6 +95,9 @@ pub(crate) fn run_promote_baseline(args: PromoteBaselineArgs) -> anyhow::Result<
     let ctx = run_context_from(&args.common)?;
     let iteration = resolve_iteration(&ctx, args.common.iteration)?;
 
+    // The library does not read the environment: promotion is handed the home directory it
+    // should keep out of the files it writes.
+    let home = std::env::var_os("HOME").map(PathBuf::from);
     let result = workspace::promote_baseline(&workspace::PromoteOptions {
         workspace_root: &ctx.workspace_root,
         skill_name: &ctx.skill_name,
@@ -105,6 +109,7 @@ pub(crate) fn run_promote_baseline(args: PromoteBaselineArgs) -> anyhow::Result<
         agent_model: args.agent_model.as_deref(),
         judge_model: args.judge_model.as_deref(),
         responder_model: args.responder_model.as_deref(),
+        home: home.as_deref(),
     })?;
 
     let n = result.gradings_copied;

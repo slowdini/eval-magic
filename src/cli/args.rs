@@ -727,7 +727,11 @@ pub(crate) enum Commands {
     /// is scaffolded when absent. The promoted `benchmark.json` carries
     /// `run_summary.<condition>.usage`, so a baseline keeps its token and cost
     /// totals after `teardown`. Promote before teardown when the result is worth
-    /// keeping. See `eval-magic docs judging` for the evidence contract.
+    /// keeping. Every file written is meant to be committed, so local paths are
+    /// replaced with placeholders: `<workspace>` for the eval home, `<suite>`,
+    /// `<skill>` and `<codebase>` for the recorded sources, `<home>` for the home
+    /// directory, and `<user>` for the user name. The iteration's own files keep
+    /// the real paths. See `eval-magic docs judging` for the evidence contract.
     PromoteBaseline(PromoteBaselineArgs),
     /// Validate `evals.json` files against the bundled schemas.
     Validate(ValidateArgs),

@@ -592,6 +592,23 @@ name, mapped from the iteration's `conditions.json`; only the directories inside
 keys. This preserves the primary judge input without copying unbounded transcripts, patches, or
 task environments into the skill repository.
 
+Every promoted file is meant to be committed, so promotion replaces local paths and the user name
+with placeholders in `benchmark.json`, the gradings, the evidence bundles and `BASELINE.md`. A path
+is replaced only when it begins with one of these directories:
+
+| Placeholder   | Replaces                                                                    |
+|---------------|-----------------------------------------------------------------------------|
+| `<workspace>` | The eval home the iteration lives in.                                       |
+| `<suite>`     | The recorded standalone suite directory.                                    |
+| `<skill>`     | Each recorded skill directory.                                              |
+| `<codebase>`  | Each recorded codebase that is a local directory.                           |
+| `<home>`      | The home directory (the `HOME` environment variable of the promoting shell). |
+| `<user>`      | The home directory's name, as a path segment or as the owner or group column of an `ls -l` line. |
+
+The nested root with the longest path wins. The iteration's own files keep the real paths: judges
+graded the original text, and `BASELINE.md` says so. Nothing reads a path back out of a promoted
+baseline.
+
 Older iterations can have gradings without `judge-evidence.md`. Promotion preserves compatibility
 by warning about each missing legacy bundle instead of failing, but such a baseline does not retain
 the evidence needed to reproduce its LLM judgment. Re-grade the iteration before promotion when
