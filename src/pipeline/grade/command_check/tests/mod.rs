@@ -156,7 +156,7 @@ fn expected_and_unexpected_exit_codes_are_assertion_results() {
     let root = tempfile::TempDir::new().unwrap();
 
     let passing =
-        execute_command_check(&check(&exit_command(0)), root.path(), root.path()).unwrap();
+        execute_command_check(&check(&exit_command(0)), root.path(), root.path(), None).unwrap();
     assert!(passing.passed);
     assert_eq!(passing.actual_exit_code, Some(0));
     assert!(
@@ -169,7 +169,7 @@ fn expected_and_unexpected_exit_codes_are_assertion_results() {
 
     let mut unexpected = check(&exit_command(3));
     unexpected.expect_exit_code = 0;
-    let failed = execute_command_check(&unexpected, root.path(), root.path()).unwrap();
+    let failed = execute_command_check(&unexpected, root.path(), root.path(), None).unwrap();
     assert!(!failed.passed);
     assert_eq!(failed.actual_exit_code, Some(3));
     assert!(failed.evidence.contains("expected exit code 0"));
@@ -184,6 +184,7 @@ fn command_reaches_the_posix_shell_with_its_quoting_intact() {
         &check(&fixture(&["--text", "spaced value"])),
         root.path(),
         root.path(),
+        None,
     )
     .unwrap();
     assert!(result.passed, "{}", result.evidence);
@@ -198,7 +199,7 @@ fn command_accepts_posix_environment_assignment_syntax() {
         fixture(&["--require-env", "EVAL_MAGIC_TEST_VALUE=posix"])
     );
 
-    let result = execute_command_check(&check(&command), root.path(), root.path()).unwrap();
+    let result = execute_command_check(&check(&command), root.path(), root.path(), None).unwrap();
 
     assert!(result.passed, "{}", result.evidence);
 }
@@ -209,13 +210,13 @@ fn stdout_regex_must_match_complete_lossy_stdout() {
     let mut passing = check(&output_command());
     passing.expect_stdout = Some("hello\\s+world".into());
     assert!(
-        execute_command_check(&passing, root.path(), root.path())
+        execute_command_check(&passing, root.path(), root.path(), None)
             .unwrap()
             .passed
     );
 
     passing.expect_stdout = Some("^goodbye$".into());
-    let failed = execute_command_check(&passing, root.path(), root.path()).unwrap();
+    let failed = execute_command_check(&passing, root.path(), root.path(), None).unwrap();
     assert!(!failed.passed);
     assert!(failed.evidence.contains("stdout did not match"));
 }
@@ -230,7 +231,7 @@ fn command_environment_overrides_are_visible_to_the_child_process() {
     )]));
     assertion.expect_stdout = Some("^configured$".into());
 
-    let result = execute_command_check(&assertion, root.path(), root.path()).unwrap();
+    let result = execute_command_check(&assertion, root.path(), root.path(), None).unwrap();
     assert!(result.passed, "{}", result.evidence);
     assert_eq!(result.stdout, "configured");
 }
@@ -246,6 +247,7 @@ fn command_checks_clear_inherited_git_routing_before_explicit_overlays() {
             &check(&fixture(&["--echo-env", "GIT_DIR", "--default", "unset"])),
             root.path(),
             root.path(),
+            None,
         )
         .unwrap();
         assert_eq!(inherited.stdout, "unset");
@@ -255,7 +257,7 @@ fn command_checks_clear_inherited_git_routing_before_explicit_overlays() {
             "GIT_DIR".into(),
             "/declared/repository.git".into(),
         )]));
-        let restored = execute_command_check(&restored, root.path(), root.path()).unwrap();
+        let restored = execute_command_check(&restored, root.path(), root.path(), None).unwrap();
         assert_eq!(restored.stdout, "/declared/repository.git");
         return;
     }
@@ -286,7 +288,7 @@ fn invalid_direct_environment_configuration_returns_an_error_instead_of_panickin
         "value".into(),
     )]));
 
-    let error = execute_command_check(&assertion, root.path(), root.path())
+    let error = execute_command_check(&assertion, root.path(), root.path(), None)
         .unwrap_err()
         .to_string();
     assert!(error.contains("environment variable name"), "{error}");
@@ -297,7 +299,7 @@ fn invalid_direct_environment_configuration_returns_an_error_instead_of_panickin
         "VALID_NAME".into(),
         vec!["bad\u{0}value".into()],
     )]));
-    let error = execute_command_check(&assertion, root.path(), root.path())
+    let error = execute_command_check(&assertion, root.path(), root.path(), None)
         .unwrap_err()
         .to_string();
     assert!(error.contains("matrix"), "{error}");
@@ -314,7 +316,7 @@ fn stdout_expectation_is_applied_to_every_matrix_cell() {
     )]));
     assertion.expect_stdout = Some("^expected$".into());
 
-    let result = execute_command_check(&assertion, root.path(), root.path()).unwrap();
+    let result = execute_command_check(&assertion, root.path(), root.path(), None).unwrap();
     assert!(!result.passed);
     assert!(result.evidence.contains("1/2 matrix cells passed"));
     let cells = result.cells.as_ref().unwrap();
@@ -387,7 +389,7 @@ fn matrix_runs_every_cartesian_cell_in_deterministic_order_and_reports_results()
         ("TZ".into(), vec!["UTC".into(), "Europe/Berlin".into()]),
     ]));
 
-    let result = execute_command_check(&assertion, root.path(), root.path()).unwrap();
+    let result = execute_command_check(&assertion, root.path(), root.path(), None).unwrap();
     assert!(!result.passed);
     assert_eq!(result.actual_exit_code, None);
     assert_eq!(result.stdout, "");
@@ -429,7 +431,7 @@ fn invalid_stdout_regex_is_a_failed_assertion_with_evidence() {
     let mut assertion = check(&output_command());
     assertion.expect_stdout = Some("(".into());
 
-    let result = execute_command_check(&assertion, root.path(), root.path()).unwrap();
+    let result = execute_command_check(&assertion, root.path(), root.path(), None).unwrap();
     assert!(!result.passed);
     assert!(result.evidence.contains("invalid expect_stdout regex"));
 }
@@ -438,7 +440,7 @@ fn invalid_stdout_regex_is_a_failed_assertion_with_evidence() {
 fn stdout_and_stderr_diagnostics_are_retained_and_capped_at_two_kib() {
     let root = tempfile::TempDir::new().unwrap();
     let result =
-        execute_command_check(&check(&output_command()), root.path(), root.path()).unwrap();
+        execute_command_check(&check(&output_command()), root.path(), root.path(), None).unwrap();
     assert!(result.stdout.contains("hello world"));
     assert!(result.stderr.contains("diagnostic"));
     assert!(result.stdout.len() <= 2048);
@@ -450,7 +452,7 @@ fn stdout_regex_uses_complete_output_before_diagnostics_are_truncated() {
     let root = tempfile::TempDir::new().unwrap();
     let mut assertion = check(&fixture(&["--pad", "3000", "--text", "TAIL"]));
     assertion.expect_stdout = Some("TAIL$".into());
-    let result = execute_command_check(&assertion, root.path(), root.path()).unwrap();
+    let result = execute_command_check(&assertion, root.path(), root.path(), None).unwrap();
     assert!(result.passed);
     assert_eq!(result.stdout.len(), 2048);
     assert!(!result.stdout.contains("TAIL"));
@@ -473,7 +475,8 @@ fn termination_message_names_the_signal_when_there_is_one() {
 #[test]
 fn signal_termination_is_an_ordinary_failed_assertion() {
     let root = tempfile::TempDir::new().unwrap();
-    let result = execute_command_check(&check("kill -TERM $$"), root.path(), root.path()).unwrap();
+    let result =
+        execute_command_check(&check("kill -TERM $$"), root.path(), root.path(), None).unwrap();
     assert!(!result.passed);
     assert_eq!(result.actual_exit_code, None);
     assert!(result.evidence.contains("terminated by signal"));
@@ -492,7 +495,7 @@ fn outputs_dir_is_exported_to_every_matrix_cell() {
         vec!["a".into(), "b".into()],
     )]));
 
-    let result = execute_command_check(&assertion, root.path(), outputs.path()).unwrap();
+    let result = execute_command_check(&assertion, root.path(), outputs.path(), None).unwrap();
 
     assert!(result.passed, "{}", result.evidence);
     assert_eq!(result.cells.unwrap().len(), 2);
@@ -510,7 +513,54 @@ fn author_env_may_override_the_outputs_dir_variable() {
         "/custom".into(),
     )]));
 
-    let result = execute_command_check(&assertion, root.path(), root.path()).unwrap();
+    let result = execute_command_check(&assertion, root.path(), root.path(), None).unwrap();
+
+    assert!(result.passed, "{}", result.evidence);
+}
+
+#[test]
+fn a_command_check_sees_the_diff_scope_path() {
+    let root = tempfile::TempDir::new().unwrap();
+    let scope = root.path().join("diff-scope.json");
+    fs::write(&scope, "{}").unwrap();
+    let exists = check(&fixture(&["--require-file", "$EVAL_MAGIC_DIFF_SCOPE"]));
+    let echoed = check(&fixture(&["--echo-env", "EVAL_MAGIC_DIFF_SCOPE"]));
+
+    let found =
+        execute_command_check(&exists, root.path(), root.path(), Some(scope.as_path())).unwrap();
+    let echo =
+        execute_command_check(&echoed, root.path(), root.path(), Some(scope.as_path())).unwrap();
+
+    assert!(found.passed, "{}", found.evidence);
+    assert_eq!(echo.stdout, scope.to_string_lossy());
+}
+
+#[test]
+fn a_command_check_without_a_diff_scope_record_has_no_variable() {
+    let root = tempfile::TempDir::new().unwrap();
+    let assertion = check(&fixture(&["--require-env", "EVAL_MAGIC_DIFF_SCOPE"]));
+
+    let result = execute_command_check(&assertion, root.path(), root.path(), None).unwrap();
+
+    assert!(!result.passed, "the variable must be absent, not empty");
+}
+
+#[test]
+fn author_env_may_override_the_diff_scope_variable() {
+    let root = tempfile::TempDir::new().unwrap();
+    let scope = root.path().join("diff-scope.json");
+    fs::write(&scope, "{}").unwrap();
+    let mut assertion = check(&fixture(&[
+        "--require-env",
+        "EVAL_MAGIC_DIFF_SCOPE=/custom",
+    ]));
+    assertion.env = Some(std::collections::BTreeMap::from([(
+        "EVAL_MAGIC_DIFF_SCOPE".into(),
+        "/custom".into(),
+    )]));
+
+    let result =
+        execute_command_check(&assertion, root.path(), root.path(), Some(scope.as_path())).unwrap();
 
     assert!(result.passed, "{}", result.evidence);
 }

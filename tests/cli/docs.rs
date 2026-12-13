@@ -420,7 +420,8 @@ fn assertions_guide_is_reachable_from_the_commands_that_grade_assertions() {
         .args(["docs", "assertions"])
         .assert()
         .success()
-        .stdout(contains("EVAL_MAGIC_OUTPUTS_DIR"));
+        .stdout(contains("EVAL_MAGIC_OUTPUTS_DIR"))
+        .stdout(contains("EVAL_MAGIC_DIFF_SCOPE"));
 }
 
 #[test]

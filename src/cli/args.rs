@@ -383,7 +383,8 @@ pub(crate) enum Commands {
     /// runner-owned command check in its task environment, applying its
     /// environment overrides and running every environment matrix cell. Each
     /// command sees `EVAL_MAGIC_OUTPUTS_DIR`, the run's outputs directory, where
-    /// a plan-mode run leaves `plan.md`. Every assertion field is documented in
+    /// a plan-mode run leaves `plan.md`, and `EVAL_MAGIC_DIFF_SCOPE`, the path of
+    /// the run's `diff-scope.json`. Every assertion field is documented in
     /// `eval-magic docs assertions`. A command is bounded by `timeout_seconds`
     /// (default 1800); a timeout, or a command that could not run (exit 126 or 127, or
     /// its `unverifiable_exit_code`), is an unverifiable result that counts as failed and
@@ -524,7 +525,8 @@ pub(crate) enum Commands {
     /// held-out `command_check.setup_files` (removed again after each check) and executes each runner-owned command
     /// in its task environment, applying fixed environment overrides and running
     /// every environment matrix cell. Each command sees `EVAL_MAGIC_OUTPUTS_DIR`,
-    /// the run's outputs directory, where a plan-mode run leaves `plan.md`. Every
+    /// the run's outputs directory, where a plan-mode run leaves `plan.md`, and
+    /// `EVAL_MAGIC_DIFF_SCOPE`, the path of the run's `diff-scope.json`. Every
     /// assertion field is documented in `eval-magic docs assertions`. A command is
     /// bounded by `timeout_seconds` (default 1800); a timeout, or a command that could
     /// not run (exit 126 or 127, or its `unverifiable_exit_code`), is an unverifiable
