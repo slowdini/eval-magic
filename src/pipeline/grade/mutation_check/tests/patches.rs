@@ -164,13 +164,26 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Entry> {
 }
 
 fn verdict(world: &World, check: &AssertionMutationCheck) -> MutationVerdict {
-    execute_mutation_check(check, &world.evals_dir, &world.eval_root, &world.outputs()).unwrap()
+    execute_mutation_check(
+        check,
+        &world.evals_dir,
+        &world.eval_root,
+        &world.outputs(),
+        None,
+    )
+    .unwrap()
 }
 
 fn error(world: &World, check: &AssertionMutationCheck) -> String {
-    execute_mutation_check(check, &world.evals_dir, &world.eval_root, &world.outputs())
-        .unwrap_err()
-        .to_string()
+    execute_mutation_check(
+        check,
+        &world.evals_dir,
+        &world.eval_root,
+        &world.outputs(),
+        None,
+    )
+    .unwrap_err()
+    .to_string()
 }
 
 #[test]

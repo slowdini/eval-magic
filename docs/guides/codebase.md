@@ -864,6 +864,10 @@ ls diff*.patch
 git worktree list
 ```
 
+A `command_check` or `mutation_check` command receives this file's absolute path as
+`EVAL_MAGIC_DIFF_SCOPE`, so a check can find the work wherever it landed. See
+`eval-magic docs assertions`.
+
 The resolved commit and effective skill-source policy appear in `conditions.json`, each `run.json`,
 `benchmark.json`, and the `BASELINE.md` written by `promote-baseline` — alongside the skill the run
 measured, which is recorded the same way. Read it from the iteration directory:

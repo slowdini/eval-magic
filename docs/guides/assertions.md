@@ -395,6 +395,20 @@ The command's environment includes:
   every matrix cell. A plan-mode run writes its plan to `plan.md` there, so a check can read
   `"$EVAL_MAGIC_OUTPUTS_DIR/plan.md"`. The same directory holds the harness's other captured
   artifacts for the run. An `env` entry with the same name replaces the value.
+- `EVAL_MAGIC_DIFF_SCOPE`: the absolute path of the run's `diff-scope.json`, in every command and
+  every matrix cell, and in every `mutation_check` command. The file lists the environment's diff
+  and the diff of each worktree or branch the agent moved to (see `eval-magic docs codebase`). It
+  is not set when the run has no `diff-scope.json`. An `env` entry with the same name replaces the
+  value.
+
+A check that grades work wherever it landed reads `diffs[]`. Each entry has a `kind`
+(`environment`, `worktree` or `ref`), a `name` (`.` for the environment, the path for a worktree,
+the full ref name for a ref) and a `head` commit. The check then runs in the worktree or at the
+commit it picks:
+
+```sh
+jq -r '.diffs[] | "\(.kind) \(.name) \(.head)"' "$EVAL_MAGIC_DIFF_SCOPE"
+```
 
 Names in `env` and `matrix` must be non-empty and contain neither `=` nor a NUL character. Values
 must not contain a NUL character.
@@ -737,7 +751,7 @@ changing unrelated lines of the same file, which a whole-file `replace` cannot.
 
 The command runs through the same POSIX shell as a `command_check` command, in the same working
 directory (the task environment), with the Git routing variables cleared and `EVAL_MAGIC_OUTPUTS_DIR`
-set. There is no `env`. See Where it runs under `command_check`.
+and `EVAL_MAGIC_DIFF_SCOPE` set. There is no `env`. See Where it runs under `command_check`.
 
 Each change is taken back after each run, whether the command passed, failed, timed out, or the
 assertion ended in an error. Files a `replace` swapped go back exactly, bytes and permissions. A

@@ -4,13 +4,26 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 
 fn verdict(world: &World, check: &AssertionMutationCheck) -> MutationVerdict {
-    execute_mutation_check(check, &world.evals_dir, &world.eval_root, &world.outputs()).unwrap()
+    execute_mutation_check(
+        check,
+        &world.evals_dir,
+        &world.eval_root,
+        &world.outputs(),
+        None,
+    )
+    .unwrap()
 }
 
 fn error(world: &World, check: &AssertionMutationCheck) -> String {
-    execute_mutation_check(check, &world.evals_dir, &world.eval_root, &world.outputs())
-        .unwrap_err()
-        .to_string()
+    execute_mutation_check(
+        check,
+        &world.evals_dir,
+        &world.eval_root,
+        &world.outputs(),
+        None,
+    )
+    .unwrap_err()
+    .to_string()
 }
 
 fn lib_text(world: &World) -> String {
@@ -54,6 +67,29 @@ fn a_mutant_the_suite_does_not_notice_survives_and_fails() {
         "mutant survived: the command exited 0 with the mutant applied"
     );
     assert_eq!(lib_text(&world), "good");
+}
+
+#[test]
+fn a_mutation_check_sees_the_diff_scope_path() {
+    let root = tempfile::TempDir::new().unwrap();
+    let world = world(root.path());
+    let scope = root.path().join("diff-scope.json");
+    fs::write(&scope, "{}").unwrap();
+    let mut check = mutant_check(&fixture(&["--require-file", "$EVAL_MAGIC_DIFF_SCOPE"]));
+    check.reference = Some(replace(&[("src/lib.txt", "reference/good.txt")]));
+
+    let verdict = execute_mutation_check(
+        &check,
+        &world.evals_dir,
+        &world.eval_root,
+        &world.outputs(),
+        Some(scope.as_path()),
+    )
+    .unwrap();
+
+    // The command exits 0 with the record visible, so the mutant survives.
+    assert_eq!(verdict.reference.unwrap().exit_code, Some(0));
+    assert_eq!(verdict.mutant.unwrap().exit_code, Some(0));
 }
 
 #[test]

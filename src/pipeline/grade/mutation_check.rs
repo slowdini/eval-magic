@@ -22,8 +22,8 @@ use super::command_check::{
     Injection, termination_message, truncate_diagnostic, validate_setup_relative,
 };
 use super::runner_checks::{
-    CheckKind, CheckSummary, MUTATION_CHECK, ReadyTask, RunnerCheck, absorb_entry, grade_tasks,
-    is_reusable, persist_result, run_check_command, validate_assertion_id,
+    CheckKind, CheckLocation, CheckSummary, MUTATION_CHECK, ReadyTask, RunnerCheck, absorb_entry,
+    grade_tasks, is_reusable, persist_result, run_check_command, validate_assertion_id,
 };
 
 /// What one stage's command wrote.
@@ -114,7 +114,13 @@ fn grade_mutation_check(
         return Ok(());
     }
 
-    let verdict = execute_mutation_check(check, evals_dir, ready.eval_root, ready.outputs_dir)?;
+    let verdict = execute_mutation_check(
+        check,
+        evals_dir,
+        ready.eval_root,
+        ready.outputs_dir,
+        ready.diff_scope_path.as_deref(),
+    )?;
     let result = MutationCheckResult {
         id: check.id.clone(),
         passed: verdict.passed,
@@ -471,11 +477,10 @@ fn run_stage(
     change: &MutationChange,
     check: &AssertionMutationCheck,
     evals_dir: &Path,
-    eval_root: &Path,
-    outputs_dir: &Path,
+    location: CheckLocation<'_>,
     timeout_seconds: u64,
 ) -> Result<StageRun, PipelineError> {
-    let applied = match apply_change(change, &check.id, evals_dir, eval_root)? {
+    let applied = match apply_change(change, &check.id, evals_dir, location.eval_root)? {
         Application::NotApplied(reason) => return Ok(StageRun::NotApplied(reason)),
         Application::Applied(applied) => applied,
     };
@@ -483,14 +488,13 @@ fn run_stage(
         &MUTATION_CHECK,
         &check.id,
         &check.command,
-        eval_root,
-        outputs_dir,
+        location,
         &BTreeMap::new(),
         Duration::from_secs(timeout_seconds),
     );
     // Undo on every outcome, then report the command's own error first.
     let undone = applied.undo();
-    let run = settle_stage(&check.id, stage, eval_root, ran, undone)?;
+    let run = settle_stage(&check.id, stage, location.eval_root, ran, undone)?;
     let end = stage_end(&run.outcome);
     let record = MutationStageRecord {
         exit_code: match end {
@@ -554,21 +558,17 @@ fn execute_mutation_check(
     evals_dir: &Path,
     eval_root: &Path,
     outputs_dir: &Path,
+    diff_scope_path: Option<&Path>,
 ) -> Result<MutationVerdict, PipelineError> {
     let timeout = check
         .timeout_seconds
         .unwrap_or(DEFAULT_CHECK_TIMEOUT_SECONDS);
-    let run = |stage, change| {
-        run_stage(
-            stage,
-            change,
-            check,
-            evals_dir,
-            eval_root,
-            outputs_dir,
-            timeout,
-        )
+    let location = CheckLocation {
+        eval_root,
+        outputs_dir,
+        diff_scope_path,
     };
+    let run = |stage, change| run_stage(stage, change, check, evals_dir, location, timeout);
 
     let mut reference_record = None;
     if let Some(reference) = &check.reference {

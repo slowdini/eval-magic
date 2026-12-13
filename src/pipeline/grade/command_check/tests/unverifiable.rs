@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 
 fn run(assertion: &AssertionCommandCheck) -> CommandCheckResult {
     let root = tempfile::TempDir::new().unwrap();
-    execute_command_check(assertion, root.path(), root.path()).unwrap()
+    execute_command_check(assertion, root.path(), root.path(), None).unwrap()
 }
 
 /// A `PROGRAM` matrix over the test binary and a path that does not exist.

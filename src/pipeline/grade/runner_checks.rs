@@ -24,6 +24,8 @@ use crate::validation::{SchemaName, validate_against_schema};
 /// Environment variable carrying the absolute path of the cell's outputs
 /// directory to every runner-owned check command.
 pub(super) const OUTPUTS_DIR_VARIABLE: &str = "EVAL_MAGIC_OUTPUTS_DIR";
+/// Exported to every command when the run has a `diff-scope.json`: its absolute path.
+pub(super) const DIFF_SCOPE_VARIABLE: &str = "EVAL_MAGIC_DIFF_SCOPE";
 
 /// What one grading pass did across the tasks of an iteration, for any runner-owned check kind.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -101,6 +103,9 @@ pub(super) struct ReadyTask<'a> {
     pub task: &'a DispatchTask,
     pub eval_root: &'a Path,
     pub outputs_dir: &'a Path,
+    /// `<run dir>/diff-scope.json` when `grade` measured one, exported to every command as
+    /// `EVAL_MAGIC_DIFF_SCOPE`.
+    pub diff_scope_path: Option<PathBuf>,
     /// `<run dir>/<kind.results_dir>`: one `<id>.json` per check.
     pub results_dir: PathBuf,
     /// Digest of the exact `run.json` bytes the results grade.
@@ -259,6 +264,7 @@ where
             task,
             eval_root: Path::new(eval_root),
             outputs_dir: Path::new(&task.outputs_dir),
+            diff_scope_path: Some(run_dir.join("diff-scope.json")).filter(|path| path.is_file()),
             results_dir,
             run_record_digest,
         };
@@ -302,30 +308,49 @@ pub(super) fn persist_result<R: Serialize + DeserializeOwned>(
     Ok(())
 }
 
-/// Run a trusted check command in `eval_root` the way every runner-owned check does: the Git
-/// routing variables are cleared by the shell helper, then `EVAL_MAGIC_OUTPUTS_DIR` is set, then
-/// `env` is applied on top so an author may replace either. The command is killed with everything
-/// it started after `timeout`.
+/// Where a check command runs and what it is told about the run.
+#[derive(Clone, Copy)]
+pub(super) struct CheckLocation<'a> {
+    /// The working directory: the task environment.
+    pub eval_root: &'a Path,
+    /// Exported as `EVAL_MAGIC_OUTPUTS_DIR`.
+    pub outputs_dir: &'a Path,
+    /// Exported as `EVAL_MAGIC_DIFF_SCOPE` when present.
+    pub diff_scope_path: Option<&'a Path>,
+}
+
+/// Run a trusted check command in `location.eval_root` the way every runner-owned check does: the Git
+/// routing variables are cleared by the shell helper, then `EVAL_MAGIC_OUTPUTS_DIR` and, when the
+/// run has a diff-scope record, `EVAL_MAGIC_DIFF_SCOPE` are set, then `env` is applied on top so
+/// an author may replace either. The command is killed with everything it started after
+/// `timeout`.
 pub(super) fn run_check_command(
     kind: &CheckKind,
     id: &str,
     command: &str,
-    eval_root: &Path,
-    outputs_dir: &Path,
+    location: CheckLocation<'_>,
     env: &BTreeMap<String, String>,
     timeout: Duration,
 ) -> Result<CapturedRun, PipelineError> {
     let mut command_env = BTreeMap::from([(
         OUTPUTS_DIR_VARIABLE.to_string(),
-        outputs_dir.to_string_lossy().into_owned(),
+        location.outputs_dir.to_string_lossy().into_owned(),
     )]);
+    if let Some(path) = location.diff_scope_path {
+        command_env.insert(
+            DIFF_SCOPE_VARIABLE.to_string(),
+            path.to_string_lossy().into_owned(),
+        );
+    }
     command_env.extend(env.clone());
-    run_captured_in_posix_shell(command, eval_root, &command_env, Some(timeout)).map_err(|error| {
-        PipelineError::Message(format!(
-            "could not launch the POSIX shell for {} '{id}': {error}",
-            kind.label
-        ))
-    })
+    run_captured_in_posix_shell(command, location.eval_root, &command_env, Some(timeout)).map_err(
+        |error| {
+            PipelineError::Message(format!(
+                "could not launch the POSIX shell for {} '{id}': {error}",
+                kind.label
+            ))
+        },
+    )
 }
 
 /// Digest the exact runner-owned record bytes that a result grades.
