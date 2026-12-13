@@ -330,7 +330,7 @@
         },
         "artifact_path": {
           "type": "string",
-          "description": "Where the plan text was saved."
+          "description": "The plan's file name in the judge's directory, plan.md: a copy of the plan text the runner saved."
         }
       }
     },
