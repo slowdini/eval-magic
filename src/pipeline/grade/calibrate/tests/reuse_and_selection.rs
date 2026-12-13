@@ -256,7 +256,7 @@ fn plan_warns_when_a_fixture_targets_a_multi_turn_eval() {
 
     let note = |id: &str| {
         format!(
-            "eval '{id}' is multi-turn or plan-mode: its fixtures are judged as one-shot runs, with no conversation or plan evidence"
+            "eval '{id}' is multi-turn or plan-mode: its fixtures are judged as one-round runs, without its turns, responder or plan"
         )
     };
     assert_eq!(

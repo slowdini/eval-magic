@@ -187,7 +187,7 @@ condition. `conditions.json`, which maps each cell's
 opaque key (`blind_key`) to its condition, is not in the judge's directory; see "What a judge can
 read" below.
 
-A one-shot run has an explicit “no conversation record” entry. Missing diff evidence is also
+A record that holds no conversation (one written before conversations were recorded) has an explicit “no conversation record” entry. Missing diff evidence is also
 explicit; it is never presented as an empty successful change.
 
 Held-out `command_check` and `mutation_check` results are not included. Diff capture happens before
