@@ -626,12 +626,29 @@ jq '{files_touched, lines_added, lines_removed, hunks, diffs}' diff-scope.json
 
 ## Retain the evidence behind a baseline
 
-`promote-baseline` copies each exact bounded bundle into `<skill>/evals/baseline/evidence/` beside
-the retained benchmark and gradings. A single-run bundle is named
-`<eval-id>__<condition>.md`; multi-run bundles add `__rN`. Baseline files carry the real condition
-name, mapped from the iteration's `conditions.json`; only the directories inside an iteration use
-keys. This preserves the primary judge input without copying unbounded transcripts, patches, or
-task environments into the skill repository.
+`promote-baseline` copies each bounded bundle, with local paths replaced as described below, into
+`<skill>/evals/baseline/evidence/` beside the retained benchmark and gradings. A single-run bundle
+is named `<eval-id>__<condition>.md`; multi-run bundles add `__rN`. Baseline files carry the real
+condition name, mapped from the iteration's `conditions.json`; only the directories inside an
+iteration use keys. This preserves the primary judge input without copying unbounded transcripts,
+patches, or task environments into the skill repository.
+
+Every promoted file is meant to be committed, so promotion replaces local paths and the user name
+with placeholders in `benchmark.json`, the gradings, the evidence bundles and `BASELINE.md`. A path
+is replaced only when it begins with one of these directories:
+
+| Placeholder   | Replaces                                                                    |
+|---------------|-----------------------------------------------------------------------------|
+| `<workspace>` | The eval home the iteration lives in.                                       |
+| `<suite>`     | The recorded standalone suite directory.                                    |
+| `<skill>`     | Each recorded skill directory.                                              |
+| `<codebase>`  | Each recorded codebase that is a local directory.                           |
+| `<home>`      | The home directory (the `HOME` environment variable of the promoting shell). |
+| `<user>`      | The home directory's name, as a path segment or as the owner or group column of an `ls -l` line. |
+
+The nested root with the longest path wins. The iteration's own files keep the real paths: judges
+graded the original text, and `BASELINE.md` says so. Nothing reads a path back out of a promoted
+baseline.
 
 Older iterations can have gradings without `judge-evidence.md`. Promotion preserves compatibility
 by warning about each missing legacy bundle instead of failing, but such a baseline does not retain

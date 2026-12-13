@@ -8,13 +8,14 @@
 //! (dispatch/timing/run records, produced outputs, transcripts) is intentionally
 //! left behind.
 
+mod redact;
 mod source_row;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::core::fs::write_json;
 use crate::core::layout;
@@ -23,6 +24,7 @@ use crate::pipeline::run_slots;
 use crate::workspace::teardown::PROMOTED_MARKER;
 use crate::workspace::{WorkspaceError, now_iso8601};
 
+use redact::{Redactor, recorded_roots};
 use source_row::multi_skill_source_row;
 
 /// Inputs for [`promote_baseline`]. Borrowed for the duration of the call.
@@ -42,6 +44,10 @@ pub struct PromoteOptions<'a> {
     pub agent_model: Option<&'a str>,
     pub judge_model: Option<&'a str>,
     pub responder_model: Option<&'a str>,
+    /// The operator's home directory. Promotion replaces it, and the user name in it, with
+    /// placeholders in the files it writes. The library never reads `HOME` itself: the caller
+    /// passes it.
+    pub home: Option<&'a Path>,
 }
 
 /// What [`promote_baseline`] wrote.
@@ -134,20 +140,33 @@ pub fn promote_baseline(opts: &PromoteOptions) -> Result<PromoteResult, Workspac
     fs::create_dir_all(&grading_dir)?;
     fs::create_dir_all(&evidence_dir)?;
 
-    fs::copy(&benchmark_src, baseline_dir.join("benchmark.json"))?;
+    // The promoted copies are meant to be committed, so they carry placeholders where the
+    // iteration's own files carry this machine's paths. The iteration is only ever read.
+    let redactor = Redactor::new(recorded_roots(&conditions, opts.workspace_root), opts.home);
+
+    let benchmark: Value = serde_json::from_str(&fs::read_to_string(&benchmark_src)?)?;
+    write_json(
+        &baseline_dir.join("benchmark.json"),
+        &redactor.json(benchmark),
+    )?;
 
     let (gradings_copied, missing_gradings) =
-        copy_gradings(&iteration_dir, &condition_names, &grading_dir)?;
+        copy_gradings(&iteration_dir, &condition_names, &grading_dir, &redactor)?;
     let (evidence_copied, missing_evidence) =
-        copy_evidence(&iteration_dir, &condition_names, &evidence_dir)?;
+        copy_evidence(&iteration_dir, &condition_names, &evidence_dir, &redactor)?;
 
     let head = git_head(&head_dir);
     fs::write(
         baseline_dir.join("BASELINE.md"),
-        provenance(opts, Some(&conditions), &head),
+        redactor.text(&provenance(opts, Some(&conditions), &head)),
     )?;
 
-    let notes = write_or_retain_notes(&baseline_dir, opts, baseline_name(opts, Some(&conditions)))?;
+    let notes = write_or_retain_notes(
+        &baseline_dir,
+        opts,
+        baseline_name(opts, Some(&conditions)),
+        &redactor,
+    )?;
 
     // Mark the iteration as committed so `teardown` can safely reclaim its
     // workspace — without this marker teardown preserves it as uncommitted.
@@ -176,21 +195,20 @@ fn write_or_retain_notes(
     baseline_dir: &Path,
     opts: &PromoteOptions,
     name: &str,
+    redactor: &Redactor,
 ) -> Result<NotesStatus, WorkspaceError> {
     let notes_path = baseline_dir.join("NOTES.md");
     if notes_path.exists() {
         return Ok(NotesStatus::RetainedFromPrior);
     }
-    fs::write(
-        &notes_path,
-        format!(
-            "# Notes — {}\n\nPromoted from iteration-{} at {}.\n\nRecord operator observations \
-             for this baseline here (judge quirks, flaky evals, context for the deltas).\n",
-            name,
-            opts.iteration,
-            now_iso8601(),
-        ),
-    )?;
+    let stub = format!(
+        "# Notes — {}\n\nPromoted from iteration-{} at {}.\n\nRecord operator observations \
+         for this baseline here (judge quirks, flaky evals, context for the deltas).\n",
+        name,
+        opts.iteration,
+        now_iso8601(),
+    );
+    fs::write(&notes_path, redactor.text(&stub))?;
     Ok(NotesStatus::StubWritten)
 }
 
@@ -204,6 +222,7 @@ fn copy_gradings(
     iteration_dir: &Path,
     conditions: &[&str],
     grading_dir: &Path,
+    redactor: &Redactor,
 ) -> Result<(usize, usize), WorkspaceError> {
     let mut copied = 0;
     let mut missing = 0;
@@ -229,7 +248,8 @@ fn copy_gradings(
                     Some(k) => format!("{eval_id}__{cond_name}__r{k}.json"),
                     None => format!("{eval_id}__{cond_name}.json"),
                 };
-                fs::copy(&grading_src, grading_dir.join(dest))?;
+                let grading: Value = serde_json::from_str(&fs::read_to_string(&grading_src)?)?;
+                write_json(&grading_dir.join(dest), &redactor.json(grading))?;
                 copied += 1;
             }
         }
@@ -244,6 +264,7 @@ fn copy_evidence(
     iteration_dir: &Path,
     conditions: &[&str],
     evidence_dir: &Path,
+    redactor: &Redactor,
 ) -> Result<(usize, usize), WorkspaceError> {
     let mut copied = 0;
     let mut missing = 0;
@@ -273,7 +294,7 @@ fn copy_evidence(
                     missing += 1;
                     continue;
                 }
-                fs::copy(source, destination)?;
+                fs::write(destination, redactor.text(&fs::read_to_string(source)?))?;
                 copied += 1;
             }
         }
@@ -546,6 +567,12 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
         "dispatch files, produced outputs) stays in the eval home, outside this directory, and is"
             .to_string(),
         "reclaimable by `eval-magic teardown` once promoted (this commit's marker).".to_string(),
+        String::new(),
+        "Local paths in these files are written with placeholders: `<workspace>` for the eval home,"
+            .to_string(),
+        "`<suite>`, `<skill>` and `<codebase>` for the recorded sources, `<home>` for the home directory"
+            .to_string(),
+        "and `<user>` for the user name. Judges graded the original text.".to_string(),
         String::new(),
         "| Field | Value |".to_string(),
         "|-------|-------|".to_string(),

@@ -62,10 +62,9 @@ fn a_recorded_suite_receives_the_baseline_and_names_it() {
         "{provenance}"
     );
     assert!(
-        provenance.contains(&format!(
-            "| Eval suite | plugin: {} (0123456) — uncommitted changes were in what ran |",
-            suite.display()
-        )),
+        provenance.contains(
+            "| Eval suite | plugin: <suite> (0123456) — uncommitted changes were in what ran |",
+        ),
         "{provenance}"
     );
     assert!(

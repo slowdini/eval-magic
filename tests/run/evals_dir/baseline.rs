@@ -39,10 +39,11 @@ fn a_suite_baseline_is_promoted_into_the_suite_and_names_it() {
     let record = read_str(&baseline.join("BASELINE.md"));
     assert!(record.starts_with("# Baseline — plugin\n"), "{record}");
     assert!(
-        record.contains(&format!(
-            "| Eval suite | plugin: {}",
-            wire_path(&resolved(&plugin.suite))
-        )),
+        record.contains("| Eval suite | plugin: <suite>"),
+        "{record}"
+    );
+    assert!(
+        !record.contains(&wire_path(&resolved(&plugin.suite))),
         "{record}"
     );
     assert!(record.contains("| Skill sources | alpha: "), "{record}");

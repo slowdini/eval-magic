@@ -157,9 +157,15 @@ fn promote_baseline_preserves_sampled_grading_and_shared_evidence() {
         .stdout(contains("1 evidence bundle"));
 
     let baseline = skill_sub.join("evals").join("baseline");
+    // Promotion rewrites the file through the redactor, so the layout may differ; the content,
+    // including every sampled vote, must not.
+    let promoted: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(baseline.join("grading/e1__new_skill.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
-        fs::read_to_string(baseline.join("grading/e1__new_skill.json")).unwrap(),
-        grading
+        promoted,
+        serde_json::from_str::<serde_json::Value>(grading).unwrap()
     );
     assert_eq!(
         fs::read_to_string(baseline.join("evidence/e1__new_skill.md")).unwrap(),
