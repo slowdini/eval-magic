@@ -19,6 +19,7 @@ use crate::core::fs::write_json;
 use crate::core::runtime::{CapturedRun, run_captured_in_posix_shell};
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::grade::instrument::GradingInstrument;
+use crate::pipeline::grade::judge_files::DIFF_SCOPE_FILE;
 use crate::validation::{SchemaName, validate_against_schema};
 
 /// Environment variable carrying the absolute path of the cell's outputs
@@ -264,7 +265,7 @@ where
             task,
             eval_root: Path::new(eval_root),
             outputs_dir: Path::new(&task.outputs_dir),
-            diff_scope_path: Some(run_dir.join("diff-scope.json")).filter(|path| path.is_file()),
+            diff_scope_path: Some(run_dir.join(DIFF_SCOPE_FILE)).filter(|path| path.is_file()),
             results_dir,
             run_record_digest,
         };

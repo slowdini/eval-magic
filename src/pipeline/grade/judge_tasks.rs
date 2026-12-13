@@ -34,6 +34,7 @@ use super::GradeContext;
 use super::evidence::{
     EvidenceBundleRef, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle, write_judge_run_record,
 };
+use super::judge_files::JUDGE_EVIDENCE_FILE;
 use super::judge_sample_count;
 use super::stale_verdicts;
 
@@ -346,7 +347,7 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                     &serde_json::from_str(&fs::read_to_string(&run_record_path)?)?,
                     &run_record_path.to_string_lossy(),
                 )?;
-                let evidence_path = slot.dir.join("judge-evidence.md");
+                let evidence_path = slot.dir.join(JUDGE_EVIDENCE_FILE);
                 let judge_record_path = write_judge_run_record(&run_record, &slot.dir)?;
                 let evidence = build_evidence_bundle(
                     &run_record,

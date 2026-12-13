@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use crate::core::fs::write_json;
 use crate::core::layout;
 use crate::core::{ConditionsRecord, Harness, run_git};
+use crate::pipeline::grade::judge_files::JUDGE_EVIDENCE_FILE;
 use crate::pipeline::run_slots;
 use crate::workspace::teardown::PROMOTED_MARKER;
 use crate::workspace::{WorkspaceError, now_iso8601};
@@ -286,7 +287,7 @@ fn copy_evidence(
                     None => format!("{eval_id}__{cond_name}.md"),
                 };
                 let destination = evidence_dir.join(destination);
-                let source = slot.dir.join("judge-evidence.md");
+                let source = slot.dir.join(JUDGE_EVIDENCE_FILE);
                 if !source.exists() {
                     if destination.exists() {
                         fs::remove_file(&destination)?;

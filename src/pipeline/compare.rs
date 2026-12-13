@@ -7,6 +7,7 @@ use crate::core::ConditionsRecord;
 use crate::core::fs::artifact_path;
 use crate::core::layout;
 use crate::pipeline::error::PipelineError;
+use crate::pipeline::grade::judge_files::JUDGE_EVIDENCE_FILE;
 use crate::pipeline::slots::run_slots;
 
 /// The comparison report written for one eval.
@@ -68,7 +69,7 @@ pub fn compare(
         }
         let mut runs = Vec::new();
         for slot in run_slots(&condition_dir) {
-            let evidence_path = slot.dir.join("judge-evidence.md");
+            let evidence_path = slot.dir.join(JUDGE_EVIDENCE_FILE);
             let run_label = slot
                 .run_index
                 .map(|index| format!("/run-{index}"))
