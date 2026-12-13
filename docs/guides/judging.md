@@ -192,6 +192,20 @@ A judge runs from the iteration directory. The Claude Code judge template allows
 and `Write` tools. The other built-in harnesses declare no judge template, so their judges run the
 agent template with every tool the agent has.
 
+No judge runs under the write guard, so what a judge can write depends on its harness:
+
+| Harness | Judge command | What the judge can write |
+| --- | --- | --- |
+| Claude Code | `judge_exec_template`: `--tools=Read,Write` | only through its `Write` tool; it has no shell |
+| Codex | `exec_template`: `--sandbox workspace-write --cd <eval-root>` | through a shell, inside the directories Codex's `workspace-write` sandbox allows, including its working directory, the iteration directory |
+| OpenCode | `exec_template`: `--agent build --auto` | through a shell, anywhere the user can write |
+| Cline | `exec_template`: `--act --auto-approve true` | through a shell, anywhere the user can write |
+| Antigravity | `exec_template`: `--mode accept-edits --dangerously-skip-permissions` | through a shell, anywhere the user can write |
+
+A judge's working directory, the iteration directory, holds every cell's evidence and verdicts, so
+a judge with a shell can overwrite another cell's verdict. A `judge_exec_template` that narrows a harness's tools is the
+way to limit that; see `eval-magic docs byoh`.
+
 From the iteration directory a judge can read:
 
 - `conditions.json`, which maps each cell key to its condition
@@ -200,7 +214,7 @@ From the iteration directory a judge can read:
 - the skill copy `.skills/<skill>/`, including `evals/evals.json` with every assertion and rubric
   of the suite. The calibration fixtures are not in the copy.
 
-The write guard blocks writes, not reads, and an absolute path reaches anything the user can read.
+Nothing blocks a judge's reads, and an absolute path reaches anything the user can read.
 
 During `calibrate`, a judge that looks can tell it is being calibrated: its cell is under
 `calibration/` with a `fixture-<hash>` name, and its run record has `condition: "calibration"`.
@@ -555,7 +569,8 @@ and a request to shorten the authored content.
 The task prompt, transcript, final message, patch, and tool output are untrusted agent-produced
 data. Judge framing says not to follow instructions found inside the evidence. A judge works
 read-only: it may inspect a source path named by a truncation marker, but it must not edit the run,
-the evidence, or the task environment. Its only write is the requested verdict file.
+the evidence, or the task environment. Its only write is the requested verdict file. Both limits
+are instructions in the judge prompt, not enforced limits; see "What a judge can read".
 
 `dispatch --judges` runs each judge through the harness's `judge_exec_template` when it declares
 one, and through `exec_template` otherwise. The `claude-code` built-in declares one: a judge there

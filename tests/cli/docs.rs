@@ -318,6 +318,7 @@ fn docs_judging_keeps_bundle_bounds_truncation_and_retention_contract() {
         .stdout(contains("truncated"))
         .stdout(contains("untrusted"))
         .stdout(contains("read-only"))
+        .stdout(contains("No judge runs under the write guard"))
         .stdout(contains("\"samples\": 10"))
         .stdout(contains("--judge-samples"))
         .stdout(contains("6 / 10"))
