@@ -35,6 +35,7 @@ use crate::validation::{SchemaName, validate_against_schema};
 use super::evidence::{
     EvidenceBundle, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle, write_judge_run_record,
 };
+use super::judge_files::{DIFF_SCOPE_FILE, JUDGE_EVIDENCE_FILE};
 use super::judge_sample_count;
 use super::judge_tasks::{
     JudgeTask, build_rubric_judge_prompt, judge_response_stem, write_judge_tasks_file,
@@ -376,7 +377,7 @@ fn write_cell(fixture: &ResolvedFixture, cell_dir: &Path) -> Result<EvidenceBund
 
     let (scope, patch) = diff_scope_from_patch(fixture.loaded.patch.as_deref().unwrap_or(""));
     fs::write(cell_dir.join(&scope.diffs[0].patch.path), patch)?;
-    let scope_path = cell_dir.join("diff-scope.json");
+    let scope_path = cell_dir.join(DIFF_SCOPE_FILE);
     validate_against_schema::<Value>(
         SchemaName::DiffScope,
         &serde_json::to_value(&scope)?,
@@ -384,7 +385,7 @@ fn write_cell(fixture: &ResolvedFixture, cell_dir: &Path) -> Result<EvidenceBund
     )?;
     write_json(&scope_path, &scope)?;
 
-    let bundle_path = cell_dir.join("judge-evidence.md");
+    let bundle_path = cell_dir.join(JUDGE_EVIDENCE_FILE);
     let bundle = build_evidence_bundle(
         &record,
         &judge_record_path,
