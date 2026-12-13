@@ -5,11 +5,13 @@
 //! chosen status, emits chosen bytes, or writes a chosen file. Reaching for
 //! external utilities such as `true`, `printf`, or `sleep` would make their
 //! platform-specific output and availability part of the test. The fixture
-//! keeps those effects predictable.
+//! keeps those effects predictable. It can also report where it ran and which
+//! files sit under a directory, so a test can see what a runner handed a child
+//! process without a shell script.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
 
 use anyhow::Context;
@@ -41,7 +43,7 @@ fn execute_fixture(
         std::thread::sleep(std::time::Duration::from_millis(millis));
     }
     let satisfied = requirements_met(args)?;
-    let emitted = emitted_output(args);
+    let emitted = emitted_output(args)?;
 
     out.write_all(emitted.as_bytes())?;
     if let Some(text) = &args.stderr {
@@ -58,10 +60,11 @@ fn execute_fixture(
 }
 
 /// The single output string: `--pad`, then each `--text`, then each
-/// `--echo-env`, joined by `--separator`. No site needs the two fragment kinds
-/// interleaved, so a fixed order keeps the result independent of argv order —
-/// which `clap` does not preserve across distinct flags.
-fn emitted_output(args: &FixtureArgs) -> String {
+/// `--echo-env`, then `--emit-cwd`, then the `--list-dir` listing, joined by
+/// `--separator`. No site needs the fragment kinds interleaved, so a fixed order
+/// keeps the result independent of argv order — which `clap` does not preserve
+/// across distinct flags.
+fn emitted_output(args: &FixtureArgs) -> anyhow::Result<String> {
     let mut fragments = Vec::new();
     if let Some(count) = args.pad {
         fragments.push("x".repeat(count));
@@ -70,11 +73,55 @@ fn emitted_output(args: &FixtureArgs) -> String {
     fragments.extend(args.echo_env.iter().map(|name| {
         std::env::var(name).unwrap_or_else(|_| args.default.clone().unwrap_or_default())
     }));
+    if args.emit_cwd {
+        fragments.push(
+            std::env::current_dir()
+                .context("reading the current directory")?
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    if let Some(dir) = &args.list_dir {
+        fragments.push(list_dir(dir)?);
+    }
     let mut emitted = fragments.join(&args.separator);
     if args.newline {
         emitted.push('\n');
     }
-    emitted
+    Ok(emitted)
+}
+
+/// The names of everything below `dir`, recursively, one per line: sorted by path, relative to
+/// `dir`, `/` separated, a directory suffixed `/`. An empty directory lists as the empty string.
+fn list_dir(dir: &Path) -> anyhow::Result<String> {
+    fn walk(root: &Path, relative: &Path, found: &mut Vec<(PathBuf, bool)>) -> anyhow::Result<()> {
+        let current = root.join(relative);
+        for entry in
+            fs::read_dir(&current).with_context(|| format!("listing {}", current.display()))?
+        {
+            let entry = entry?;
+            let path = relative.join(entry.file_name());
+            let is_dir = entry.file_type()?.is_dir();
+            found.push((path.clone(), is_dir));
+            if is_dir {
+                walk(root, &path, found)?;
+            }
+        }
+        Ok(())
+    }
+
+    let mut found = Vec::new();
+    walk(dir, Path::new(""), &mut found)?;
+    found.sort();
+    let names: Vec<String> = found
+        .iter()
+        .map(|(path, is_dir)| {
+            let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
+            let name = parts.join("/");
+            if *is_dir { format!("{name}/") } else { name }
+        })
+        .collect();
+    Ok(names.join("\n"))
 }
 
 /// Whether every `--require-*` check holds. Errors are reserved for the fixture
@@ -248,6 +295,55 @@ mod tests {
             ..args()
         });
         assert_eq!(absent, "unset");
+    }
+
+    /// The listing a judge-directory test compares to its expected file set: nested names carry
+    /// their parent directory, directories end in `/`, and the order is by path.
+    #[test]
+    fn list_dir_emits_sorted_relative_names_with_directories_marked() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        fs::write(tmp.path().join("b.txt"), "b").unwrap();
+        fs::write(tmp.path().join("a.txt"), "a").unwrap();
+        fs::create_dir_all(tmp.path().join("sub/inner")).unwrap();
+        fs::write(tmp.path().join("sub/inner/deep.txt"), "deep").unwrap();
+        fs::write(tmp.path().join("sub/z.txt"), "z").unwrap();
+
+        let (code, out, _) = run(&FixtureArgs {
+            list_dir: Some(tmp.path().to_path_buf()),
+            ..args()
+        });
+
+        assert_eq!(code, 0);
+        assert_eq!(
+            out,
+            "a.txt\nb.txt\nsub/\nsub/inner/\nsub/inner/deep.txt\nsub/z.txt"
+        );
+    }
+
+    #[test]
+    fn list_dir_emits_nothing_for_an_empty_directory() {
+        let tmp = tempfile::TempDir::new().unwrap();
+
+        let (code, out, _) = run(&FixtureArgs {
+            list_dir: Some(tmp.path().to_path_buf()),
+            ..args()
+        });
+
+        assert_eq!((code, out.as_str()), (0, ""));
+    }
+
+    #[test]
+    fn emit_cwd_emits_the_current_directory() {
+        let (code, out, _) = run(&FixtureArgs {
+            emit_cwd: true,
+            ..args()
+        });
+
+        assert_eq!(code, 0);
+        assert_eq!(
+            out,
+            std::env::current_dir().unwrap().to_string_lossy().as_ref()
+        );
     }
 
     #[test]

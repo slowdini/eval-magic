@@ -19,11 +19,16 @@ pub use crate::pipeline::diff_scope::{PATCH_FILE, RESULT_FILE as DIFF_SCOPE_FILE
 pub const JUDGE_EVIDENCE_FILE: &str = "judge-evidence.md";
 /// The directory of raw harness outputs, in the cell directory.
 pub const OUTPUTS_DIR: &str = "outputs";
+/// The copy of the judge prompt `grade` wrote, in the judge's own directory.
+pub const JUDGE_PROMPT_FILE: &str = "prompt.txt";
+/// The verdict a judge writes, in the judge's own directory; the runner copies it to the task's
+/// response path.
+pub const JUDGE_VERDICT_FILE: &str = "verdict.json";
 
 /// One file or directory a judge task owns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JudgeFile {
-    /// The file's name inside a cell directory.
+    /// The file's name inside a cell directory, and inside the judge's directory.
     pub name: String,
     /// What the manifest calls it: the text before the colon of its manifest line.
     pub label: String,
