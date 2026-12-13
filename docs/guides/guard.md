@@ -116,11 +116,11 @@ The `guard` object accepts three arrays:
 
 Command rules cannot contain pipes, separators, redirects, variable expansions, or command
 substitutions. Eval validation rejects those shapes. Matching normalizes an executable path to its
-basename, skips leading environment assignments and shell reserved words, and understands the `env`, `command`, `exec`,
-`nice`, and `timeout` wrappers. A literal command passed to `sh`, `bash`, `dash`, `ksh`, or `zsh`
-with `-c`, or with a flag cluster that contains `c` such as `-lc`, is matched recursively. Commands
-inside an unquoted `( … )` group or `$( … )` substitution are matched as segments of their own.
-Every segment of a compound command must be allowed independently.
+basename, skips leading environment assignments and shell reserved words, and understands the `env`,
+`command`, `exec`, `nice`, and `timeout` wrappers. A literal command passed to `sh`, `bash`, `dash`,
+`ksh`, or `zsh` with `-c`, or with a flag cluster that contains `c` such as `-lc`, is matched
+recursively. Commands inside an unquoted `( … )` group or `$( … )` substitution are matched as
+segments of their own. Every segment of a compound command must be allowed independently.
 
 For example, this policy permits the listed Next.js lifecycle scripts but claims no other npm
 subcommands:

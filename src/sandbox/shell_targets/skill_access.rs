@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use super::{DynamicKind, DynamicPrefix, ShellToken, ShellWord, lex_shell};
+use super::{
+    DynamicKind, DynamicPrefix, ShellToken, ShellWord, is_leading_reserved_word, lex_shell,
+};
 
 /// Whether a shell command runs one of `read_commands` with `expected` as a
 /// complete, literal argument. Literal wrapper scripts (for example
@@ -12,7 +14,10 @@ pub(crate) fn command_reads_literal_path(
     read_commands: &[String],
 ) -> bool {
     fn segment_reads(words: &[ShellWord], expected: &str, read_commands: &[String]) -> bool {
-        let Some(command_index) = words.iter().position(|word| !is_assignment(word)) else {
+        let Some(command_index) = words
+            .iter()
+            .position(|word| !is_assignment(word) && !is_leading_reserved_word(word))
+        else {
             return false;
         };
         let command = &words[command_index];
@@ -74,7 +79,9 @@ fn is_assignment(word: &ShellWord) -> bool {
 }
 
 fn literal_wrapper_script(words: &[ShellWord]) -> Option<&str> {
-    let command_index = words.iter().position(|word| !is_assignment(word))?;
+    let command_index = words
+        .iter()
+        .position(|word| !is_assignment(word) && !is_leading_reserved_word(word))?;
     let command = &words[command_index];
     if command.dynamic {
         return None;
@@ -164,7 +171,10 @@ fn segments(tokens: Vec<ShellToken>) -> Vec<Vec<ShellWord>> {
 }
 
 fn segment_reads_staged(words: &[ShellWord], staged: &str) -> bool {
-    let Some(command_index) = words.iter().position(|word| !is_assignment(word)) else {
+    let Some(command_index) = words
+        .iter()
+        .position(|word| !is_assignment(word) && !is_leading_reserved_word(word))
+    else {
         return false;
     };
     let command = &words[command_index];
@@ -322,6 +332,25 @@ mod tests {
             format!("grep -rn foo src; cat src/domain/storage.test.ts | head -60; cat {STAGED}");
         assert!(!command_reads_literal_path(
             &command,
+            STAGED,
+            &read_commands
+        ));
+    }
+
+    #[test]
+    fn staged_read_matches_inside_if_and_for_bodies() {
+        assert!(reads(&format!("if true; then cat {REL}; fi")));
+        assert!(reads(&format!("for f in x; do cat {REL}; done")));
+        assert!(reads(&format!(
+            "if test -f a; then true; else sed -n 1p {REL}; fi"
+        )));
+    }
+
+    #[test]
+    fn literal_read_matches_after_a_leading_negation() {
+        let read_commands = vec!["cat".to_string()];
+        assert!(command_reads_literal_path(
+            &format!("! cat {STAGED}"),
             STAGED,
             &read_commands
         ));
