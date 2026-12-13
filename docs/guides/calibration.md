@@ -12,9 +12,11 @@ verdict with that level. It is repeatable, so run it again after every rubric ed
 ## The fixture file
 
 Each fixture is one JSON file in `<skill>/evals/calibration/`, or in `<evals-dir>/calibration/` for
-a suite given by `--evals-dir`. Every `*.json` file directly in that directory is a fixture, its file name without `.json` is its id, and anything else there is
-ignored. This fixture, saved as `level-1-vague.json`, expects the `finds-defect` rubric above to
-award level 1:
+a suite given by `--evals-dir`. Every `*.json` file directly in that directory is a fixture, its
+file name without `.json` is its id, and anything else there is ignored. A `*.json` symlink is
+followed when it resolves inside that directory; one that resolves outside it is reported as a
+fixture problem. The directory itself may be a link. This fixture, saved as `level-1-vague.json`,
+expects the `finds-defect` rubric above to award level 1:
 
 ```json
 {
