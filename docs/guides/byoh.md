@@ -143,6 +143,8 @@ use defaults to no; `--yes` explicitly accepts the dispatch and `--probe-timeout
 responder consultations. A judge or responder reads one prompt file and writes one verdict file, so
 it rarely needs what an eval agent needs. A harness flag that narrows its tools or drops its skill
 inventory lowers its cost, and putting that flag in `exec_template` would narrow the eval agent too.
+Judges run without the write guard, so a `judge_exec_template` is also where to limit what a judge
+can write.
 
 Two optional `[dispatch]` fields give a role its own command:
 

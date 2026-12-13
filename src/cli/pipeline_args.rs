@@ -62,7 +62,8 @@ pub struct DispatchArgs {
     /// Each judge runs the harness's `judge_exec_template` when it declares one,
     /// else its `exec_template`. Skips existing nonempty responses, prints
     /// `N/M verdicts present`, and exits nonzero while any are missing; rerun to
-    /// fill the gaps. See `eval-magic docs byoh`.
+    /// fill the gaps. See `eval-magic docs byoh`. No judge runs under the write guard;
+    /// `eval-magic docs judging` lists what judges on each harness can write.
     #[arg(long)]
     pub judges: bool,
     /// Accept a deliberate edit to the harness descriptor since `run`.
