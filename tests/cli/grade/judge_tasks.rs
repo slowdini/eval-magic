@@ -424,7 +424,16 @@ fn grade_writes_prompt_files_and_drops_inline_prompt() {
             json!(contents.len()),
             "judge-tasks records the exact prompt size"
         );
-        assert!(contents.contains(t["response_path"].as_str().unwrap()));
+        assert!(
+            contents.contains(
+                "Write your verdict as a JSON file named `verdict.json` in the same directory as this prompt file."
+            ),
+            "the prompt names the verdict file by its name"
+        );
+        assert!(
+            !contents.contains(t["response_path"].as_str().unwrap()),
+            "the prompt never names the response path the runner copies the verdict to"
+        );
         assert!(contents.contains("Grade only this one assertion"));
         assert!(contents.contains("Do not run eval-magic"));
         assert!(contents.contains("Do not dispatch other judge tasks"));

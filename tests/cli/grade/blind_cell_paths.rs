@@ -140,8 +140,11 @@ fn the_record_a_judge_bundle_names_does_not_state_the_condition() {
             "{cond} run.json: {run}"
         );
         let bundle = fs::read_to_string(cell.join("judge-evidence.md")).unwrap();
-        assert!(bundle.contains("/judge-run.json"), "{cond}: {bundle}");
-        assert!(!bundle.contains("/run.json"), "{cond}: {bundle}");
+        assert!(bundle.contains("judge-run.json"), "{cond}: {bundle}");
+        assert!(
+            !bundle.replace("judge-run.json", "").contains("run.json"),
+            "{cond}: {bundle}"
+        );
         let judge_run: Value =
             serde_json::from_str(&fs::read_to_string(cell.join("judge-run.json")).unwrap())
                 .unwrap();
@@ -152,4 +155,46 @@ fn the_record_a_judge_bundle_names_does_not_state_the_condition() {
         );
         assert_eq!(judge_run["eval_id"], "pos-eval");
     }
+}
+
+/// A judge runs from a directory of its own, so nothing it reads may point back into the
+/// iteration: neither the bundle nor the prompt names the iteration directory, or the cell
+/// directory (the verdict's response path lives in the cell).
+#[test]
+fn a_judge_bundle_and_prompt_name_no_absolute_path_of_the_iteration() {
+    let (_tmp, root) = canonical_root();
+    let (cwd, skill_dir, iteration_dir) = two_arm_iteration(&root);
+
+    grade_cmd(&cwd, &skill_dir, None).assert().success();
+
+    let judge_tasks: Value =
+        serde_json::from_str(&fs::read_to_string(iteration_dir.join("judge-tasks.json")).unwrap())
+            .unwrap();
+    let tasks = judge_tasks["tasks"].as_array().unwrap();
+    assert!(!tasks.is_empty());
+    let iteration = iteration_dir.to_string_lossy().into_owned();
+    let mut conditions_seen = std::collections::BTreeSet::new();
+    for task in tasks {
+        let condition = task["condition"].as_str().unwrap();
+        conditions_seen.insert(condition.to_string());
+        let cell_dir = layout::cell_dir(&iteration_dir, "pos-eval", condition);
+        let cell = cell_dir.to_string_lossy().into_owned();
+        let bundle = fs::read_to_string(cell_dir.join("judge-evidence.md")).unwrap();
+        let prompt = fs::read_to_string(task["dispatch_prompt_path"].as_str().unwrap()).unwrap();
+        for (what, text) in [("bundle", &bundle), ("prompt", &prompt)] {
+            assert!(
+                !text.contains(&iteration),
+                "the {condition} {what} names the iteration directory"
+            );
+            assert!(
+                !text.contains(&cell),
+                "the {condition} {what} names its cell directory"
+            );
+        }
+    }
+    assert_eq!(
+        conditions_seen.len(),
+        2,
+        "both arms were judged: {conditions_seen:?}"
+    );
 }
