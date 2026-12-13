@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::core::fs::fnv1a_hex;
+use crate::core::fs::{fnv1a_hex, normalize_separators};
 
 /// The workspace-level directory that holds every iteration's task environments.
 pub const ENVS_DIR_NAME: &str = ".envs";
@@ -56,11 +56,46 @@ pub fn env_scope(iteration_dir: &Path) -> String {
 ///
 /// `<workspace>` is the iteration directory's grandparent (itself when it has none).
 pub fn envs_dir(iteration_dir: &Path) -> PathBuf {
-    let workspace = iteration_dir
+    workspace_dir(iteration_dir)
+        .join(ENVS_DIR_NAME)
+        .join(env_scope(iteration_dir))
+}
+
+/// The directory above every skill's directory: the iteration directory's grandparent (itself
+/// when it has none).
+fn workspace_dir(iteration_dir: &Path) -> &Path {
+    iteration_dir
         .parent()
         .and_then(Path::parent)
-        .unwrap_or(iteration_dir);
-    workspace.join(ENVS_DIR_NAME).join(env_scope(iteration_dir))
+        .unwrap_or(iteration_dir)
+}
+
+/// The workspace-level directory that holds every iteration's judge directories.
+pub const JUDGES_DIR_NAME: &str = ".judges";
+
+/// The directory that holds the iteration's judge directories:
+/// `<workspace>/.judges/<env_scope>`, beside [`envs_dir`] and scoped the same way, so a judge's
+/// path names neither the skill nor the iteration.
+///
+/// `<workspace>` is derived exactly as [`envs_dir`] derives it.
+pub fn judges_dir(iteration_dir: &Path) -> PathBuf {
+    workspace_dir(iteration_dir)
+        .join(JUDGES_DIR_NAME)
+        .join(env_scope(iteration_dir))
+}
+
+/// The directory one judge task runs from: `<judges_dir>/j<16 hex>`.
+///
+/// The name is a digest of the task's response path alone, taken relative to the iteration
+/// directory (the whole path when it is not under it) with `\` read as `/`. Because the key is a
+/// function of the response path only, a run cell and a calibration cell use the same rule, and
+/// the name carries nothing about the skill, the eval, the assertion or the condition.
+pub fn judge_dir(iteration_dir: &Path, response_path: &Path) -> PathBuf {
+    let relative = response_path
+        .strip_prefix(iteration_dir)
+        .unwrap_or(response_path);
+    let key = normalize_separators(&relative.to_string_lossy());
+    judges_dir(iteration_dir).join(format!("j{}", fnv1a_hex(key.as_bytes())))
 }
 
 /// Where an iteration keeps its frozen copy of a standalone suite (`--evals-dir`): the
@@ -313,5 +348,95 @@ mod tests {
             let printed = cell.display().to_string();
             assert!(!printed.contains(condition), "{printed} names {condition}");
         }
+    }
+
+    #[test]
+    fn judge_dir_is_under_judges_dir_beside_the_envs_dir() {
+        let iteration = Path::new("/ws/mr-review/iteration-1");
+        let response = iteration.join("eval-e1/c0a1b2c3d/judge-responses/a1.json");
+        let judges = judges_dir(iteration);
+        assert_eq!(judge_dir(iteration, &response).parent(), Some(&*judges));
+        assert_eq!(
+            judges,
+            Path::new("/ws")
+                .join(JUDGES_DIR_NAME)
+                .join(env_scope(iteration))
+        );
+        let envs = envs_dir(iteration);
+        assert_eq!(
+            judges.parent().and_then(Path::parent),
+            envs.parent().and_then(Path::parent)
+        );
+        assert_eq!(judges.file_name(), envs.file_name());
+    }
+
+    #[test]
+    fn judge_dir_is_deterministic_and_differs_per_response_path() {
+        let iteration = Path::new("/ws/mr-review/iteration-1");
+        let first = iteration.join("eval-e1/c0a1b2c3d/judge-responses/a1.json");
+        let second = iteration.join("eval-e1/c0a1b2c3d/judge-responses/a2.json");
+        assert_eq!(judge_dir(iteration, &first), judge_dir(iteration, &first));
+        assert_ne!(judge_dir(iteration, &first), judge_dir(iteration, &second));
+    }
+
+    fn assert_is_j_plus_sixteen_hex(dir: &Path) {
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let digits = name.strip_prefix('j').unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(digits.len(), 16, "{name}");
+        assert!(
+            digits
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+            "{name}"
+        );
+    }
+
+    #[test]
+    fn judge_dir_name_is_j_plus_sixteen_hex_and_names_nothing_else() {
+        let iteration = Path::new("/ws/mr-review/iteration-1");
+        let response =
+            iteration.join("eval-reviewed/fixture-5d2c/calibration/judge-responses/a1.json");
+        let dir = judge_dir(iteration, &response);
+        assert_is_j_plus_sixteen_hex(&dir);
+        let printed = dir.to_string_lossy();
+        for word in ["eval-reviewed", "fixture-", "calibration", "mr-review"] {
+            assert!(!printed.contains(word), "{printed} names {word}");
+        }
+    }
+
+    #[test]
+    fn a_calibration_response_path_gets_the_same_kind_of_name() {
+        let iteration = Path::new("/ws/mr-review/iteration-1");
+        let run_cell = iteration.join("eval-e1/c0a1b2c3d/judge-responses/a1.json");
+        let calibration_cell =
+            calibration_dir(iteration).join("fixture-5d2c/judge-responses/a1.json");
+        let run_judge = judge_dir(iteration, &run_cell);
+        let calibration_judge = judge_dir(iteration, &calibration_cell);
+        assert_is_j_plus_sixteen_hex(&calibration_judge);
+        assert_eq!(run_judge.parent(), calibration_judge.parent());
+        assert_ne!(run_judge, calibration_judge);
+    }
+
+    #[test]
+    fn a_response_path_outside_the_iteration_is_hashed_whole() {
+        let iteration = Path::new("/ws/mr-review/iteration-1");
+        let outside = Path::new("/elsewhere/judge-responses/a1.json");
+        let dir = judge_dir(iteration, outside);
+        assert_is_j_plus_sixteen_hex(&dir);
+        assert_eq!(
+            dir.file_name().unwrap().to_string_lossy(),
+            format!("j{}", fnv1a_hex(b"/elsewhere/judge-responses/a1.json"))
+        );
+    }
+
+    #[test]
+    fn a_backslash_in_the_response_path_is_read_as_a_slash() {
+        let iteration = Path::new("/ws/mr-review/iteration-1");
+        let slashed = iteration.join("eval-e1/c0a1b2c3d/judge-responses/a1.json");
+        let backslashed = iteration.join("eval-e1\\c0a1b2c3d\\judge-responses\\a1.json");
+        assert_eq!(
+            judge_dir(iteration, &slashed),
+            judge_dir(iteration, &backslashed)
+        );
     }
 }
