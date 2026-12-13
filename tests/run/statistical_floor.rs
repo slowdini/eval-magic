@@ -140,6 +140,62 @@ fn an_eval_whose_assertions_all_weigh_zero_prints_no_fisher_floor() {
 }
 
 #[test]
+fn a_weight_zero_sampled_judge_beside_a_binary_assertion_keeps_the_fisher_floor() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = r#"{ "skill_name": "mr-review", "evals": [{
+        "id": "quality", "prompt": "review it", "expected_output": "a review",
+        "assertions": [
+            {"id": "seen", "type": "transcript_check", "check": "ran tests"},
+            {"id": "design", "type": "llm_judge", "rubric": "Is it well designed?",
+             "samples": 3, "weight": 0}
+        ]
+    }] }"#;
+    let (skill_dir, cwd) = setup(tmp.path(), evals);
+    let assert = skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
+
+    assert!(stdout.contains("statistical floor:"), "{stdout}");
+    assert!(!stdout.contains("statistical endpoint"), "{stdout}");
+}
+
+#[test]
+fn only_weighted_sampled_judges_set_the_endpoint_sample_counts() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = r#"{ "skill_name": "mr-review", "evals": [{
+        "id": "quality", "prompt": "review it", "expected_output": "a review",
+        "assertions": [
+            {"id": "design", "type": "llm_judge", "rubric": "Is it well designed?", "samples": 3},
+            {"id": "tone", "type": "llm_judge", "rubric": "Is it kind?",
+             "samples": 5, "weight": 0}
+        ]
+    }] }"#;
+    let (skill_dir, cwd) = setup(tmp.path(), evals);
+    let assert = skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--dry-run"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
+
+    assert!(
+        stdout.contains("LLM judge sample counts per assertion: 3"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("LLM judge sample counts per assertion: 3, 5"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn sampled_endpoint_resolves_run_default_and_assertion_overrides() {
     let tmp = tempfile::TempDir::new().unwrap();
     let evals = r#"{ "skill_name": "mr-review", "evals": [{

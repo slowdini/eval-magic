@@ -154,11 +154,11 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
         if !assertions.is_empty() && !assertions.iter().any(Assertion::counts_toward_pass_rate) {
             continue;
         }
-        let sample_counts: BTreeSet<u32> = eval
-            .assertions
-            .as_deref()
-            .unwrap_or(&[])
+        // Only assertions that count toward the pass rate decide the endpoint; a
+        // weight-0 judge is still dispatched and recorded.
+        let sample_counts: BTreeSet<u32> = assertions
             .iter()
+            .filter(|assertion| assertion.counts_toward_pass_rate())
             .filter_map(|assertion| match assertion {
                 Assertion::LlmJudge(judge) => {
                     Some(judge_sample_count(judge.samples, opts.judge_samples))
