@@ -323,23 +323,30 @@ pub fn detect_stray_writes_report(
     }
     let conditions: ConditionsRecord =
         serde_json::from_str(&std::fs::read_to_string(&conditions_path)?)?;
+    let recorded_path = |source: &crate::core::SourceRecord| {
+        PathBuf::from(source.resolved_path.as_deref().unwrap_or(&source.source))
+    };
     let live_skill_dirs = conditions
         .skill_source
         .as_ref()
-        .and_then(|source| source.skills.as_ref())
-        .map(|skills| {
-            skills
-                .iter()
-                .map(|skill| {
-                    PathBuf::from(
-                        skill
-                            .source
-                            .resolved_path
-                            .as_deref()
-                            .unwrap_or(&skill.source.source),
-                    )
+        .and_then(|source| {
+            source
+                .skills
+                .as_ref()
+                .map(|skills| {
+                    skills
+                        .iter()
+                        .map(|skill| recorded_path(&skill.source))
+                        .collect::<Vec<_>>()
                 })
-                .collect::<Vec<_>>()
+                // A standalone suite's scalar treatment is the recorded skill itself:
+                // the caller's selection names a skills directory, not a skill.
+                .or_else(|| {
+                    source
+                        .suite
+                        .is_some()
+                        .then(|| vec![recorded_path(&source.source)])
+                })
         })
         .filter(|skills| !skills.is_empty())
         .unwrap_or_else(|| vec![live_skill_dir.to_path_buf()]);

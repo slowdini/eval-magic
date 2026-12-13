@@ -272,13 +272,17 @@ jobs:
           gh release edit "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --draft=false
 
   # Copied by hand from `dist generate` output: allow-dirty = ["ci"] means dist
-  # neither regenerates nor checks this file. The commit identity departs from
-  # dist's default ("axo bot") so the tap's history isn't credited to axo.
+  # neither regenerates nor checks this file. It departs from dist's output twice:
+  # the commit identity isn't dist's default ("axo bot"), so the tap's history
+  # isn't credited to axo, and the job names the homebrew-tap environment.
   publish-homebrew-formula:
     needs:
       - plan
       - host
     runs-on: "ubuntu-22.04"
+    # HOMEBREW_TAP_TOKEN is a secret of this environment, which only `v*` tags may
+    # deploy to, so a workflow pushed to a branch can't read it.
+    environment: homebrew-tap
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PLAN: ${{ needs.plan.outputs.val }}

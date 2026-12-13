@@ -121,7 +121,7 @@ fn shared_eval_root_is_rejected_with_fresh_iteration_guidance() {
 
     let error = grade_command_checks(
         &iteration_dir,
-        &GradingInstrument::frozen(evals(&exit_command(0)), &skill_dir),
+        &GradingInstrument::frozen(evals(&exit_command(0)), &skill_dir.join("evals")),
         false,
     )
     .unwrap_err()
@@ -242,6 +242,43 @@ fn a_check_reads_the_captured_plan_through_the_outputs_dir_variable() {
 
     assert_eq!(summary.executed, 1);
     assert_eq!(summary.failed, 0, "the check could not read plan.md");
+}
+
+/// `grade` measures `diff-scope.json` into the run directory before it runs checks; every
+/// command sees the file's absolute path as `EVAL_MAGIC_DIFF_SCOPE`.
+#[test]
+fn a_graded_check_gets_the_run_directorys_diff_scope_record() {
+    let root = tempfile::TempDir::new().unwrap();
+    let skill_dir = root.path().join("skill");
+    let iteration_dir = root.path().join("iteration-1");
+    let eval_root = iteration_dir.join("env-g1-with_skill");
+    fs::create_dir_all(skill_dir.join("evals")).unwrap();
+    fs::create_dir_all(&eval_root).unwrap();
+    write_dispatch(&iteration_dir, &eval_root, false);
+    let scope = layout::cell_dir(&iteration_dir, "e1", "with_skill").join("diff-scope.json");
+    fs::write(&scope, "{}").unwrap();
+    let evals: EvalsConfig = serde_json::from_value(json!({
+        "skill_name": "demo",
+        "evals": [{
+            "id": "e1",
+            "prompt": "p",
+            "expected_output": "o",
+            "assertions": [{
+                "id": "scope",
+                "type": "command_check",
+                "command": fixture(&[
+                    "--require-env",
+                    &format!("EVAL_MAGIC_DIFF_SCOPE={}", scope.display()),
+                ])
+            }]
+        }]
+    }))
+    .unwrap();
+
+    let summary = grade_frozen(&iteration_dir, evals, &skill_dir, false);
+
+    assert_eq!(summary.executed, 1);
+    assert_eq!(summary.failed, 0, "the check did not see the record's path");
 }
 
 /// A task env with a skill tree holding `holdout/secret.txt`, ready to grade.
@@ -370,7 +407,7 @@ fn an_error_before_the_command_launches_still_restores_the_env() {
 
     let error = grade_command_checks(
         &iteration_dir,
-        &GradingInstrument::frozen(config, &skill_dir),
+        &GradingInstrument::frozen(config, &skill_dir.join("evals")),
         false,
     )
     .unwrap_err()
@@ -398,7 +435,7 @@ fn git_metadata_setup_file_is_rejected_at_grade_time_before_anything_is_written(
 
     let error = grade_command_checks(
         &iteration_dir,
-        &GradingInstrument::frozen(config, &skill_dir),
+        &GradingInstrument::frozen(config, &skill_dir.join("evals")),
         false,
     )
     .unwrap_err()
@@ -468,7 +505,7 @@ fn a_task_without_an_eval_root_is_rejected_with_fresh_iteration_guidance() {
 
     let error = grade_command_checks(
         &iteration_dir,
-        &GradingInstrument::frozen(evals(&exit_command(0)), &skill_dir),
+        &GradingInstrument::frozen(evals(&exit_command(0)), &skill_dir.join("evals")),
         false,
     )
     .unwrap_err()
@@ -497,7 +534,7 @@ fn an_assertion_id_that_is_not_one_path_component_is_rejected() {
 
     let error = grade_command_checks(
         &iteration_dir,
-        &GradingInstrument::frozen(config, &skill_dir),
+        &GradingInstrument::frozen(config, &skill_dir.join("evals")),
         false,
     )
     .unwrap_err()

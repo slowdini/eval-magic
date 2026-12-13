@@ -206,7 +206,7 @@ fn codex_recipes_gate_hook_trust_on_guard() {
     let guarded = exec_command(harness, true, Some("gpt-5-mini"));
     assert!(
             guarded.contains(
-                "codex --ask-for-approval never exec --cd <eval-root> --sandbox workspace-write --dangerously-bypass-hook-trust -m gpt-5-mini --json \\"
+                "codex --ask-for-approval never exec --skip-git-repo-check --cd <eval-root> --sandbox workspace-write --dangerously-bypass-hook-trust -m gpt-5-mini --json \\"
             ),
             "{guarded}"
         );

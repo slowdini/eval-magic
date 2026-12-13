@@ -75,7 +75,8 @@ A runner-owned check can end without establishing a pass or a failure. Its resul
 - `evidence_incomplete`: a `transcript_check` with `expect: "absent"` could not be graded, because
   the run's transcript is missing or cut short. The `__skill_not_invoked` check of a
   `skill_should_trigger: false` eval carries it for the same reason, and also when the run has no
-  deterministic skill signal (see `eval-magic docs judging`).
+  deterministic skill signal. So does the `__skill_invocation_observed` result of a
+  `skill_should_trigger: null` eval, which has no judge fallback (see `eval-magic docs judging`).
 
 An unverifiable result has `passed: false` and counts as failed, by its weight like any other
 failed result. The cause is often the agent's own work, such as a loop that never ends or code that
@@ -256,9 +257,11 @@ A write in one of these forms is not seen, so a check that depends on it can pas
 - a script or tool that writes files: `./gen.sh`, `make`, `npm run format`, `cargo fmt`,
   `prettier --write`, `eslint --fix`, `gofmt -w`;
 - `git apply`, `patch`, `git checkout -- f`, `git restore`, `git stash pop`, `curl -o`, `wget -O`,
-  `dd of=`, `ln`, and archive extraction;
-- `touch`, `mkdir`, `rm`, `cp`, `mv`, `install`, or `sed -i` inside a `for`, `while`, or `if` body.
-  A redirect in the same body is still seen.
+  `dd of=`, `ln`, and archive extraction.
+
+The filesystem mutators (`touch`, `mkdir`, `rm`, `cp`, `mv`, `install`, and `sed -i`) and redirects
+are seen inside a `for`, `while`, or `if` body as they are elsewhere. A reserved word such as `do`
+or `then` does not hide the command after it.
 
 The target paths of a shell write are resolved without a task-environment root, because a run
 record does not carry one:
@@ -395,6 +398,20 @@ The command's environment includes:
   every matrix cell. A plan-mode run writes its plan to `plan.md` there, so a check can read
   `"$EVAL_MAGIC_OUTPUTS_DIR/plan.md"`. The same directory holds the harness's other captured
   artifacts for the run. An `env` entry with the same name replaces the value.
+- `EVAL_MAGIC_DIFF_SCOPE`: the absolute path of the run's `diff-scope.json`, in every command and
+  every matrix cell, and in every `mutation_check` command. The file lists the environment's diff
+  and the diff of each worktree or branch the agent moved to (see `eval-magic docs codebase`). It
+  is not set when the run has no `diff-scope.json`. An `env` entry with the same name replaces the
+  value.
+
+A check that grades work wherever it landed reads `diffs[]`. Each entry has a `kind`
+(`environment`, `worktree` or `ref`), a `name` (`.` for the environment, the path for a worktree,
+the full ref name for a ref) and a `head` commit. The check then runs in the worktree or at the
+commit it picks:
+
+```sh
+jq -r '.diffs[] | "\(.kind) \(.name) \(.head)"' "$EVAL_MAGIC_DIFF_SCOPE"
+```
 
 Names in `env` and `matrix` must be non-empty and contain neither `=` nor a NUL character. Values
 must not contain a NUL character.
@@ -478,14 +495,14 @@ This declares four cells, one for each pairing of the two lists.
 ### `setup_files`
 
 Use `setup_files` for files the agent must not see while it works, such as a hidden test. Each entry
-is a path relative to the skill's `evals/` directory.
+is a path relative to the suite directory: the skill's `evals/`, or the `--evals-dir` given.
 
-- **Source.** The runner reads `<skill>/evals/<entry>`. A file or a directory works. A missing
+- **Source.** The runner reads `<suite>/<entry>`. A file or a directory works. A missing
   source fails grading with an error naming the path. When the live `evals.json` has been edited
-  since the run, the check's sources come from the live skill directory; otherwise they come from
+  since the run, the check's sources come from the live suite directory; otherwise they come from
   the copy the run froze.
 - **Destination.** The entry's own path, resolved against the task environment's root. A source
-  `evals/holdout/test.rs` lands at `holdout/test.rs`. The destination cannot be remapped or renamed,
+  `<suite>/holdout/test.rs` lands at `holdout/test.rs`. The destination cannot be remapped or renamed,
   and an existing file at that path is overwritten. A directory merges into one already there, and
   a symlink in the source is copied as its content.
 - **Path rules.** An entry must be relative and must not contain a `..` component; `validate` and
@@ -670,8 +687,8 @@ build or run, which is most of the time.
 ### How `replace` works
 
 `replace` maps each destination to a source. A destination is a path inside the task environment,
-relative to its root. A source is a path relative to the skill's `evals/` directory, and names one
-file.
+relative to its root. A source is a path relative to the suite directory (the skill's `evals/`, or
+the `--evals-dir` given), and names one file.
 
 ```json
 { "replace": { "src/pager.rs": "mutants/off-by-one/pager.rs", "src/page.rs": "mutants/off-by-one/page.rs" } }
@@ -708,7 +725,7 @@ changing unrelated lines of the same file, which a whole-file `replace` cannot.
 }
 ```
 
-- **The file.** The value is a path relative to the skill's `evals/` directory, naming one file in
+- **The file.** The value is a path relative to the suite directory, naming one file in
   the unified diff format that `git diff` writes. A missing file, a path that is not a file, and a
   path that is absolute, contains `..`, or starts at the root `.git` in any letter case are errors,
   as for a `replace` source. `validate` rejects the paths up front, and `run` fails before it stages
@@ -737,7 +754,7 @@ changing unrelated lines of the same file, which a whole-file `replace` cannot.
 
 The command runs through the same POSIX shell as a `command_check` command, in the same working
 directory (the task environment), with the Git routing variables cleared and `EVAL_MAGIC_OUTPUTS_DIR`
-set. There is no `env`. See Where it runs under `command_check`.
+and `EVAL_MAGIC_DIFF_SCOPE` set. There is no `env`. See Where it runs under `command_check`.
 
 Each change is taken back after each run, whether the command passed, failed, timed out, or the
 assertion ended in an error. Files a `replace` swapped go back exactly, bytes and permissions. A

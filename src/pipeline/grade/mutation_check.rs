@@ -22,8 +22,8 @@ use super::command_check::{
     Injection, termination_message, truncate_diagnostic, validate_setup_relative,
 };
 use super::runner_checks::{
-    CheckKind, CheckSummary, MUTATION_CHECK, ReadyTask, RunnerCheck, absorb_entry, grade_tasks,
-    is_reusable, persist_result, run_check_command, validate_assertion_id,
+    CheckKind, CheckLocation, CheckSummary, MUTATION_CHECK, ReadyTask, RunnerCheck, absorb_entry,
+    grade_tasks, is_reusable, persist_result, run_check_command, validate_assertion_id,
 };
 
 /// What one stage's command wrote.
@@ -97,8 +97,8 @@ fn grade_mutation_check(
 ) -> Result<(), PipelineError> {
     validate_assertion_id(&MUTATION_CHECK, &check.id)?;
     let definition = definition_digest(check);
-    let skill_dir = instrument.setup_root_for(&ready.task.eval_id);
-    let sources = sources_digest(check, skill_dir)?;
+    let evals_dir = instrument.setup_root_for(&ready.task.eval_id);
+    let sources = sources_digest(check, evals_dir)?;
     let result_path = ready.results_dir.join(format!("{}.json", check.id));
     if is_reusable::<MutationCheckResult>(
         &result_path,
@@ -114,7 +114,13 @@ fn grade_mutation_check(
         return Ok(());
     }
 
-    let verdict = execute_mutation_check(check, skill_dir, ready.eval_root, ready.outputs_dir)?;
+    let verdict = execute_mutation_check(
+        check,
+        evals_dir,
+        ready.eval_root,
+        ready.outputs_dir,
+        ready.diff_scope_path.as_deref(),
+    )?;
     let result = MutationCheckResult {
         id: check.id.clone(),
         passed: verdict.passed,
@@ -288,12 +294,12 @@ impl Applied {
 fn apply_change(
     change: &MutationChange,
     id: &str,
-    skill_dir: &Path,
+    evals_dir: &Path,
     eval_root: &Path,
 ) -> Result<Application, PipelineError> {
     match change {
-        MutationChange::Replace { replace } => apply_replace(replace, skill_dir, eval_root),
-        MutationChange::Patch { patch } => apply_patch(patch, id, skill_dir, eval_root),
+        MutationChange::Replace { replace } => apply_replace(replace, evals_dir, eval_root),
+        MutationChange::Patch { patch } => apply_patch(patch, id, evals_dir, eval_root),
     }
 }
 
@@ -304,10 +310,10 @@ fn apply_change(
 fn apply_patch(
     patch: &str,
     id: &str,
-    skill_dir: &Path,
+    evals_dir: &Path,
     eval_root: &Path,
 ) -> Result<Application, PipelineError> {
-    let patch_path = resolve_mutation_source(patch, skill_dir)?;
+    let patch_path = resolve_mutation_source(patch, evals_dir)?;
     let git = IsolatedGit::new().map_err(PipelineError::Message)?;
     let patch_arg = patch_path.to_string_lossy().into_owned();
     let git_apply = |extra: &[&str]| {
@@ -362,13 +368,13 @@ fn first_line(stderr: &[u8]) -> String {
 /// written, so a refused change leaves the environment as it was.
 fn apply_replace(
     replace: &BTreeMap<String, String>,
-    skill_dir: &Path,
+    evals_dir: &Path,
     eval_root: &Path,
 ) -> Result<Application, PipelineError> {
     let mut pairs = Vec::with_capacity(replace.len());
     for (destination, source) in replace {
         validate_setup_relative("mutation_check destination path", destination)?;
-        let source = resolve_mutation_source(source, skill_dir)?;
+        let source = resolve_mutation_source(source, evals_dir)?;
         if let Some(reason) = unusable_destination(eval_root, destination) {
             return Ok(Application::NotApplied(reason));
         }
@@ -412,11 +418,11 @@ fn unusable_destination(eval_root: &Path, destination: &str) -> Option<String> {
     (!inside).then(|| format!("{destination} resolves outside the task environment"))
 }
 
-/// Resolve one `replace` source or `patch` file to its file under `<skill_dir>/evals`. Digesting
-/// and applying share this, so they see the same file.
-fn resolve_mutation_source(relative: &str, skill_dir: &Path) -> Result<PathBuf, PipelineError> {
+/// Resolve one `replace` source or `patch` file to its file under the suite directory
+/// `evals_dir`. Digesting and applying share this, so they see the same file.
+fn resolve_mutation_source(relative: &str, evals_dir: &Path) -> Result<PathBuf, PipelineError> {
     validate_setup_relative("mutation_check source path", relative)?;
-    let source = skill_dir.join("evals").join(relative);
+    let source = evals_dir.join(relative);
     if !source.exists() {
         return Err(PipelineError::Message(format!(
             "mutation_check source not found during grading: {}",
@@ -436,19 +442,19 @@ fn resolve_mutation_source(relative: &str, skill_dir: &Path) -> Result<PathBuf, 
 /// editing one re-runs the check. A missing source is the same error applying it would raise.
 fn sources_digest(
     check: &AssertionMutationCheck,
-    skill_dir: &Path,
+    evals_dir: &Path,
 ) -> Result<String, PipelineError> {
     let mut buffer = Vec::new();
     for change in check.reference.iter().chain([&check.mutant]) {
         match change {
             MutationChange::Replace { replace } => {
                 for source in replace.values() {
-                    let path = resolve_mutation_source(source, skill_dir)?;
+                    let path = resolve_mutation_source(source, evals_dir)?;
                     absorb_entry(&mut buffer, source, &path)?;
                 }
             }
             MutationChange::Patch { patch } => {
-                let path = resolve_mutation_source(patch, skill_dir)?;
+                let path = resolve_mutation_source(patch, evals_dir)?;
                 absorb_entry(&mut buffer, patch, &path)?;
             }
         }
@@ -470,12 +476,11 @@ fn run_stage(
     stage: Stage,
     change: &MutationChange,
     check: &AssertionMutationCheck,
-    skill_dir: &Path,
-    eval_root: &Path,
-    outputs_dir: &Path,
+    evals_dir: &Path,
+    location: CheckLocation<'_>,
     timeout_seconds: u64,
 ) -> Result<StageRun, PipelineError> {
-    let applied = match apply_change(change, &check.id, skill_dir, eval_root)? {
+    let applied = match apply_change(change, &check.id, evals_dir, location.eval_root)? {
         Application::NotApplied(reason) => return Ok(StageRun::NotApplied(reason)),
         Application::Applied(applied) => applied,
     };
@@ -483,14 +488,13 @@ fn run_stage(
         &MUTATION_CHECK,
         &check.id,
         &check.command,
-        eval_root,
-        outputs_dir,
+        location,
         &BTreeMap::new(),
         Duration::from_secs(timeout_seconds),
     );
     // Undo on every outcome, then report the command's own error first.
     let undone = applied.undo();
-    let run = settle_stage(&check.id, stage, eval_root, ran, undone)?;
+    let run = settle_stage(&check.id, stage, location.eval_root, ran, undone)?;
     let end = stage_end(&run.outcome);
     let record = MutationStageRecord {
         exit_code: match end {
@@ -551,24 +555,20 @@ fn unverifiable(
 /// back as the agent left it before each stage and before this returns.
 fn execute_mutation_check(
     check: &AssertionMutationCheck,
-    skill_dir: &Path,
+    evals_dir: &Path,
     eval_root: &Path,
     outputs_dir: &Path,
+    diff_scope_path: Option<&Path>,
 ) -> Result<MutationVerdict, PipelineError> {
     let timeout = check
         .timeout_seconds
         .unwrap_or(DEFAULT_CHECK_TIMEOUT_SECONDS);
-    let run = |stage, change| {
-        run_stage(
-            stage,
-            change,
-            check,
-            skill_dir,
-            eval_root,
-            outputs_dir,
-            timeout,
-        )
+    let location = CheckLocation {
+        eval_root,
+        outputs_dir,
+        diff_scope_path,
     };
+    let run = |stage, change| run_stage(stage, change, check, evals_dir, location, timeout);
 
     let mut reference_record = None;
     if let Some(reference) = &check.reference {

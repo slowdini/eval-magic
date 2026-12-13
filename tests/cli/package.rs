@@ -66,6 +66,18 @@ fn source_files_advertise_crates_io_publish_channel() {
     assert!(workflow.contains("rust-lang/crates-io-auth-action"));
     assert!(workflow.contains("id-token: write"));
     assert!(workflow.contains("cargo publish --locked"));
+
+    // crates.io matches the trusted publisher on the workflow's file name, whatever the
+    // ref, so a `publish-crates.yml` pushed to any branch could mint a token it accepts.
+    // The publisher also requires the crates-io environment, which only release tags
+    // may deploy to; a job that doesn't name it gets no token at all.
+    let (_, publish_job) = workflow
+        .split_once("\n  publish:\n")
+        .expect("publish-crates.yml should define the publish job");
+    let (publish_header, _) = publish_job
+        .split_once("    steps:\n")
+        .expect("the publish job should have steps");
+    assert!(publish_header.contains("    environment: crates-io\n"));
 }
 
 #[test]
@@ -73,6 +85,9 @@ fn release_workflow_publishes_homebrew_formula_to_tap() {
     let dist_config = read_repo_file("dist-workspace.toml");
     assert!(dist_config.contains(r#"installers = ["shell", "homebrew"]"#));
     assert!(dist_config.contains(r#"tap = "slowdini/homebrew-tap""#));
+
+    let readme = read_repo_file("README.md");
+    assert!(readme.contains("brew install slowdini/tap/eval-magic"));
 
     // `allow-dirty = ["ci"]` stops dist from checking release.yml against the
     // config, so the hand-ported Homebrew job can drift without dist noticing.
@@ -82,6 +97,14 @@ fn release_workflow_publishes_homebrew_formula_to_tap() {
         .expect("release.yml should define the publish-homebrew-formula job");
     assert!(homebrew_job.contains(r#"repository: "slowdini/homebrew-tap""#));
     assert!(homebrew_job.contains("token: ${{ secrets.HOMEBREW_TAP_TOKEN }}"));
+
+    // The tap token is a secret of the homebrew-tap environment, which only release
+    // tags may deploy to. A job that doesn't name the environment can only use the
+    // token as a repository secret, which a workflow pushed to any branch can read.
+    let (homebrew_header, _) = homebrew_job
+        .split_once("    steps:\n")
+        .expect("the publish-homebrew-formula job should have steps");
+    assert!(homebrew_header.contains("    environment: homebrew-tap\n"));
 
     // The announce job runs only after the formula is published.
     let (_, announce_job) = release

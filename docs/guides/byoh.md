@@ -140,9 +140,12 @@ use defaults to no; `--yes` explicitly accepts the dispatch and `--probe-timeout
 ## Give judges and responders their own command
 
 `exec_template` runs every process eval-magic spawns through the harness: eval agents, judges, and
-responder consultations. A judge or responder reads one prompt file and writes one verdict file, so
-it rarely needs what an eval agent needs. A harness flag that narrows its tools or drops its skill
-inventory lowers its cost, and putting that flag in `exec_template` would narrow the eval agent too.
+responder consultations. A judge or responder reads one prompt file and writes one verdict file (a
+judge's is `verdict.json`, next to its prompt), so it rarely needs what an eval agent needs. A
+harness flag that narrows its tools or drops its skill inventory lowers its cost, and putting that
+flag in `exec_template` would narrow the eval agent too.
+Judges run without the write guard, so a `judge_exec_template` is also where to limit what a judge
+can write.
 
 Two optional `[dispatch]` fields give a role its own command:
 
@@ -171,9 +174,13 @@ The placeholders bind per role:
 
 | Placeholder | Judge | Responder |
 |---|---|---|
-| `<eval-root>` | the iteration directory | the run's `responder/turn-N/` directory |
-| `<dispatch_prompt_path>` | the judge prompt `grade` wrote | the responder prompt for that round, in the same directory |
+| `<eval-root>` | the judge's own working directory, holding the prompt copy and the task's files | the run's `responder/turn-N/` directory |
+| `<dispatch_prompt_path>` | `prompt.txt` in that directory, a copy of the prompt `grade` wrote | the responder prompt for that round, in the same directory |
 | `<outputs_dir>` | a per-verdict capture directory: the verdict path without `.json` | the same `responder/turn-N/` directory as `<eval-root>` |
+
+A judge's process starts in its `<eval-root>` and writes `verdict.json` there. When the process
+ends, eval-magic copies that file to the task's verdict path and removes the directory; see "What a
+judge can read" in `eval-magic docs judging`.
 
 The rules, all checked when the descriptor loads:
 
@@ -194,7 +201,7 @@ Check a role template by running its role after a real eval round. `eval-magic d
 --only <eval-id>` after `ingest` runs the judges for one eval, and a template that cannot write its
 verdict leaves `N/M verdicts present` and a nonzero exit. `harness lint --probe` renders
 `exec_template` only. Take the narrowing flags from the harness's own `--help`, and confirm that
-the verdict file is still written with them.
+`verdict.json` is still written with them.
 
 ## Use the generated field reference
 

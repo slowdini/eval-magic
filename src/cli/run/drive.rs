@@ -4,6 +4,7 @@
 //! concurrency, per-task failure accounting, and deciding what a rerun may skip
 //! — so no operator drives tasks one at a time from a generated recipe.
 
+mod judge_dir;
 pub mod judges;
 
 use std::collections::BTreeMap;
@@ -78,6 +79,8 @@ impl DispatchEnvelope {
 pub struct TaskReport {
     pub description: String,
     pub result: Result<TaskOutcome, String>,
+    /// Cleanup the task could not do, already prefixed with its description.
+    pub warnings: Vec<String>,
 }
 
 /// The tally a dispatch prints when it finishes, in task order.
@@ -124,7 +127,8 @@ impl DispatchSummary {
     /// conversation ended with the task unfinished, so the record it leaves is
     /// weaker evidence than a completed run and must not be read as one.
     pub fn warnings(&self) -> Vec<String> {
-        self.reports
+        let outcomes = self
+            .reports
             .iter()
             .filter_map(|report| match &report.result {
                 Err(reason) => Some(format!("{} failed: {reason}", report.description)),
@@ -163,8 +167,12 @@ impl DispatchSummary {
                     report.description
                 )),
                 Ok(_) => None,
-            })
-            .collect()
+            });
+        let cleanup = self
+            .reports
+            .iter()
+            .flat_map(|report| report.warnings.clone());
+        outcomes.chain(cleanup).collect()
     }
 
     /// Tasks that produced no usable result. Drives the exit status: a script
@@ -209,7 +217,7 @@ pub fn command_dispatch(
     let reports = run_pool(jobs, selected.len(), |slot| {
         let adapter = envelope.adapter(dispatch_path)?;
         let task = &envelope.tasks[selected[slot]];
-        let result = run_task(
+        let run = run_task(
             &adapter,
             task,
             &DispatchSettings {
@@ -220,13 +228,14 @@ pub fn command_dispatch(
             },
             overwrite,
             timeout,
-        )
+        );
         // A failed task is data about the campaign, not a reason to abandon the
         // rest of it. `{:#}` keeps anyhow's context chain in the reported reason.
-        .map_err(|error| format!("{error:#}"));
+        let result = run.result.map_err(|error| format!("{error:#}"));
         Ok(TaskReport {
             description: task.agent_description.clone(),
             result,
+            warnings: run.warnings,
         })
     })?;
     Ok(DispatchSummary { reports })

@@ -197,7 +197,9 @@ its command or path alone: the Claude Code and OpenCode transcript parsers drop 
 error flag, so a failed `cat` there credits the same as a successful one. Codex's exact-path form
 stays strict and reports `via: signature`. An eval marked `skill_should_trigger: false` is graded
 for non-invocation (`__skill_not_invoked`) from the same evidence; a descriptor that declares no
-skill signature leaves those runs unverifiable rather than judged.
+skill signature leaves those runs unverifiable rather than judged. An eval marked
+`skill_should_trigger: null` records use per member (`__skill_invocation_observed`) from the same
+evidence, with the same unverifiable outcome.
 
 **Sub-capability: permission-denied tool results.** A refused tool call can be reported in the
 event stream or a paired harness capture while the overall dispatch still exits 0. On its own that
@@ -540,8 +542,11 @@ Templates carry `{model_arg}`/`{guard_args}` slots the renderer fills for eval-a
 plus `{mode_args}` when a `[plan_mode]` table backs it. A judge or responder dispatch runs its own
 role template when the descriptor declares one and `exec_template` otherwise, always with
 `guard_args` deliberately empty, because judges and responders run outside every guarded task env.
-A role template must reference `<eval-root>`, `<dispatch_prompt_path>`, and `<outputs_dir>`, must
-not reference `{guard_args}`, and requires `exec_template`. `env` contains non-secret defaults,
+A judge's `<eval-root>` is its own working directory, made for that one task: copies of the task's
+files and `prompt.txt`, a copy of the judge prompt, which `<dispatch_prompt_path>` names. The judge
+writes `verdict.json` there and the runner copies it to the verdict path. A role template must
+reference `<eval-root>`, `<dispatch_prompt_path>`, and `<outputs_dir>`, must not reference
+`{guard_args}`, and requires `exec_template`. `env` contains non-secret defaults,
 applied per task when the runner spawns an eval-agent, responder, or judge command; unset keys
 inherit the host environment and no timezone default is imposed. Validation rejects a template
 whose placeholder has no backing field.

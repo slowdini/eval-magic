@@ -120,8 +120,9 @@ Next: eval-magic dispatch{target_args} --iteration {iteration} --harness codex
 Then run `eval-magic ingest{target_args} --iteration {iteration} --harness codex`.'''
 # Stdin is detached so a surrounding `xargs`/pipe cannot be treated as extra
 # prompt context.
+# --skip-git-repo-check lets a judge run: its <eval-root> is not a Git repository.
 exec_template = '''
-codex --ask-for-approval never exec --cd <eval-root> --sandbox workspace-write{guard_args}{model_arg} --json \
+codex --ask-for-approval never exec --skip-git-repo-check --cd <eval-root> --sandbox workspace-write{guard_args}{model_arg} --json \
   "Read the file at <dispatch_prompt_path> and follow its instructions exactly. When you finish, make your final response your closing summary." \
   </dev/null \
   > <outputs_dir>/codex-events.jsonl \

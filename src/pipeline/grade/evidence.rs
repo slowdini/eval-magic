@@ -2,6 +2,7 @@
 
 mod bounds;
 mod budget;
+mod judge_record;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,13 +10,18 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::core::fs::artifact_path;
-use crate::core::{ConversationEvent, RunRecord, TimingRecord};
+use crate::core::{ConversationEvent, RunRecord};
 use crate::pipeline::diff_scope::{
     ContentOmission, DiffKind, DiffRecord, DiffScopeRecord, FinalContent,
 };
 use crate::pipeline::error::PipelineError;
-use crate::validation::{SchemaName, validate_against_schema};
 
+pub use judge_record::JUDGE_RUN_RECORD_FILE;
+pub(crate) use judge_record::{write_judge_plan, write_judge_run_record};
+
+use super::judge_files::{
+    DIFF_SCOPE_FILE, JUDGE_PLAN_FILE, PATCH_FILE, judge_files, load_diff_scope,
+};
 use bounds::{Rendered, bounded_excerpt, bounded_fenced};
 use budget::{
     FinalFile, PatchInput, ToolLog, final_files_demand, max_min_shares, patch_demand,
@@ -70,6 +76,16 @@ struct DiffEvidence {
 }
 
 /// Render the bounded evidence persisted for one recorded run.
+///
+/// `run_record_path` is the judge-facing record's path (`judge-run.json`), not `run.json`; its
+/// parent is the cell directory holding `diff-scope.json` and the patches.
+///
+/// The text of the bundle names every file by its bare name (the manifest, and the source in each
+/// truncation marker), because the judge reads it from a directory holding copies of them. Only
+/// [`EvidenceBundleRef::path`] is a path.
+///
+/// The bundle states no duration or token count. A judge does not need them, and a calibration
+/// fixture has neither, so a line reading `unavailable` for fixtures would set them apart from runs.
 pub fn build_evidence_bundle(
     run_record: &RunRecord,
     run_record_path: &Path,
@@ -82,35 +98,14 @@ pub fn build_evidence_bundle(
             run_record_path.display()
         ))
     })?;
-    let diff_scope_path = run_dir.join("diff-scope.json");
-    let captured_diff: Option<DiffScopeRecord> = if diff_scope_path.exists() {
-        let value: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&diff_scope_path)?)?;
-        Some(validate_against_schema(
-            SchemaName::DiffScope,
-            &value,
-            &diff_scope_path.to_string_lossy(),
-        )?)
-    } else {
-        None
-    };
+    let captured_diff: Option<DiffScopeRecord> = load_diff_scope(run_dir)?;
     let patch_paths: Vec<PathBuf> = match &captured_diff {
         Some(record) => record
             .diffs
             .iter()
             .map(|diff| run_dir.join(&diff.patch.path))
             .collect(),
-        None => vec![run_dir.join("diff.patch")],
-    };
-
-    let timing_path = run_dir.join("timing.json");
-    let timing: Option<TimingRecord> = if timing_path.exists() {
-        Some(serde_json::from_str(&fs::read_to_string(&timing_path)?)?)
-    } else {
-        None
-    };
-    let timing_metric = |pick: fn(&TimingRecord) -> Option<Option<i64>>| {
-        optional_number(timing.as_ref().and_then(|record| pick(record).flatten()))
+        None => vec![run_dir.join(PATCH_FILE)],
     };
 
     let accounting_reserve = evidence_accounting(EVIDENCE_BUNDLE_BYTE_LIMIT, false, false);
@@ -129,11 +124,6 @@ pub fn build_evidence_bundle(
                 .as_ref()
                 .map(|conversation| serialized_label(&conversation.status))
                 .unwrap_or_else(|| "one_shot".to_string())
-        ),
-        format!(
-            "- Timing: {} ms; tokens: {}",
-            timing_metric(|record| record.duration_ms),
-            timing_metric(|record| record.total_tokens)
         ),
     ];
     if let Some(codebase) = &run_record.codebase {
@@ -157,40 +147,33 @@ pub fn build_evidence_bundle(
         String::new(),
         "## Artifact manifest".to_string(),
         String::new(),
-        format!("- This bounded bundle: {}", artifact_path(bundle_path)),
-        format!("- Complete run record: {}", artifact_path(run_record_path)),
-        format!(
-            "- Diff metrics and file list: {}",
-            artifact_path(&diff_scope_path)
-        ),
     ]);
-    sections.extend(patch_manifest_lines(captured_diff.as_ref(), &patch_paths));
-    if outputs_dir.is_dir() {
-        sections.push(format!(
-            "- Raw harness outputs: {}",
-            artifact_path(outputs_dir)
-        ));
+    // The files are named by their own names: a judge runs from a directory that holds copies of
+    // them, so no line names where the originals live.
+    for file in judge_files(
+        captured_diff.as_ref(),
+        outputs_dir.is_dir(),
+        run_dir.join(JUDGE_PLAN_FILE).is_file(),
+    ) {
+        sections.push(format!("- {}: {}", file.label, file.name));
     }
-    sections.push(
-        "- These source paths are valid in the grading iteration and may not survive teardown."
-            .to_string(),
-    );
+    sections.push("- The files above are in your working directory.".to_string());
 
     let prompt = bounded_fenced(
         "text",
         &run_record.prompt,
         TASK_PROMPT_BYTE_LIMIT,
-        &artifact_path(run_record_path),
+        JUDGE_RUN_RECORD_FILE,
     );
     let final_message = bounded_fenced(
         "text",
         &run_record.final_message,
         FINAL_MESSAGE_BYTE_LIMIT,
-        &artifact_path(run_record_path),
+        JUDGE_RUN_RECORD_FILE,
     );
-    let diff = render_diff(captured_diff.as_ref(), &diff_scope_path, &patch_paths)?;
+    let diff = render_diff(captured_diff.as_ref(), &patch_paths)?;
     let plan = render_plan(run_record, outputs_dir);
-    let conversation = render_conversation(run_record, run_record_path);
+    let conversation = render_conversation(run_record);
     let tool_log = ToolLog::new(&run_record.tool_invocations);
 
     sections.extend([
@@ -308,12 +291,6 @@ fn evidence_accounting(bytes: usize, fields_truncated: bool, bundle_cap_reached:
     )
 }
 
-fn optional_number(value: Option<i64>) -> String {
-    value
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "unavailable".to_string())
-}
-
 fn serialized_label(value: &impl Serialize) -> String {
     serde_json::to_value(value)
         .ok()
@@ -322,32 +299,6 @@ fn serialized_label(value: &impl Serialize) -> String {
 }
 
 const PATCH_UNAVAILABLE: &str = "[eval-magic] captured patch is unavailable.";
-
-/// Manifest lines naming each complete captured patch: the environment's
-/// reads as it always has, every other diff is named by its source.
-fn patch_manifest_lines(
-    captured: Option<&DiffScopeRecord>,
-    patch_paths: &[PathBuf],
-) -> Vec<String> {
-    let Some(record) = captured else {
-        return vec![format!(
-            "- Complete captured patch: {}",
-            artifact_path(&patch_paths[0])
-        )];
-    };
-    record
-        .diffs
-        .iter()
-        .zip(patch_paths)
-        .map(|(diff, path)| match diff.source_label() {
-            None => format!("- Complete captured patch: {}", artifact_path(path)),
-            Some(label) => format!(
-                "- Complete captured patch, {label}: {}",
-                artifact_path(path)
-            ),
-        })
-        .collect()
-}
 
 /// What names a diff where a bundle holds more than one: above its changed
 /// files and above its patch.
@@ -387,22 +338,20 @@ fn changed_file_lines(diff: &DiffRecord) -> String {
 /// per-diff headings; with several, each diff is named wherever it appears.
 fn render_diff(
     captured: Option<&DiffScopeRecord>,
-    diff_scope_path: &Path,
     patch_paths: &[PathBuf],
 ) -> Result<DiffEvidence, PipelineError> {
     let Some(record) = captured else {
         return Ok(DiffEvidence {
             summary: Rendered {
                 content: format!(
-                    "## Diff evidence\n\n[eval-magic] diff evidence is unavailable; no {} was captured.",
-                    diff_scope_path.display()
+                    "## Diff evidence\n\n[eval-magic] diff evidence is unavailable; no {DIFF_SCOPE_FILE} was captured."
                 ),
                 truncated: false,
             },
             patches: vec![PatchInput {
                 heading: None,
                 text: PATCH_UNAVAILABLE.to_string(),
-                source: artifact_path(&patch_paths[0]),
+                source: PATCH_FILE.to_string(),
             }],
             final_files: Vec::new(),
             source_truncated: false,
@@ -453,12 +402,7 @@ fn render_diff(
     } else {
         changed_file_lines(&record.diffs[0])
     };
-    let files = bounded_fenced(
-        "text",
-        &files,
-        CHANGED_FILES_BYTE_LIMIT,
-        &artifact_path(diff_scope_path),
-    );
+    let files = bounded_fenced("text", &files, CHANGED_FILES_BYTE_LIMIT, DIFF_SCOPE_FILE);
     lines.push(files.content);
 
     let mut patches = Vec::with_capacity(record.diffs.len());
@@ -471,7 +415,7 @@ fn render_diff(
         patches.push(PatchInput {
             heading: several.then(|| diff_heading(diff)),
             text,
-            source: artifact_path(patch_path),
+            source: diff.patch.path.clone(),
         });
     }
     let (final_files, capture_capped) = final_files(record);
@@ -514,31 +458,33 @@ fn final_files(record: &DiffScopeRecord) -> (Vec<FinalFile>, bool) {
     (files, capped)
 }
 
-/// The approved plan of a plan-mode run: how it was presented and approved,
-/// then the plan text the driver saved as `plan.md` beside the round outputs.
-/// `None` for a run that never approved a plan.
+/// Where the plan text of a plan-mode run is read from; `None` for a run that never approved a
+/// plan.
+///
+/// The driver saved the plan inside the task environment's outputs and recorded where. That is not
+/// the directory the judge stage resolves for raw harness outputs, so the record's own path
+/// locates the file; a record that names none falls back to `plan.md` in `outputs_dir`.
+pub(crate) fn plan_source(run_record: &RunRecord, outputs_dir: &Path) -> Option<PathBuf> {
+    let plan = run_record.conversation.as_ref()?.plan.as_ref()?;
+    Some(
+        plan.artifact_path
+            .as_deref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| outputs_dir.join("plan.md")),
+    )
+}
+
+/// The approved plan of a plan-mode run: how it was presented and approved, then the plan text
+/// read from [`plan_source`]. `None` for a run that never approved a plan.
+///
+/// The section names the plan by [`JUDGE_PLAN_FILE`], the copy `grade` puts beside the bundle,
+/// and never by the path the text was read from.
 fn render_plan(run_record: &RunRecord, outputs_dir: &Path) -> Option<Rendered> {
     let plan = run_record.conversation.as_ref()?.plan.as_ref()?;
-    // The driver saved the plan inside the task environment's outputs and
-    // recorded where; that is not the directory the judge stage resolves for
-    // raw harness outputs, so the record's own path locates the file.
-    let plan_path = plan
-        .artifact_path
-        .as_deref()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| outputs_dir.join("plan.md"));
-    let text = fs::read_to_string(&plan_path).unwrap_or_else(|_| {
-        format!(
-            "[eval-magic] plan artifact unavailable at {}",
-            artifact_path(&plan_path)
-        )
-    });
-    let body = bounded_fenced(
-        "markdown",
-        &text,
-        PLAN_BYTE_LIMIT,
-        &artifact_path(&plan_path),
-    );
+    let text = plan_source(run_record, outputs_dir)
+        .and_then(|source| fs::read_to_string(source).ok())
+        .unwrap_or_else(|| "[eval-magic] plan artifact unavailable".to_string());
+    let body = bounded_fenced("markdown", &text, PLAN_BYTE_LIMIT, JUDGE_PLAN_FILE);
     let outcome = match plan.approved_in_round {
         Some(round) => format!("approved in round {round}"),
         None => "the session ended after planning".to_string(),
@@ -554,7 +500,7 @@ fn render_plan(run_record: &RunRecord, outputs_dir: &Path) -> Option<Rendered> {
     })
 }
 
-fn render_conversation(run_record: &RunRecord, run_record_path: &Path) -> Rendered {
+fn render_conversation(run_record: &RunRecord) -> Rendered {
     let Some(conversation) = &run_record.conversation else {
         return Rendered {
             content: "## Conversation transcript\n\n(one-shot run; no conversation record)"
@@ -582,10 +528,7 @@ fn render_conversation(run_record: &RunRecord, run_record_path: &Path) -> Render
                 let text = bounded_excerpt(
                     text,
                     CONVERSATION_EVENT_BYTE_LIMIT,
-                    &format!(
-                        "{} conversation event {ordinal}",
-                        artifact_path(run_record_path)
-                    ),
+                    &format!("{JUDGE_RUN_RECORD_FILE} conversation event {ordinal}"),
                 );
                 truncated |= text.truncated;
                 body.push(format!(
@@ -601,10 +544,7 @@ fn render_conversation(run_record: &RunRecord, run_record_path: &Path) -> Render
                 let text = bounded_excerpt(
                     text,
                     CONVERSATION_EVENT_BYTE_LIMIT,
-                    &format!(
-                        "{} conversation event {ordinal}",
-                        artifact_path(run_record_path)
-                    ),
+                    &format!("{JUDGE_RUN_RECORD_FILE} conversation event {ordinal}"),
                 );
                 truncated |= text.truncated;
                 body.push(format!(
@@ -625,7 +565,7 @@ fn render_conversation(run_record: &RunRecord, run_record_path: &Path) -> Render
         "text",
         body.join("\n").trim_end(),
         CONVERSATION_BYTE_LIMIT,
-        &artifact_path(run_record_path),
+        JUDGE_RUN_RECORD_FILE,
     );
     Rendered {
         content: format!("## Conversation transcript\n\n{}", body.content),

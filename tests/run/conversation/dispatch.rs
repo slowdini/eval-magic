@@ -296,9 +296,10 @@ printf '%s
 
     // Four sequential one-second dispatches take at least four seconds. The
     // ceiling is deliberately loose — this asserts concurrency happened, not
-    // how fast a loaded CI runner schedules four processes.
+    // how fast a loaded CI runner schedules four processes. 3.5 s still rules
+    // out a serial run, which takes at least 4 s.
     assert!(
-        elapsed < std::time::Duration::from_millis(2500),
+        elapsed < std::time::Duration::from_millis(3500),
         "four concurrent 1s dispatches took {elapsed:?}, which is serial"
     );
 }

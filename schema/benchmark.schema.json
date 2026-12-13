@@ -129,7 +129,7 @@
         "source": { "type": "string", "description": "The url or path exactly as declared in evals.json." },
         "resolved_path": {
           "type": "string",
-          "description": "Absolute directory a path source resolved to on the host that ran it."
+          "description": "Absolute directory a path source resolved to on the host that ran it. In a promoted baseline the local roots are replaced with placeholders (see `eval-magic docs judging`)."
         },
         "ref": { "type": "string", "description": "Declared branch, tag, or commit SHA, for a git source." },
         "revision": {
@@ -173,7 +173,7 @@
         "source": { "type": "string", "description": "The skill directory exactly as it was resolved from." },
         "resolved_path": {
           "type": "string",
-          "description": "Absolute skill directory on the host that ran it. This is the pointer promote-baseline writes its baseline back through."
+          "description": "Absolute skill directory on the host that ran it. This is the pointer promote-baseline writes its baseline back through. In a promoted baseline the local roots are replaced with placeholders (see `eval-magic docs judging`)."
         },
         "ref": { "type": "string", "description": "Declared ref, for a source named by one." },
         "revision": {
@@ -200,13 +200,17 @@
         },
         "eval_owner": {
           "type": "string",
-          "description": "CLI-selected skill that owns the eval definitions and workspace namespace. Present for multi-skill treatments."
+          "description": "CLI-selected skill that owns the eval definitions and workspace namespace. Present for multi-skill treatments whose suite is a skill's own evals/."
         },
         "skills": {
           "type": "array",
           "minItems": 1,
           "items": { "$ref": "#/definitions/skillSourceEntry" },
           "description": "Ordered resolved source and revision for every multi-skill treatment member."
+        },
+        "suite": {
+          "$ref": "#/definitions/skillSourceEntry",
+          "description": "The eval suite when --evals-dir placed it outside every skill: name is the suite directory's name, and the source fields describe that directory. No skill owns such a suite, so eval_owner is absent, and for a multi-skill suite the flattened fields describe its first treatment member. Absent for a suite in a skill's own evals/."
         }
       }
     },
@@ -371,7 +375,7 @@
         },
         "skill_invocations": {
           "type": "object",
-          "description": "Per-treatment-member invocation counts and rates for multi-skill evals.",
+          "description": "Per-treatment-member invocation counts and rates for multi-skill evals. Includes the verified results of skill_should_trigger: null (__skill_invocation_observed) evals, which are otherwise outside skill_invocation_rate.",
           "additionalProperties": {
             "type": "object",
             "required": ["n", "rate"],

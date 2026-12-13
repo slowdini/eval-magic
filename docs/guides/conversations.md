@@ -264,7 +264,7 @@ Three signals, tried in this order:
 
 | Signal | When it applies |
 | --- | --- |
-| `plan_file` | The harness writes the plan it presents to a file, and its descriptor declares where (`[plan_mode.plan_file]`). A planning round that wrote one has presented its plan, and the file's content is the plan: the runner rebuilds it by replaying the round's writes and in-place edits to that file. If an edit cannot be reproduced, the final message is used instead and the signal records `final_message`. Claude Code writes to `~/.claude/plans`; Antigravity and OpenCode write no plan file and rely on `responder` or `final_message`. |
+| `plan_file` | The harness writes the plan it presents to a file, and its descriptor declares where (`[plan_mode.plan_file]`). A planning round that wrote one has presented its plan, and the file's content is the plan: the runner rebuilds it by replaying the round's writes and in-place edits to that file. If an edit cannot be reproduced, the final message is used instead and the signal records `final_message`. Claude Code writes to `~/.claude/plans`. When the task ends, however it ends, `dispatch` deletes the plan files under that root that the task's own tool calls created, and keeps every file that was there before the task started; `outputs/plan.md` keeps the plan. Antigravity and OpenCode write no plan file and rely on `responder` or `final_message`. |
 | `responder` | The eval declares a `responder`, which is told the agent is planning. Its `done` verdict means the plan is ready, and the agent's last message is the plan. |
 | `final_message` | Neither of the above was available. The planning round's final message is the plan, which is what the dispatch prompt asked the agent to close with. |
 
@@ -282,8 +282,9 @@ any environment is built.
 
 ### What is recorded
 
-- `outputs/plan.md` holds the plan, and the judge evidence bundle renders it in
-  a section of its own.
+- `outputs/plan.md` holds the plan. `grade` copies it into the cell as
+  `plan.md`, which the judge reads from its own directory, and the judge
+  evidence bundle renders it in a section of its own.
 - Every user message in `conversation.json` carries `mode` (`plan` or `act`),
   and the approval turn carries `origin.runner: plan_approval`.
 - `conversation.json`'s `plan` names the round the plan was presented in, which
@@ -307,8 +308,9 @@ the harness puts it in any session; `plan.md` is the copy the judge reads.
 ## Starting from a plan someone already wrote
 
 The mirror of a plan-only eval: `plan_source` hands the agent a finished plan
-and asks it to carry the plan out. The path is relative to the skill's `evals/`
-directory, under `files_root` when the eval sets one:
+and asks it to carry the plan out. The path is relative to the suite directory
+(the skill's `evals/`, or the `--evals-dir` given), under `files_root` when the
+eval sets one:
 
 ```json
 {

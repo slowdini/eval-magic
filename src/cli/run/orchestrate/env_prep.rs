@@ -234,7 +234,7 @@ pub(super) fn prepare_environments(
         return Ok(EnvPrepOutcome::default());
     }
 
-    let evals_dir = std::path::absolute(ctx.skill_subdir.join("evals"))?
+    let evals_dir = std::path::absolute(&ctx.evals_dir)?
         .to_string_lossy()
         .into_owned();
     let git = IsolatedGit::new().map_err(RunError::msg)?;
@@ -287,7 +287,7 @@ pub(super) fn prepare_environments(
                     store(&mut entry, slot, record);
                 }
                 Step::StartingState(state) => {
-                    let copies = starting_state_file_pairs(eval, &ctx.skill_subdir)
+                    let copies = starting_state_file_pairs(eval, &ctx.evals_dir)
                         .map_err(|error| error.to_string())
                         .and_then(|copies| {
                             apply_starting_state(

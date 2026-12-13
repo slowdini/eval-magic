@@ -18,8 +18,8 @@ use crate::adapters::adapter_for;
 use crate::adapters::skill_shadow::ShadowSource;
 use crate::core::fs::artifact_path;
 use crate::core::{
-    CodebaseRecord, CodebaseSource, CodebaseUse, Eval, GuardPolicyConfig, Mode, RunContext,
-    SourceKind, SourceRecord,
+    BootstrapScope, CodebaseRecord, CodebaseSource, CodebaseUse, Eval, GuardPolicyConfig, Mode,
+    RunContext, SourceKind, SourceRecord,
 };
 use crate::source::ResolvedSource;
 
@@ -61,6 +61,9 @@ pub struct RunOptions<'a> {
     /// `--neutral-prompt`: omit the eval framing, overlay list and staged-identifier sentences from
     /// every dispatch prompt, and stage every skill under test under its real name.
     pub neutral_prompt: bool,
+    /// `--bootstrap-scope`: which conditions receive the `--bootstrap` file. Meaningful only with
+    /// one; `RunContext::bootstrap_path` says whether there is.
+    pub bootstrap_scope: BootstrapScope,
     /// Runs per condition cell; per-eval `runs` overrides take precedence.
     pub runs: u32,
     /// Operator-declared models + label, persisted into `conditions.json` for

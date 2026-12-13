@@ -29,10 +29,12 @@ use crate::core::{
 use crate::validation::{SchemaName, validate_against_schema};
 
 use super::dispatch::DispatchTask;
+use plan_files::CreatedPlanFiles;
 use plan_phase::{PLAN_APPROVAL_PROMPT, PlanDecision, PresentedPlan};
 use responder::{Consultation, ResponderRuntime};
 use turn_plan::{NextTurn, TurnPlan};
 
+mod plan_files;
 mod plan_phase;
 mod responder;
 mod turn_plan;
@@ -180,14 +182,48 @@ pub struct DispatchSettings<'a> {
     pub agent_env: &'a BTreeMap<String, String>,
 }
 
+/// What running one task produced: how it ended, and the cleanup it could not do.
+#[derive(Debug)]
+pub struct TaskRun {
+    pub result: anyhow::Result<TaskOutcome>,
+    /// Cleanup that could not be done, one line each. Printed by `dispatch`, never fatal.
+    pub warnings: Vec<String>,
+}
+
 /// Execute one task: start a native session, deliver every scripted follow-up
 /// whose gate is met, and write the `conversation.json` completion artifact.
+///
+/// When the task ends, however it ends, the plan files its own tool calls
+/// created under the harness's plan root are removed. The cleanup wraps
+/// [`run_rounds`] rather than sitting at each of its exits, so an early return
+/// or an error raised with `?` cannot skip it.
 pub fn run_task(
     adapter: &DescriptorAdapter,
     task: &DispatchTask,
     settings: &DispatchSettings<'_>,
     overwrite: bool,
     timeout: Option<Duration>,
+) -> TaskRun {
+    let mut plan_files = None;
+    let result = run_rounds(adapter, task, settings, overwrite, timeout, &mut plan_files);
+    let warnings = plan_files
+        .map(CreatedPlanFiles::remove)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|warning| format!("{}: {warning}", task.agent_description))
+        .collect();
+    TaskRun { result, warnings }
+}
+
+/// Every round of one task. `plan_files` is filled once the plan root has been
+/// listed, so the caller can clean up after any exit past that point.
+fn run_rounds(
+    adapter: &DescriptorAdapter,
+    task: &DispatchTask,
+    settings: &DispatchSettings<'_>,
+    overwrite: bool,
+    timeout: Option<Duration>,
+    plan_files: &mut Option<CreatedPlanFiles>,
 ) -> anyhow::Result<TaskOutcome> {
     let DispatchSettings {
         guard,
@@ -261,6 +297,15 @@ pub fn run_task(
     // The plan file only matters while planning; `home` resolves its `~`.
     let plan_file = starts_planning.then(|| adapter.plan_file()).flatten();
     let home = std::env::home_dir();
+    // The files already under the plan root are the operator's, and another
+    // task's. Listed before round 1 so only what this task creates is removed.
+    if let (Some(plan_file), Some(home)) = (plan_file.as_ref(), home.as_deref()) {
+        *plan_files = Some(CreatedPlanFiles::before_first_round(
+            plan_file,
+            home,
+            Path::new(eval_root),
+        ));
+    }
     if overwrite && conversation_path.exists() {
         fs::remove_file(&conversation_path).with_context(|| {
             format!(
@@ -316,8 +361,12 @@ pub fn run_task(
     )?;
     harness_duration = harness_duration.saturating_add(first_execution.duration);
     if first_execution.outcome == RoundOutcome::TimedOut {
-        // Turn 1 never answered, so there is no transcript to parse and no
-        // session to resume. The seeded user message is the whole record.
+        // Turn 1 never answered, so there is no session to resume and the
+        // seeded user message is the whole record. What the transcript holds so
+        // far still shows which plan files it wrote.
+        if let Ok(summary) = parse_round(adapter, &first_outputs, &events_filename, 1) {
+            record_plan_writes(plan_files, &summary);
+        }
         return write_conversation(
             &conversation_path,
             ConversationRecord {
@@ -335,6 +384,7 @@ pub fn run_task(
         );
     }
     let first_summary = parse_round(adapter, &first_outputs, &events_filename, 1)?;
+    record_plan_writes(plan_files, &first_summary);
     let session_id = if needs_resume {
         Some(
             first_summary
@@ -508,9 +558,13 @@ pub fn run_task(
         harness_duration = harness_duration.saturating_add(execution.duration);
         if execution.outcome == RoundOutcome::TimedOut {
             timed_out_in_round = Some(round);
+            if let Ok(summary) = parse_round(adapter, &round_outputs, &events_filename, round) {
+                record_plan_writes(plan_files, &summary);
+            }
             break;
         }
         let summary = parse_round(adapter, &round_outputs, &events_filename, round)?;
+        record_plan_writes(plan_files, &summary);
         if let Some(observed) = summary.session_id.as_deref()
             && Some(observed) != session_id.as_deref()
         {
@@ -564,6 +618,13 @@ pub fn run_task(
 struct ResumeTemplates {
     act: String,
     plan: Option<String>,
+}
+
+/// Note the plan files a round's tool calls wrote, when the task tracks them.
+fn record_plan_writes(plan_files: &mut Option<CreatedPlanFiles>, summary: &TranscriptSummary) {
+    if let Some(plan_files) = plan_files {
+        plan_files.record(summary);
+    }
 }
 
 /// The plan a plan-mode round presented through the harness's plan file, when
@@ -657,7 +718,7 @@ fn final_text_for_round(round: u32, summary: &TranscriptSummary) -> anyhow::Resu
 
 /// Render a one-shot dispatch command: the exec template with its task
 /// placeholders bound and no session to resume. Judge dispatch uses this too,
-/// binding the iteration directory and the judge prompt.
+/// binding the judge's own directory and its prompt copy.
 pub fn render_dispatch_command(
     template: &str,
     eval_root: &str,

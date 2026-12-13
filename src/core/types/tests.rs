@@ -620,6 +620,7 @@ fn conditions_record_mode_and_harness_render() {
         harness_descriptor_digest: None,
         guard_armed: None,
         neutral_prompt: false,
+        bootstrap_scope: None,
         harness_descriptor_acknowledged: Vec::new(),
     };
     let out = serde_json::to_value(&rec).unwrap();

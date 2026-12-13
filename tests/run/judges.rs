@@ -180,7 +180,7 @@ fn sampled_judge_failures_name_the_sample() {
 outputs=$1
 case "$outputs" in
   *__sample-2) exit 7 ;;
-  *) printf '%s\n' '{"passed":true,"evidence":"stub verdict","confidence":0.8}' > "${outputs}.json" ;;
+  *) printf '%s\n' '{"passed":true,"evidence":"stub verdict","confidence":0.8}' > verdict.json ;;
 esac
 "#,
     )
@@ -439,8 +439,8 @@ fn prepare_and_dispatch(tmp: &Path, skill_dir: &Path, cwd: &Path) {
         .assert();
 }
 
-/// A judge stub: derives the verdict path from its capture directory the way a
-/// real judge reads it out of its prompt, and writes a verdict there.
+/// A judge stub: writes `verdict.json` in its working directory the way a real judge
+/// does, and a transcript into its capture directory.
 fn judge_stub(dir: &Path) -> String {
     let script = dir.join("judge-stub.sh");
     fs::write(
@@ -448,7 +448,7 @@ fn judge_stub(dir: &Path) -> String {
         r#"#!/bin/sh
 outputs=$1
 printf '%s\n' '{"type":"thread.started","thread_id":"judge-1"}' > "$outputs/codex-events.jsonl"
-printf '%s\n' '{"passed":true,"evidence":"stub verdict","confidence":0.8}' > "${outputs}.json"
+printf '%s\n' '{"passed":true,"evidence":"stub verdict","confidence":0.8}' > verdict.json
 "#,
     )
     .unwrap();
@@ -500,6 +500,14 @@ fn assert_judge_dispatch_disables_connectors(field: &str) {
         .assert()
         .success();
 
+    // A judge is staged from a real cell: the prompt `grade` wrote, the bundle and the
+    // judge-facing run record, found through the task's `run_record_path`.
+    let cell = eval_magic::core::layout::cell_dir(&iteration_dir(&cwd), "reviewed", "with_skill");
+    fs::create_dir_all(&cell).unwrap();
+    fs::write(cell.join("judge-evidence.md"), "bundle").unwrap();
+    fs::write(cell.join("judge-run.json"), "{}").unwrap();
+    let prompt = tmp.path().join("prompt.md");
+    fs::write(&prompt, "judge prompt").unwrap();
     let response = iteration_dir(&cwd)
         .join("judge-responses")
         .join("clear.json");
@@ -508,8 +516,9 @@ fn assert_judge_dispatch_disables_connectors(field: &str) {
             "eval_id": "reviewed",
             "condition": "with_skill",
             "assertion_id": "clear",
+            "run_record_path": cell.join("run.json").to_str().unwrap(),
             "response_path": response.to_str().unwrap(),
-            "dispatch_prompt_path": tmp.path().join("prompt.md").to_str().unwrap(),
+            "dispatch_prompt_path": prompt.to_str().unwrap(),
         }]
     });
     fs::write(
@@ -533,13 +542,7 @@ fn assert_judge_dispatch_disables_connectors(field: &str) {
             "--write",
             record.to_str().unwrap(),
         ]),
-        fixture(&[
-            "--text",
-            verdict,
-            "--newline",
-            "--write",
-            response.to_str().unwrap(),
-        ]),
+        fixture(&["--text", verdict, "--newline", "--write", "verdict.json"]),
     );
     set_descriptor_template(&cwd, field, &template);
     if field == "exec_template" {
@@ -570,11 +573,12 @@ fn assert_judge_dispatch_disables_connectors(field: &str) {
 const STUB_VERDICT: &str = r#"{\"passed\":true,\"evidence\":\"stub verdict\",\"confidence\":0.8}"#;
 
 /// A command that appends `marker` to `record` (one line per run) and then writes a
-/// verdict to the judge's `<outputs_dir>.json`. The trailing `:` names the other two
-/// paths a role template must reference; the builtin ignores the words it expands to.
+/// verdict to `verdict.json` in the judge's working directory. The trailing `:` names the
+/// three paths a role template must reference, `<outputs_dir>` among them; the builtin
+/// ignores the words it expands to.
 fn marking_judge_command(marker: &str, record: &Path) -> String {
     format!(
-        "{} && {} && : <eval-root> <dispatch_prompt_path>",
+        "{} && {} && : <eval-root> <dispatch_prompt_path> <outputs_dir>",
         fixture(&[
             "--text",
             marker,
@@ -582,7 +586,7 @@ fn marking_judge_command(marker: &str, record: &Path) -> String {
             "--append",
             record.to_str().unwrap()
         ]),
-        fixture(&["--text", STUB_VERDICT, "--write", "<outputs_dir>.json"]),
+        fixture(&["--text", STUB_VERDICT, "--write", "verdict.json"]),
     )
 }
 
@@ -662,9 +666,9 @@ fn a_judge_falls_back_to_exec_template_without_a_judge_template() {
     );
 }
 
-/// A judge runs from the iteration directory, outside every guarded task env,
-/// so it must not inherit the eval dispatch's hook-trust bypass. The stub
-/// records the guard fragment it was handed.
+/// A judge runs from its own directory, outside every guarded task env, so it
+/// must not inherit the eval dispatch's hook-trust bypass. The stub records the
+/// guard fragment it was handed.
 #[test]
 fn a_judge_dispatch_carries_no_guard_arguments() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -679,7 +683,7 @@ fn a_judge_dispatch_carries_no_guard_arguments() {
 outputs=$1
 guard=$2
 printf '[%s]\n' "$guard" >> "$3"
-printf '%s\n' '{"passed":true,"evidence":"stub verdict","confidence":0.8}' > "${outputs}.json"
+printf '%s\n' '{"passed":true,"evidence":"stub verdict","confidence":0.8}' > verdict.json
 "#,
     )
     .unwrap();
@@ -718,4 +722,256 @@ printf '%s\n' '{"passed":true,"evidence":"stub verdict","confidence":0.8}' > "${
             "a judge must get no guard arguments: {recorded}"
         );
     }
+}
+
+/// The line of every judge prompt that names the verdict file.
+const VERDICT_LINE: &str = "Write your verdict as a JSON file named `verdict.json` in the same directory as this prompt file.";
+
+/// The workspace root: the directory above every skill's directory, which also holds `.envs/`
+/// and `.judges/`.
+fn workspace_dir(cwd: &Path) -> PathBuf {
+    iteration_dir(cwd)
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .to_path_buf()
+}
+
+/// The judge tasks `ingest` emitted.
+fn judge_task_list(cwd: &Path) -> Vec<serde_json::Value> {
+    read_json(&iteration_dir(cwd).join("judge-tasks.json"))["tasks"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// The capture directory a judge task's `<outputs_dir>` placeholder was bound to.
+fn capture_dir(task: &serde_json::Value) -> PathBuf {
+    Path::new(task["response_path"].as_str().unwrap()).with_extension("")
+}
+
+/// The cell directory a judge task judges: the parent of its run record.
+fn task_cell(task: &serde_json::Value) -> PathBuf {
+    Path::new(task["run_record_path"].as_str().unwrap())
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+/// The per-task directories left under `<workspace>/.judges/<scope>/`.
+fn leftover_judge_dirs(cwd: &Path) -> Vec<String> {
+    let scope = eval_magic::core::layout::judges_dir(&iteration_dir(cwd));
+    fs::read_dir(scope).map_or_else(
+        |_| Vec::new(),
+        |entries| {
+            entries
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        },
+    )
+}
+
+/// A judge starts in a directory made for its one task: the cell's judge files and a copy of the
+/// prompt, nothing of the iteration around it. The probe lists the directory before it answers.
+#[test]
+fn a_judge_runs_from_a_directory_holding_only_its_own_task() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), JUDGED_EVALS);
+    prepare_and_dispatch(tmp.path(), &skill_dir, &cwd);
+    stub_judge_template(&cwd, &probing_judge_command(STUB_VERDICT));
+
+    dispatch_judges(&cwd, &skill_dir, &[]).success();
+
+    let iteration = resolved(&iteration_dir(&cwd));
+    let judges_root = resolved(&workspace_dir(&cwd).join(".judges"));
+    let tasks = judge_task_list(&cwd);
+    assert!(!tasks.is_empty());
+    for task in tasks {
+        let capture = capture_dir(&task);
+        let listing = fs::read_to_string(capture.join("files.txt")).unwrap();
+        let listed: Vec<&str> = listing.lines().collect();
+        assert_eq!(
+            listed,
+            judge_directory_files(&task_cell(&task)),
+            "the judge saw exactly its cell's judge files and the prompt copy"
+        );
+        for other in [
+            "conditions.json",
+            "dispatch.json",
+            "run.json",
+            "grading.json",
+            "judge-responses",
+            "judge-responses/",
+        ] {
+            assert!(
+                !listed.contains(&other),
+                "{other} is in the judge directory"
+            );
+        }
+
+        let judge_cwd = PathBuf::from(fs::read_to_string(capture.join("cwd.txt")).unwrap());
+        assert!(
+            judge_cwd.starts_with(&judges_root),
+            "{judge_cwd:?} is not under {judges_root:?}"
+        );
+        assert!(
+            !judge_cwd.starts_with(&iteration),
+            "{judge_cwd:?} is inside the iteration"
+        );
+        let leaf = judge_cwd
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            leaf.len() == 17
+                && leaf.starts_with('j')
+                && leaf[1..].chars().all(|c| c.is_ascii_hexdigit()),
+            "the directory is named j plus 16 hex digits: {leaf}"
+        );
+    }
+}
+
+/// The prompt `grade` wrote carries no path of the iteration: the judge is told to write a file
+/// next to the prompt, not where its verdict ends up.
+#[test]
+fn the_judge_prompt_names_no_iteration_path() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), JUDGED_EVALS);
+    prepare_and_dispatch(tmp.path(), &skill_dir, &cwd);
+
+    let iteration = iteration_dir(&cwd);
+    let resolved_iteration = resolved(&iteration);
+    let tasks = judge_task_list(&cwd);
+    assert!(!tasks.is_empty());
+    for task in tasks {
+        let prompt = fs::read_to_string(task["dispatch_prompt_path"].as_str().unwrap()).unwrap();
+        assert!(prompt.contains(VERDICT_LINE), "{prompt}");
+        for forbidden in [
+            iteration.to_str().unwrap(),
+            resolved_iteration.to_str().unwrap(),
+            ".envs",
+            "iteration-",
+            "conditions.json",
+            task["response_path"].as_str().unwrap(),
+        ] {
+            assert!(!prompt.contains(forbidden), "the prompt names {forbidden}");
+        }
+    }
+}
+
+/// The runner, not the judge, puts the verdict where `ingest` reads it, and the directory it
+/// staged is gone afterwards.
+#[test]
+fn the_verdict_is_copied_back_and_the_judge_directory_removed() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), JUDGED_EVALS);
+    prepare_and_dispatch(tmp.path(), &skill_dir, &cwd);
+    stub_judge_template(&cwd, &probing_judge_command(STUB_VERDICT));
+    let tasks = judge_task_list(&cwd);
+
+    dispatch_judges(&cwd, &skill_dir, &[])
+        .success()
+        .stdout(contains(format!(
+            "{}/{} verdicts present",
+            tasks.len(),
+            tasks.len()
+        )));
+
+    for task in &tasks {
+        let response = read_json(Path::new(task["response_path"].as_str().unwrap()));
+        assert_eq!(response["evidence"], "stub verdict", "{response}");
+    }
+    assert_eq!(
+        leftover_judge_dirs(&cwd),
+        Vec::<String>::new(),
+        "no judge directory outlives its judge"
+    );
+}
+
+/// A judge that wrote its verdict and then crashed has still judged: the verdict is kept, and
+/// the failure is reported.
+#[test]
+fn a_verdict_written_before_a_failing_exit_is_kept_and_the_failure_reported() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), JUDGED_EVALS);
+    prepare_and_dispatch(tmp.path(), &skill_dir, &cwd);
+    stub_judge_template(
+        &cwd,
+        &format!(
+            "{} && {} && : <eval-root> <dispatch_prompt_path> <outputs_dir>",
+            fixture(&["--text", STUB_VERDICT, "--write", "verdict.json"]),
+            fixture(&["--exit", "3"]),
+        ),
+    );
+
+    dispatch_judges(&cwd, &skill_dir, &[])
+        .failure()
+        .stderr(contains("judge command exited with"));
+
+    for task in judge_task_list(&cwd) {
+        let response = read_json(Path::new(task["response_path"].as_str().unwrap()));
+        assert_eq!(response["evidence"], "stub verdict", "{response}");
+    }
+    assert_eq!(leftover_judge_dirs(&cwd), Vec::<String>::new());
+}
+
+/// No `verdict.json` leaves the response where it was (missing), and the directory still goes.
+#[test]
+fn a_judge_that_writes_no_verdict_leaves_the_response_missing_and_cleans_up() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), JUDGED_EVALS);
+    prepare_and_dispatch(tmp.path(), &skill_dir, &cwd);
+    stub_judge_template(
+        &cwd,
+        &format!(
+            "{} && : <eval-root> <dispatch_prompt_path> <outputs_dir>",
+            fixture(&["--text", "no verdict"]),
+        ),
+    );
+    let tasks = judge_task_list(&cwd);
+
+    dispatch_judges(&cwd, &skill_dir, &[])
+        .failure()
+        .stdout(contains(format!("0/{} verdicts present", tasks.len())));
+
+    for task in &tasks {
+        let response = Path::new(task["response_path"].as_str().unwrap());
+        assert!(!response.exists(), "{response:?}");
+    }
+    assert_eq!(leftover_judge_dirs(&cwd), Vec::<String>::new());
+}
+
+/// A cell `grade` prepared before judges ran from their own directory has no `judge-run.json`.
+/// Its judges fail with a message that names the remedy; the other cells' judges still run.
+#[test]
+fn a_cell_without_a_judge_run_record_fails_with_the_regrade_message() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), JUDGED_EVALS);
+    prepare_and_dispatch(tmp.path(), &skill_dir, &cwd);
+    stub_judge_template(&cwd, &probing_judge_command(STUB_VERDICT));
+    let tasks = judge_task_list(&cwd);
+    let broken_cell = task_cell(&tasks[0]);
+    fs::remove_file(broken_cell.join("judge-run.json")).unwrap();
+
+    dispatch_judges(&cwd, &skill_dir, &[])
+        .failure()
+        .stderr(contains("judge-run.json is missing from"))
+        .stderr(contains("eval-magic grade"));
+
+    let mut ran = 0;
+    for task in &tasks {
+        let response = Path::new(task["response_path"].as_str().unwrap());
+        if task_cell(task) == broken_cell {
+            assert!(
+                !response.exists(),
+                "{response:?} was judged from a bare cell"
+            );
+        } else {
+            assert!(response.is_file(), "{response:?} was not judged");
+            ran += 1;
+        }
+    }
+    assert!(ran > 0, "another cell has judge tasks");
+    assert_eq!(leftover_judge_dirs(&cwd), Vec::<String>::new());
 }

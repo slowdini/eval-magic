@@ -6,7 +6,7 @@ repo.
 
 > **Requires:** {{POSIX_REQUIREMENT}}
 
-- **Skill under test:** {{SKILL_NAME}}
+{{SUBJECT_LINE}}
 - **Mode:** {{MODE}} — comparing `{{COND_A}}` vs `{{COND_B}}`
 - **Dispatches:** {{NUM_TASKS}} (the `tasks[]` array in `{{DISPATCH_JSON}}`)
 

@@ -1,0 +1,534 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://slow-powers.dev/schemas/judge-run-record.schema.json",
+  "title": "Judge-Facing Run Record",
+  "description": "The copy of a run record that an artifact manifest hands a judge, written beside run.json as judge-run.json. It carries what the run did and nothing that names its arm: no condition, no skill paths, no skill source, and no token or timing counts. additionalProperties is false so a field added to the run record cannot reach a judge unless it is added here.",
+  "type": "object",
+  "required": [
+    "eval_id",
+    "prompt",
+    "files",
+    "final_message",
+    "tool_invocations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "eval_id": {
+      "type": "string",
+      "description": "Matches the eval's id in evals.json."
+    },
+    "prompt": {
+      "type": "string",
+      "description": "The user prompt as dispatched to the subagent."
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Fixture files the subagent had access to (absolute paths inside the run's workspace)."
+    },
+    "final_message": {
+      "type": "string",
+      "description": "The agent's final user-facing text output."
+    },
+    "tool_invocations": {
+      "type": "array",
+      "description": "Ordered list of tool calls during the run.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "ordinal"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tool name as recorded by the harness (e.g. Bash, Read, run_command). Adapters should preserve original names."
+          },
+          "args": {
+            "description": "Tool arguments. Object for structured tools, string for raw command-style tools.",
+            "type": [
+              "object",
+              "string",
+              "array",
+              "null"
+            ]
+          },
+          "result": {
+            "description": "Tool output, if captured. Truncate long outputs to ~2KB.",
+            "type": [
+              "string",
+              "object",
+              "null"
+            ]
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "0-indexed position in the run. Used by must_precede and must_follow checks."
+          }
+        }
+      }
+    },
+    "run_index": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "1-based run index within a multi-run (eval, condition) cell; absent for single-run cells."
+    },
+    "conversation": {
+      "$ref": "#/definitions/conversation",
+      "description": "Runner completion state and ordered conversation evidence. Absent only from historical one-shot records."
+    },
+    "codebase": {
+      "$ref": "#/definitions/codebase",
+      "description": "The codebase this run's environment was built from. Absent only in historical records that predate codebase provenance."
+    }
+  },
+  "definitions": {
+    "responderOutcome": {
+      "type": "object",
+      "required": [
+        "ending"
+      ],
+      "additionalProperties": false,
+      "description": "How the responder ended the conversation, when it was the responder that ended it. Absent for a scripted or one-shot task, for a timeout, and for max_turns_reached, which is the runner's bound rather than a verdict.",
+      "properties": {
+        "ending": {
+          "type": "string",
+          "enum": [
+            "done",
+            "cannot_answer"
+          ],
+          "description": "Whether the responder judged the agent finished, or produced no usable reply."
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "declined",
+            "dispatch_failed",
+            "dispatch_timed_out",
+            "missing_verdict",
+            "malformed_verdict",
+            "empty_reply",
+            "reply_too_long",
+            "reply_contains_code",
+            "reply_repeated"
+          ],
+          "description": "Why no usable reply was produced, so an honest refusal is distinguishable from a broken dispatch. Absent when ending is 'done'."
+        },
+        "rationale": {
+          "type": "string",
+          "description": "The responder's own one-line account. Absent when the dispatch never answered."
+        }
+      }
+    },
+    "conversation": {
+      "type": "object",
+      "required": [
+        "status",
+        "delivered_followups",
+        "events"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "stopped",
+            "timed_out"
+          ]
+        },
+        "delivered_followups": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stop_reason": {
+          "type": "string",
+          "enum": [
+            "agent_did_not_ask",
+            "agent_response_mismatch",
+            "responder_cannot_answer",
+            "max_turns_reached",
+            "plan_not_presented"
+          ]
+        },
+        "stopped_before_followup": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timed_out_in_round": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The round the dispatch was killed in, when it outran its per-task deadline."
+        },
+        "events": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/userMessage"
+              },
+              {
+                "$ref": "#/definitions/assistantMessage"
+              },
+              {
+                "$ref": "#/definitions/conversationTool"
+              }
+            ]
+          }
+        },
+        "responder_outcome": {
+          "$ref": "#/definitions/responderOutcome"
+        },
+        "plan": {
+          "$ref": "#/definitions/planRecord"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "stopped"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "stop_reason",
+              "stopped_before_followup"
+            ],
+            "not": {
+              "required": [
+                "timed_out_in_round"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "stop_reason"
+                  ]
+                },
+                {
+                  "required": [
+                    "stopped_before_followup"
+                  ]
+                },
+                {
+                  "required": [
+                    "timed_out_in_round"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "timed_out"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "timed_out_in_round"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "stop_reason"
+                  ]
+                },
+                {
+                  "required": [
+                    "stopped_before_followup"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "completed",
+                  "stopped"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "events": {
+                "minItems": 2
+              }
+            }
+          }
+        }
+      ]
+    },
+    "planRecord": {
+      "type": "object",
+      "required": [
+        "presented_in_round",
+        "signal"
+      ],
+      "additionalProperties": false,
+      "description": "How a plan-mode session moved from planning to implementation. Absent unless the eval declared plan_mode and a plan was presented.",
+      "properties": {
+        "presented_in_round": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The plan-phase round whose output was taken as the plan."
+        },
+        "approved_in_round": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "The round the runner's fixed approval opened in act mode. Absent on a plan_only run, which presents its plan and stops without one."
+        },
+        "signal": {
+          "type": "string",
+          "enum": [
+            "plan_file",
+            "responder",
+            "final_message"
+          ],
+          "description": "What marked the plan as presented, in the order they are tried: the harness wrote its declared plan file (plan_file), the responder judged the agent finished planning (responder), or neither was available and the planning round's final message was taken as the plan (final_message)."
+        },
+        "artifact_path": {
+          "type": "string",
+          "description": "The plan's file name in the judge's directory, plan.md: a copy of the plan text the runner saved."
+        }
+      }
+    },
+    "userMessage": {
+      "type": "object",
+      "required": [
+        "type",
+        "ordinal",
+        "round",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "user_message"
+        },
+        "ordinal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "text": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "object",
+          "description": "Who produced this turn, when the eval did not author it. Absent on the eval's opening prompt and on scripted turns; the responder shape marks a derived turn, the runner shape a fixed turn the runner sends every run the same way.",
+          "oneOf": [
+            {
+              "required": [
+                "responder"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "responder": {
+                  "type": "string",
+                  "enum": [
+                    "llm"
+                  ],
+                  "description": "Which responder produced the turn."
+                },
+                "rationale": {
+                  "type": "string",
+                  "description": "The responder's own one-line account of why it answered this way. Absent when it offered none."
+                }
+              }
+            },
+            {
+              "required": [
+                "runner"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "runner": {
+                  "type": "string",
+                  "enum": [
+                    "plan_approval"
+                  ],
+                  "description": "The fixed turn the runner sent: plan_approval moves a plan-mode session into act mode."
+                }
+              }
+            }
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "plan",
+            "act"
+          ],
+          "description": "The session mode of the round this message opens. Present on every user message of a plan-mode eval; absent otherwise, since those runs are entirely in act mode."
+        }
+      }
+    },
+    "assistantMessage": {
+      "type": "object",
+      "required": [
+        "type",
+        "ordinal",
+        "round",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "assistant_message"
+        },
+        "ordinal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "codebase": {
+      "type": "object",
+      "required": [
+        "kind",
+        "source",
+        "branch"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "git",
+            "path"
+          ],
+          "description": "Whether the codebase came from a repository URL or a directory on the host that ran it."
+        },
+        "source": {
+          "type": "string",
+          "description": "The url or path exactly as declared in evals.json."
+        },
+        "resolved_path": {
+          "type": "string",
+          "description": "Absolute directory a path source resolved to on the host that ran it."
+        },
+        "ref": {
+          "type": "string",
+          "description": "Declared branch, tag, or commit SHA, for a git source."
+        },
+        "revision": {
+          "type": "string",
+          "description": "The commit the run actually ran against. A declared ref does not identify this on its own, because a branch moves. Absent only for a directory carrying no history."
+        },
+        "origin_url": {
+          "type": "string",
+          "description": "The source repository's origin. For a host-local path this is the only handle another reader can resolve: origin_url plus revision names the same tree anywhere."
+        },
+        "branch": {
+          "type": "string",
+          "description": "Branch the task environment was checked out on."
+        },
+        "host_local": {
+          "type": "boolean",
+          "description": "True when the source cannot be resolved off the host that ran it, so a published claim citing it is not reproducible from the eval config alone."
+        },
+        "exclude_skill_sources": {
+          "type": "boolean",
+          "description": "Whether project-local skill roots discoverable by the selected harness were removed from the task environment before staging."
+        },
+        "dirty": {
+          "type": "boolean",
+          "description": "True when the copy this record describes carries uncommitted work from its source, so revision alone does not name what ran. A codebase is checked out at a commit and is never dirty; a skill is copied as it sits on disk and can be."
+        }
+      }
+    },
+    "conversationTool": {
+      "type": "object",
+      "required": [
+        "type",
+        "ordinal",
+        "round",
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "tool_invocation"
+        },
+        "ordinal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "args": {
+          "type": [
+            "object",
+            "string",
+            "array",
+            "null"
+          ]
+        },
+        "result": {
+          "type": [
+            "string",
+            "object",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

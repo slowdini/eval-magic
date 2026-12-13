@@ -24,7 +24,11 @@ use super::util::{harness_label, mode_str};
 /// unit-testable on its own.
 pub(crate) struct RunbookContext<'a> {
     pub harness: Harness,
+    /// The skill under test, or a standalone suite's name.
     pub skill_name: &'a str,
+    /// A standalone suite's treatment roster (`--evals-dir`): the runbook then names the suite
+    /// and its members instead of a skill under test.
+    pub suite_treatment: Option<&'a [String]>,
     pub iteration: u32,
     pub iteration_dir: &'a Path,
     pub mode: Mode,
@@ -50,9 +54,19 @@ pub(crate) fn build_runbook(ctx: &RunbookContext) -> String {
     let dispatch_json = artifact_path(&ctx.iteration_dir.join("dispatch.json"));
     let benchmark_path = artifact_path(&ctx.iteration_dir.join("benchmark.json"));
 
+    let subject_line = match ctx.suite_treatment {
+        Some(treatment) => format!(
+            "- **Eval suite:** {} — treatment: {}",
+            ctx.skill_name,
+            treatment.join(", ")
+        ),
+        None => format!("- **Skill under test:** {}", ctx.skill_name),
+    };
+
     // Shared identity tokens, present in both templates.
     let mut vars: Vec<(&str, &str)> = vec![
         ("SKILL_NAME", ctx.skill_name),
+        ("SUBJECT_LINE", &subject_line),
         ("ITERATION", &iteration),
         ("MODE", mode_str(ctx.mode)),
         ("COND_A", ctx.cond_a),
@@ -163,6 +177,7 @@ mod tests {
         let ctx = RunbookContext {
             harness: Harness::resolve("codex").unwrap(),
             skill_name: "widget-skill",
+            suite_treatment: None,
             iteration: 2,
             iteration_dir: &dir,
             mode: Mode::Revision,
@@ -253,6 +268,7 @@ mod tests {
         let context = |num_tasks: usize| RunbookContext {
             harness: Harness::resolve("codex").unwrap(),
             skill_name: "widget-skill",
+            suite_treatment: None,
             iteration: 2,
             iteration_dir: &dir,
             mode: Mode::NewSkill,

@@ -58,6 +58,20 @@ pub(super) fn realistic_record() -> RunRecord {
     .unwrap()
 }
 
+/// [`realistic_record`] with a presented-and-approved plan whose `artifact_path` is `artifact_path`.
+pub(super) fn record_with_plan(artifact_path: Option<&str>) -> RunRecord {
+    let mut record = serde_json::to_value(realistic_record()).unwrap();
+    record["conversation"]["plan"] = json!({
+        "presented_in_round": 1,
+        "approved_in_round": 2,
+        "signal": "plan_file"
+    });
+    if let Some(path) = artifact_path {
+        record["conversation"]["plan"]["artifact_path"] = json!(path);
+    }
+    serde_json::from_value(record).unwrap()
+}
+
 pub(super) fn file_json(path: &str, status: &str, added: u64, removed: u64) -> Value {
     json!({
         "path": path, "status": status,
@@ -124,6 +138,7 @@ pub(super) fn bundle_with(record: &RunRecord, run_dir: &Path) -> EvidenceBundle 
 }
 
 mod diffs;
+mod judge_record;
 mod plan;
 mod sections;
 mod truncation;

@@ -43,13 +43,17 @@ harness commands inside the same WSL environment.
 
 Git and a POSIX shell are required. Set `EVAL_MAGIC_SH` to select a specific `sh`.
 
-Prebuilt binaries for macOS and Linux are attached to each
-[GitHub release](https://github.com/slowdini/eval-magic/releases).
-
-Install on macOS, Linux, or inside WSL:
+Install the prebuilt binary for your platform from the latest
+[GitHub release](https://github.com/slowdini/eval-magic/releases):
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/slowdini/eval-magic/releases/latest/download/eval-magic-installer.sh | sh
+```
+
+Or install with Homebrew, which updates it with `brew upgrade`:
+
+```bash
+brew install slowdini/tap/eval-magic
 ```
 
 Or build and install from crates.io:

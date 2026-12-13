@@ -411,3 +411,50 @@ fn documented_scanner_limits_stay_unclassified() {
         assert_eq!(verdict(command, &policy), None, "{command}");
     }
 }
+
+/// A claimed tool behind a shell reserved word is still the claimed tool: the
+/// policy must judge `npm install` in `then npm install`, not the word `then`.
+/// The npm cases are denied before and after the fix, because the
+/// recognized-mutation layer claims `npm install` anywhere in a segment.
+#[test]
+fn reserved_words_do_not_hide_a_claimed_tool() {
+    let policy = crate::core::GuardPolicyConfig {
+        allow_commands: vec!["npm run dev".to_string()],
+        ..crate::core::GuardPolicyConfig::default()
+    };
+
+    for command in [
+        "if true; then npm install; fi",
+        "for x in y; do npm install; done",
+    ] {
+        assert_eq!(
+            verdict(command, &policy).map(|d| d.reason),
+            Some(POLICY),
+            "{command}"
+        );
+    }
+    assert_eq!(verdict("if true; then npm run dev; fi", &policy), None);
+}
+
+/// A claimed tool that no other layer recognizes is allowed behind a reserved
+/// word before the fix: `then` read as the executable, so the claim never
+/// matched. This is the case that shows the gap.
+#[test]
+fn reserved_words_do_not_hide_an_otherwise_unrecognized_claimed_tool() {
+    let policy = crate::core::GuardPolicyConfig {
+        allow_commands: vec!["mytool run".to_string()],
+        ..crate::core::GuardPolicyConfig::default()
+    };
+
+    for command in [
+        "if true; then mytool delete; fi",
+        "for x in y; do mytool delete; done",
+    ] {
+        assert_eq!(
+            verdict(command, &policy).map(|d| d.reason),
+            Some(POLICY),
+            "{command}"
+        );
+    }
+    assert_eq!(verdict("if true; then mytool run; fi", &policy), None);
+}

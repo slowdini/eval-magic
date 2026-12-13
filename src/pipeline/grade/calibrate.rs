@@ -27,17 +27,25 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::core::fs::{artifact_path, fnv1a_hex, write_json};
-use crate::core::{Assertion, AssertionRubricJudge, Eval, EvalsConfig, RunRecord, ToolInvocation};
+use crate::core::{
+    Assertion, AssertionRubricJudge, CodebaseRecord, CodebaseUse, ConversationEvent,
+    ConversationRecord, ConversationStatus, Eval, EvalsConfig, RunRecord, ToolInvocation,
+};
 use crate::pipeline::diff_scope::diff_scope_from_patch;
 use crate::pipeline::error::PipelineError;
 use crate::validation::{SchemaName, validate_against_schema};
 
-use super::evidence::{EvidenceBundle, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle};
+use super::evidence::{
+    EvidenceBundle, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle, write_judge_run_record,
+};
+use super::judge_files::{DIFF_SCOPE_FILE, JUDGE_EVIDENCE_FILE};
 use super::judge_sample_count;
 use super::judge_tasks::{
     JudgeTask, build_rubric_judge_prompt, judge_response_stem, write_judge_tasks_file,
 };
-use fixtures::{ResolvedFixture, fixture_paths, load_fixtures, resolve_fixtures};
+use fixtures::{
+    FixtureToolInvocation, ResolvedFixture, fixture_paths, load_fixtures, resolve_fixtures,
+};
 
 pub use report::{
     CalibrationReport, FixtureResult, FixtureStatus, ReportMeta, ReportSummary, report_calibration,
@@ -46,14 +54,17 @@ pub use report::{
 /// The `condition` of every synthesized run record.
 pub const CALIBRATION_CONDITION: &str = "calibration";
 
-/// Where a skill keeps its calibration fixtures, relative to the skill directory.
-pub const CALIBRATION_FIXTURES_DIR: &str = "evals/calibration";
+/// Where a suite keeps its calibration fixtures, relative to the suite directory (a skill's
+/// `evals/`).
+pub const CALIBRATION_FIXTURES_DIR: &str = "calibration";
 
 /// What [`plan_calibration`] reads.
 pub struct CalibrationInputs<'a> {
     /// The live `evals.json`, already validated.
     pub evals: &'a EvalsConfig,
-    /// `<skill>/evals/calibration`: every `*.json` file directly inside is a fixture.
+    /// The codebases `conditions.json` recorded, each with the evals built from it.
+    pub codebases: &'a [CodebaseUse],
+    /// `<evals-dir>/calibration`: every `*.json` file directly inside is a fixture.
     pub fixtures_dir: &'a Path,
     /// Where cells, prompts, `judge-tasks.json` and `calibration.json` are written.
     pub calibration_dir: &'a Path,
@@ -200,7 +211,8 @@ pub fn plan_calibration(inputs: &CalibrationInputs) -> Result<CalibrationPlan, P
     for fixture in &selected {
         let cell = format!("fixture-{}", fnv1a_hex(fixture.loaded.id.as_bytes()));
         let cell_dir = calibration_cell_dir(inputs.calibration_dir, &fixture.eval.id, &cell);
-        let bundle = write_cell(fixture, &cell_dir)?;
+        let codebase = declared_codebase(inputs.codebases, &fixture.eval.id);
+        let bundle = write_cell(fixture, codebase, &cell_dir)?;
         let sample_count = judge_sample_count(fixture.rubric.samples, inputs.judge_samples);
         for sample in 1..=sample_count {
             let (task, reused) = plan_sample(
@@ -244,7 +256,7 @@ pub fn plan_calibration(inputs: &CalibrationInputs) -> Result<CalibrationPlan, P
             inputs.only,
             inputs.skip,
         ),
-        warnings: one_shot_warnings(inputs.evals, &selected),
+        warnings: one_round_warnings(inputs.evals, &selected),
         fixtures,
     })
 }
@@ -323,14 +335,77 @@ fn selects_eval(eval_id: &str, only: Option<&[String]>, skip: Option<&[String]>)
     }
 }
 
+/// The codebase `conditions.json` recorded for `eval_id`: the first entry that lists the eval, or
+/// `None` when no entry does. A real run's record carries the codebase it ran in; a fixture's
+/// bundle names the same one so that its `Codebase:` line is present exactly when a run's is. The
+/// fixture's patch is not checked against it.
+fn declared_codebase(codebases: &[CodebaseUse], eval_id: &str) -> Option<CodebaseRecord> {
+    codebases
+        .iter()
+        .find(|used| used.evals.iter().any(|id| id == eval_id))
+        .map(|used| used.codebase.clone())
+}
+
+/// The conversation of a one-round run of `prompt` that made `calls` and ended with
+/// `final_message`, in the shape a recorded run has: the prompt as the user's message, one event
+/// per call and the final message as the assistant's, counted from 0, all in round 1. It is built
+/// for the judge, never recorded from a run. An empty final message is still an assistant event,
+/// as in a real run.
+fn built_conversation(
+    prompt: &str,
+    final_message: &str,
+    calls: &[FixtureToolInvocation],
+) -> ConversationRecord {
+    let mut events = vec![ConversationEvent::UserMessage {
+        ordinal: 0,
+        round: 1,
+        text: prompt.to_string(),
+        origin: None,
+        mode: None,
+    }];
+    events.extend(
+        calls
+            .iter()
+            .zip(1..)
+            .map(|(call, ordinal)| ConversationEvent::ToolInvocation {
+                ordinal,
+                round: 1,
+                name: call.name.clone(),
+                args: call.args.clone(),
+                result: call.result.clone(),
+            }),
+    );
+    events.push(ConversationEvent::AssistantMessage {
+        ordinal: events.len() as u32,
+        round: 1,
+        text: final_message.to_string(),
+    });
+    ConversationRecord {
+        status: ConversationStatus::Completed,
+        delivered_followups: 0,
+        stop_reason: None,
+        stopped_before_followup: None,
+        timed_out_in_round: None,
+        duration_ms: None,
+        events,
+        responder_outcome: None,
+        plan: None,
+    }
+}
+
 /// Write one fixture's run record, diff and evidence bundle, and return the bundle.
 ///
-/// The diff is always written: a fixture without a `patch_file` gets an explicit empty one, since
-/// with no `diff-scope.json` the bundle says "diff evidence is unavailable", which is not the
-/// same claim as "changed nothing". A patch is read, never applied, and no file contents come
-/// with it. `outputs/` and `timing.json` are not written; the bundle reports timing as
-/// unavailable.
-fn write_cell(fixture: &ResolvedFixture, cell_dir: &Path) -> Result<EvidenceBundle, PipelineError> {
+/// The record reads like a recorded run's: the eval's declared files and `codebase`, the tool calls
+/// numbered from 1 as a run's events are, and a built one-round conversation that is never
+/// recorded from a run. The diff is always written: a fixture without a `patch_file` gets an
+/// explicit empty one, since with no `diff-scope.json` the bundle says "diff evidence is
+/// unavailable", which is not the same claim as "changed nothing". A patch is read, never applied,
+/// and no file contents come with it. `outputs/` and `timing.json` are not written.
+fn write_cell(
+    fixture: &ResolvedFixture,
+    codebase: Option<CodebaseRecord>,
+    cell_dir: &Path,
+) -> Result<EvidenceBundle, PipelineError> {
     fs::create_dir_all(cell_dir.join("judge-responses"))?;
     fs::create_dir_all(cell_dir.join("judge-prompts"))?;
 
@@ -342,24 +417,28 @@ fn write_cell(fixture: &ResolvedFixture, cell_dir: &Path) -> Result<EvidenceBund
         staged_skill_path: None,
         skills: None,
         prompt: fixture.eval.prompt.clone(),
-        files: Vec::new(),
+        files: fixture.eval.files.clone().unwrap_or_default(),
         final_message: body.final_message.clone(),
         tool_invocations: body
             .tool_invocations
             .iter()
-            .enumerate()
-            .map(|(ordinal, call)| ToolInvocation {
+            .zip(1..)
+            .map(|(call, ordinal)| ToolInvocation {
                 name: call.name.clone(),
                 args: call.args.clone(),
-                ordinal: ordinal as u32,
+                ordinal,
                 result: call.result.clone(),
             })
             .collect(),
         total_tokens: None,
         duration_ms: None,
         run_index: None,
-        conversation: None,
-        codebase: None,
+        conversation: Some(built_conversation(
+            &fixture.eval.prompt,
+            &body.final_message,
+            &body.tool_invocations,
+        )),
+        codebase,
         skill_source: None,
     };
     let run_json = cell_dir.join("run.json");
@@ -369,10 +448,11 @@ fn write_cell(fixture: &ResolvedFixture, cell_dir: &Path) -> Result<EvidenceBund
         &run_json.to_string_lossy(),
     )?;
     write_json(&run_json, &record)?;
+    let judge_record_path = write_judge_run_record(&record, cell_dir)?;
 
     let (scope, patch) = diff_scope_from_patch(fixture.loaded.patch.as_deref().unwrap_or(""));
     fs::write(cell_dir.join(&scope.diffs[0].patch.path), patch)?;
-    let scope_path = cell_dir.join("diff-scope.json");
+    let scope_path = cell_dir.join(DIFF_SCOPE_FILE);
     validate_against_schema::<Value>(
         SchemaName::DiffScope,
         &serde_json::to_value(&scope)?,
@@ -380,9 +460,13 @@ fn write_cell(fixture: &ResolvedFixture, cell_dir: &Path) -> Result<EvidenceBund
     )?;
     write_json(&scope_path, &scope)?;
 
-    let bundle_path = cell_dir.join("judge-evidence.md");
-    let bundle =
-        build_evidence_bundle(&record, &run_json, &cell_dir.join("outputs"), &bundle_path)?;
+    let bundle_path = cell_dir.join(JUDGE_EVIDENCE_FILE);
+    let bundle = build_evidence_bundle(
+        &record,
+        &judge_record_path,
+        &cell_dir.join("outputs"),
+        &bundle_path,
+    )?;
     fs::write(&bundle_path, &bundle.content)?;
     Ok(bundle)
 }
@@ -407,10 +491,9 @@ fn plan_sample(
     let capture_dir = cell_dir.join("judge-responses").join(&stem);
     let prompt_path = cell_dir.join("judge-prompts").join(format!("{stem}.txt"));
 
-    let dispatch_prompt = build_rubric_judge_prompt(rubric, &bundle.content, &response_path)
-        .map_err(|error| {
-            PipelineError::Message(format!("fixture '{}': {error}", fixture.loaded.id))
-        })?;
+    let dispatch_prompt = build_rubric_judge_prompt(rubric, &bundle.content).map_err(|error| {
+        PipelineError::Message(format!("fixture '{}': {error}", fixture.loaded.id))
+    })?;
     let reused = settle_verdict(
         inputs.overwrite,
         inputs.dry_run,
@@ -559,9 +642,9 @@ fn uncalibrated_rubrics(
         .collect()
 }
 
-/// One warning per eval with a selected fixture that declares turns, a responder or plan mode:
-/// a fixture is judged as a one-shot run, so a judge sees none of that conversation or plan.
-fn one_shot_warnings(evals: &EvalsConfig, selected: &[ResolvedFixture]) -> Vec<String> {
+/// One warning per eval with a selected fixture that declares turns, a responder or plan mode: a
+/// fixture is judged as a one-round run, so the eval's turns, responder and plan are not replayed.
+fn one_round_warnings(evals: &EvalsConfig, selected: &[ResolvedFixture]) -> Vec<String> {
     evals
         .evals
         .iter()
@@ -571,7 +654,7 @@ fn one_shot_warnings(evals: &EvalsConfig, selected: &[ResolvedFixture]) -> Vec<S
         })
         .map(|eval| {
             format!(
-                "eval '{}' is multi-turn or plan-mode: its fixtures are judged as one-shot runs, with no conversation or plan evidence",
+                "eval '{}' is multi-turn or plan-mode: its fixtures are judged as one-round runs, without its turns, responder or plan",
                 eval.id
             )
         })

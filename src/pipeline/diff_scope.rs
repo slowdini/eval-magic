@@ -21,11 +21,12 @@ use crate::core::fs::write_json;
 use crate::core::{BASELINE_REF, IsolatedGit};
 use crate::pipeline::error::PipelineError;
 
-const RESULT_FILE: &str = "diff-scope.json";
+/// The diff-scope record's file name, in the cell directory beside the patches it names.
+pub const RESULT_FILE: &str = "diff-scope.json";
 /// The diff itself, beside the metrics that summarize it. Named in the record
 /// rather than only known by convention, so a reader of `diff-scope.json` can
 /// find it without knowing this constant.
-const PATCH_FILE: &str = "diff.patch";
+pub const PATCH_FILE: &str = "diff.patch";
 /// How much of a run's diff is captured. A safety valve against an agent that
 /// rewrites a whole tree, not a judging budget — a realistic task diff is far
 /// below it, and bounding evidence for a judge is a separate concern.

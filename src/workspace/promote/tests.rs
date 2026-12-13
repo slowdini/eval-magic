@@ -2,7 +2,11 @@ use super::*;
 use serde_json::Value;
 use tempfile::TempDir;
 
+mod bootstrap_provenance;
 mod guard_provenance;
+mod redact;
+mod redaction;
+mod suite_provenance;
 
 /// Write `body` to `path`, creating parent dirs.
 fn write(path: &Path, body: &str) {
@@ -13,6 +17,7 @@ fn write(path: &Path, body: &str) {
 struct Fixture {
     _tmp: TempDir,
     skill_subdir: PathBuf,
+    evals_dir: PathBuf,
     workspace_root: PathBuf,
     iteration_dir: PathBuf,
 }
@@ -32,6 +37,7 @@ fn fixture(iteration: u32) -> Fixture {
     fs::create_dir_all(&iteration_dir).unwrap();
     Fixture {
         _tmp: tmp,
+        evals_dir: skill_subdir.join("evals"),
         skill_subdir,
         workspace_root,
         iteration_dir,
@@ -43,12 +49,14 @@ fn opts<'a>(f: &'a Fixture, iteration: u32) -> PromoteOptions<'a> {
         workspace_root: &f.workspace_root,
         skill_name: "mr-review",
         skill_subdir: &f.skill_subdir,
+        evals_dir: &f.evals_dir,
         iteration,
         harness: Harness::resolve("claude-code").unwrap(),
         label: None,
         agent_model: None,
         judge_model: None,
         responder_model: None,
+        home: None,
     }
 }
 
@@ -84,9 +92,11 @@ fn copies_benchmark_and_per_run_gradings_into_baseline() {
 
     assert_eq!(res.gradings_copied, 2);
     let benchmark = fs::read_to_string(baseline.join("benchmark.json")).unwrap();
-    assert!(benchmark.contains("\"pass_rate\":0.5"));
+    let benchmark: Value = serde_json::from_str(&benchmark).unwrap();
+    assert_eq!(benchmark["delta"]["pass_rate"], 0.5);
     let with = fs::read_to_string(baseline.join("grading/e1__with_skill.json")).unwrap();
-    assert!(with.contains("\"pass_rate\":1"));
+    let with: Value = serde_json::from_str(&with).unwrap();
+    assert_eq!(with["summary"]["pass_rate"], 1);
     assert!(baseline.join("grading/e1__without_skill.json").exists());
 
     let provenance = fs::read_to_string(baseline.join("BASELINE.md")).unwrap();

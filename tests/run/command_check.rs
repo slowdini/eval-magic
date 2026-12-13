@@ -309,9 +309,7 @@ fn ingests_without_transcripts_while_guard_is_armed_and_aggregates() {
         let eval_root = Path::new(task["eval_root"].as_str().unwrap());
         assert!(!eval_root.join("holdout/expected.txt").exists());
         assert!(
-            eval_root
-                .join(".claude/skills/.slow-powers-eval-guard.json")
-                .exists(),
+            eval_root.join(".claude/skills/.write-guard.json").exists(),
             "guard is armed while command checks later run"
         );
         fs::write(
@@ -459,3 +457,60 @@ mod matrix;
 mod mutation;
 mod partial_dispatch;
 mod unverifiable;
+
+#[test]
+fn command_checks_see_the_runs_diff_scope_record() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = json!({
+        "skill_name": "mr-review",
+        "evals": [{
+            "id": "scoped",
+            "prompt": "fix source.txt",
+            "expected_output": "fixed",
+            "skill_should_trigger": false,
+            "files": ["source.txt"],
+            "assertions": [{
+                "id": "scope-check",
+                "type": "command_check",
+                "command": fixture(&["--require-file", "$EVAL_MAGIC_DIFF_SCOPE"])
+            }]
+        }]
+    });
+    let (skill_dir, cwd) = setup(tmp.path(), &serde_json::to_string(&evals).unwrap());
+    fs::write(skill_dir.join("mr-review/evals/source.txt"), "old\n").unwrap();
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+    for task in dispatch_tasks(&cwd) {
+        let eval_root = resolve(&cwd, task["eval_root"].as_str().unwrap());
+        fs::write(eval_root.join("source.txt"), "new\n").unwrap();
+        write_default_task_result(&cwd, &task, "done");
+    }
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["ingest", "--skill-dir"])
+        .arg(&skill_dir)
+        .args([
+            "--skill",
+            "mr-review",
+            "--iteration",
+            "1",
+            "--harness",
+            "claude-code",
+        ])
+        .assert()
+        .success();
+
+    for condition in ["with_skill", "without_skill"] {
+        let cell = layout::cell_dir(&iteration_dir(&cwd), "scoped", condition);
+        assert!(cell.join("diff-scope.json").is_file());
+        let result = read_json(&cell.join("command-checks/scope-check.json"));
+        assert_eq!(result["passed"], true, "{condition}: {result}");
+    }
+}

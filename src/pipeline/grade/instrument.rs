@@ -11,10 +11,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::core::fs::fnv1a_hex;
-use crate::core::{AssertionSource, EvalsConfig};
+use crate::core::{AssertionSource, EvalsConfig, SkillTrigger};
 use crate::pipeline::error::PipelineError;
 use crate::validation::validate_evals_config;
 
@@ -36,8 +36,8 @@ pub struct GradingInstrument {
 }
 
 impl GradingInstrument {
-    /// An instrument with no live tree to consult: everything is graded by
-    /// what the iteration captured.
+    /// An instrument with no live suite to consult: everything is graded by
+    /// what the iteration captured. `root` is the suite directory holding `evals.json`.
     pub fn frozen(evals: EvalsConfig, root: &Path) -> Self {
         Self {
             source: frozen_source(&evals, &evals_path(root)),
@@ -54,8 +54,8 @@ impl GradingInstrument {
         self.refreshed.iter().map(String::as_str)
     }
 
-    /// The skill directory this eval's held-out `command_check.setup_files` and
-    /// `mutation_check` replacement sources and patches resolve against: the live tree for an
+    /// The suite directory this eval's held-out `command_check.setup_files` and
+    /// `mutation_check` replacement sources and patches resolve against: the live suite for an
     /// eval whose assertions came from there, the frozen copy for one still
     /// graded by what the run captured.
     pub fn setup_root_for(&self, eval_id: &str) -> &Path {
@@ -66,9 +66,9 @@ impl GradingInstrument {
     }
 }
 
-/// `<skill_dir>/evals/evals.json`.
-fn evals_path(skill_dir: &Path) -> PathBuf {
-    skill_dir.join("evals").join("evals.json")
+/// `<evals_dir>/evals.json`.
+fn evals_path(evals_dir: &Path) -> PathBuf {
+    evals_dir.join("evals.json")
 }
 
 fn read_config(path: &Path) -> Result<EvalsConfig, PipelineError> {
@@ -91,10 +91,19 @@ fn instrument_digest(config: &EvalsConfig) -> String {
         .evals
         .iter()
         .map(|eval| {
+            // Absent, true and false encode as they always have, so saved digests
+            // hold; `json!` of the `Option` alone would write `null` for both
+            // absent and observe-only.
+            let trigger = match eval.skill_should_trigger {
+                Some(SkillTrigger::Observed) => json!("observed"),
+                Some(SkillTrigger::Expected) => json!(true),
+                Some(SkillTrigger::NotExpected) => json!(false),
+                None => Value::Null,
+            };
             json!({
                 "id": eval.id,
                 "assertions": eval.assertions,
-                "skill_should_trigger": eval.skill_should_trigger,
+                "skill_should_trigger": trigger,
             })
         })
         .collect::<Vec<_>>();
@@ -106,20 +115,21 @@ fn instrument_digest(config: &EvalsConfig) -> String {
 }
 
 /// Resolve the assertion set to grade with: the frozen config, with every
-/// eval's grading fields taken from the live file where the two disagree.
+/// eval's grading fields taken from the live file where the two disagree. Both
+/// arguments are suite directories, each holding an `evals.json`.
 pub fn resolve_grading_instrument(
-    frozen_skill_dir: &Path,
-    live_skill_dir: &Path,
+    frozen_evals_dir: &Path,
+    live_evals_dir: &Path,
 ) -> Result<GradingInstrument, PipelineError> {
-    let frozen_path = evals_path(frozen_skill_dir);
-    let live_path = evals_path(live_skill_dir);
+    let frozen_path = evals_path(frozen_evals_dir);
+    let live_path = evals_path(live_evals_dir);
     // An iteration prepared before skills were sourced has no copy to compare
     // against, so the one file on disk is both the record of what ran and the
     // instrument. Reading it twice would only invent a comparison.
     if frozen_path == live_path {
         return Ok(GradingInstrument::frozen(
             read_config(&frozen_path)?,
-            frozen_skill_dir,
+            frozen_evals_dir,
         ));
     }
 
@@ -149,7 +159,7 @@ pub fn resolve_grading_instrument(
             source: frozen_source(&evals, &frozen_path),
             evals,
             warnings,
-            frozen_root: frozen_skill_dir.to_path_buf(),
+            frozen_root: frozen_evals_dir.to_path_buf(),
             live_root: None,
             refreshed: BTreeSet::new(),
         });
@@ -205,8 +215,8 @@ pub fn resolve_grading_instrument(
         evals,
         source,
         warnings,
-        frozen_root: frozen_skill_dir.to_path_buf(),
-        live_root: Some(live_skill_dir.to_path_buf()),
+        frozen_root: frozen_evals_dir.to_path_buf(),
+        live_root: Some(live_evals_dir.to_path_buf()),
         refreshed,
     })
 }
@@ -227,15 +237,16 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    /// Write `<root>/evals/evals.json` and return the skill root.
+    /// Write `<root>/evals/evals.json` and return the suite directory, `<root>/evals`.
     fn skill(root: &Path, config: &Value) -> PathBuf {
-        fs::create_dir_all(root.join("evals")).unwrap();
+        let evals_dir = root.join("evals");
+        fs::create_dir_all(&evals_dir).unwrap();
         fs::write(
-            root.join("evals").join("evals.json"),
+            evals_dir.join("evals.json"),
             serde_json::to_string_pretty(config).unwrap(),
         )
         .unwrap();
-        root.to_path_buf()
+        evals_dir
     }
 
     fn config(assertions: Value) -> Value {
@@ -271,7 +282,7 @@ mod tests {
         assert!(instrument.source.refreshed);
         assert_eq!(
             instrument.source.path,
-            live.join("evals").join("evals.json").to_string_lossy()
+            live.join("evals.json").to_string_lossy()
         );
         assert_eq!(
             instrument.refreshed_eval_ids().collect::<Vec<_>>(),
@@ -304,7 +315,10 @@ mod tests {
         assert_eq!(eval.files.as_deref().unwrap(), ["fixture.txt"]);
         // skill_should_trigger picks which skill meta-check a run gets and is
         // read only at grade time, so it refreshes with the assertions.
-        assert_eq!(eval.skill_should_trigger, Some(false));
+        assert_eq!(
+            eval.skill_should_trigger,
+            Some(crate::core::SkillTrigger::NotExpected)
+        );
     }
 
     /// A `command_check` added after the run names a held-out setup file that
@@ -350,7 +364,7 @@ mod tests {
         assert!(!instrument.source.refreshed);
         assert_eq!(
             instrument.source.path,
-            frozen.join("evals").join("evals.json").to_string_lossy()
+            frozen.join("evals.json").to_string_lossy()
         );
         assert_eq!(instrument.refreshed_eval_ids().count(), 0);
         assert!(instrument.warnings.is_empty());
@@ -374,7 +388,7 @@ mod tests {
         assert!(!instrument.source.refreshed);
         assert_eq!(
             instrument.source.path,
-            frozen.join("evals").join("evals.json").to_string_lossy()
+            frozen.join("evals.json").to_string_lossy()
         );
         assert_eq!(
             instrument.evals.evals[0]
@@ -386,7 +400,7 @@ mod tests {
         );
         let warning = instrument.warnings.join("\n");
         assert!(
-            warning.contains(&live.join("evals").join("evals.json").display().to_string()),
+            warning.contains(&live.join("evals.json").display().to_string()),
             "the warning names the file it could not read: {warning}"
         );
         assert!(
@@ -458,16 +472,16 @@ mod tests {
     fn an_invalid_live_file_fails_grading_instead_of_grading_around_it() {
         let tmp = tempfile::TempDir::new().unwrap();
         let frozen = skill(&tmp.path().join("frozen"), &config(json!([])));
-        let live = tmp.path().join("live");
-        fs::create_dir_all(live.join("evals")).unwrap();
-        fs::write(live.join("evals").join("evals.json"), "{ not json").unwrap();
+        let live = tmp.path().join("live").join("evals");
+        fs::create_dir_all(&live).unwrap();
+        fs::write(live.join("evals.json"), "{ not json").unwrap();
 
         let error = resolve_grading_instrument(&frozen, &live)
             .unwrap_err()
             .to_string();
 
         assert!(
-            error.contains(&live.join("evals").join("evals.json").display().to_string()),
+            error.contains(&live.join("evals.json").display().to_string()),
             "the failure names the live file: {error}"
         );
         assert!(
@@ -525,7 +539,7 @@ mod tests {
         assert!(!instrument.source.refreshed);
         assert_eq!(
             instrument.source.path,
-            only.join("evals").join("evals.json").to_string_lossy()
+            only.join("evals.json").to_string_lossy()
         );
         assert_eq!(instrument.setup_root_for("implement-feature"), only);
         assert!(instrument.warnings.is_empty());
@@ -537,5 +551,26 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    fn digest_for(trigger: Option<Value>) -> String {
+        let mut cfg = config(json!([]));
+        cfg["skill_name"] = json!(["mr-review", "helper"]);
+        if let Some(value) = trigger {
+            cfg["evals"][0]["skill_should_trigger"] = value;
+        }
+        let parsed = crate::validation::validate_evals_config(&cfg, "t").unwrap();
+        super::instrument_digest(&parsed)
+    }
+
+    /// The digest keys saved gradings to the instrument, so the three
+    /// established states must keep today's values; `null` must differ.
+    #[test]
+    fn digest_distinguishes_observed_and_keeps_the_established_states() {
+        let digest = |value| digest_for(value);
+        assert_eq!(digest(None), "a7aa7a8640e78c74");
+        assert_eq!(digest(Some(json!(true))), "d43eb3ca419ac641");
+        assert_eq!(digest(Some(json!(false))), "b5a2a05cbb284ef0");
+        assert_ne!(digest(Some(json!(null))), digest(None));
     }
 }

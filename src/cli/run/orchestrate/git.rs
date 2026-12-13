@@ -99,7 +99,7 @@ fn overlay_paths(
         else {
             continue;
         };
-        for (dest, _source) in overlay_file_pairs(eval, &ctx.skill_subdir)? {
+        for (dest, _source) in overlay_file_pairs(eval, &ctx.evals_dir)? {
             if target.root.join(&dest).exists() {
                 paths.push(dest);
             }

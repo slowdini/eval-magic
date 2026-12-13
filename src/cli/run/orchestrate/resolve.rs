@@ -35,7 +35,7 @@ fn resolve_codebases(
 ) -> Result<Vec<RunCodebase>, RunError> {
     // A declared relative path is relative to the config that declares it, so a
     // committed `evals.json` means the same thing in every clone of the skill.
-    let base_dir = ctx.skill_subdir.join("evals");
+    let base_dir = ctx.evals_dir.clone();
     let mut codebases: Vec<RunCodebase> = Vec::new();
 
     for eval in selected {
@@ -91,7 +91,7 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
         return Err(RunError::msg("--runs must be at least 1"));
     }
 
-    let evals_path = ctx.skill_subdir.join("evals").join("evals.json");
+    let evals_path = ctx.evals_dir.join("evals.json");
     if !evals_path.exists() {
         return Err(RunError::msg(format!(
             "evals.json not found: {}",
@@ -100,13 +100,22 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
     }
     let value: Value = serde_json::from_str(&fs::read_to_string(&evals_path)?)?;
     let config = validate_evals_config(&value, &evals_path.to_string_lossy())?;
-    if config.skill_name.is_multi() && !config.skill_names().contains(&ctx.skill_name) {
+    // A standalone suite (`--evals-dir`) has no owner: its `skill_name`, scalar or
+    // list, is the whole treatment.
+    let standalone = ctx.suite_name.is_some();
+    if !standalone
+        && config.skill_name.is_multi()
+        && !config.skill_names().contains(&ctx.skill_name)
+    {
         return Err(RunError::msg(format!(
             "eval owner '{}' must be listed in skill_name",
             ctx.skill_name
         )));
     }
-    if !config.skill_name.is_multi() && config.skill_names().first() != Some(&ctx.skill_name) {
+    if !standalone
+        && !config.skill_name.is_multi()
+        && config.skill_names().first() != Some(&ctx.skill_name)
+    {
         eprintln!(
             "warning: evals.json skill_name ({}) does not match the skill folder ({}). Proceeding with {}.",
             config.skill_name, ctx.skill_name, ctx.skill_name
@@ -115,8 +124,9 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
 
     // A scalar config retains the historical "selected folder wins" behavior.
     // A list is an explicit treatment roster, so every authored member resolves
-    // from the selected skills root in its authored order.
-    let treatment_names = if config.skill_name.is_multi() {
+    // from the selected skills root in its authored order. A standalone suite has
+    // no selected folder, so its scalar name is the treatment too.
+    let treatment_names = if config.skill_name.is_multi() || standalone {
         config.skill_names().to_vec()
     } else {
         vec![ctx.skill_name.clone()]
@@ -156,14 +166,22 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
             source,
         });
     }
+    // The flattened record names the owner's source. A standalone suite has no
+    // owner, so it names the first authored member, and `suite` names the suite.
     let owner_source = treatments
         .iter()
-        .find(|skill| skill.name == ctx.skill_name)
-        .expect("scalar owner or validated multi owner")
+        .find(|skill| standalone || skill.name == ctx.skill_name)
+        .expect("scalar owner, validated multi owner, or a standalone suite's first member")
         .source
         .clone();
+    let suite = if standalone {
+        Some(resolve_suite(ctx)?)
+    } else {
+        None
+    };
     let skill = RunSkill {
-        eval_owner: ctx.skill_name.clone(),
+        eval_owner: (!standalone).then(|| ctx.skill_name.clone()),
+        suite,
         multi: config.skill_name.is_multi(),
         source: owner_source,
         treatments,
@@ -212,9 +230,9 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
     for ev in &selected_evals {
         for assertion in ev.assertions.as_deref().unwrap_or(&[]) {
             if let Assertion::CommandCheck(check) = assertion {
-                setup_file_pairs(check, &ctx.skill_subdir)?;
+                setup_file_pairs(check, &ctx.evals_dir)?;
             } else if let Assertion::MutationCheck(check) = assertion {
-                check_mutation_sources(check, &ctx.skill_subdir)?;
+                check_mutation_sources(check, &ctx.evals_dir)?;
             }
         }
     }
@@ -224,8 +242,8 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
     // what a `starting_state` declares: its sources, and a branch name git rejects. A name
     // that is already taken can only be known once the environment exists.
     for eval in &selected_evals {
-        overlay_file_pairs(eval, &ctx.skill_subdir)?;
-        starting_state_file_pairs(eval, &ctx.skill_subdir)?;
+        overlay_file_pairs(eval, &ctx.evals_dir)?;
+        starting_state_file_pairs(eval, &ctx.evals_dir)?;
         if let Some(branch) = eval
             .starting_state
             .as_ref()
@@ -278,11 +296,8 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
             )
         })
         .collect::<Vec<_>>();
-    let copied_owner_skill_md = copied_skill_paths
-        .iter()
-        .find(|(name, _)| name == &ctx.skill_name)
-        .map(|(_, path)| path.clone())
-        .expect("the eval owner belongs to the treatment");
+    // The one skill a condition's scalar `skill_path` describes, if any.
+    let subject = skill.subject().map(str::to_owned);
     let (skill_paths_a, skill_paths_b) = match mode {
         Mode::NewSkill => (copied_skill_paths.clone(), Vec::new()),
         Mode::Revision => {
@@ -317,17 +332,11 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
     let owner_path = |paths: &[(String, String)]| {
         paths
             .iter()
-            .find(|(name, _)| name == &ctx.skill_name)
+            .find(|(name, _)| Some(name) == subject.as_ref())
             .map(|(_, path)| path.clone())
     };
     let skill_path_a = owner_path(&skill_paths_a);
     let skill_path_b = owner_path(&skill_paths_b);
-    if mode == Mode::NewSkill {
-        debug_assert_eq!(
-            skill_path_a.as_deref(),
-            Some(copied_owner_skill_md.as_str())
-        );
-    }
 
     // The mirror image of the codebase warning: a skill is copied as it sits, so
     // uncommitted work is in what ran, and the recorded revision alone does not
@@ -359,4 +368,34 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
         total_evals,
         groups,
     })
+}
+
+/// Resolve a standalone suite's own provenance (`--evals-dir`), refusing a suite that a staged
+/// skill would carry into every task environment.
+///
+/// A skill's `evals/` is never staged, so a suite there stays out of reach. Anywhere else inside a
+/// skill directory it would be copied with that skill, and the agent could read every assertion
+/// it is graded by. `baseline/` and `calibration/` are outputs and judge fixtures the run never
+/// reads, so uncommitted changes there do not count as work the run measured.
+fn resolve_suite(ctx: &RunContext) -> Result<crate::source::ResolvedSource, RunError> {
+    for name in &ctx.sibling_skill_names {
+        let skill = ctx.skill_dir.join(name);
+        if ctx.evals_dir.starts_with(&skill) && !ctx.evals_dir.starts_with(skill.join("evals")) {
+            return Err(RunError::msg(format!(
+                "--evals-dir {} lies inside skill '{name}', which is staged into every task \
+                 environment with everything in it but its evals/: the agent could read the \
+                 suite. Move the suite out of the skill, or under its evals/.",
+                ctx.evals_dir.display()
+            )));
+        }
+    }
+    resolve_excluding(
+        &SourceSpec::Path {
+            path: ctx.evals_dir.to_string_lossy().into_owned(),
+        },
+        &ctx.skill_dir,
+        "suite",
+        &["baseline", "calibration"],
+    )
+    .map_err(|error| RunError::msg(error.to_string()))
 }

@@ -87,6 +87,7 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
         common: CommonArgs {
             skill_dir: None,
             skill: None,
+            evals_dir: None,
             iteration: None,
             mode: None,
             harness: None,
@@ -96,6 +97,7 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
         },
         baseline: None,
         bootstrap: None,
+        bootstrap_scope: None,
         dry_run: false,
         no_stage: false,
         guard: false,
@@ -156,6 +158,7 @@ pub(crate) fn run_context_with_bootstrap(
     let ctx = detect_run_context(DetectInput {
         skill_dir: args.skill_dir.clone(),
         skill: args.skill.clone(),
+        evals_dir: args.evals_dir.clone(),
         bootstrap,
         workspace_dir: args.workspace_dir.clone(),
         harness,
@@ -197,9 +200,18 @@ pub(crate) fn parse_id_list(v: Option<&str>) -> Option<Vec<String>> {
 ///   tree above the env would not resolve.
 /// * `--harness-file …` when the invocation loaded one; dropping it silently
 ///   resolves a different descriptor than the run was prepared with.
+/// * `--skill-dir … --evals-dir …` in place of a `--skill` for a suite that
+///   `--evals-dir` placed outside every skill: no member owns it, and the suite
+///   names the workspace namespace.
 pub(crate) fn command_target_args(ctx: &RunContext) -> String {
     let mut args = String::new();
-    if ctx.stage_siblings {
+    if ctx.suite_name.is_some() {
+        args.push_str(&format!(
+            " --skill-dir {} --evals-dir {}",
+            artifact_path(&ctx.skill_dir),
+            artifact_path(&ctx.evals_dir)
+        ));
+    } else if ctx.stage_siblings {
         args.push_str(&format!(
             " --skill-dir {} --skill {}",
             artifact_path(&ctx.skill_dir),
@@ -765,6 +777,47 @@ mod tests {
             "selector keeps --skill-dir: {args}"
         );
         assert!(args.contains("--skill mr-review"), "{args}");
+    }
+
+    /// A suite given by `--evals-dir` belongs to no skill, so the selector names the skills
+    /// directory and the suite and never a `--skill`, which would make one member own it.
+    #[test]
+    fn target_args_reemit_the_evals_dir_instead_of_a_skill() {
+        let tmp = TempDir::new().unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let skill_subdir = make_skill(&root, "skills", "mr-review");
+        let skill_dir = skill_subdir.parent().unwrap().to_path_buf();
+        let suite = root.join("evals").join("plugin");
+        fs::create_dir_all(&suite).unwrap();
+
+        let ctx = detect_run_context(DetectInput {
+            skill_dir: Some(skill_dir.display().to_string()),
+            evals_dir: Some(suite.display().to_string()),
+            cwd: Some(root.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let args = command_target_args(&ctx);
+        assert!(
+            args.starts_with(&format!(
+                " --skill-dir {} --evals-dir {} --workspace-dir ",
+                artifact_path(&skill_dir),
+                artifact_path(&suite)
+            )),
+            "{args}"
+        );
+        assert!(!args.contains("--skill "), "{args}");
+
+        // The selector resolves the same suite and namespace again.
+        let reparsed = detect_run_context(DetectInput {
+            skill_dir: Some(skill_dir.display().to_string()),
+            evals_dir: Some(artifact_path(&suite)),
+            cwd: Some(root),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(reparsed.skill_name, ctx.skill_name);
     }
 
     /// A run prepared with `--harness-file` must re-emit the flag in every

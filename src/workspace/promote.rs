@@ -8,28 +8,35 @@
 //! (dispatch/timing/run records, produced outputs, transcripts) is intentionally
 //! left behind.
 
+mod redact;
 mod source_row;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::core::fs::write_json;
 use crate::core::layout;
 use crate::core::{ConditionsRecord, Harness, run_git};
+use crate::pipeline::grade::judge_files::JUDGE_EVIDENCE_FILE;
 use crate::pipeline::run_slots;
 use crate::workspace::teardown::PROMOTED_MARKER;
 use crate::workspace::{WorkspaceError, now_iso8601};
 
+use redact::{Redactor, recorded_roots};
 use source_row::multi_skill_source_row;
 
 /// Inputs for [`promote_baseline`]. Borrowed for the duration of the call.
 pub struct PromoteOptions<'a> {
     pub workspace_root: &'a Path,
+    /// The workspace namespace the iteration lives under.
     pub skill_name: &'a str,
     pub skill_subdir: &'a Path,
+    /// The suite directory to promote into when the iteration recorded neither a skill nor a
+    /// suite: the baseline lands in `<evals_dir>/baseline`.
+    pub evals_dir: &'a Path,
     pub iteration: u32,
     pub harness: Harness,
     pub label: Option<&'a str>,
@@ -38,6 +45,10 @@ pub struct PromoteOptions<'a> {
     pub agent_model: Option<&'a str>,
     pub judge_model: Option<&'a str>,
     pub responder_model: Option<&'a str>,
+    /// The operator's home directory. Promotion replaces it, and the user name in it, with
+    /// placeholders in the files it writes. The library never reads `HOME` itself: the caller
+    /// passes it.
+    pub home: Option<&'a Path>,
 }
 
 /// What [`promote_baseline`] wrote.
@@ -110,32 +121,53 @@ pub fn promote_baseline(opts: &PromoteOptions) -> Result<PromoteResult, Workspac
         .map(|entry| entry.name.as_str())
         .collect();
 
-    // The baseline belongs to the skill this iteration measured, which the run
-    // recorded. Deriving it from the operator's current selection instead would
-    // write one skill's baseline into another whenever the two disagree — and the
-    // operator can promote from anywhere, long after the run.
-    let skill_subdir = recorded_skill_subdir(Some(&conditions))?
-        .unwrap_or_else(|| opts.skill_subdir.to_path_buf());
-    let baseline_dir = skill_subdir.join("evals").join("baseline");
+    // The baseline belongs to the suite this iteration measured, which the run
+    // recorded: a standalone suite itself, else the skill whose `evals/` holds it.
+    // Deriving it from the operator's current selection instead would write one
+    // suite's baseline into another whenever the two disagree — and the operator
+    // can promote from anywhere, long after the run.
+    let (baseline_dir, head_dir) = match recorded_suite_dir(&conditions)? {
+        Some(suite) => (suite.join("baseline"), suite),
+        None => match recorded_skill_subdir(Some(&conditions))? {
+            Some(skill_subdir) => (skill_subdir.join("evals").join("baseline"), skill_subdir),
+            None => (
+                opts.evals_dir.join("baseline"),
+                opts.skill_subdir.to_path_buf(),
+            ),
+        },
+    };
     let grading_dir = baseline_dir.join("grading");
     let evidence_dir = baseline_dir.join("evidence");
     fs::create_dir_all(&grading_dir)?;
     fs::create_dir_all(&evidence_dir)?;
 
-    fs::copy(&benchmark_src, baseline_dir.join("benchmark.json"))?;
+    // The promoted copies are meant to be committed, so they carry placeholders where the
+    // iteration's own files carry this machine's paths. The iteration is only ever read.
+    let redactor = Redactor::new(recorded_roots(&conditions, opts.workspace_root), opts.home);
 
-    let (gradings_copied, missing_gradings) =
-        copy_gradings(&iteration_dir, &condition_names, &grading_dir)?;
-    let (evidence_copied, missing_evidence) =
-        copy_evidence(&iteration_dir, &condition_names, &evidence_dir)?;
-
-    let head = git_head(&skill_subdir);
-    fs::write(
-        baseline_dir.join("BASELINE.md"),
-        provenance(opts, Some(&conditions), &head),
+    let benchmark: Value = serde_json::from_str(&fs::read_to_string(&benchmark_src)?)?;
+    write_json(
+        &baseline_dir.join("benchmark.json"),
+        &redactor.json(benchmark),
     )?;
 
-    let notes = write_or_retain_notes(&baseline_dir, opts)?;
+    let (gradings_copied, missing_gradings) =
+        copy_gradings(&iteration_dir, &condition_names, &grading_dir, &redactor)?;
+    let (evidence_copied, missing_evidence) =
+        copy_evidence(&iteration_dir, &condition_names, &evidence_dir, &redactor)?;
+
+    let head = git_head(&head_dir);
+    fs::write(
+        baseline_dir.join("BASELINE.md"),
+        redactor.text(&provenance(opts, Some(&conditions), &head)),
+    )?;
+
+    let notes = write_or_retain_notes(
+        &baseline_dir,
+        opts,
+        baseline_name(opts, Some(&conditions)),
+        &redactor,
+    )?;
 
     // Mark the iteration as committed so `teardown` can safely reclaim its
     // workspace — without this marker teardown preserves it as uncommitted.
@@ -163,21 +195,21 @@ pub fn promote_baseline(opts: &PromoteOptions) -> Result<PromoteResult, Workspac
 fn write_or_retain_notes(
     baseline_dir: &Path,
     opts: &PromoteOptions,
+    name: &str,
+    redactor: &Redactor,
 ) -> Result<NotesStatus, WorkspaceError> {
     let notes_path = baseline_dir.join("NOTES.md");
     if notes_path.exists() {
         return Ok(NotesStatus::RetainedFromPrior);
     }
-    fs::write(
-        &notes_path,
-        format!(
-            "# Notes — {}\n\nPromoted from iteration-{} at {}.\n\nRecord operator observations \
-             for this baseline here (judge quirks, flaky evals, context for the deltas).\n",
-            opts.skill_name,
-            opts.iteration,
-            now_iso8601(),
-        ),
-    )?;
+    let stub = format!(
+        "# Notes — {}\n\nPromoted from iteration-{} at {}.\n\nRecord operator observations \
+         for this baseline here (judge quirks, flaky evals, context for the deltas).\n",
+        name,
+        opts.iteration,
+        now_iso8601(),
+    );
+    fs::write(&notes_path, redactor.text(&stub))?;
     Ok(NotesStatus::StubWritten)
 }
 
@@ -191,6 +223,7 @@ fn copy_gradings(
     iteration_dir: &Path,
     conditions: &[&str],
     grading_dir: &Path,
+    redactor: &Redactor,
 ) -> Result<(usize, usize), WorkspaceError> {
     let mut copied = 0;
     let mut missing = 0;
@@ -216,7 +249,8 @@ fn copy_gradings(
                     Some(k) => format!("{eval_id}__{cond_name}__r{k}.json"),
                     None => format!("{eval_id}__{cond_name}.json"),
                 };
-                fs::copy(&grading_src, grading_dir.join(dest))?;
+                let grading: Value = serde_json::from_str(&fs::read_to_string(&grading_src)?)?;
+                write_json(&grading_dir.join(dest), &redactor.json(grading))?;
                 copied += 1;
             }
         }
@@ -231,6 +265,7 @@ fn copy_evidence(
     iteration_dir: &Path,
     conditions: &[&str],
     evidence_dir: &Path,
+    redactor: &Redactor,
 ) -> Result<(usize, usize), WorkspaceError> {
     let mut copied = 0;
     let mut missing = 0;
@@ -252,7 +287,7 @@ fn copy_evidence(
                     None => format!("{eval_id}__{cond_name}.md"),
                 };
                 let destination = evidence_dir.join(destination);
-                let source = slot.dir.join("judge-evidence.md");
+                let source = slot.dir.join(JUDGE_EVIDENCE_FILE);
                 if !source.exists() {
                     if destination.exists() {
                         fs::remove_file(&destination)?;
@@ -260,7 +295,7 @@ fn copy_evidence(
                     missing += 1;
                     continue;
                 }
-                fs::copy(source, destination)?;
+                fs::write(destination, redactor.text(&fs::read_to_string(source)?))?;
                 copied += 1;
             }
         }
@@ -299,6 +334,67 @@ fn label(value: &impl Serialize) -> String {
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// The standalone suite directory the run recorded (`--evals-dir`), when it recorded one. Like a
+/// recorded skill, one that has since moved is a hard failure.
+fn recorded_suite_dir(conditions: &ConditionsRecord) -> Result<Option<PathBuf>, WorkspaceError> {
+    let Some(suite) = conditions
+        .skill_source
+        .as_ref()
+        .and_then(|skill| skill.suite.as_ref())
+    else {
+        return Ok(None);
+    };
+    let recorded = suite
+        .source
+        .resolved_path
+        .as_deref()
+        .unwrap_or(&suite.source.source);
+    let path = PathBuf::from(recorded);
+    if !path.is_dir() {
+        return Err(WorkspaceError::Message(format!(
+            "the eval suite this iteration measured is no longer at {recorded}. Restore it, or \
+             promote from a workspace whose run recorded the suite you mean."
+        )));
+    }
+    Ok(Some(path))
+}
+
+/// What the baseline is a baseline of: a recorded standalone suite's name, else the skill.
+fn baseline_name<'a>(
+    opts: &'a PromoteOptions,
+    conditions: Option<&'a ConditionsRecord>,
+) -> &'a str {
+    conditions
+        .and_then(|c| c.skill_source.as_ref())
+        .and_then(|skill| skill.suite.as_ref())
+        .map_or(opts.skill_name, |suite| suite.name.as_str())
+}
+
+/// The provenance-table row naming a standalone suite (`--evals-dir`), or nothing for a suite in
+/// a skill's own `evals/`, which the skill-source row already covers.
+fn suite_row(conditions: Option<&ConditionsRecord>) -> Option<String> {
+    let suite = conditions
+        .and_then(|c| c.skill_source.as_ref())
+        .and_then(|skill| skill.suite.as_ref())?;
+    let source = &suite.source;
+    let mut cell = format!(
+        "{}: {}",
+        suite.name,
+        source.resolved_path.as_deref().unwrap_or(&source.source)
+    );
+    if let Some(revision) = &source.revision {
+        let short: String = revision.chars().take(7).collect();
+        cell.push_str(&format!(" ({short})"));
+    }
+    if source.dirty {
+        cell.push_str(" — uncommitted changes were in what ran");
+    }
+    if let Some(origin) = &source.origin_url {
+        cell.push_str(&format!("; origin {origin}"));
+    }
+    Some(format!("| Eval suite | {cell} |"))
 }
 
 /// The skill directory the run recorded, when it recorded one.
@@ -453,8 +549,14 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
     let codebase_rows = codebase_rows(conditions);
     let skill_source_row = skill_source_row(conditions);
 
-    let lines = [
-        format!("# Baseline — {}", opts.skill_name),
+    // Only a run that had a bootstrap gets the row, so a baseline promoted from a run without one
+    // reads exactly as it always has.
+    let bootstrap_scope_row = conditions
+        .and_then(|c| c.bootstrap_scope)
+        .map(|scope| format!("| Bootstrap scope | {} |", scope.as_str()));
+
+    let mut lines = vec![
+        format!("# Baseline — {}", baseline_name(opts, conditions)),
         String::new(),
         "Committed reference output from a canonical eval run. Regenerate with".to_string(),
         format!(
@@ -467,18 +569,30 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
             .to_string(),
         "reclaimable by `eval-magic teardown` once promoted (this commit's marker).".to_string(),
         String::new(),
+        "Local paths in these files are written with placeholders: `<workspace>` for the eval home,"
+            .to_string(),
+        "`<suite>`, `<skill>` and `<codebase>` for the recorded sources, `<home>` for the home directory"
+            .to_string(),
+        "and `<user>` for the user name. Judges graded the original text.".to_string(),
+        String::new(),
         "| Field | Value |".to_string(),
         "|-------|-------|".to_string(),
         format!("| Mode | {mode} |"),
         format!("| Iteration | iteration-{} |", opts.iteration),
         format!("| Harness | {harness} |"),
         format!("| Guard armed | {guard_armed} |"),
+    ];
+    lines.extend(bootstrap_scope_row);
+    lines.extend([
         format!("| Agent model | {agent_model} |"),
         format!("| Judge model | {judge_model} |"),
         format!("| Responder model | {responder_model} |"),
         format!("| Conditions | {conditions_cell} |"),
         format!("| Run timestamp | {timestamp} |"),
         format!("| Label | {run_label} |"),
+    ]);
+    lines.extend(suite_row(conditions));
+    lines.extend([
         skill_source_row,
         codebase_rows,
         format!("| Promoted from commit | {head} |"),
@@ -493,7 +607,7 @@ fn provenance(opts: &PromoteOptions, conditions: Option<&ConditionsRecord>, head
         "- `NOTES.md` — operator-authored observations for this baseline (never overwritten by promote)."
             .to_string(),
         String::new(),
-    ];
+    ]);
     format!("{}\n", lines.join("\n"))
 }
 

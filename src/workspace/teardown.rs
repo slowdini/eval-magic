@@ -57,10 +57,10 @@ const UNCOMMITTED_REASON: &str = "uncommitted results — not promoted to evals/
 /// instead of kept, and recorded in `discarded_iterations`; every other
 /// iteration follows the rules above. A number that names no iteration changes
 /// nothing.
-/// Per snapshot: ref-sourced → removed; working-tree or legacy → kept. Empty
-/// parents (`snapshots/`, the skill dir, the workspace's `.envs/`, the workspace
-/// root) are pruned, but a non-empty one — e.g. another skill's artifacts — is
-/// never touched.
+/// A kept iteration still loses its calibration and judge scratch: neither is a result. Per
+/// snapshot: ref-sourced → removed; working-tree or legacy → kept. Empty parents (`snapshots/`,
+/// the skill dir, the workspace's `.envs/` and `.judges/`, the workspace root) are pruned, but a
+/// non-empty one — e.g. another skill's artifacts — is never touched.
 pub fn cleanup_workspace(
     workspace_root: &Path,
     skill_name: &str,
@@ -93,6 +93,8 @@ pub fn cleanup_workspace(
         } else {
             // Calibration is scratch for a rubric, not a result of this iteration.
             let _ = fs::remove_dir_all(layout::calibration_dir(&iter_dir));
+            // So are the directories of a judge that was interrupted before it could clean up.
+            let _ = fs::remove_dir_all(layout::judges_dir(&iter_dir));
             summary.kept_iterations.push(KeptIteration {
                 iteration: name,
                 reason: UNCOMMITTED_REASON.to_string(),
@@ -102,6 +104,8 @@ pub fn cleanup_workspace(
     // The envs directory is shared by every skill in the workspace; it goes only
     // once the last iteration's environments are gone.
     prune_if_empty(&workspace_root.join(layout::ENVS_DIR_NAME));
+    // Likewise the judges directory, which holds the scratch of every skill's judges.
+    prune_if_empty(&workspace_root.join(layout::JUDGES_DIR_NAME));
 
     let snapshots_dir = skill_dir.join("snapshots");
     if snapshots_dir.exists() {
@@ -132,10 +136,11 @@ fn is_discard_target(name: &str, discard: Option<u32>) -> bool {
     discard.is_some_and(|n| name == format!("iteration-{n}"))
 }
 
-/// Remove an iteration directory together with its task environments, which live
-/// outside it (see `core::layout::envs_dir`).
+/// Remove an iteration directory together with its task environments and judge directories,
+/// which live outside it (see `core::layout::envs_dir` and `core::layout::judges_dir`).
 fn remove_iteration(iter_dir: &Path) {
     let _ = fs::remove_dir_all(layout::envs_dir(iter_dir));
+    let _ = fs::remove_dir_all(layout::judges_dir(iter_dir));
     let _ = fs::remove_dir_all(iter_dir);
 }
 

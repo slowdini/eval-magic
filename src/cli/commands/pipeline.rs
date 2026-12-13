@@ -36,6 +36,7 @@ fn run_step(step: &run::steps::StepCommand) -> anyhow::Result<()> {
     let common = CommonArgs {
         skill_dir: step.skill_dir.clone(),
         skill: step.skill.clone(),
+        evals_dir: step.evals_dir.clone(),
         iteration: Some(step.iteration),
         mode: None,
         harness: Some(step.harness.name().to_string()),
@@ -73,6 +74,7 @@ pub(crate) fn run_ingest(args: IngestArgs) -> anyhow::Result<()> {
     let steps = run::steps::build_ingest_commands(&run::steps::StepParams {
         skill_dir: args.common.skill_dir.as_deref(),
         skill: args.common.skill.as_deref(),
+        evals_dir: args.common.evals_dir.as_deref(),
         iteration,
         harness: ctx.harness,
         workspace_dir: args.common.workspace_dir.as_deref(),
@@ -113,6 +115,7 @@ pub(crate) fn run_finalize(args: CommonArgs) -> anyhow::Result<()> {
     let steps = run::steps::build_finalize_commands(&run::steps::StepParams {
         skill_dir: args.skill_dir.as_deref(),
         skill: args.skill.as_deref(),
+        evals_dir: args.evals_dir.as_deref(),
         iteration,
         harness: ctx.harness,
         workspace_dir: args.workspace_dir.as_deref(),
@@ -253,22 +256,31 @@ pub(crate) fn run_detect_stray_writes(args: CommonArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The skill directory a post-dispatch phase reads its inputs from: the copy the
-/// iteration holds, falling back to the live tree for iterations prepared before
+/// The suite directory a post-dispatch phase reads its inputs from: the copy the
+/// iteration holds, falling back to the live suite for iterations prepared before
 /// skills were sourced.
 ///
 /// The eval definitions that describe what ran — prompt, files, turns, codebase —
 /// have to come from what the run captured, so this is where they are read from.
-/// Assertions are the exception, resolved against the live tree by
+/// Assertions are the exception, resolved against the live suite by
 /// [`crate::pipeline::resolve_grading_instrument`]: they are the measuring
 /// instrument, not the treatment. Live-source detection is the other exception —
 /// it needs the live path precisely because that is what it is looking for.
-fn graded_skill_subdir(ctx: &RunContext, iteration_dir: &Path) -> PathBuf {
-    let copied = iteration_dir.join(".skills").join(&ctx.skill_name);
+fn graded_evals_dir(ctx: &RunContext, iteration_dir: &Path) -> PathBuf {
+    // A standalone suite (`--evals-dir`) is frozen on its own; a skill's suite
+    // inside that skill's copy.
+    let copied = if ctx.suite_name.is_some() {
+        crate::core::layout::suite_copy_dir(iteration_dir)
+    } else {
+        iteration_dir
+            .join(".skills")
+            .join(&ctx.skill_name)
+            .join("evals")
+    };
     if copied.is_dir() {
         copied
     } else {
-        ctx.skill_subdir.clone()
+        ctx.evals_dir.clone()
     }
 }
 
@@ -308,8 +320,8 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
     // the live file. The documented workflow authors assertions from the run's
     // own paired evidence, after the dispatch they grade, so the frozen copy
     // does not hold them yet (#295).
-    let skill_subdir = graded_skill_subdir(&ctx, &dir);
-    let instrument = pipeline::resolve_grading_instrument(&skill_subdir, &ctx.skill_subdir)?;
+    let frozen_evals_dir = graded_evals_dir(&ctx, &dir);
+    let instrument = pipeline::resolve_grading_instrument(&frozen_evals_dir, &ctx.evals_dir)?;
     for warning in &instrument.warnings {
         eprintln!("⚠ {warning}");
     }

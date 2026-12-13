@@ -60,9 +60,14 @@ pub struct DispatchArgs {
     pub overwrite: bool,
     /// Dispatch the judge tasks `ingest` emitted instead of the eval tasks.
     /// Each judge runs the harness's `judge_exec_template` when it declares one,
-    /// else its `exec_template`. Skips existing nonempty responses, prints
-    /// `N/M verdicts present`, and exits nonzero while any are missing; rerun to
-    /// fill the gaps. See `eval-magic docs byoh`.
+    /// else its `exec_template`, from its own scratch directory under
+    /// `<workspace>/.judges/` that holds copies of only that task's files and
+    /// prompt. The judge writes `verdict.json` there; the runner copies it to the
+    /// response path and removes the directory. Skips existing nonempty
+    /// responses, prints `N/M verdicts present`, and exits nonzero while any are
+    /// missing; rerun to fill the gaps. See `eval-magic docs byoh`. No judge runs
+    /// under the write guard; `eval-magic docs judging` lists what judges on each
+    /// harness can write and reach.
     #[arg(long)]
     pub judges: bool,
     /// Accept a deliberate edit to the harness descriptor since `run`.

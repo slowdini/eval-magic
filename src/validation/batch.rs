@@ -114,9 +114,53 @@ pub fn validate_one(skill_subdir: &Path) -> io::Result<ValidationReport> {
     })
 }
 
+/// Validate a suite given by `--evals-dir`: `<evals_dir>/evals.json`, labelled
+/// `<suite>/evals.json` by the suite directory's name. With `skill_dir`, also check that every
+/// member its `skill_name` lists is a skill there, as `run --skill-dir` will need it to be.
+pub fn validate_suite(evals_dir: &Path, skill_dir: Option<&Path>) -> io::Result<ValidationReport> {
+    let suite = evals_dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "suite".to_string());
+    let rel_path = format!("{suite}/evals.json");
+    let error = match fs::read_to_string(evals_dir.join("evals.json")) {
+        Err(e) => Some(format!("{rel_path}: {e}")),
+        Ok(contents) => match serde_json::from_str(&contents) {
+            Err(e) => Some(format!("{rel_path}: invalid JSON: {e}")),
+            Ok(raw) => match validate_evals_config(&raw, &rel_path) {
+                Err(e) => Some(e.to_string()),
+                Ok(config) => skill_dir.and_then(|skill_dir| {
+                    let missing = config
+                        .skill_names()
+                        .iter()
+                        .map(|name| skill_dir.join(name).join("SKILL.md"))
+                        .zip(config.skill_names())
+                        .filter(|(skill_md, _)| !skill_md.is_file())
+                        .map(|(skill_md, name)| format!("'{name}' ({})", skill_md.display()))
+                        .collect::<Vec<_>>();
+                    (!missing.is_empty()).then(|| {
+                        format!(
+                            "{rel_path}: skill_name lists skills --skill-dir does not hold: {}",
+                            missing.join(", ")
+                        )
+                    })
+                }),
+            },
+        },
+    };
+
+    Ok(ValidationReport {
+        outcomes: vec![FileOutcome {
+            skill: suite,
+            rel_path,
+            error,
+        }],
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::validate_all;
+    use super::{validate_all, validate_suite};
     use std::fs;
     use tempfile::TempDir;
 
@@ -177,5 +221,38 @@ mod tests {
         assert_eq!(report.validated(), 2);
         assert_eq!(report.failed(), 0);
         assert!(report.outcomes.iter().all(|o| o.error.is_none()));
+    }
+
+    /// A suite given by `--evals-dir` is labelled by its own name, and with a skills directory
+    /// every member its `skill_name` lists has to be a skill there.
+    #[test]
+    fn a_suite_is_validated_with_its_roster() {
+        let tmp = TempDir::new().unwrap();
+        let suite = tmp.path().join("evals").join("plugin");
+        fs::create_dir_all(&suite).unwrap();
+        let skills = tmp.path().join("skills");
+        fs::create_dir_all(skills.join("alpha")).unwrap();
+        fs::write(skills.join("alpha/SKILL.md"), "alpha").unwrap();
+        fs::write(
+            suite.join("evals.json"),
+            VALID.replace("\"demo\"", "[\"alpha\", \"gamma\"]"),
+        )
+        .unwrap();
+
+        let alone = validate_suite(&suite, None).unwrap();
+        assert_eq!(alone.validated(), 1);
+        assert_eq!(alone.outcomes[0].rel_path, "plugin/evals.json");
+        assert_eq!(alone.outcomes[0].skill, "plugin");
+
+        let with_skills = validate_suite(&suite, Some(&skills)).unwrap();
+        assert_eq!(with_skills.failed(), 1);
+        let error = with_skills.outcomes[0].error.as_deref().unwrap();
+        assert!(error.starts_with("plugin/evals.json: "), "{error}");
+        assert!(error.contains("'gamma'"), "{error}");
+        assert!(
+            error.contains(&skills.join("gamma").join("SKILL.md").display().to_string()),
+            "{error}"
+        );
+        assert!(!error.contains("'alpha'"), "{error}");
     }
 }

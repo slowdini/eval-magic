@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use crate::adapters::{CliManifestContext, adapter_for};
 use crate::core::fs::artifact_path;
 use crate::core::{
-    AvailableSkill, CodebaseRecord, ConditionSkill, Eval, GuardPolicyConfig, Harness,
-    POSIX_TOOLING_REQUIREMENT, PlanMode, ResponderPolicy, ScriptedTurn, SkillSource,
+    AvailableSkill, BootstrapScope, CodebaseRecord, ConditionSkill, Eval, GuardPolicyConfig,
+    Harness, POSIX_TOOLING_REQUIREMENT, PlanMode, ResponderPolicy, ScriptedTurn, SkillSource,
 };
 
 use super::RunError;
@@ -134,6 +134,10 @@ pub struct DispatchTaskOpts<'a> {
     pub outputs_dir: &'a str,
     pub cond_dir: &'a str,
     pub bootstrap_content: Option<&'a str>,
+    /// Which conditions `bootstrap_content` reaches (`run --bootstrap-scope`). Under
+    /// [`BootstrapScope::Treatment`] a condition that loads no treatment skill is built as if no
+    /// bootstrap had been given. The default, `All`, keeps the prompt byte-identical.
+    pub bootstrap_scope: BootstrapScope,
     pub skill_name: &'a str,
     pub available_skills: Vec<AvailableSkill>,
     pub harness: Harness,
@@ -181,24 +185,26 @@ pub fn build_dispatch_task(opts: &DispatchTaskOpts) -> Result<DispatchTask, RunE
     let mut staged_skills = opts.available_skills.clone();
     staged_skills.sort_by(|a, b| a.name.cmp(&b.name));
 
-    let skill_block = render_skill_block(
-        opts,
-        skill_path.as_deref(),
-        staged_skill_path.as_deref(),
-        &staged_skills,
-    )?;
-
-    let overlay_files_block =
-        (!opts.neutral_prompt).then(|| render_overlay_files_block(&opts.files));
-
     // A condition that does not load the skill-under-test must carry zero
     // reference to it: the available-skills block auto-omits it, and a
-    // user-supplied bootstrap that names it in prose is redacted here.
+    // user-supplied bootstrap that names it in prose is redacted here — or, under
+    // `--bootstrap-scope treatment`, withheld entirely.
     let skill_absent = opts.skills.map_or_else(
         || skill_path.is_none() && opts.staged_skill_slug.is_none(),
         <[ConditionSkill]>::is_empty,
     );
     let effective_bootstrap = effective_bootstrap(opts, skill_absent);
+
+    let skill_block = render_skill_block(
+        opts,
+        skill_path.as_deref(),
+        staged_skill_path.as_deref(),
+        &staged_skills,
+        effective_bootstrap.is_some(),
+    )?;
+
+    let overlay_files_block =
+        (!opts.neutral_prompt).then(|| render_overlay_files_block(&opts.files));
 
     let mut sections: Vec<String> = Vec::new();
     if let Some(boot) = &effective_bootstrap {
@@ -328,12 +334,6 @@ pub fn build_dispatch_task(opts: &DispatchTaskOpts) -> Result<DispatchTask, RunE
         plan_source: opts.plan_source.map(str::to_string),
         dispatch_prompt: sections.join(""),
     })
-}
-
-/// Truthiness for an optional string: `Some(non-empty)` — `None` and `""` are
-/// both falsy.
-fn is_truthy(s: Option<&str>) -> bool {
-    s.is_some_and(|s| !s.is_empty())
 }
 
 /// Filter the eval list to the `--only` / `--skip` subset (mutually exclusive).
@@ -526,6 +526,7 @@ pub fn build_manifest(
 mod tests {
     use super::*;
 
+    mod bootstrap_scope;
     mod conversation;
     mod guard_policy;
     mod neutral_prompt;

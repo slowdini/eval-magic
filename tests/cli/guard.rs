@@ -38,7 +38,7 @@ fn write_marker_in(
 ) -> std::path::PathBuf {
     let skills = root.join(namespace).join("skills");
     fs::create_dir_all(&skills).unwrap();
-    let marker = skills.join(".slow-powers-eval-guard.json");
+    let marker = skills.join(".write-guard.json");
     fs::write(
         &marker,
         serde_json::to_string(&serde_json::json!({
@@ -412,7 +412,7 @@ fn teardown_guard_removes_an_installed_opencode_plugin() {
     let tmp = TempDir::new().unwrap();
     let skills = tmp.path().join(".opencode").join("skills");
     fs::create_dir_all(&skills).unwrap();
-    let marker = skills.join(".slow-powers-eval-guard.json");
+    let marker = skills.join(".write-guard.json");
     fs::write(
         &marker,
         r#"{ "active": true, "allowedRoots": [], "expiresAt": "2999-01-01T00:00:00.000Z" }"#,
@@ -423,7 +423,7 @@ fn teardown_guard_removes_an_installed_opencode_plugin() {
     let plugin = plugins.join("slow-powers-eval-guard.js");
     fs::write(&plugin, "// staged plugin\n").unwrap();
     fs::write(
-        skills.join(".slow-powers-eval-guard-manifest.json"),
+        skills.join(".write-guard-manifest.json"),
         serde_json::to_string(&serde_json::json!({
             "created_at": "2026-07-23T00:00:00.000Z",
             "settings_path": plugin.to_string_lossy(),
@@ -496,11 +496,7 @@ fn teardown_guard_removes_installed_guard() {
         .success()
         .stdout(contains("Write guard removed"));
 
-    assert!(
-        !tmp.path()
-            .join(".claude/skills/.slow-powers-eval-guard.json")
-            .exists()
-    );
+    assert!(!tmp.path().join(".claude/skills/.write-guard.json").exists());
 }
 
 /// The guard hook fires on every PreToolUse in a dispatched session, so it

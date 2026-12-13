@@ -19,6 +19,7 @@ pub mod diff_scope;
 pub mod evidence;
 pub mod finalize;
 pub mod instrument;
+pub mod judge_files;
 pub mod judge_tasks;
 pub mod mutation_check;
 mod non_invocation_run;

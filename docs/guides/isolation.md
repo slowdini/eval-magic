@@ -287,7 +287,8 @@ non-empty list:
 
 With a list, `--skill` selects the eval owner: the member whose `evals/` directory supplies the
 definitions and overlay files, and whose name owns the workspace and promotion destination. The
-owner must appear in the list. `--stage-name` is unavailable because one override cannot name
+owner must appear in the list. A suite that belongs to no member, such as a whole-plugin suite,
+lives in its own directory instead; see "A suite outside every skill" below. `--stage-name` is unavailable because one override cannot name
 several staged skills. `--neutral-prompt` does work with a list: each member is staged under its
 own name.
 
@@ -337,6 +338,93 @@ The check compares resolved paths, so a symlinked route to a live directory is r
 direct one. Aliases are the ordinary case rather than an evasion: on macOS `$TMPDIR` sits under
 `/var`, itself a link to `/private/var`, so a dispatch that builds an absolute path from its own
 environment spells one directory a different way than the runner recorded it.
+
+## A suite outside every skill
+
+A list in `skill_name` still needs an owner: the member whose `evals/` directory holds the suite. A
+suite for a whole plugin belongs to no single member. Keep it in its own directory, beside the
+skills rather than inside one, and name it with `--evals-dir`:
+
+```text
+plugin-repo/
+├── skills/
+│   ├── review-workflow/       SKILL.md, plus evals/ for its own per-skill suite
+│   └── review-verification/
+└── evals/
+    └── plugin/                evals.json, overlay files, calibration/, baseline/
+```
+
+```sh
+eval-magic run --skill-dir skills --evals-dir evals/plugin
+```
+
+`--evals-dir` needs `--skill-dir` and excludes `--skill`. `--skill-dir` supplies the skills, the
+suite's `skill_name` is the whole treatment, one name or a list, and no member owns the suite.
+Every other skill in `--skill-dir` is ambient in both arms, as in any `--skill-dir` run. Each
+skill's own `evals/` is still never staged.
+
+The suite directory takes the place of a skill's `evals/` everywhere a suite is read:
+
+- Every relative path the suite declares resolves against it: overlay `files` and `files_root`,
+  `setup_files`, `starting_state` files, `plan_source`, mutation sources and a relative
+  `codebase.path`. `setup` and `baseline_check` commands get it as `EVAL_MAGIC_EVALS_DIR`. See
+  `eval-magic docs codebase`.
+- `run` freezes a copy of it at `.suite/` in the iteration, beside `.skills/`, without its
+  `calibration/`. Overlays come from that copy, and `grade` reads everything but `assertions` and
+  `skill_should_trigger` from it, just as it reads a skill copy's `evals/`. Assertions still come
+  from the live `<evals-dir>/evals.json`.
+- `calibrate` reads its fixtures from `<evals-dir>/calibration/`, and `promote-baseline` writes to
+  `<evals-dir>/baseline`.
+- The suite names the workspace namespace: its directory name plus a digest of its path, such as
+  `plugin-1a2b3c4d`, so two suites named `plugin`, or a suite and a skill named `plugin`, keep
+  separate iterations.
+
+The records name the suite, never a skill. `conditions.json`, each `run.json` and `benchmark.json`
+carry `skill_source.suite`: the suite's name, path, revision and `dirty` state. Uncommitted changes
+under its `baseline/` and `calibration/` do not set `dirty`. `skill_source.eval_owner` is absent.
+For a list, `skill_source.skills` records every member, and the flattened fields describe the
+first one. `BASELINE.md` takes its title from the suite's name and adds an `Eval suite` row.
+
+Pass the same `--skill-dir` and `--evals-dir` to every later command. Each command `run` prints,
+and every command in `RUNBOOK.md`, carries both. `eval-magic validate --evals-dir
+evals/plugin` checks the suite; add `--skill-dir skills` to also check that every member it names
+is a skill there. `snapshot` with the same two flags captures every member for a `--mode revision`
+run.
+
+A suite inside a skill directory but outside that skill's `evals/` is refused: staging copies
+everything else in the skill into the task environment, where the agent could read every assertion.
+
+To compare a whole plugin with a session that has no plugin at all, add `--bootstrap-scope
+treatment`, described next.
+
+## Session-start context and its scope
+
+`eval-magic run --bootstrap <file>` inlines a Markdown file at the top of a dispatch prompt,
+inside a `<session-start-context>` block, standing in for what a SessionStart hook would inject.
+By default (`--bootstrap-scope all`) every condition receives it. A condition that does not load
+the treatment receives a copy with each treatment skill's bullet removed (a line such as
+``* **`my-skill`**`` and its indented continuation lines); any other text about the treatment
+still reaches that arm.
+
+When the file belongs to the treatment, the control should not see it at all. A whole-plugin eval
+is the usual case: its bootstrap is the plugin's own session-start text, and its control is
+meant to have no plugin. Delivering the file to that control makes it a partial plugin run, and
+the control shifts every time the bootstrap is revised. `--bootstrap-scope treatment` gives the
+file only to conditions that load the treatment skill set:
+
+| Mode | Gets the bootstrap under `--bootstrap-scope treatment` |
+| --- | --- |
+| `new-skill` | `with_skill` only |
+| `revision` | `old_skill` and `new_skill`, since each loads a version of the treatment |
+
+A condition without the treatment then carries no `<session-start-context>` block, and its prompt
+reads exactly as a run without `--bootstrap` would build it, including the `No skill is loaded.`
+line when it has no inventory. The scope works with `--neutral-prompt`, with a multi-skill
+treatment and with `--no-stage`, where the treatment is inlined rather than staged.
+
+`conditions.json` records `bootstrap_scope` (`all` or `treatment`) whenever the run had a
+bootstrap, and `promote-baseline` adds a `Bootstrap scope` row to `BASELINE.md`. A run without
+`--bootstrap` records neither; `--bootstrap-scope` without `--bootstrap` is rejected.
 
 ## Neutral dispatch prompt
 
@@ -412,18 +500,21 @@ That closes the routes by which a path reaches the agent: `pwd`, the `Task envir
 first message (`.eval-magic-outputs/task/dispatch-prompt.txt`), `git config` and `git reflog` name
 nothing about the arm or the skill.
 
-Cell directories, where a judge's evidence, verdict and artifact paths live, are named by the same
-key: `eval-<id>/<key>/`. To open one by hand, take its path from `dispatch.json`
-(`tasks[].run_record_path`) or the key from `conditions.json`.
+Cell directories, where a judge's evidence and verdicts are kept, are named by the same key:
+`eval-<id>/<key>/`. To open one by hand, take its path from `dispatch.json`
+(`tasks[].run_record_path`) or the key from `conditions.json`. A judge does not run in one: it runs
+from a scratch directory of its own that holds copies of the cell's judge files.
 
-It does not stop the agent reading further up. The write guard blocks writes, not reads, so a
-dispatch or a judge that lists the parents of its working directory finds the skill's directory in
-the workspace root. `<workspace>/<skill>/iteration-N/` holds `conditions.json`, which maps each key
-to its condition, along with `dispatch.json` and the skill copy (without its calibration fixtures);
-a judge's working directory is that iteration directory. The workspace root is named for the skills
-directory plus a digest, so a skills directory named after one skill carries that name into the
-root. Keys are a stable digest of the skill, the iteration and the condition, not a secret. Closing
-these reads takes read denial in the harness sandbox, which eval-magic does not provide.
+It does not stop the agent reading further up. The write guard blocks an agent's writes, not its
+reads, and no judge runs under it, so a dispatch or a judge that lists the parents of its working
+directory finds the skill's directory in the workspace root. `<workspace>/<skill>/iteration-N/`
+holds `conditions.json`, which maps each key to its condition, along with `dispatch.json` and the
+skill copy (without its calibration fixtures). A judge's working directory is
+`<workspace>/.judges/<scope>/j<hash>/`, which holds none of those files; see "What a judge can
+read" in `eval-magic docs judging`. The workspace root is named for the skills directory plus a
+digest, so a skills directory named after one skill carries that name into the root. Keys are a
+stable digest of the skill, the iteration and the condition, not a secret. Closing these reads
+takes read denial in the harness sandbox, which eval-magic does not provide.
 
 The staged skill's directory name is built from the iteration, the condition's key and the skill's
 name, never the condition's name. Which arm an environment belongs to is still inferable from what

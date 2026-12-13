@@ -10,7 +10,7 @@ pub mod evals;
 mod evals_guard_tests;
 pub mod schema;
 
-pub use batch::{FileOutcome, ValidationReport, validate_all, validate_one};
+pub use batch::{FileOutcome, ValidationReport, validate_all, validate_one, validate_suite};
 pub use error::ValidationError;
 pub use evals::validate_evals_config;
 pub use schema::{SchemaName, validate_against_schema};

@@ -401,3 +401,39 @@ fn a_glob_under_an_out_of_root_directory_is_denied_with_that_directory() {
     assert_eq!(denial.reason, RM_REASON);
     assert_eq!(denial.resolved_targets, vec!["/private/tmp".to_string()]);
 }
+
+/// Shell reserved words (`then`, `do`, `!`, `{`, …) introduce a compound
+/// command's body. The segment's first word is then the reserved word, so the
+/// classifier must step past it to reach the mutator.
+#[test]
+fn reserved_words_before_a_mutator_do_not_hide_it() {
+    for (command, reason) in [
+        ("if test -f a; then cp a /outside/b; fi", CP_REASON),
+        ("for f in x; do rm /outside/f; done", RM_REASON),
+        (
+            "if test -f a; then true; else cp a /outside/b; fi",
+            CP_REASON,
+        ),
+        (
+            "if false; then true; elif true; then cp a /outside/b; fi",
+            CP_REASON,
+        ),
+        ("! cp a /outside/b", CP_REASON),
+        ("{ cp a /outside/b; }", CP_REASON),
+        ("while true; do mkdir /outside/d; done", MKDIR_REASON),
+        ("until false; do touch /outside/f; done", TOUCH_REASON),
+        ("if cp a /outside/b; then true; fi", CP_REASON),
+        ("then sudo cp a /outside/b", CP_REASON),
+    ] {
+        assert_eq!(
+            classify(command).map(|denial| denial.reason),
+            Some(reason),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn reserved_words_before_an_in_root_mutator_stay_allowed() {
+    assert_eq!(classify("if true; then cp a b; fi"), None);
+}

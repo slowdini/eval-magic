@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::core::ToolInvocation;
 
+use super::JUDGE_RUN_RECORD_FILE;
 use super::bounds::{Rendered, bounded_excerpt, bounded_fenced, excerpt_keeping};
 
 /// The lowest ceiling, in bytes of a result's own text, that a tool result is shortened to.
@@ -13,8 +14,8 @@ const RESULT_FLOOR: usize = 256;
 const ARGUMENT_FLOOR: usize = 1_024;
 /// A ceiling no field reaches.
 const NOT_CUT: usize = usize::MAX;
-/// Names the complete run record in a marker. A full path would count against the floors.
-const RUN_RECORD: &str = "run.json";
+/// Names the judge-facing run record in a marker. A full path would count against the floors.
+const RUN_RECORD: &str = JUDGE_RUN_RECORD_FILE;
 
 /// Max-min fair division: every consumer gets `min(demand, equal share of what is left)`,
 /// smallest demands first. The sum never exceeds `available`; one consumer cannot starve another.
@@ -752,7 +753,7 @@ mod tests {
             "the 300-byte result stays whole"
         );
         assert!(rendered.content.contains(
-            "bytes omitted from the middle; full text: run.json, tool_invocations ordinal 0, result"
+            "bytes omitted from the middle; full text: judge-run.json, tool_invocations ordinal 0, result"
         ));
         assert!(rendered.content.contains("R0BEGIN") && rendered.content.contains("R0END"));
         assert!(rendered.content.contains("R1BEGIN") && rendered.content.contains("R1END"));
@@ -825,7 +826,7 @@ mod tests {
         assert!(
             rendered
                 .content
-                .contains("of 200); full text: run.json, tool_invocations")
+                .contains("of 200); full text: judge-run.json, tool_invocations")
         );
         let header = rendered
             .content

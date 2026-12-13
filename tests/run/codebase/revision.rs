@@ -91,6 +91,8 @@ fn revision_mode_provisions_both_arms_from_the_cached_codebase() {
         .assert()
         .success();
     let baseline = read_str(&skill_dir.join("mr-review/evals/baseline/BASELINE.md"));
-    assert!(baseline.contains(&wire_path(&origin)), "{baseline}");
+    // The codebase is a local directory, so the promoted record names it by placeholder.
+    assert!(baseline.contains("| Codebase | <codebase>"), "{baseline}");
+    assert!(!baseline.contains(&wire_path(&origin)), "{baseline}");
     assert!(baseline.contains(&revision[..7]), "{baseline}");
 }

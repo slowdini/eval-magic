@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 mod calibration;
 mod codebase;
+mod evals_dir;
 mod overwrite;
 
 fn repo_root() -> &'static Path {
@@ -216,6 +217,23 @@ fn docs_isolation_documents_the_neutral_prompt() {
 }
 
 #[test]
+fn docs_isolation_documents_the_bootstrap_scope() {
+    skill_eval()
+        .args(["docs", "isolation"])
+        .assert()
+        .success()
+        .stdout(contains("## Session-start context and its scope"))
+        .stdout(contains("--bootstrap-scope treatment"))
+        .stdout(contains("bootstrap_scope"));
+
+    let help = skill_eval().args(["run", "--help"]).assert().success();
+    let help = String::from_utf8_lossy(&help.get_output().stdout).into_owned();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("--bootstrap-scope <SCOPE>"), "{help}");
+    assert!(help.contains("[possible values: all, treatment]"), "{help}");
+}
+
+#[test]
 fn docs_isolation_explains_nested_codex_sandboxes_and_remedies() {
     skill_eval()
         .args(["docs", "isolation"])
@@ -300,6 +318,7 @@ fn docs_judging_keeps_bundle_bounds_truncation_and_retention_contract() {
         .stdout(contains("truncated"))
         .stdout(contains("untrusted"))
         .stdout(contains("read-only"))
+        .stdout(contains("No judge runs under the write guard"))
         .stdout(contains("\"samples\": 10"))
         .stdout(contains("--judge-samples"))
         .stdout(contains("6 / 10"))
@@ -324,6 +343,7 @@ fn docs_judging_keeps_bundle_bounds_truncation_and_retention_contract() {
         .stdout(contains("Which evals.json grade reads"))
         .stdout(contains("evals/evals.json"))
         .stdout(contains("skill_should_trigger"))
+        .stdout(contains("__skill_invocation_observed"))
         .stdout(contains("assertion_source"))
         .stdout(contains("eval-magic grade --overwrite"))
         .stdout(contains("exact `run.json` digest"))
@@ -401,7 +421,8 @@ fn assertions_guide_is_reachable_from_the_commands_that_grade_assertions() {
         .args(["docs", "assertions"])
         .assert()
         .success()
-        .stdout(contains("EVAL_MAGIC_OUTPUTS_DIR"));
+        .stdout(contains("EVAL_MAGIC_OUTPUTS_DIR"))
+        .stdout(contains("EVAL_MAGIC_DIFF_SCOPE"));
 }
 
 #[test]
@@ -596,7 +617,7 @@ fn readme_is_a_concise_first_run_path() {
     }
 
     assert!(
-        readme.lines().count() <= 175,
+        readme.lines().count() <= 180,
         "README should hand detail to shipped docs instead of duplicating it"
     );
     assert!(!readme.contains("## Harnesses"));

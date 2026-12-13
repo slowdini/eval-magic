@@ -11,10 +11,12 @@ verdict with that level. It is repeatable, so run it again after every rubric ed
 
 ## The fixture file
 
-Each fixture is one JSON file in `<skill>/evals/calibration/`. Every `*.json` file directly in that
-directory is a fixture, its file name without `.json` is its id, and anything else there is
-ignored. This fixture, saved as `level-1-vague.json`, expects the `finds-defect` rubric above to
-award level 1:
+Each fixture is one JSON file in `<skill>/evals/calibration/`, or in `<evals-dir>/calibration/` for
+a suite given by `--evals-dir`. Every `*.json` file directly in that directory is a fixture, its
+file name without `.json` is its id, and anything else there is ignored. A `*.json` symlink is
+followed when it resolves inside that directory; one that resolves outside it is reported as a
+fixture problem. The directory itself may be a link. This fixture, saved as `level-1-vague.json`,
+expects the `finds-defect` rubric above to award level 1:
 
 ```json
 {
@@ -82,9 +84,10 @@ The judge reads the same evidence bundle and prompt as in `grade`, built from th
 | Task prompt | The eval's `prompt`, from the live `evals.json`. |
 | Final message | The fixture's `final_message`. |
 | Changed files and patch | The file list, counts and patch of `patch_file`, with the counts read from the patch's own headers. Without `patch_file`, an explicit empty diff: 0 files, +0/-0 lines. |
-| Tool summary | The fixture's `tool_invocations`, or none. |
-| Conversation and plan | None. The bundle says it is a one-shot run. |
-| Timing and tokens | `unavailable`. |
+| Tool summary | The fixture's `tool_invocations`, or none, numbered from 1 in the order written. |
+| Conversation | One round built from the eval's `prompt`, the fixture's tool calls and its `final_message`, with status `completed` and no followups. It is built for the judge, not recorded from a run. |
+| Codebase | The `Codebase:` line a real run's bundle carries, from the codebase `conditions.json` recorded for the eval. Absent when the eval has none. The fixture's patch is not checked against that codebase. |
+| Declared files | The eval's `files`, listed in `judge-run.json` as in a real run. |
 | Raw outputs | Omitted. |
 
 The patch's files keep the patch's order. `hunks` is the number of `@@` headers the patch holds, so
@@ -92,11 +95,21 @@ at the usual three lines of context it can be lower than the zero-context count 
 reports. A patch over 1 MiB is cut at the cap a real run's patch is cut at and flagged as truncated,
 and the counts still cover all of it.
 
-Two differences from a real run are worth knowing. The artifact paths in the bundle contain
-`calibration`, which a real run's do not; the word is the same for every fixture, so it says nothing
-about the level. And a fixture is always judged as a one-shot run, so an eval that declares turns, a
-responder, or plan mode is judged without that conversation or plan, and `calibrate` warns once for
-each such eval.
+### What still differs
+
+A judge that reads a calibration bundle closely can notice these differences from a real run's.
+None is hidden from it:
+
+- A fixture is judged as a one-round run. An eval that declares turns, a responder, or plan mode is
+  judged without them, and `calibrate` warns once for each such eval.
+- The bundle has no `Final contents of modified files` section: a fixture supplies a patch, not the
+  files it produced.
+- The object ids are placeholders: the base, head and tree in `diff-scope.json` are all zeros, and
+  the `index` lines of a hand-written patch name no real blobs. The patch's hunks carry the usual
+  three lines of context, so its `hunks` count can be lower than the zero-context count a real run
+  reports.
+- A fixture has one round and one diff, however many a real run of the eval would have.
+- Its tool calls are hand-written.
 
 ## Run it
 
@@ -109,8 +122,9 @@ select the iteration. It must be a prepared one: run `eval-magic run` first. Dis
 grading are not required. `calibrate` judges through the harness descriptor, `agent_env`, judge
 model and judge samples the iteration froze, so its judges run as the campaign's judges do. An
 assertion's own `model` and `samples` still take precedence, as in `grade`. Assertions and prompts
-come from the live `evals.json`, and fixtures from the live `<skill>/evals/calibration/`, never from
-the copy `run` made, so an edited rubric is judged as edited.
+come from the live `evals.json`, and fixtures from the live `<skill>/evals/calibration/` (or
+`<evals-dir>/calibration/`), never from the copy `run` made, so an edited rubric is judged as
+edited.
 
 `--dry-run` writes the prompts and `judge-tasks.json`, prints how many judge calls the plan holds
 and which levels and rubrics have no fixture, and stops before any judge runs. It leaves an earlier
@@ -184,9 +198,15 @@ prompts and verdicts. Nothing is written to the iteration's `eval-*` directories
 `promote-baseline` never copies the directory. `teardown` deletes it, even from an iteration it
 keeps. A removed or renamed fixture leaves its old cell there until `teardown`; nothing reads it.
 
+A judge runs from its own directory under `<workspace>/.judges/`, exactly as in a real run: a copy
+of its cell's judge files and of its prompt, removed once the verdict is copied to the cell's
+`judge-responses/`. Neither the directory nor the files in it are named for calibration or a
+fixture. See "What a judge can read" in `eval-magic docs judging`.
+
 Cell names are opaque hashes, so a path a judge can see never carries a fixture name; the report
 maps each fixture to its cell. `run` leaves `evals/calibration/` out of the skill copy it puts in
-the iteration (`.skills/<skill>/`), so no fixture and no `expected_points` is in the iteration
+the iteration (`.skills/<skill>/`), and `calibration/` out of a standalone suite's copy (`.suite/`),
+so no fixture and no `expected_points` is in the iteration
 directory. An iteration made by an older eval-magic still holds them until `teardown`.
 
 ## Reuse, limits and cost
@@ -194,6 +214,7 @@ directory. An iteration made by an older eval-magic still holds them until `tear
 A verdict already on disk is kept only when its prompt is byte-equal to the new one, so an edited
 rubric, fixture, patch or bundle is judged again. `--overwrite` judges every fixture again.
 
-Fixtures are one-shot: no conversation, plan or timing. A patch shows hunks, not whole files, and
-the final contents of modified files that a real run's bundle can carry are not supplied. Every
-verdict is a judge call, billed like any other, so run `--dry-run` first to see the count.
+A fixture is judged as a one-round run, with a conversation built for the judge. A patch shows
+hunks, not whole files, and the final contents of modified files that a real run's bundle can carry
+are not supplied. Every verdict is a judge call, billed like any other, so run `--dry-run` first to
+see the count.

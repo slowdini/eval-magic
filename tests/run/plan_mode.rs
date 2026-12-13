@@ -131,6 +131,7 @@ fn the_run_plan_names_each_plan_mode_shape() {
 // user text it must have received. Pointed at a responder prompt it copies a
 // canned verdict into place instead, the way the responder tests do.
 
+use eval_magic::core::layout;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -162,6 +163,10 @@ if [ "$label" != "initial" ]; then
   if [ -f "$rounds/$label.prompt" ]; then
     [ "$prompt" = "$(cat "$rounds/$label.prompt")" ] || exit 45
   fi
+fi
+if [ -f "$rounds/$label.planfile" ]; then
+  mkdir -p "$HOME/.claude/plans"
+  cat "$rounds/$label.planfile" > "$HOME/.claude/plans/pricing-cache.md"
 fi
 sed "s#@HOME@#$HOME#g" "$rounds/$label.jsonl" > "$outputs/$events"
 "#,
@@ -363,6 +368,140 @@ fn a_presented_plan_is_approved_and_the_session_continues_in_act_mode() {
         !outputs.join("turn-3").exists(),
         "a one-shot eval ends after the act round"
     );
+}
+
+/// `grade` copies the plan a plan-mode run saved into the cell as `plan.md`, so the judge finds it
+/// in its own directory. The judge-facing record and the bundle name that file, never the path
+/// inside the task environment; `run.json` keeps that path.
+#[test]
+fn a_plan_mode_run_hands_the_judge_its_plan_as_a_cell_file() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd, rounds) = prepare(tmp.path(), ONE_PLAN_EVAL, "claude-code", &[]);
+    let plan = "1. Fix add()\n2. Add a regression test\n";
+    round(&rounds, "initial", "plan", None, &plan_write_events(plan));
+    round(
+        &rounds,
+        "resume-2",
+        "bypassPermissions",
+        Some(APPROVAL),
+        &edit_events("Done."),
+    );
+    dispatch(&skill_dir, &cwd, "claude-code", tmp.path()).success();
+    let (task, _) = conversation_of(&cwd);
+    let outputs = Path::new(task["outputs_dir"].as_str().unwrap());
+
+    for command in ["ingest", "grade"] {
+        skill_eval()
+            .current_dir(&cwd)
+            .args([command, "--skill-dir"])
+            .arg(&skill_dir)
+            .args([
+                "--skill",
+                "mr-review",
+                "--iteration",
+                "1",
+                "--harness",
+                "claude-code",
+            ])
+            .assert()
+            .success();
+    }
+
+    let condition = task["condition"].as_str().unwrap();
+    let cell = layout::cell_dir(&iteration_dir(&cwd), "plan-first", condition);
+    assert_eq!(read_str(&cell.join("plan.md")), plan);
+    assert_eq!(
+        read_str(&cell.join("plan.md")),
+        read_str(&outputs.join("plan.md"))
+    );
+    let judge_record = read_json(&cell.join("judge-run.json"));
+    assert_eq!(
+        judge_record["conversation"]["plan"]["artifact_path"],
+        "plan.md"
+    );
+    let run_record = read_json(&cell.join("run.json"));
+    assert_eq!(
+        run_record["conversation"]["plan"]["artifact_path"],
+        wire_path(&outputs.join("plan.md")),
+        "run.json keeps the runner's path"
+    );
+    let bundle = read_str(&cell.join("judge-evidence.md"));
+    assert!(bundle.contains("- Complete plan: plan.md"), "{bundle}");
+    assert!(bundle.contains("2. Add a regression test"), "{bundle}");
+    // The agent's own tool calls name paths it saw (its home directory); the plan's location is
+    // the one thing the bundle must not add.
+    assert!(
+        !bundle.contains(&*outputs.to_string_lossy()),
+        "the bundle names no path of the task environment: {bundle}"
+    );
+    assert!(
+        !bundle.contains(&format!("{}plan.md", std::path::MAIN_SEPARATOR)),
+        "no path leads to the plan: {bundle}"
+    );
+}
+
+/// Claude Code leaves each plan it presents in the operator's plans directory.
+/// `dispatch` removes the files the task's own tool calls created and nothing
+/// else; `outputs/plan.md` keeps the plan.
+fn assert_only_the_task_plan_file_is_removed(home: &Path, task: &Value, plan: &str) {
+    let plans = home.join(".claude").join("plans");
+    assert!(
+        !plans.join("pricing-cache.md").exists(),
+        "the plan file the task created is removed"
+    );
+    assert_eq!(
+        read_str(&plans.join("operator.md")),
+        "the operator's own plan",
+        "a file the task did not create stays"
+    );
+    let outputs = Path::new(task["outputs_dir"].as_str().unwrap());
+    assert_eq!(read_str(&outputs.join("plan.md")), plan);
+}
+
+fn seed_operator_plan(home: &Path) {
+    let plans = home.join(".claude").join("plans");
+    fs::create_dir_all(&plans).unwrap();
+    fs::write(plans.join("operator.md"), "the operator's own plan").unwrap();
+}
+
+#[test]
+fn a_plan_file_the_task_created_is_removed_when_the_task_ends() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd, rounds) = prepare(tmp.path(), ONE_PLAN_EVAL, "claude-code", &[]);
+    seed_operator_plan(tmp.path());
+    let plan = "1. Fix add()\n2. Add a regression test\n";
+    round(&rounds, "initial", "plan", None, &plan_write_events(plan));
+    fs::write(rounds.join("initial.planfile"), plan).unwrap();
+    round(
+        &rounds,
+        "resume-2",
+        "bypassPermissions",
+        Some(APPROVAL),
+        &edit_events("Done."),
+    );
+
+    dispatch(&skill_dir, &cwd, "claude-code", tmp.path()).success();
+
+    let (task, conversation) = conversation_of(&cwd);
+    assert_eq!(conversation["status"], "completed", "{conversation}");
+    assert_only_the_task_plan_file_is_removed(tmp.path(), &task, plan);
+}
+
+#[test]
+fn a_plan_only_eval_removes_the_plan_file_it_created_too() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = ONE_PLAN_EVAL.replace("\"plan_mode\": true", "\"plan_mode\": \"plan_only\"");
+    let (skill_dir, cwd, rounds) = prepare(tmp.path(), &evals, "claude-code", &[]);
+    seed_operator_plan(tmp.path());
+    let plan = "1. Add an LRU in pricing.py\n";
+    round(&rounds, "initial", "plan", None, &plan_write_events(plan));
+    fs::write(rounds.join("initial.planfile"), plan).unwrap();
+
+    dispatch(&skill_dir, &cwd, "claude-code", tmp.path()).success();
+
+    let (task, conversation) = conversation_of(&cwd);
+    assert_eq!(conversation["status"], "completed", "{conversation}");
+    assert_only_the_task_plan_file_is_removed(tmp.path(), &task, plan);
 }
 
 /// With no plan file written and no responder to ask, the planning round's
@@ -708,9 +847,8 @@ fn the_write_guard_allows_the_declared_plan_file_root() {
         .assert()
         .success();
 
-    let marker = read_json(
-        &cli_env_dir(&cwd, "g1", "with_skill").join(".claude/skills/.slow-powers-eval-guard.json"),
-    );
+    let marker =
+        read_json(&cli_env_dir(&cwd, "g1", "with_skill").join(".claude/skills/.write-guard.json"));
     let roots: Vec<String> = marker["allowedRoots"]
         .as_array()
         .unwrap()

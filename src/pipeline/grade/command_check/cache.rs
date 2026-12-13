@@ -27,11 +27,11 @@ pub(super) fn definition_digest(check: &AssertionCommandCheck) -> String {
 /// error injection would raise.
 pub(super) fn setup_digest(
     check: &AssertionCommandCheck,
-    skill_dir: &Path,
+    evals_dir: &Path,
 ) -> Result<String, PipelineError> {
     let mut buffer = Vec::new();
     for relative in check.setup_files.as_deref().unwrap_or(&[]) {
-        let source = resolve_setup_source(relative, skill_dir)?;
+        let source = resolve_setup_source(relative, evals_dir)?;
         absorb_entry(&mut buffer, relative, &source)?;
     }
     Ok(crate::core::fs::fnv1a_hex(&buffer))

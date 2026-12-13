@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use assert_cmd::Command;
 use serde_json::{Value, json};
 
-pub const STAGED_MANIFEST: &str = ".slow-powers-eval-manifest.json";
+pub const STAGED_MANIFEST: &str = ".skills-manifest.json";
 pub const DEFAULT_EVALS: &str = r#"{ "skill_name": "mr-review", "evals": [ { "id": "e1", "prompt": "review this MR", "expected_output": "a review" } ] }"#;
 pub const RUNNER_READY_NO_RESUME_DESCRIPTOR: &str = r#"label = "cool-custom-harness"
 
@@ -206,6 +206,45 @@ pub fn fixture(args: &[&str]) -> String {
         command.push_str(&format!(" \"{arg}\""));
     }
     command
+}
+
+/// A judge command that records where it ran and what it found there before it answers: its
+/// working directory and the listing of that directory go to `cwd.txt` and `files.txt` in the
+/// judge's capture directory, then `verdict` goes to `verdict.json` in the working directory. The
+/// trailing `:` names the two paths a role template must reference besides `<outputs_dir>`; the
+/// builtin ignores the words it expands to.
+pub fn probing_judge_command(verdict: &str) -> String {
+    format!(
+        "{} && {} && {} && : <eval-root> <dispatch_prompt_path>",
+        fixture(&["--emit-cwd", "--write", "<outputs_dir>/cwd.txt"]),
+        fixture(&["--list-dir", ".", "--write", "<outputs_dir>/files.txt"]),
+        fixture(&["--text", verdict, "--write", "verdict.json"]),
+    )
+}
+
+/// What a judge's working directory holds before the judge writes anything, for the cell at
+/// `cell`, sorted: the bundle, the judge-facing run record, the diff metrics and each patch they
+/// name, the plan of a plan-mode run (those the cell has), and the copy of the prompt.
+pub fn judge_directory_files(cell: &Path) -> Vec<String> {
+    let mut names = vec![
+        "judge-evidence.md".to_string(),
+        "judge-run.json".to_string(),
+        "diff-scope.json".to_string(),
+    ];
+    let scope = cell.join("diff-scope.json");
+    if scope.is_file() {
+        for diff in read_json(&scope)["diffs"].as_array().unwrap() {
+            names.push(diff["patch"]["path"].as_str().unwrap().to_string());
+        }
+    } else {
+        names.push("diff.patch".to_string());
+    }
+    names.push("plan.md".to_string());
+    names.retain(|name| cell.join(name).exists());
+    names.push("prompt.txt".to_string());
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Swap the dispatch `exec_template` in the frozen `dispatch.json` a run wrote.

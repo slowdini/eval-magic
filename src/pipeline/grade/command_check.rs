@@ -17,8 +17,8 @@ use crate::core::{
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::grade::instrument::GradingInstrument;
 use crate::pipeline::grade::runner_checks::{
-    COMMAND_CHECK, CheckKind, CheckSummary, ReadyTask, RunnerCheck, grade_tasks, is_reusable,
-    persist_result, run_check_command, validate_assertion_id,
+    COMMAND_CHECK, CheckKind, CheckLocation, CheckSummary, ReadyTask, RunnerCheck, grade_tasks,
+    is_reusable, persist_result, run_check_command, validate_assertion_id,
 };
 use crate::validation::SchemaName;
 
@@ -135,7 +135,14 @@ fn grade_command_check(
     let mut injection = Injection::default();
     let executed = injection
         .inject(check, setup_root, ready.eval_root)
-        .and_then(|()| execute_command_check(check, ready.eval_root, ready.outputs_dir));
+        .and_then(|()| {
+            execute_command_check(
+                check,
+                ready.eval_root,
+                ready.outputs_dir,
+                ready.diff_scope_path.as_deref(),
+            )
+        });
     // Restore on every outcome, then report the check's own error first.
     let restored = injection.restore();
     let mut result = executed?;
@@ -157,14 +164,14 @@ fn grade_command_check(
     Ok(())
 }
 
-/// Resolve one `setup_files` entry to its source under `<skill_dir>/evals`.
+/// Resolve one `setup_files` entry to its source under the suite directory `evals_dir`.
 /// Injection and the cache digest share this, so they see the same files.
 pub(super) fn resolve_setup_source(
     relative: &str,
-    skill_dir: &Path,
+    evals_dir: &Path,
 ) -> Result<PathBuf, PipelineError> {
     validate_setup_relative("command_check setup path", relative)?;
-    let source = skill_dir.join("evals").join(relative);
+    let source = evals_dir.join(relative);
     if !source.exists() {
         return Err(PipelineError::Message(format!(
             "command-check setup file not found during grading: {}",
@@ -192,11 +199,11 @@ impl Injection {
     pub(super) fn inject(
         &mut self,
         check: &AssertionCommandCheck,
-        skill_dir: &Path,
+        evals_dir: &Path,
         eval_root: &Path,
     ) -> Result<(), PipelineError> {
         for relative in check.setup_files.as_deref().unwrap_or(&[]) {
-            let source = resolve_setup_source(relative, skill_dir)?;
+            let source = resolve_setup_source(relative, evals_dir)?;
             self.copy_entry(&source, &eval_root.join(relative))?;
         }
         Ok(())
@@ -311,12 +318,14 @@ pub(super) fn execute_command_check(
     assertion: &AssertionCommandCheck,
     eval_root: &Path,
     outputs_dir: &Path,
+    diff_scope_path: Option<&Path>,
 ) -> Result<CommandCheckResult, PipelineError> {
     validate_command_environment(assertion)?;
 
     let Some(matrix) = &assertion.matrix else {
         let env = assertion.env.clone().unwrap_or_default();
-        let cell = execute_command_check_cell(assertion, eval_root, outputs_dir, env)?;
+        let cell =
+            execute_command_check_cell(assertion, eval_root, outputs_dir, diff_scope_path, env)?;
         return Ok(CommandCheckResult {
             id: assertion.id.clone(),
             passed: cell.passed,
@@ -335,7 +344,9 @@ pub(super) fn execute_command_check(
 
     let cells = matrix_environments(assertion)
         .into_iter()
-        .map(|env| execute_command_check_cell(assertion, eval_root, outputs_dir, env))
+        .map(|env| {
+            execute_command_check_cell(assertion, eval_root, outputs_dir, diff_scope_path, env)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let passed_count = cells.iter().filter(|cell| cell.passed).count();
     let passed = passed_count == cells.len();
@@ -457,14 +468,18 @@ fn execute_command_check_cell(
     assertion: &AssertionCommandCheck,
     eval_root: &Path,
     outputs_dir: &Path,
+    diff_scope_path: Option<&Path>,
     env: BTreeMap<String, String>,
 ) -> Result<CommandCheckCellResult, PipelineError> {
     let run = run_check_command(
         &COMMAND_CHECK,
         &assertion.id,
         &assertion.command,
-        eval_root,
-        outputs_dir,
+        CheckLocation {
+            eval_root,
+            outputs_dir,
+            diff_scope_path,
+        },
         &env,
         Duration::from_secs(effective_timeout_seconds(assertion)),
     )?;

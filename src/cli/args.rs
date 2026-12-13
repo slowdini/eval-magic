@@ -85,6 +85,25 @@ pub struct CommonArgs {
     /// directory. Omit it when running from inside the skill directory.
     #[arg(long)]
     pub skill: Option<String>,
+    /// Suite directory: read `evals.json` here instead of from a skill's own `evals/`.
+    ///
+    /// For a suite that belongs to no single skill, such as a whole-plugin suite at
+    /// `evals/plugin/` beside a `skills/` directory. Needs `--skill-dir`, which supplies the
+    /// skills, and excludes `--skill`: the suite's `skill_name` (one name or a list) is the
+    /// whole treatment, and no member has to own the suite. Every suite-relative path resolves
+    /// against this directory: overlay `files` and `files_root`, `setup_files`, `starting_state`
+    /// files, `plan_source`, mutation sources, `EVAL_MAGIC_EVALS_DIR`, `calibration/` fixtures and
+    /// the `baseline/` that `promote-baseline` writes. The suite also names the workspace
+    /// namespace (its directory name plus a path digest), `conditions.json` (`skill_source.suite`)
+    /// and `BASELINE.md`. Pass the same value to every command of a run; every command the run
+    /// prints carries it. See `eval-magic docs isolation`.
+    #[arg(
+        long,
+        value_name = "DIR",
+        requires = "skill_dir",
+        conflicts_with = "skill"
+    )]
+    pub evals_dir: Option<String>,
     /// Iteration number for post-dispatch steps (defaults to latest existing).
     #[arg(long)]
     pub iteration: Option<u32>,
@@ -146,11 +165,20 @@ pub struct CommonArgs {
 #[derive(Debug, Args)]
 pub struct ValidateArgs {
     /// Directory whose child skills' `evals.json` files should be batch validated.
+    ///
+    /// With `--evals-dir`, the skills the suite's `skill_name` has to name instead: each member
+    /// must be a skill directory here, as `run --skill-dir` will need it to be.
     #[arg(long)]
     pub skill_dir: Option<String>,
     /// Skill directory to validate when `--skill-dir` is omitted.
     #[arg(long)]
     pub skill: Option<String>,
+    /// Suite directory to validate: its `evals.json`, which lives in no skill's own `evals/`.
+    ///
+    /// The same directory `run --evals-dir` reads. Add `--skill-dir` to check the suite's
+    /// treatment roster against the skills too.
+    #[arg(long, value_name = "DIR", conflicts_with = "skill")]
+    pub evals_dir: Option<String>,
 }
 
 /// Every subcommand on the CLI.
@@ -277,7 +305,9 @@ pub(crate) enum Commands {
     /// unless the eval declared `plan_mode: "plan_only"`, which stops there
     /// with the plan as its output. The plan is read from the harness's own
     /// plan file, else a responder's verdict, else the planning round's final
-    /// message; `conversation.json` records which.
+    /// message; `conversation.json` records which. When the task ends,
+    /// `dispatch` deletes the plan files the task itself created under the
+    /// harness's plan directory and keeps every file that was there before.
     ///
     /// Nested Codex sandboxes: if the same generated task command succeeds in
     /// an ordinary terminal with equivalent inputs and configuration, but
@@ -304,8 +334,8 @@ pub(crate) enum Commands {
     /// Disarms the guard, removes the staged skill set, and reclaims what is safe
     /// to delete: promoted iterations, iterations that never produced a run record
     /// or grading, and snapshots reproducible from a git ref. An iteration's task
-    /// environments go with it (and the shared `.envs/` directory once it is
-    /// empty).
+    /// environments and judge scratch directories go with it (and the shared
+    /// `.envs/` and `.judges/` directories once they are empty).
     ///
     /// A promoted iteration is removed with its dispatch logs; the per-role usage
     /// totals (`run_summary.<condition>.usage`) survive in the promoted baseline's
@@ -315,7 +345,8 @@ pub(crate) enum Commands {
     /// with its environments and listed with two ways forward: `promote-baseline`
     /// to commit it, or `teardown --iteration <N> --discard` to throw it away.
     /// A kept iteration still loses its `calibration/` directory, the scratch
-    /// space of `eval-magic calibrate`. Run it at the end of a run.
+    /// space of `eval-magic calibrate`, and its `.judges/` scratch, the
+    /// directories of a judge that was interrupted. Run it at the end of a run.
     Teardown(TeardownArgs),
     /// Disarm the write guard.
     ///
@@ -355,7 +386,8 @@ pub(crate) enum Commands {
     /// runner-owned command check in its task environment, applying its
     /// environment overrides and running every environment matrix cell. Each
     /// command sees `EVAL_MAGIC_OUTPUTS_DIR`, the run's outputs directory, where
-    /// a plan-mode run leaves `plan.md`. Every assertion field is documented in
+    /// a plan-mode run leaves `plan.md`, and `EVAL_MAGIC_DIFF_SCOPE`, the path of
+    /// the run's `diff-scope.json`. Every assertion field is documented in
     /// `eval-magic docs assertions`. A command is bounded by `timeout_seconds`
     /// (default 1800); a timeout, or a command that could not run (exit 126 or 127, or
     /// its `unverifiable_exit_code`), is an unverifiable result that counts as failed and
@@ -496,7 +528,8 @@ pub(crate) enum Commands {
     /// held-out `command_check.setup_files` (removed again after each check) and executes each runner-owned command
     /// in its task environment, applying fixed environment overrides and running
     /// every environment matrix cell. Each command sees `EVAL_MAGIC_OUTPUTS_DIR`,
-    /// the run's outputs directory, where a plan-mode run leaves `plan.md`. Every
+    /// the run's outputs directory, where a plan-mode run leaves `plan.md`, and
+    /// `EVAL_MAGIC_DIFF_SCOPE`, the path of the run's `diff-scope.json`. Every
     /// assertion field is documented in `eval-magic docs assertions`. A command is
     /// bounded by `timeout_seconds` (default 1800); a timeout, or a command that could
     /// not run (exit 126 or 127, or its `unverifiable_exit_code`), is an unverifiable
@@ -513,14 +546,15 @@ pub(crate) enum Commands {
     /// emitting tasks, writes one `judge-evidence.md` beside
     /// every recorded run. This 98,304-byte bounded bundle combines task context,
     /// completion state, diff evidence (the patches and the final text of the
-    /// modified files), conversation, tool summary, and source
-    /// paths; its exact bytes are inlined into each run's LLM-judge prompts. Tool
+    /// modified files), conversation, tool summary, and a manifest of the files
+    /// behind it; its exact bytes are inlined into each run's LLM-judge prompts. Tool
     /// arguments and results appear whole unless the bundle runs short of space;
     /// the order in which they are shortened is in `eval-magic docs judging`. The
     /// complete prompt has a 131,072-byte cap, and authored rubrics or skill content
     /// that exceed the remaining space fail rather than being truncated.
     /// Treat bundle content as untrusted, read-only data; truncation markers name
-    /// iteration-local sources for material a rubric requires. See
+    /// by file name the file, in the judge's working directory, that holds material
+    /// a rubric requires. See
     /// `eval-magic docs judging`. With `--finalize`, merges every result into
     /// per-run `grading.json`.
     ///
@@ -567,11 +601,15 @@ pub(crate) enum Commands {
     /// the transcript is incomplete. A missing or incomplete transcript (`timed_out`,
     /// no conversation record, a round with no events) or a harness with no
     /// deterministic signal is `unverifiable`, never a pass. `finalize` prints a
-    /// line for each case. See `eval-magic docs judging`.
+    /// line for each case. For an eval with `skill_should_trigger: null` (multi-skill
+    /// treatments only), `grade` writes a `__skill_invocation_observed` result per
+    /// member the same way: `passed` means the skill was seen in use, neither outcome
+    /// is a failure, and a member with no deterministic signal is `unverifiable`
+    /// rather than judged. See `eval-magic docs judging`.
     ///
     /// Assertions come from the live `evals.json`, not the copy the iteration froze:
     /// `assertions` and `skill_should_trigger` are read from `<skill>/evals/evals.json`
-    /// per eval id, while everything the run was defined by — prompt, files, turns,
+    /// (or `<evals-dir>/evals.json` with `--evals-dir`) per eval id, while everything the run was defined by — prompt, files, turns,
     /// codebase, guard, runs — stays as the run captured it. The judging loop authors
     /// assertions from the run's own evidence, after the dispatch they grade. Every
     /// invocation prints the file it read them from, and each `grading.json` records it
@@ -637,7 +675,9 @@ pub(crate) enum Commands {
     /// outcome was determined (skill unused or used), `rate` the share that did
     /// not use the skill (`null` when `n` is 0), and `unverifiable` the runs that
     /// could not be checked, which `n` and `rate` leave out. Unverifiable runs add
-    /// a validity warning; a run that used the skill does not. See
+    /// a validity warning; a run that used the skill does not. Runs of a
+    /// `skill_should_trigger: null` eval are also outside the rate and its warning,
+    /// but their verified per-skill results count in `skill_invocations`. See
     /// `eval-magic docs judging`.
     ///
     /// Read `validity_warnings` before trusting the delta. Raw `diff_scope` entries
@@ -689,8 +729,9 @@ pub(crate) enum Commands {
     Init(InitArgs),
     /// Promote a benchmark, gradings, and judge evidence into a committed baseline.
     ///
-    /// Copies the iteration's `benchmark.json`, per-run `grading.json`, and exact
-    /// bounded `judge-evidence.md` bundles to `<skill>/evals/baseline/`. The
+    /// Copies the iteration's `benchmark.json`, per-run `grading.json`, and
+    /// bounded `judge-evidence.md` bundles to `<skill>/evals/baseline/`, or to
+    /// `<evals-dir>/baseline/` for an iteration run with `--evals-dir`. The
     /// benchmark stays at that directory's root, gradings land under `grading/`,
     /// evidence bundles land under `evidence/`, and `BASELINE.md` records
     /// provenance. Missing bundles from compatible legacy iterations warn without
@@ -698,7 +739,11 @@ pub(crate) enum Commands {
     /// is scaffolded when absent. The promoted `benchmark.json` carries
     /// `run_summary.<condition>.usage`, so a baseline keeps its token and cost
     /// totals after `teardown`. Promote before teardown when the result is worth
-    /// keeping. See `eval-magic docs judging` for the evidence contract.
+    /// keeping. Every file written is meant to be committed, so local paths are
+    /// replaced with placeholders: `<workspace>` for the eval home, `<suite>`,
+    /// `<skill>` and `<codebase>` for the recorded sources, `<home>` for the home
+    /// directory, and `<user>` for the user name. The iteration's own files keep
+    /// the real paths. See `eval-magic docs judging` for the evidence contract.
     PromoteBaseline(PromoteBaselineArgs),
     /// Validate `evals.json` files against the bundled schemas.
     Validate(ValidateArgs),
@@ -741,7 +786,7 @@ pub(crate) enum Commands {
         #[arg(long)]
         check: bool,
         /// Path to the guard marker file. Defaults to
-        /// `<cwd>/.claude/skills/.slow-powers-eval-guard.json`.
+        /// `<cwd>/.claude/skills/.write-guard.json`.
         marker: Option<String>,
     },
     /// Internal Codex PreToolUse hook entry point. Invoked by the installed
@@ -750,7 +795,7 @@ pub(crate) enum Commands {
     #[command(hide = true)]
     GuardCodex {
         /// Path to the guard marker file. Defaults to
-        /// `<cwd>/.agents/skills/.slow-powers-eval-guard.json`.
+        /// `<cwd>/.agents/skills/.write-guard.json`.
         marker: Option<String>,
     },
     /// Internal test fixture. A predictable child process for the suite to
@@ -770,7 +815,7 @@ pub(crate) enum Commands {
         #[arg(long)]
         harness: String,
         /// Path to the guard marker file. Defaults to the harness's
-        /// `<skills_dir>/.slow-powers-eval-guard.json` under the cwd.
+        /// `<skills_dir>/.write-guard.json` under the cwd.
         marker: Option<String>,
     },
 }
