@@ -206,7 +206,10 @@ fn codex_dispatch_guidance_detaches_stdin_and_logs_stderr() {
     assert!(stdout.contains("--harness codex"), "{stdout}");
 
     let manifest = read_str(&iteration_dir(&cwd).join("dispatch-manifest.md"));
-    assert!(manifest.contains("codex --ask-for-approval never exec --cd <eval-root>"));
+    assert!(
+        manifest
+            .contains("codex --ask-for-approval never exec --skip-git-repo-check --cd <eval-root>")
+    );
     assert!(manifest.contains("--dangerously-bypass-hook-trust"));
     assert!(manifest.contains("</dev/null"));
     assert!(manifest.contains("codex-events.jsonl"));
@@ -237,7 +240,10 @@ fn codex_dispatch_guidance_includes_agent_model_when_provided() {
         .success();
     assert.success();
     let manifest = read_str(&iteration_dir(&cwd).join("dispatch-manifest.md"));
-    assert!(manifest.contains("codex --ask-for-approval never exec --cd <eval-root>"));
+    assert!(
+        manifest
+            .contains("codex --ask-for-approval never exec --skip-git-repo-check --cd <eval-root>")
+    );
     assert!(manifest.contains("-m gpt-5-mini"));
     assert!(manifest.contains("</dev/null"));
     assert!(manifest.contains("codex-events.jsonl"));
@@ -267,7 +273,10 @@ fn codex_dispatch_guidance_omits_hook_bypass_when_unguarded() {
         .success();
     assert.success();
     let manifest = read_str(&iteration_dir(&cwd).join("dispatch-manifest.md"));
-    assert!(manifest.contains("codex --ask-for-approval never exec --cd <eval-root>"));
+    assert!(
+        manifest
+            .contains("codex --ask-for-approval never exec --skip-git-repo-check --cd <eval-root>")
+    );
     assert!(manifest.contains("</dev/null"));
     assert!(!manifest.contains("--dangerously-bypass-hook-trust"));
 }
