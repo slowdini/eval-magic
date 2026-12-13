@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::core::fs::artifact_path;
-use crate::core::{ConversationEvent, RunRecord, TimingRecord};
+use crate::core::{ConversationEvent, RunRecord};
 use crate::pipeline::diff_scope::{
     ContentOmission, DiffKind, DiffRecord, DiffScopeRecord, FinalContent,
 };
@@ -83,6 +83,9 @@ struct DiffEvidence {
 /// The text of the bundle names every file by its bare name (the manifest, and the source in each
 /// truncation marker), because the judge reads it from a directory holding copies of them. Only
 /// [`EvidenceBundleRef::path`] is a path.
+///
+/// The bundle states no duration or token count. A judge does not need them, and a calibration
+/// fixture has neither, so a line reading `unavailable` for fixtures would set them apart from runs.
 pub fn build_evidence_bundle(
     run_record: &RunRecord,
     run_record_path: &Path,
@@ -105,16 +108,6 @@ pub fn build_evidence_bundle(
         None => vec![run_dir.join(PATCH_FILE)],
     };
 
-    let timing_path = run_dir.join("timing.json");
-    let timing: Option<TimingRecord> = if timing_path.exists() {
-        Some(serde_json::from_str(&fs::read_to_string(&timing_path)?)?)
-    } else {
-        None
-    };
-    let timing_metric = |pick: fn(&TimingRecord) -> Option<Option<i64>>| {
-        optional_number(timing.as_ref().and_then(|record| pick(record).flatten()))
-    };
-
     let accounting_reserve = evidence_accounting(EVIDENCE_BUNDLE_BYTE_LIMIT, false, false);
     let mut sections = vec![
         "# Judge evidence bundle".to_string(),
@@ -131,11 +124,6 @@ pub fn build_evidence_bundle(
                 .as_ref()
                 .map(|conversation| serialized_label(&conversation.status))
                 .unwrap_or_else(|| "one_shot".to_string())
-        ),
-        format!(
-            "- Timing: {} ms; tokens: {}",
-            timing_metric(|record| record.duration_ms),
-            timing_metric(|record| record.total_tokens)
         ),
     ];
     if let Some(codebase) = &run_record.codebase {
@@ -301,12 +289,6 @@ fn evidence_accounting(bytes: usize, fields_truncated: bool, bundle_cap_reached:
     format!(
         "- Evidence bytes: {bytes}\n- Evidence byte limit: {EVIDENCE_BUNDLE_BYTE_LIMIT}\n- Fields truncated: {fields_truncated}\n- Bundle cap reached: {bundle_cap_reached}"
     )
-}
-
-fn optional_number(value: Option<i64>) -> String {
-    value
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "unavailable".to_string())
 }
 
 fn serialized_label(value: &impl Serialize) -> String {

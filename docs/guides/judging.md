@@ -149,9 +149,7 @@ That task must not be resumed; build a fresh iteration.
 The bundle combines the evidence that establishes what the agent was asked to do, what it did, and
 what it changed:
 
-- run identity (eval, completion state, timing, and token counts) and codebase provenance. Timing
-  and token counts come from the cell's `timing.json` and read `unavailable` only when that file is
-  absent; a `timing.json` that cannot be parsed fails bundle construction instead
+- run identity (eval and completion state) and codebase provenance
 - an artifact manifest naming `judge-run.json`, `diff-scope.json`, and each captured patch
   (`diff.patch` is the environment's), plus `plan.md` when `grade` copied a plan into the cell and
   the raw harness outputs directory when it exists; an entry is omitted when its file or directory
