@@ -80,7 +80,7 @@ pub(super) fn plan_file_written(
 }
 
 /// The path a write-tool call targeted, when it lies under the plan root.
-fn plan_target<'a>(
+pub(super) fn plan_target<'a>(
     invocation: &'a ToolInvocation,
     root: &str,
     eval_root: &Path,
@@ -148,7 +148,7 @@ fn apply_edit(content: &mut String, edit: &Value) -> Option<()> {
 }
 
 /// Whether the harness reported the tool call as failed, so it changed nothing.
-fn rejected(invocation: &ToolInvocation) -> bool {
+pub(super) fn rejected(invocation: &ToolInvocation) -> bool {
     invocation
         .result
         .as_ref()

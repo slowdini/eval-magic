@@ -163,6 +163,10 @@ if [ "$label" != "initial" ]; then
     [ "$prompt" = "$(cat "$rounds/$label.prompt")" ] || exit 45
   fi
 fi
+if [ -f "$rounds/$label.planfile" ]; then
+  mkdir -p "$HOME/.claude/plans"
+  cat "$rounds/$label.planfile" > "$HOME/.claude/plans/pricing-cache.md"
+fi
 sed "s#@HOME@#$HOME#g" "$rounds/$label.jsonl" > "$outputs/$events"
 "#,
     )
@@ -363,6 +367,70 @@ fn a_presented_plan_is_approved_and_the_session_continues_in_act_mode() {
         !outputs.join("turn-3").exists(),
         "a one-shot eval ends after the act round"
     );
+}
+
+/// Claude Code leaves each plan it presents in the operator's plans directory.
+/// `dispatch` removes the files the task's own tool calls created and nothing
+/// else; `outputs/plan.md` keeps the plan.
+fn assert_only_the_task_plan_file_is_removed(home: &Path, task: &Value, plan: &str) {
+    let plans = home.join(".claude").join("plans");
+    assert!(
+        !plans.join("pricing-cache.md").exists(),
+        "the plan file the task created is removed"
+    );
+    assert_eq!(
+        read_str(&plans.join("operator.md")),
+        "the operator's own plan",
+        "a file the task did not create stays"
+    );
+    let outputs = Path::new(task["outputs_dir"].as_str().unwrap());
+    assert_eq!(read_str(&outputs.join("plan.md")), plan);
+}
+
+fn seed_operator_plan(home: &Path) {
+    let plans = home.join(".claude").join("plans");
+    fs::create_dir_all(&plans).unwrap();
+    fs::write(plans.join("operator.md"), "the operator's own plan").unwrap();
+}
+
+#[test]
+fn a_plan_file_the_task_created_is_removed_when_the_task_ends() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd, rounds) = prepare(tmp.path(), ONE_PLAN_EVAL, "claude-code", &[]);
+    seed_operator_plan(tmp.path());
+    let plan = "1. Fix add()\n2. Add a regression test\n";
+    round(&rounds, "initial", "plan", None, &plan_write_events(plan));
+    fs::write(rounds.join("initial.planfile"), plan).unwrap();
+    round(
+        &rounds,
+        "resume-2",
+        "bypassPermissions",
+        Some(APPROVAL),
+        &edit_events("Done."),
+    );
+
+    dispatch(&skill_dir, &cwd, "claude-code", tmp.path()).success();
+
+    let (task, conversation) = conversation_of(&cwd);
+    assert_eq!(conversation["status"], "completed", "{conversation}");
+    assert_only_the_task_plan_file_is_removed(tmp.path(), &task, plan);
+}
+
+#[test]
+fn a_plan_only_eval_removes_the_plan_file_it_created_too() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = ONE_PLAN_EVAL.replace("\"plan_mode\": true", "\"plan_mode\": \"plan_only\"");
+    let (skill_dir, cwd, rounds) = prepare(tmp.path(), &evals, "claude-code", &[]);
+    seed_operator_plan(tmp.path());
+    let plan = "1. Add an LRU in pricing.py\n";
+    round(&rounds, "initial", "plan", None, &plan_write_events(plan));
+    fs::write(rounds.join("initial.planfile"), plan).unwrap();
+
+    dispatch(&skill_dir, &cwd, "claude-code", tmp.path()).success();
+
+    let (task, conversation) = conversation_of(&cwd);
+    assert_eq!(conversation["status"], "completed", "{conversation}");
+    assert_only_the_task_plan_file_is_removed(tmp.path(), &task, plan);
 }
 
 /// With no plan file written and no responder to ask, the planning round's
