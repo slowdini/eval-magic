@@ -256,7 +256,7 @@ pub fn plan_calibration(inputs: &CalibrationInputs) -> Result<CalibrationPlan, P
             inputs.only,
             inputs.skip,
         ),
-        warnings: one_shot_warnings(inputs.evals, &selected),
+        warnings: one_round_warnings(inputs.evals, &selected),
         fixtures,
     })
 }
@@ -644,7 +644,7 @@ fn uncalibrated_rubrics(
 
 /// One warning per eval with a selected fixture that declares turns, a responder or plan mode: a
 /// fixture is judged as a one-round run, so the eval's turns, responder and plan are not replayed.
-fn one_shot_warnings(evals: &EvalsConfig, selected: &[ResolvedFixture]) -> Vec<String> {
+fn one_round_warnings(evals: &EvalsConfig, selected: &[ResolvedFixture]) -> Vec<String> {
     evals
         .evals
         .iter()
