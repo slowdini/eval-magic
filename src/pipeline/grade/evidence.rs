@@ -15,11 +15,14 @@ use crate::pipeline::diff_scope::{
     ContentOmission, DiffKind, DiffRecord, DiffScopeRecord, FinalContent,
 };
 use crate::pipeline::error::PipelineError;
-use crate::validation::{SchemaName, validate_against_schema};
 
 pub use judge_record::JUDGE_RUN_RECORD_FILE;
 pub(crate) use judge_record::write_judge_run_record;
 
+use super::judge_files::{
+    DIFF_SCOPE_FILE, JUDGE_EVIDENCE_FILE, JudgeFile, OUTPUTS_DIR, PATCH_FILE, judge_files,
+    load_diff_scope,
+};
 use bounds::{Rendered, bounded_excerpt, bounded_fenced};
 use budget::{
     FinalFile, PatchInput, ToolLog, final_files_demand, max_min_shares, patch_demand,
@@ -89,25 +92,15 @@ pub fn build_evidence_bundle(
             run_record_path.display()
         ))
     })?;
-    let diff_scope_path = run_dir.join("diff-scope.json");
-    let captured_diff: Option<DiffScopeRecord> = if diff_scope_path.exists() {
-        let value: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&diff_scope_path)?)?;
-        Some(validate_against_schema(
-            SchemaName::DiffScope,
-            &value,
-            &diff_scope_path.to_string_lossy(),
-        )?)
-    } else {
-        None
-    };
+    let diff_scope_path = run_dir.join(DIFF_SCOPE_FILE);
+    let captured_diff: Option<DiffScopeRecord> = load_diff_scope(run_dir)?;
     let patch_paths: Vec<PathBuf> = match &captured_diff {
         Some(record) => record
             .diffs
             .iter()
             .map(|diff| run_dir.join(&diff.patch.path))
             .collect(),
-        None => vec![run_dir.join("diff.patch")],
+        None => vec![run_dir.join(PATCH_FILE)],
     };
 
     let timing_path = run_dir.join("timing.json");
@@ -164,18 +157,22 @@ pub fn build_evidence_bundle(
         String::new(),
         "## Artifact manifest".to_string(),
         String::new(),
-        format!("- This bounded bundle: {}", artifact_path(bundle_path)),
-        format!("- Run record: {}", artifact_path(run_record_path)),
-        format!(
-            "- Diff metrics and file list: {}",
-            artifact_path(&diff_scope_path)
-        ),
     ]);
-    sections.extend(patch_manifest_lines(captured_diff.as_ref(), &patch_paths));
-    if outputs_dir.is_dir() {
+    // The bundle, the run record and the outputs show the paths the caller passed; every other
+    // file is named in the cell directory.
+    let shown = |file: &JudgeFile| -> PathBuf {
+        match file.name.as_str() {
+            JUDGE_EVIDENCE_FILE => bundle_path.to_path_buf(),
+            JUDGE_RUN_RECORD_FILE => run_record_path.to_path_buf(),
+            OUTPUTS_DIR => outputs_dir.to_path_buf(),
+            name => run_dir.join(name),
+        }
+    };
+    for file in judge_files(captured_diff.as_ref(), outputs_dir.is_dir()) {
         sections.push(format!(
-            "- Raw harness outputs: {}",
-            artifact_path(outputs_dir)
+            "- {}: {}",
+            file.label,
+            artifact_path(&shown(&file))
         ));
     }
     sections.push(
@@ -329,32 +326,6 @@ fn serialized_label(value: &impl Serialize) -> String {
 }
 
 const PATCH_UNAVAILABLE: &str = "[eval-magic] captured patch is unavailable.";
-
-/// Manifest lines naming each complete captured patch: the environment's
-/// reads as it always has, every other diff is named by its source.
-fn patch_manifest_lines(
-    captured: Option<&DiffScopeRecord>,
-    patch_paths: &[PathBuf],
-) -> Vec<String> {
-    let Some(record) = captured else {
-        return vec![format!(
-            "- Complete captured patch: {}",
-            artifact_path(&patch_paths[0])
-        )];
-    };
-    record
-        .diffs
-        .iter()
-        .zip(patch_paths)
-        .map(|(diff, path)| match diff.source_label() {
-            None => format!("- Complete captured patch: {}", artifact_path(path)),
-            Some(label) => format!(
-                "- Complete captured patch, {label}: {}",
-                artifact_path(path)
-            ),
-        })
-        .collect()
-}
 
 /// What names a diff where a bundle holds more than one: above its changed
 /// files and above its patch.
