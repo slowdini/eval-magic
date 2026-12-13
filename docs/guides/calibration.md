@@ -214,6 +214,7 @@ directory. An iteration made by an older eval-magic still holds them until `tear
 A verdict already on disk is kept only when its prompt is byte-equal to the new one, so an edited
 rubric, fixture, patch or bundle is judged again. `--overwrite` judges every fixture again.
 
-A fixture is judged as a one-round run, with a conversation built for the judge. A patch shows hunks, not whole files, and
-the final contents of modified files that a real run's bundle can carry are not supplied. Every
-verdict is a judge call, billed like any other, so run `--dry-run` first to see the count.
+A fixture is judged as a one-round run, with a conversation built for the judge. A patch shows
+hunks, not whole files, and the final contents of modified files that a real run's bundle can carry
+are not supplied. Every verdict is a judge call, billed like any other, so run `--dry-run` first to
+see the count.
