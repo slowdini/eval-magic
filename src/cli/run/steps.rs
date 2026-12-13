@@ -1,8 +1,8 @@
 //! `ingest` / `finalize` — fixed-order chains over the post-dispatch stages.
 //!
-//! The eval loop has exactly two points where only the
-//! in-harness agent can act (dispatching eval subagents, dispatching judge
-//! subagents). Everything between them is mechanical, so each stretch is one
+//! The eval loop has exactly two points where agents run: `eval-magic dispatch`
+//! runs the eval agents, and `eval-magic dispatch --judges` runs the judges.
+//! Everything between them is mechanical, so each stretch is one
 //! command: `ingest` runs the post-dispatch chain and stops at the judge
 //! hand-off; `finalize` runs the post-judge chain. No workspace-state inference —
 //! each always runs the same steps in the same order, and every sub-step keeps
