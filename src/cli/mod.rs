@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail};
 use clap::Parser;
 
+use crate::adapters::cli_command::shell_quote_arg;
 use crate::core::fs::artifact_path;
 use crate::core::{DetectInput, Harness, RunContext, detect_run_context};
 
@@ -204,30 +205,34 @@ pub(crate) fn parse_id_list(v: Option<&str>) -> Option<Vec<String>> {
 ///   `--evals-dir` placed outside every skill: no member owns it, and the suite
 ///   names the workspace namespace.
 pub(crate) fn command_target_args(ctx: &RunContext) -> String {
-    let mut args = String::new();
-    if ctx.suite_name.is_some() {
-        args.push_str(&format!(
-            " --skill-dir {} --evals-dir {}",
-            artifact_path(&ctx.skill_dir),
-            artifact_path(&ctx.evals_dir)
-        ));
-    } else if ctx.stage_siblings {
-        args.push_str(&format!(
-            " --skill-dir {} --skill {}",
-            artifact_path(&ctx.skill_dir),
-            ctx.skill_name
-        ));
-    } else {
-        args.push_str(&format!(" --skill {}", artifact_path(&ctx.skill_subdir)));
-    }
-    args.push_str(&format!(
-        " --workspace-dir {}",
-        artifact_path(&ctx.workspace_root)
-    ));
+    let mut args = command_namespace_args(ctx);
     if let Some(file) = &ctx.harness_file {
-        args.push_str(&format!(" --harness-file {}", artifact_path(file)));
+        args.push_str(&format!(
+            " --harness-file {}",
+            shell_quote_arg(&artifact_path(file))
+        ));
     }
     args
+}
+
+fn command_namespace_args(ctx: &RunContext) -> String {
+    let quote = |path: &Path| shell_quote_arg(&artifact_path(path));
+    let skill = if ctx.suite_name.is_some() {
+        format!(
+            " --skill-dir {} --evals-dir {}",
+            quote(&ctx.skill_dir),
+            quote(&ctx.evals_dir)
+        )
+    } else if ctx.stage_siblings {
+        format!(
+            " --skill-dir {} --skill {}",
+            quote(&ctx.skill_dir),
+            shell_quote_arg(&ctx.skill_name)
+        )
+    } else {
+        format!(" --skill {}", quote(&ctx.skill_subdir))
+    };
+    format!("{skill} --workspace-dir {}", quote(&ctx.workspace_root))
 }
 
 /// The warn-loudly backstop for #294. Post-prep stages resolve the harness
@@ -377,7 +382,7 @@ pub(crate) fn iteration_dir(ctx: &RunContext, iteration: Option<u32>) -> anyhow:
 /// `env-<group>-<key>[-run-<k>]/` per task, listed from the iteration's scope
 /// directory in the workspace's envs directory (`core::layout::envs_dir`). A
 /// best-effort directory scan (returns empty when the dir can't be read), used by
-/// `teardown`/`finalize` to walk every env's write guard. Preferred over reading
+/// `teardown-guard` to walk every env's write guard. Preferred over reading
 /// `dispatch.json` because it has no parse-failure mode, needs no path re-basing
 /// (recorded env dirs can be relative), and the only `env-*` children of the scope
 /// directory are the staged envs.

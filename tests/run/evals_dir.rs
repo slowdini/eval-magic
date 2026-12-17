@@ -396,3 +396,82 @@ fn a_suite_that_would_be_staged_with_a_skill_is_refused() {
         .stderr(contains("ambient").and(contains("staged")));
     assert!(!plugin.cwd.join(".eval-magic").exists());
 }
+
+#[test]
+fn teardown_prints_a_scoped_command_for_a_quoted_suite() {
+    use eval_magic::sandbox::GUARD_MARKER;
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = resolved(tmp.path());
+    let plugin = plugin(&root, json!(["alpha", "beta"]));
+    let ws = root.join("week's runs");
+    let descriptor = root.join("week's harness.toml");
+    fs::write(
+        &descriptor,
+        r#"label = "opencode"
+[dispatch]
+exec_template = "definitely-missing-cli{mode_args} <dispatch_prompt_path>"
+"#,
+    )
+    .unwrap();
+    let target = ["--workspace-dir", ws.to_str().unwrap()];
+    run_suite(
+        &plugin,
+        &[
+            &target[..],
+            &["--harness-file", descriptor.to_str().unwrap()],
+        ]
+        .concat(),
+    );
+    run_suite(&plugin, &target);
+
+    let namespace = fs::read_dir(&ws)
+        .unwrap()
+        .map(Result::unwrap)
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("plugin-"))
+        .unwrap()
+        .path();
+    let older = namespace.join("iteration-1");
+    let latest = namespace.join("iteration-2");
+    for iter in [&older, &latest] {
+        fs::write(iter.join("benchmark.json"), "{}").unwrap();
+    }
+    let marker = layout::env_dir(&older, "g1", "with_skill", None)
+        .join(".opencode/skills")
+        .join(GUARD_MARKER);
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(&marker, r#"{"active":true}"#).unwrap();
+    let expect = format!(
+        r#"After iteration-1 has stopped, run:
+     eval-magic teardown --skill-dir {}/skills --evals-dir {}/evals/plugin --workspace-dir '{}/week'"'"'s runs' --harness-file '{}/week'"'"'s harness.toml' --iteration 1 --harness opencode
+"#,
+        root.display(),
+        root.display(),
+        root.display(),
+        root.display()
+    );
+    suite_command(&plugin, "teardown", &target)
+        .assert()
+        .success()
+        .stderr(contains(expect));
+
+    let latest_conditions = fs::read(latest.join("conditions.json")).unwrap();
+    skill_eval()
+        .current_dir(&root)
+        .args(["teardown", "--skill-dir"])
+        .arg(&plugin.skills)
+        .arg("--evals-dir")
+        .arg(&plugin.suite)
+        .args(target)
+        .arg("--harness-file")
+        .arg(&descriptor)
+        .args(["--iteration", "1", "--harness", "opencode"])
+        .assert()
+        .success();
+    assert!(!marker.exists());
+    assert!(older.join("benchmark.json").exists());
+    assert_eq!(
+        fs::read(latest.join("conditions.json")).unwrap(),
+        latest_conditions
+    );
+}

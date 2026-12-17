@@ -9,7 +9,6 @@ use crate::cli::command_target_args;
 use crate::cli::run;
 use crate::cli::{
     iteration_dir, report_harness_descriptor_drift, resolve_iteration, run_context_from,
-    staged_env_roots,
 };
 use crate::core::RunContext;
 use crate::pipeline;
@@ -125,23 +124,16 @@ pub(crate) fn run_finalize(args: CommonArgs) -> anyhow::Result<()> {
         bail!("finalize stopped at '{failed}'. Fix the failure and re-run finalize.");
     }
     let target_args = command_target_args(&ctx);
-    println!(
-        "\n✅ Finalize complete. Read the benchmark above, then tear down: eval-magic teardown{target_args}"
+    let teardown = format!(
+        "eval-magic teardown{target_args} --iteration {iteration} --harness {}",
+        ctx.harness.name()
     );
-    // Warn if a guard is still armed. There is one env per (group, condition), so
-    // walk each per-env marker as well as the cwd. The reminder names `teardown`
-    // rather than `teardown-guard`: both disarm every one of these, but at end of
-    // run the staged skill set and the workspace want reclaiming too.
-    let mut armed = sandbox::guard_is_armed(&ctx.stage_root);
-    if !armed && let Ok(dir) = iteration_dir(&ctx, Some(iteration)) {
-        armed = staged_env_roots(&dir)
-            .iter()
-            .any(|env| sandbox::guard_is_armed(env));
-    }
-    if armed {
-        println!(
-            "⚠ Guard still armed — run `eval-magic teardown` to disarm before editing source."
-        );
+    println!("\n✅ Finalize complete. Read the benchmark above, then tear down: {teardown}");
+    if let Ok(dir) = iteration_dir(&ctx, Some(iteration))
+        && let Ok(envs) = super::workspace::teardown_envs(&dir)
+        && envs.iter().any(|env| sandbox::guard_is_armed(env))
+    {
+        println!("⚠ Guard still armed — run `{teardown}` to disarm before editing source.");
     }
     Ok(())
 }

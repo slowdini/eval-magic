@@ -116,7 +116,10 @@ pub(crate) fn build_runbook(ctx: &RunbookContext) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let teardown_cmd = format!("eval-magic teardown{} --harness {label}", ctx.target_args);
+    let teardown_cmd = format!(
+        "eval-magic teardown{} --iteration {} --harness {label}",
+        ctx.target_args, ctx.iteration
+    );
     vars.push(("HARNESS", &label));
     vars.push(("HARNESS_DISPATCH_NOTE", &dispatch_note));
     vars.push(("DISPATCH_CMD", &dispatch_cmd));
@@ -219,7 +222,7 @@ mod tests {
         );
         assert!(
             book.contains(
-                "eval-magic teardown --skill-dir /tmp/skills --skill widget-skill --harness codex"
+                "eval-magic teardown --skill-dir /tmp/skills --skill widget-skill --iteration 2 --harness codex"
             ),
             "teardown carries --harness codex: {book}"
         );

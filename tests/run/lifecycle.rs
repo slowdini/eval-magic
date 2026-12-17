@@ -116,7 +116,12 @@ fn finalize_warns_about_armed_per_env_guard_for_default_run() {
         .args(["--skill", "mr-review", "--iteration", "1"])
         .assert()
         .success()
-        .stdout(contains("Guard still armed"));
+        .stdout(contains("Guard still armed"))
+        .stdout(contains(format!(
+            "eval-magic teardown --skill-dir {} --skill mr-review --workspace-dir {} --iteration 1 --harness claude-code",
+            resolved(&skill_dir).display(),
+            resolved(&cwd.join(".eval-magic")).display()
+        )));
 
     assert!(marker.exists());
 }
@@ -683,5 +688,10 @@ fn finalize_warns_about_armed_cli_per_env_guard() {
         .args(["--skill", "mr-review", "--iteration", "1"])
         .assert()
         .success()
-        .stdout(contains("Guard still armed"));
+        .stdout(contains("Guard still armed"))
+        .stdout(contains(format!(
+            "eval-magic teardown --skill-dir {} --skill mr-review --workspace-dir {} --iteration 1 --harness claude-code",
+            resolved(&skill_dir).display(),
+            resolved(&cwd.join(".eval-magic")).display()
+        )));
 }

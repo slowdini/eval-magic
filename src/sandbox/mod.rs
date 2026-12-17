@@ -33,7 +33,10 @@ pub use decide::{GUARD_REASON_PREFIX, GuardDecision, GuardMarker, decide};
 pub(crate) use guard::parse_tool_call;
 pub use guard::read_marker;
 pub(crate) use guard::{GuardDenialRecord, bounded_command};
-pub(crate) use install::{GUARD_DENIALS_DIR, GUARD_DENIALS_LOG, guard_is_armed};
+pub(crate) use install::{
+    GUARD_DENIALS_DIR, GUARD_DENIALS_LOG, GuardDiskState, guard_disk_state, guard_is_armed,
+    teardown_guard_checked,
+};
 pub use install::{GUARD_MANIFEST, GUARD_MARKER, teardown_guard};
 pub use policy::{
     classify_bash, command_arg, is_mcp_tool, is_patch_tool, is_shell_tool, is_under, is_under_any,

@@ -37,6 +37,40 @@ pub fn artifact_path(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// Check a file or directory below a trusted root without following links.
+pub(crate) fn checked_path(root: &Path, path: &Path, directory: bool) -> io::Result<bool> {
+    use std::path::Component;
+
+    let invalid = |path: &Path| io::Error::other(format!("unsafe path {}", path.display()));
+    let relative = path.strip_prefix(root).map_err(|_| invalid(path))?;
+    if relative
+        .components()
+        .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(invalid(path));
+    }
+    let mut current = root.to_path_buf();
+    let mut parts = relative.iter().peekable();
+    loop {
+        let expect_dir = parts.peek().is_some() || directory;
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if (expect_dir && meta.is_dir()) || (!expect_dir && meta.is_file()) => {}
+            Ok(_) => return Err(invalid(&current)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => {
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!("{}: {e}", current.display()),
+                ));
+            }
+        }
+        let Some(part) = parts.next() else {
+            return Ok(true);
+        };
+        current.push(part);
+    }
+}
+
 /// FNV-1a over `bytes`, as 16 hex characters.
 ///
 /// Hand-rolled rather than `DefaultHasher`, which carries no stability

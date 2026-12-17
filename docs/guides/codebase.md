@@ -815,6 +815,28 @@ publish.
 A `path` source is materialized as a clean checkout of its committed state. Uncommitted work in the
 source directory is not carried into the environment; the run warns when the source is dirty.
 
+## Reclaim dependencies in a retained task repo
+
+`setup` can leave a separate dependency tree in every task environment. After the iteration has
+stopped, read `tasks[].eval_root` in that iteration's `dispatch.json` to find the private repo
+you want to inspect. Set `env` to that repo's path and measure its dependency tree.
+
+```sh
+du -sh "$env/node_modules"
+```
+
+Before deleting that exact `node_modules` directory, verify it is a real directory inside the
+task repo. Check that the first Git command below prints nothing and the second succeeds.
+
+```sh
+git -C "$env" ls-files -- node_modules/
+git -C "$env" check-ignore -- node_modules/
+```
+
+Keep the Git repo, captured outputs, and iteration records. Replay may require running `setup`
+again. Limit measurement and removal to that stopped task repo and leave source checkouts and
+other runs alone.
+
 ## Verify the result
 
 Environments are named by an opaque key, recorded as `blind_key` per condition in

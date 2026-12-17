@@ -270,6 +270,18 @@ The command policy is not a complete shell sandbox. Keep task environments isola
 denials and stray-write findings during ingest, and use narrow `allow_commands` entries when the
 eval does not need every operation a tool exposes.
 
+## Check guards left by retained iterations
+
+Stop an iteration before running `teardown --iteration N` to disarm its task environments and
+restore staging. Without `--iteration`, teardown selects the latest iteration and may reclaim
+idle workspace artifacts. Keep preparation and a default workspace sweep from running together.
+
+The report counts marker files with `active: true` and how many of those have expired. An expired
+marker can still have a hook restoration manifest. An unavailable or invalid marker or
+restoration path is reported as unknown. Check the named iteration's `RUNBOOK.md` when teardown
+cannot verify its prep-time descriptor or guard files. The report describes the marker files on
+disk. Hook loading and process liveness require separate checks.
+
 ## Read the denial records
 
 Each denied call is recorded in `guard-denials.json`, one entry per denial under its task. An entry

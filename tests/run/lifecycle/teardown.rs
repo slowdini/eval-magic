@@ -48,22 +48,27 @@ fn teardown_discard_removes_an_iteration_with_unpromoted_results_and_its_envs() 
 /// A `--iteration` that names nothing fails before any guard is disarmed or anything is
 /// deleted: `--discard` is permanent, so a typo must cost nothing.
 #[test]
-fn teardown_discard_of_a_missing_iteration_leaves_env_guards_armed() {
+fn teardown_of_a_missing_iteration_leaves_env_guards_armed() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (skill_dir, cwd) = armed_run(tmp.path());
     assert!(guard_marker(&cwd, "with_skill").exists());
 
-    skill_eval()
-        .current_dir(&cwd)
-        .args(["teardown", "--skill-dir"])
-        .arg(&skill_dir)
-        .args(["--skill", "mr-review", "--iteration", "9", "--discard"])
-        .assert()
-        .failure()
-        .stderr(contains("not found:"));
+    for extra in [&[][..], &["--discard"][..]] {
+        skill_eval()
+            .current_dir(cli_env_dir(&cwd, "g1", "with_skill"))
+            .args(["teardown", "--skill-dir"])
+            .arg(&skill_dir)
+            .args(["--skill", "mr-review", "--workspace-dir"])
+            .arg(cwd.join(".eval-magic"))
+            .args(["--iteration", "9"])
+            .args(extra)
+            .assert()
+            .failure()
+            .stderr(contains("not found:"));
 
-    assert!(guard_marker(&cwd, "with_skill").exists());
-    assert!(iteration_dir(&cwd).exists());
+        assert!(guard_marker(&cwd, "with_skill").exists());
+        assert!(iteration_dir(&cwd).exists());
+    }
 }
 
 /// A `--runs 2` iteration keeps each run's `run.json` in a `run-<k>/` slot below the cell, not
@@ -166,4 +171,136 @@ fn teardown_guard_with_target_flags_does_not_fall_back_to_discovery() {
     // The cwd sweep still ran; the sibling env was not reached.
     assert!(!guard_marker(&cwd, "with_skill").exists());
     assert!(guard_marker(&cwd, "without_skill").exists());
+}
+
+#[test]
+fn teardown_reports_retained_guards_and_leaves_other_envs_intact() {
+    use eval_magic::sandbox::{GUARD_MANIFEST, GUARD_MARKER};
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = armed_run(tmp.path());
+    let ws = cwd.join(".eval-magic");
+    let namespace = iteration_dir(&cwd).parent().unwrap().to_path_buf();
+    for (n, flag) in [(2, "--guard"), (3, "--guard")] {
+        skill_eval()
+            .current_dir(&cwd)
+            .args(["run", "--skill-dir"])
+            .arg(&skill_dir)
+            .args(["--skill", "mr-review", "--mode", "new-skill", flag])
+            .assert()
+            .success();
+        assert!(namespace.join(format!("iteration-{n}")).is_dir());
+    }
+    let first = namespace.join("iteration-1");
+    let older = namespace.join("iteration-2");
+    let latest = namespace.join("iteration-3");
+    for dir in [&first, &older, &latest] {
+        fs::write(dir.join("benchmark.json"), "{}").unwrap();
+    }
+    for condition in ["with_skill", "without_skill"] {
+        let env = layout::env_dir(&first, "g1", condition, None);
+        assert!(eval_magic::sandbox::teardown_guard(&env));
+    }
+    let older_env = layout::env_dir(&older, "g1", "with_skill", None);
+    let expired = layout::env_dir(&older, "g1", "without_skill", None)
+        .join(".claude/skills")
+        .join(GUARD_MARKER);
+    fs::write(
+        &expired,
+        r#"{"active":true,"expiresAt":"2000-01-01T00:00:00Z"}"#,
+    )
+    .unwrap();
+    let malformed = older_env.join(".opencode/skills").join(GUARD_MARKER);
+    fs::create_dir_all(malformed.parent().unwrap()).unwrap();
+    fs::write(&malformed, "{").unwrap();
+
+    let sibling_files = [
+        older_env.join(".claude/skills").join(GUARD_MARKER),
+        older_env.join(".claude/skills").join(GUARD_MANIFEST),
+        older_env.join(".claude/settings.local.json"),
+        expired,
+        malformed,
+        older.join("benchmark.json"),
+    ]
+    .map(|p| (fs::read(&p).unwrap(), p));
+    let scratch = layout::judges_dir(&older);
+    fs::create_dir_all(&scratch).unwrap();
+    fs::write(scratch.join("raw.txt"), "judge evidence").unwrap();
+
+    let untouched = tmp
+        .path()
+        .join("unrelated/.claude/skills")
+        .join(GUARD_MARKER);
+    fs::create_dir_all(untouched.parent().unwrap()).unwrap();
+    fs::write(&untouched, r#"{"active":true}"#).unwrap();
+
+    let latest_env = layout::env_dir(&latest, "g1", "with_skill", None);
+    let deps = latest_env.join("node_modules/package.txt");
+    fs::create_dir_all(deps.parent().unwrap()).unwrap();
+    fs::write(&deps, "setup output").unwrap();
+
+    skill_eval()
+        .current_dir(&older_env)
+        .args(["teardown", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--workspace-dir"])
+        .arg(&ws)
+        .assert()
+        .success()
+        .stdout(contains("🧹 Teardown for iteration-3: write guard disarmed in 2 task envs."))
+        .stderr(contains("iteration-1 (unpromoted results, no active guard markers found)"))
+        .stderr(contains("iteration-2 (unpromoted results, 2 markers with active=true, of which 1 expired, marker status unknown for 1 path(s))"))
+        .stderr(contains("After iteration-2 has stopped, run:"));
+
+    for (expected, path) in sibling_files {
+        assert_eq!(fs::read(path).unwrap(), expected);
+    }
+    assert!(scratch.join("raw.txt").exists());
+    assert_eq!(fs::read_to_string(untouched).unwrap(), r#"{"active":true}"#);
+    assert!(latest.join("benchmark.json").exists());
+    assert!(deps.exists());
+    assert!(
+        !latest_env
+            .join(".claude/skills")
+            .join(GUARD_MARKER)
+            .exists()
+    );
+    assert!(
+        !latest_env
+            .join(".claude/skills")
+            .join(GUARD_MANIFEST)
+            .exists()
+    );
+    assert!(!latest_env.join(".claude/settings.local.json").exists());
+}
+
+#[test]
+fn teardown_accepts_descriptor_drift_that_preserves_the_staging_layout() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = armed_run(tmp.path());
+    let dir = iteration_dir(&cwd);
+    let dispatch_path = dir.join("dispatch.json");
+    let mut dispatch = read_json(&dispatch_path);
+    dispatch["harness_descriptor"]["dispatch"]["exec_template"] =
+        serde_json::json!("old-cli <dispatch_prompt_path>");
+    let prep_digest = eval_magic::core::fs::fnv1a_hex(
+        &serde_json::to_vec(&dispatch["harness_descriptor"]).unwrap(),
+    );
+    fs::write(dispatch_path, serde_json::to_vec(&dispatch).unwrap()).unwrap();
+    let conditions_path = dir.join("conditions.json");
+    let mut conditions = read_json(&conditions_path);
+    conditions["harness_descriptor_digest"] = serde_json::json!(prep_digest);
+    fs::write(conditions_path, serde_json::to_vec(&conditions).unwrap()).unwrap();
+    fs::write(dir.join("benchmark.json"), "{}").unwrap();
+
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["teardown", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--iteration", "1"])
+        .assert()
+        .success()
+        .stdout(contains("write guard disarmed in 2 task envs."));
+    assert!(!guard_marker(&cwd, "with_skill").exists());
+    assert!(dir.join("benchmark.json").exists());
 }
