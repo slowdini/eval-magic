@@ -100,3 +100,106 @@ fn codex_record_runs_reports_permission_denials_from_stderr() {
         );
     }
 }
+
+#[test]
+fn codex_diagnostics_do_not_support_tool_claims() {
+    use eval_magic::core::{AssertionTranscriptCheck, RunRecord};
+    use eval_magic::pipeline::grade::grade_transcript_check;
+    use serde_json::json;
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--harness", "codex", "--no-guard"])
+        .assert()
+        .success();
+    let tasks = read_json(&iteration_dir(&cwd).join("dispatch.json"))["tasks"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let warning = r#"{"type":"item.completed","item":{"type":"error","message":"hook warning"}}"#;
+    let answer = r#"{"type":"item.completed","item":{"type":"agent_message","text":"Done."}}"#;
+    let mixed = format!(
+        "{warning}\n{}\n{}\n{answer}\n{}\n",
+        r#"{"type":"item.completed","item":{"type":"command_execution","command":"bad","exit_code":1,"status":"failed","aggregated_output":"failed output"}}"#,
+        r#"{"type":"item.completed","item":{"type":"warning","message":"notice"}}"#,
+        r#"{"type":"item.completed","item":{"type":"command_execution","command":"good","exit_code":0,"status":"completed","aggregated_output":"ok"}}"#
+    );
+    for task in &tasks {
+        let contents = if task["condition"] == "with_skill" {
+            format!("{warning}\n{answer}\n")
+        } else {
+            mixed.clone()
+        };
+        write_task_transcript(&cwd, task, "codex-events.jsonl", &contents);
+        if task["condition"] == "with_skill" {
+            let turn = resolve_task_path(&cwd, &task["outputs_dir"]).join("turn-1");
+            fs::write(turn.join("codex-stderr.log"), concat!(
+                "2026-07-30T06:00:01Z ERROR codex_core::tools::router: ",
+                "error=exec_command failed for `/bin/zsh -lc pwd`: CreateProcess { ",
+                "message: \"Rejected(\\\"`/bin/zsh -lc pwd` rejected: This command requires approval\\\")\" }\n"
+            )).unwrap();
+        }
+    }
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["record-runs", "--skill-dir"])
+        .arg(&skill_dir)
+        .args(["--skill", "mr-review", "--workspace-dir"])
+        .arg(cwd.join(".eval-magic"))
+        .args(["--harness", "codex", "--iteration", "1"])
+        .assert()
+        .success();
+    for task in &tasks {
+        let run: RunRecord = serde_json::from_value(read_json(&resolve_task_path(
+            &cwd,
+            &task["run_record_path"],
+        )))
+        .unwrap();
+        let convo = serde_json::to_value(run.conversation.as_ref().unwrap()).unwrap();
+        let raw = fs::read_to_string(
+            resolve_task_path(&cwd, &task["outputs_dir"]).join("turn-1/codex-events.jsonl"),
+        )
+        .unwrap();
+        assert!(raw.starts_with(warning));
+        let check = |pattern: &str| AssertionTranscriptCheck {
+            id: "test".into(),
+            check: "tool_invocation_matches".into(),
+            pattern: Some(pattern.into()),
+            must_precede: None,
+            expect: None,
+            must_follow: None,
+            write_pattern: None,
+            weight: None,
+        };
+        let diagnostic =
+            grade_transcript_check(&check("hook warning|notice"), &run.tool_invocations);
+        assert!(!diagnostic.passed);
+        if task["condition"] == "with_skill" {
+            assert!(run.tool_invocations.is_empty());
+            assert!(diagnostic.evidence.contains("empty"));
+            assert!(!grade_transcript_check(&check("good"), &run.tool_invocations).passed);
+        } else {
+            assert_eq!(run.tool_invocations.len(), 2);
+            assert_eq!(
+                run.tool_invocations[0].args,
+                Some(json!({"command":"bad","exit_code":1}))
+            );
+            assert_eq!(run.tool_invocations[0].result, Some(json!("failed output")));
+            assert_eq!(run.tool_invocations[1].ordinal, 3);
+            assert!(grade_transcript_check(&check("good"), &run.tool_invocations).passed);
+            assert_eq!(convo["events"][1]["ordinal"], 1);
+            assert_eq!(convo["events"][2]["text"], "Done.");
+            assert_eq!(convo["events"][3]["ordinal"], 3);
+            assert_eq!(raw, mixed);
+        }
+    }
+    let report = read_json(&iteration_dir(&cwd).join("permission-denials.json"));
+    assert_eq!(
+        report["tasks"][0]["denials"][0]["reason"],
+        "This command requires approval"
+    );
+}

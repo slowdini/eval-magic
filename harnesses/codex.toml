@@ -56,7 +56,7 @@ read_commands = ["cat", "head", "sed", "tail"]
 where = { type = "item.completed" }
 item = "item"
 name_field = "type"
-skip_names = ["agent_message", "reasoning", "plan_update"]
+skip_names = ["agent_message", "reasoning", "plan_update", "error", "warning"]
 args_omit = ["id", "type", "status", "aggregated_output", "output", "result", "error"]
 result_coalesce = ["aggregated_output", "output", "result", "error"]
 

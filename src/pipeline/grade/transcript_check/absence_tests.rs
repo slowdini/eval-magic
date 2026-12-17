@@ -261,3 +261,49 @@ fn an_unverifiable_absence_result_carries_the_typed_marker() {
 fn an_ordinary_failed_check_carries_no_marker() {
     assert_eq!(fail("x", "it failed".to_string()).unverifiable, None);
 }
+
+#[test]
+fn diagnostics_only_round_cannot_establish_absence() {
+    use crate::adapters::codex::transcript::parse_codex_events_full;
+    use std::fs;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("events.jsonl");
+    fs::write(
+        &path,
+        concat!(
+            r#"{"type":"item.completed","item":{"type":"error","message":"hook warning"}}"#,
+            "\n",
+            r#"{"type":"item.completed","item":{"type":"warning","message":"notice"}}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    let diagnostics = parse_codex_events_full(&path).unwrap();
+    assert!(diagnostics.events.is_empty());
+    assert!(diagnostics.tool_invocations.is_empty());
+    let mut convo = conversation(
+        ConversationStatus::Completed,
+        1,
+        vec![user(0, 1), assistant(1, 1, "Earlier answer."), user(2, 2)],
+    );
+    let assertion = absent("tool_invocation_matches", "good");
+    let record = run(Some(convo.clone()));
+    assert!(
+        absence_unverifiable(&assertion, Some(&record))
+            .unwrap()
+            .contains("round 2")
+    );
+
+    convo.events.push(ConversationEvent::ToolInvocation {
+        ordinal: 3,
+        round: 2,
+        name: "command_execution".into(),
+        args: Some(json!({"command":"good"})),
+        result: Some(json!("ok")),
+    });
+    let record = run(Some(convo.clone()));
+    assert!(absence_unverifiable(&assertion, Some(&record)).is_none());
+    let invocations = [inv("command_execution", json!({"command":"good"}), 3)];
+    assert!(!grade(&assertion, &invocations, Some(&convo)).passed);
+}
