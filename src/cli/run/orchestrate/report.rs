@@ -229,7 +229,14 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
             "  bootstrap: treatment arms only (--bootstrap-scope treatment) — a condition without the treatment gets no session-start context"
         );
     }
-    if opts.guard_armed() {
+    if opts.guard_armed() && ctx.harness.name() == "codex" {
+        let state = if opts.dry_run {
+            "would stage"
+        } else {
+            "staging requested"
+        };
+        println!("  guard: {state} for Codex (--no-guard to opt out)");
+    } else if opts.guard_armed() {
         let state = if opts.dry_run { "would arm" } else { "armed" };
         println!(
             "  guard: {state} — the write guard blocks out-of-env writes during dispatch (--no-guard to opt out)"

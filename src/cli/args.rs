@@ -321,6 +321,8 @@ pub(crate) enum Commands {
     /// limited to the required workspace and process access. Keep the task's
     /// `--sandbox workspace-write` and eval guard enabled. See
     /// `eval-magic docs isolation` for diagnosis and limits on creating the inner sandbox.
+    /// For a prepared guarded Codex batch, dispatch warns that hook enforcement is unverified.
+    /// See `eval-magic docs guard`.
     Dispatch(DispatchArgs),
     /// Snapshot a workspace baseline.
     ///

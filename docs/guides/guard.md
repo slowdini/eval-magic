@@ -232,7 +232,7 @@ not checked: none of them places a working tree or writes a file outside the tas
 ## Audit the effective policy
 
 The run preflight resolves harness support, staging, `--guard`, and `--no-guard` into one effective
-state. `run` records that state as `guard_armed` in `conditions.json`, mirrors it as `guard` in
+preparation state. `run` records that state as `guard_armed` in `conditions.json`, mirrors it as `guard` in
 `dispatch.json`, and carries it into `benchmark.json`. The `BASELINE.md` file written by
 `promote-baseline` renders the value as `true` or `false`; a historical conditions file without the
 field renders as `unknown`, not `false`.
@@ -271,6 +271,12 @@ denials and stray-write findings during ingest, and use narrow `allow_commands` 
 eval does not need every operation a tool exposes.
 
 ## Read the denial records
+
+For Codex, project-local configuration must load and hook review must permit the hook.
+The generated argument addresses hook review. Dispatch warns once for a selected guarded
+Codex batch because hook loading and enforcement are unverified. An empty denial log
+records no guard denial and is inconclusive about enforcement. An operating-system sandbox
+refusal is separate from a guard denial. A missing transcript item can leave the cause unknown.
 
 Each denied call is recorded in `guard-denials.json`, one entry per denial under its task. An entry
 holds the `timestamp`, `harness`, `tool`, and `reason` of the denial, the `resolved_targets` the
