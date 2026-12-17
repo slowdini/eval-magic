@@ -148,7 +148,35 @@ fn docs_byoh_keeps_the_authoring_workflow() {
         .stdout(contains("additional_project_skill_dirs"))
         .stdout(contains("[plan_mode]"))
         .stdout(contains("{mode_args}"))
-        .stdout(contains("Upstreaming your descriptor"));
+        .stdout(contains("Upstreaming your descriptor"))
+        .stdout(contains("frozen initial, resume, and responder templates"))
+        .stdout(contains("current parser and tool declarations"))
+        .stdout(contains("initial-template fallback"))
+        .stdout(contains(
+            "Launch template notices repeat after acknowledgment",
+        ));
+}
+
+#[test]
+fn dispatch_and_ingest_help_explain_the_launch_template_boundary() {
+    for (command, fragments) in [
+        (
+            "dispatch",
+            ["preparation-time templates", "even after acknowledgment"],
+        ),
+        (
+            "ingest",
+            ["for transcript parsing", "runs no harness process"],
+        ),
+    ] {
+        let output = skill_eval().args([command, "--help"]).assert().success();
+        let help = String::from_utf8_lossy(&output.get_output().stdout);
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(help.contains("general descriptor drift warning"), "{help}");
+        for fragment in fragments {
+            assert!(help.contains(fragment), "{help}");
+        }
+    }
 }
 
 #[test]

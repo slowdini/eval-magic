@@ -72,13 +72,17 @@ pub struct DispatchArgs {
     pub judges: bool,
     /// Accept a deliberate edit to the harness descriptor since `run`.
     ///
-    /// The drift warning appears when the descriptor this invocation resolves
-    /// differs from the one `run` recorded in `conditions.json`. After
-    /// confirming the edit was deliberate, pass this flag to record the current
-    /// digest as acknowledged for this iteration: later `dispatch` and `ingest`
-    /// invocations that resolve it stay silent, and a further edit warns again.
-    /// It does nothing when there is no drift, and fails when `conditions.json`
-    /// cannot be read.
+    /// The general descriptor drift warning appears when the descriptor this
+    /// invocation resolves differs from the one run recorded in conditions.json.
+    /// Use this flag to acknowledge the current digest and silence that warning
+    /// for later dispatch and ingest invocations that resolve it. A further edit
+    /// can trigger the warning again. The flag does nothing when there is no
+    /// drift and fails when conditions.json cannot be read.
+    ///
+    /// Dispatch uses the preparation-time templates in dispatch.json, including
+    /// with --overwrite. Launch template differences are reported even after
+    /// acknowledgment. Prepare a fresh iteration to use changed templates.
+    /// See eval-magic docs byoh.
     #[arg(long)]
     pub accept_harness_drift: bool,
 }
@@ -96,13 +100,16 @@ pub struct IngestArgs {
     pub overwrite: bool,
     /// Accept a deliberate edit to the harness descriptor since `run`.
     ///
-    /// The drift warning appears when the descriptor this invocation resolves
-    /// differs from the one `run` recorded in `conditions.json`. After
-    /// confirming the edit was deliberate, pass this flag to record the current
-    /// digest as acknowledged for this iteration: later `dispatch` and `ingest`
-    /// invocations that resolve it stay silent, and a further edit warns again.
-    /// It does nothing when there is no drift, and fails when `conditions.json`
-    /// cannot be read.
+    /// The general descriptor drift warning appears when the descriptor this
+    /// invocation resolves differs from the one run recorded in conditions.json.
+    /// Use this flag to acknowledge the current digest and silence that warning
+    /// for later dispatch and ingest invocations that resolve it. A further edit
+    /// can trigger the warning again. The flag does nothing when there is no
+    /// drift and fails when conditions.json cannot be read.
+    ///
+    /// Ingest uses the current descriptor for transcript parsing and runs no
+    /// harness process. Judge dispatch uses preparation-time templates.
+    /// See eval-magic docs byoh.
     #[arg(long)]
     pub accept_harness_drift: bool,
 }

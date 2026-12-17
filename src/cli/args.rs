@@ -55,8 +55,9 @@ pub(crate) struct Cli {
     /// descriptor's digest in conditions.json, and `dispatch`/`ingest` warn
     /// when a follow-up resolves a different one. When the difference is a
     /// deliberate descriptor edit, pass `--accept-harness-drift` to `dispatch`
-    /// or `ingest` once to record the new digest in conditions.json and
-    /// silence the warning for it.
+    /// or `ingest` once to record the new digest in conditions.json and silence
+    /// the general descriptor drift warning for it. Launch templates stay
+    /// frozen at preparation.
     #[arg(long, global = true, value_name = "PATH")]
     pub harness_file: Option<String>,
     #[command(subcommand)]
