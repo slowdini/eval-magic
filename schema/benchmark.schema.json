@@ -73,7 +73,7 @@
     },
     "guard_armed": {
       "type": "boolean",
-      "description": "Whether the compared runs used the eval write guard, echoed from conditions.json. Absent when historical conditions do not record the effective state."
+      "description": "Whether the iteration was prepared with the eval write guard, echoed from conditions.json. Runtime enforcement requires separate evidence. Absent when historical conditions do not record preparation state."
     },
     "diff_scope": {
       "type": "object",

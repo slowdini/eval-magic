@@ -93,11 +93,11 @@ pub(crate) struct RunArgs {
     /// explicit `--guard` warns, and a harness defined only by user-supplied
     /// descriptors rejects it in preflight (rerun without it;
     /// `detect-stray-writes` audits after the fact). Opt out with `--no-guard`.
-    /// The resolved state is written as `guard_armed` in `conditions.json`,
+    /// The preparation state is written as `guard_armed` in `conditions.json`,
     /// mirrored as `guard` in `dispatch.json` and `guard_armed` in
     /// `benchmark.json`, and included in promoted baseline provenance.
     ///
-    /// The guard is a harness-native `PreToolUse` hook that *blocks* subagent
+    /// When loaded, the guard is a harness-native `PreToolUse` hook that blocks subagent
     /// writes/installs outside the isolated run env (the agent-under-test's cwd)
     /// while dispatches run. The task env is its sole allowed write root; host temp
     /// directories are out of bounds. Dispatch prompts name `<eval-root>/tmp` as
@@ -156,9 +156,10 @@ pub(crate) struct RunArgs {
     /// `finalize` reminds you to run `teardown` before editing source (which disarms
     /// the cwd guard and every per-`(group, condition)` Cli env's guard). Requires
     /// staging — with `--no-stage` the guard stays off and the run is unguarded.
-    /// Codex eval-agent dispatches must include
-    /// `--dangerously-bypass-hook-trust` so the vetted project-local eval hook
-    /// runs; judge dispatches omit it because judges run outside guarded task envs.
+    /// Hook loading and enforcement are unverified for Codex. The generated hook-review
+    /// argument addresses hook review. Project-local configuration must also load.
+    /// Codex eval-agent dispatches include `--dangerously-bypass-hook-trust`;
+    /// judge dispatches omit it because judges run outside guarded task envs.
     /// Unguarded, stray writes are only *detected* after the fact by
     /// `detect-stray-writes`, never blocked.
     /// Under Claude Code the `PreToolUse` hook is staged in each env's

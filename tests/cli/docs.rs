@@ -307,6 +307,8 @@ fn docs_guard_keeps_configuration_defaults_and_boundary_contracts() {
         .stdout(contains("replaces"))
         .stdout(contains("dispatch.json"))
         .stdout(contains("guard_armed"))
+        .stdout(contains("preparation state"))
+        .stdout(contains("empty denial log"))
         .stdout(contains("unknown"))
         .stdout(contains("cannot override"))
         .stdout(contains("Control native tools"))
@@ -318,7 +320,13 @@ fn docs_guard_keeps_configuration_defaults_and_boundary_contracts() {
         .assert()
         .success()
         .stdout(contains("eval-magic docs guard"))
-        .stdout(contains("guard_armed"));
+        .stdout(contains("guard_armed"))
+        .stdout(contains("Hook loading and enforcement"));
+    skill_eval()
+        .args(["dispatch", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("enforcement is unverified"));
 }
 
 /// Judge evidence is the primary grading input, so the shipped reference must

@@ -192,8 +192,8 @@ pub struct Benchmark {
     /// both sides without a reader holding two artifacts side by side.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_source: Option<SkillSource>,
-    /// Effective write-guard state echoed from `conditions.json`. Absence
-    /// means the iteration predates guard provenance.
+    /// Write-guard preparation state echoed from `conditions.json`. Absence
+    /// means the iteration predates guard provenance. Enforcement requires separate evidence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guard_armed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

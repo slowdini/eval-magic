@@ -157,7 +157,9 @@ fn codex_guard_installs_project_hook() {
         ])
         .assert()
         .success()
-        .stdout(contains("--dangerously-bypass-hook-trust"));
+        .stdout(contains("Write guard staged"));
+    let manifest = read_str(&iteration_dir(&cwd).join("dispatch-manifest.md"));
+    assert!(manifest.contains("--dangerously-bypass-hook-trust"));
 
     // The guard installs into each per-(group, condition) env (the agent-under-test's
     // cwd).
@@ -303,7 +305,12 @@ fn codex_default_run_auto_arms_guard() {
         .assert()
         .success();
     let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
-    assert!(stdout.contains("--dangerously-bypass-hook-trust"));
+    assert!(
+        stdout.contains("guard: staging requested for Codex"),
+        "{stdout}"
+    );
+    let manifest = read_str(&iteration_dir(&cwd).join("dispatch-manifest.md"));
+    assert!(manifest.contains("--dangerously-bypass-hook-trust"));
 
     assert!(
         cli_env_dir(&cwd, "g1", "with_skill")

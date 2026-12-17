@@ -198,9 +198,10 @@ when Codex changes its stderr logging shape.
 A guarded run (the guard auto-arms; `--guard`/`--no-guard` make it explicit) merges a
 `PreToolUse` hook into `.codex/hooks.json` (matcher:
 `^Bash$|^apply_patch$|^Edit$|^Write$`, with a 30s timeout and status message). Dispatches must pass
-`--dangerously-bypass-hook-trust` so the vetted project-local hook actually runs — the generated
-eval-agent recipes add it whenever the run was armed. Judge recipes never add the flag: judges
-run from the iteration metadata directory, outside the guarded task envs.
+`--dangerously-bypass-hook-trust` for hook review. The generated eval-agent recipes add it
+when the guard is staged during preparation. Project-local configuration must also load.
+Runtime hook loading and enforcement are unverified. Judge recipes never add the flag: judges
+run in their own scratch directories outside the guarded task envs.
 
 Codex exposes the raw patch body as `tool_input.command` (the contract landed in
 [openai/codex#18391](https://github.com/openai/codex/pull/18391)). The arbiter extracts every add,

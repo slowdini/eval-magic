@@ -956,8 +956,8 @@ pub struct ConditionsRecord {
     /// existed, which read as "nothing to compare against".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness_descriptor_digest: Option<String>,
-    /// Whether the run preflight resolved the write guard to armed. Absent in
-    /// historical records, where the effective state is unknown.
+    /// Whether the run was prepared with the write guard. Runtime enforcement
+    /// requires separate evidence. Historical absence means preparation state is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard_armed: Option<bool>,
     /// Whether the run used `--neutral-prompt`. Omitted when false, so a record written without the

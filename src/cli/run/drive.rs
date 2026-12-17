@@ -212,7 +212,12 @@ pub fn command_dispatch(
     posix_shell().map_err(|message| anyhow!("{message}"))?;
     // Every worker builds its own adapter, so a bad descriptor must fail once,
     // here, rather than identically in each thread.
-    envelope.adapter(dispatch_path)?;
+    let adapter = envelope.adapter(dispatch_path)?;
+    if !selected.is_empty() && envelope.guard && adapter.descriptor().label == "codex" {
+        eprintln!(
+            "⚠ This Codex plan was prepared with the write guard. Hook loading and enforcement are unverified. An empty guard denial log is inconclusive. See `eval-magic docs guard`."
+        );
+    }
 
     let reports = run_pool(jobs, selected.len(), |slot| {
         let adapter = envelope.adapter(dispatch_path)?;
