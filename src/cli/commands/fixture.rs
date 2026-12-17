@@ -37,8 +37,9 @@ fn execute_fixture(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> anyhow::Result<i32> {
-    // Ahead of every effect, so a caller waiting on this process overruns its
-    // deadline before any output or file write suggests progress.
+    if let Some(path) = &args.append_started {
+        write_to(path, "started\n", true)?;
+    }
     if let Some(millis) = args.sleep_ms {
         std::thread::sleep(std::time::Duration::from_millis(millis));
     }

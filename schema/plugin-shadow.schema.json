@@ -23,6 +23,10 @@
         "$ref": "#/$defs/finding"
       }
     },
+    "codex_plugin_inventory": {
+      "description": "Result of the preparation-time Codex installed-plugin inventory lookup. Absent when unrecorded.",
+      "enum": ["complete", "timed-out", "execution-error", "unsuccessful-exit", "invalid-json"]
+    },
     "isolates_live_sources": {
       "type": "boolean"
     },

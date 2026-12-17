@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::ToolInvocation;
 
-use super::skill_shadow::{PluginShadowReport, ShadowSource};
+use super::codex::skill_shadow::CodexInventory;
+use super::skill_shadow::{PluginShadowReport, ShadowPreflightState, ShadowSource};
 use super::{PermissionDenial, TranscriptSummary};
 
 /// Code-backed transcript readers. Every variant can produce a primary summary
@@ -199,12 +200,12 @@ pub enum ShadowPreflight {
 }
 
 impl ShadowPreflight {
-    /// Detect staged skill names that are also discoverable from the
-    /// operator's live environment. `None` when nothing is shadowed.
-    pub(crate) fn detect(
+    /// Scan this target using discovery state shared across the preparation.
+    pub(crate) fn detect_with_state(
         self,
         scan_root: &Path,
         staged_skill_names: &[&str],
+        state: &mut ShadowPreflightState,
     ) -> Option<PluginShadowReport> {
         match self {
             ShadowPreflight::AntigravitySkills => {
@@ -218,9 +219,12 @@ impl ShadowPreflight {
             ShadowPreflight::ClineSkills => {
                 super::cline::skill_shadow::shadow_preflight(scan_root, staged_skill_names)
             }
-            ShadowPreflight::CodexSkills => {
-                super::codex::skill_shadow::shadow_preflight(scan_root, staged_skill_names)
-            }
+            ShadowPreflight::CodexSkills => Some(
+                state
+                    .codex_inventory
+                    .get_or_insert_with(CodexInventory::collect)
+                    .detect(scan_root, staged_skill_names),
+            ),
             ShadowPreflight::OpencodeSkills => {
                 super::opencode::skill_shadow::shadow_preflight(scan_root, staged_skill_names)
             }

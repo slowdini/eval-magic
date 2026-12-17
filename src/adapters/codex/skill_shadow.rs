@@ -5,8 +5,8 @@
 //! enabled installed plugins. A logical eval skill present in any of those
 //! sources contaminates the control arm even when eval-magic stages its test
 //! copy under a generated name. Detection is deliberately best-effort:
-//! unreadable/malformed skills and an unavailable or invalid plugin listing
-//! are ignored, while all other sources continue to be scanned.
+//! unreadable or malformed skills are ignored, and an incomplete plugin
+//! inventory leaves direct skill discovery available.
 
 use std::collections::HashSet;
 use std::fs;
@@ -16,13 +16,14 @@ use std::process::Command;
 use serde::Deserialize;
 
 use crate::adapters::skill_shadow::{
-    PluginShadowReport, ShadowNamespace, ShadowRelation, ShadowRoot, ShadowRootScope, ShadowSource,
+    CODEX_PLUGIN_INVENTORY_TIMEOUT, CodexPluginInventoryStatus, PluginShadowReport,
+    ShadowNamespace, ShadowRelation, ShadowRoot, ShadowRootScope, ShadowSource,
 };
+use crate::core::runtime::{ShellOutcome, run_captured_command};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PluginList {
-    #[serde(default)]
     installed: Vec<InstalledPlugin>,
 }
 
@@ -53,15 +54,21 @@ fn codex_home(home: &Path) -> PathBuf {
     env_path("CODEX_HOME").unwrap_or_else(|| home.join(".codex"))
 }
 
-fn plugin_list_json() -> Option<String> {
-    let output = Command::new("codex")
-        .args(["plugin", "list", "--json"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+fn plugin_list() -> Result<PluginList, CodexPluginInventoryStatus> {
+    capture_plugin_list(Command::new("codex").args(["plugin", "list", "--json"]))
+}
+
+fn capture_plugin_list(process: &mut Command) -> Result<PluginList, CodexPluginInventoryStatus> {
+    let output = run_captured_command(process, Some(CODEX_PLUGIN_INVENTORY_TIMEOUT))
+        .map_err(|_| CodexPluginInventoryStatus::ExecutionError)?;
+    match output.outcome {
+        ShellOutcome::TimedOut => Err(CodexPluginInventoryStatus::TimedOut),
+        ShellOutcome::Exited(status) if !status.success() => {
+            Err(CodexPluginInventoryStatus::UnsuccessfulExit)
+        }
+        ShellOutcome::Exited(_) => serde_json::from_slice(&output.stdout)
+            .map_err(|_| CodexPluginInventoryStatus::InvalidJson),
     }
-    String::from_utf8(output.stdout).ok()
 }
 
 fn unquote(value: &str) -> &str {
@@ -158,10 +165,7 @@ fn repository_skill_dirs(scan_root: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-fn plugin_skill_sources(codex_home: &Path, raw: Option<&str>) -> Vec<ShadowSource> {
-    let Some(list) = raw.and_then(|json| serde_json::from_str::<PluginList>(json).ok()) else {
-        return Vec::new();
-    };
+fn plugin_skill_sources(codex_home: &Path, list: PluginList) -> Vec<ShadowSource> {
     let mut out = Vec::new();
     for plugin in list
         .installed
@@ -226,7 +230,7 @@ fn detect_with_sources(
     home: &Path,
     codex_home: &Path,
     admin_skills: &Path,
-    plugin_json: Option<&str>,
+    plugin_sources: &[ShadowSource],
 ) -> PluginShadowReport {
     let staged: HashSet<&str> = staged_skill_names.iter().copied().collect();
     let mut seen_dirs = HashSet::new();
@@ -255,11 +259,53 @@ fn detect_with_sources(
             ShadowNamespace::Codex,
         ));
     }
-    shadowed.extend(plugin_skill_sources(codex_home, plugin_json));
+    shadowed.extend_from_slice(plugin_sources);
     shadowed.retain(|source| staged.contains(source.skill_name()));
     sort_and_dedup(&mut shadowed);
 
     PluginShadowReport::from_sources(codex_home.to_string_lossy(), shadowed)
+}
+
+pub(crate) struct CodexInventory {
+    home: PathBuf,
+    codex_home: PathBuf,
+    pub(crate) status: CodexPluginInventoryStatus,
+    plugin_sources: Vec<ShadowSource>,
+}
+
+impl CodexInventory {
+    pub(crate) fn collect() -> Self {
+        let home = user_home();
+        let codex_home = codex_home(&home);
+        let (status, plugin_sources) = match plugin_list() {
+            Ok(list) => (
+                CodexPluginInventoryStatus::Complete,
+                plugin_skill_sources(&codex_home, list),
+            ),
+            Err(status) => (status, Vec::new()),
+        };
+        Self {
+            home,
+            codex_home,
+            status,
+            plugin_sources,
+        }
+    }
+
+    pub(crate) fn detect(
+        &self,
+        scan_root: &Path,
+        staged_skill_names: &[&str],
+    ) -> PluginShadowReport {
+        detect_with_sources(
+            scan_root,
+            staged_skill_names,
+            &self.home,
+            &self.codex_home,
+            Path::new("/etc/codex/skills"),
+            &self.plugin_sources,
+        )
+    }
 }
 
 /// Detect logical eval skill names that Codex can also load from live sources.
@@ -267,17 +313,7 @@ pub fn shadow_preflight(
     scan_root: &Path,
     staged_skill_names: &[&str],
 ) -> Option<PluginShadowReport> {
-    let home = user_home();
-    let codex_home = codex_home(&home);
-    let plugin_json = plugin_list_json();
-    let report = detect_with_sources(
-        scan_root,
-        staged_skill_names,
-        &home,
-        &codex_home,
-        Path::new("/etc/codex/skills"),
-        plugin_json.as_deref(),
-    );
+    let report = CodexInventory::collect().detect(scan_root, staged_skill_names);
     (!report.is_empty()).then_some(report)
 }
 
@@ -295,7 +331,6 @@ pub fn format_shadow_banner(report: &PluginShadowReport) -> String {
 mod tests {
     use super::*;
     use crate::adapters::skill_shadow::ShadowSourceKind;
-    use serde_json::json;
     use tempfile::TempDir;
 
     fn write_skill(path: &Path, name: &str) {
@@ -305,6 +340,31 @@ mod tests {
             format!("---\nname: '{name}'\ndescription: test\n---\n"),
         )
         .unwrap();
+    }
+
+    const INSTALLED_PLUGINS: &[u8] = br#"{"installed": [
+        {"pluginId": "slow-powers@slowdini", "name": "slow-powers", "marketplaceName": "slowdini",
+         "version": "0.5.3", "installed": true, "enabled": true},
+        {"pluginId": "disabled@slowdini", "name": "slow-powers", "marketplaceName": "slowdini",
+         "version": "0.5.3", "installed": true, "enabled": false}
+    ]}"#;
+
+    #[test]
+    fn plugin_inventory_requires_an_explicit_installed_list() {
+        assert!(serde_json::from_slice::<PluginList>(INSTALLED_PLUGINS).is_ok());
+        assert!(serde_json::from_slice::<PluginList>(br#"{"installed":[]}"#).is_ok());
+        assert!(serde_json::from_slice::<PluginList>(b"{}").is_err());
+        assert!(serde_json::from_slice::<PluginList>(b"\xff").is_err());
+    }
+
+    #[test]
+    fn codex_inventory_records_a_missing_binary() {
+        let tmp = TempDir::new().unwrap();
+        let missing = tmp.path().join("codex");
+        assert!(matches!(
+            capture_plugin_list(&mut Command::new(missing)),
+            Err(CodexPluginInventoryStatus::ExecutionError)
+        ));
     }
 
     #[test]
@@ -328,7 +388,7 @@ mod tests {
             &tmp.path().join("home"),
             &tmp.path().join("codex-home"),
             &tmp.path().join("etc-skills"),
-            None,
+            &[],
         );
 
         assert_eq!(report.source_count(), 1);
@@ -347,35 +407,14 @@ mod tests {
         let codex_home = tmp.path().join("codex-home");
         let skill = codex_home.join("plugins/cache/slowdini/slow-powers/0.5.3/skills/review");
         write_skill(&skill, "mr-review");
-        let plugin_json = json!({
-            "installed": [
-                {
-                    "pluginId": "slow-powers@slowdini",
-                    "name": "slow-powers",
-                    "marketplaceName": "slowdini",
-                    "version": "0.5.3",
-                    "installed": true,
-                    "enabled": true
-                },
-                {
-                    "pluginId": "disabled@slowdini",
-                    "name": "slow-powers",
-                    "marketplaceName": "slowdini",
-                    "version": "0.5.3",
-                    "installed": true,
-                    "enabled": false
-                }
-            ]
-        })
-        .to_string();
-
+        let list = serde_json::from_slice(INSTALLED_PLUGINS).unwrap();
         let report = detect_with_sources(
             tmp.path(),
             &["mr-review"],
             &tmp.path().join("home"),
             &codex_home,
             &tmp.path().join("etc-skills"),
-            Some(&plugin_json),
+            &plugin_skill_sources(&codex_home, list),
         );
 
         assert_eq!(report.source_count(), 1);
@@ -383,25 +422,6 @@ mod tests {
         assert_eq!(source.kind, ShadowSourceKind::Plugin);
         assert_eq!(source.plugin.as_deref(), Some("slow-powers@slowdini"));
         assert_eq!(source.skill_name, "mr-review");
-    }
-
-    #[test]
-    fn invalid_plugin_list_does_not_hide_direct_skills() {
-        let tmp = TempDir::new().unwrap();
-        let home = tmp.path().join("home");
-        write_skill(&home.join(".agents/skills/review"), "mr-review");
-
-        let report = detect_with_sources(
-            tmp.path(),
-            &["mr-review"],
-            &home,
-            &tmp.path().join("codex-home"),
-            &tmp.path().join("etc-skills"),
-            Some("not json"),
-        );
-
-        assert_eq!(report.source_count(), 1);
-        assert_eq!(report.source(0).kind, ShadowSourceKind::Skill);
     }
 
     #[test]
@@ -421,7 +441,7 @@ mod tests {
             &home,
             &tmp.path().join("codex-home"),
             &tmp.path().join("etc-skills"),
-            None,
+            &[],
         );
 
         assert!(report.is_empty());

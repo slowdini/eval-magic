@@ -28,7 +28,7 @@ use crate::core::{
 use crate::sandbox::GuardMarker;
 
 use super::descriptor::PlanFileSection;
-use super::skill_shadow::{PluginShadowReport, ShadowSource};
+use super::skill_shadow::{PluginShadowReport, ShadowPreflightState, ShadowSource};
 use super::{PermissionDenial, SessionSurface, TranscriptSummary};
 
 /// Deterministic transcript evidence for the `__skill_invoked` meta-check.
@@ -479,6 +479,16 @@ pub trait HarnessAdapter {
         _staged_skill_names: &[&str],
     ) -> Option<PluginShadowReport> {
         None
+    }
+
+    #[doc(hidden)]
+    fn detect_shadowed_skills_with_state(
+        &self,
+        scan_root: &Path,
+        staged_skill_names: &[&str],
+        _state: &mut ShadowPreflightState,
+    ) -> Option<PluginShadowReport> {
+        self.detect_shadowed_skills(scan_root, staged_skill_names)
     }
 
     /// **Enhancement: shadow preflight.** Whether the resolved descriptor

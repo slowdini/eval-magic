@@ -75,14 +75,14 @@ preflight compares each logical eval skill name with:
 - skills in enabled installed plugins reported by `codex plugin list --json`, under
   `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills`.
 
-Direct skill directories are matched by the `name:` in `SKILL.md` frontmatter, not the folder
-name. Missing directories, malformed skills, and unavailable or invalid plugin-list output are
-ignored; a plugin-list failure does not suppress findings from the direct directories. The scan
-runs in every comparison environment. Schema-v2 `plugin-shadow.json` records project/user/admin or
-plugin roots, canonical and discovery paths, logical and runtime names, every affected cell, and
+Direct skill directories are matched by the `name:` in `SKILL.md` frontmatter. Each comparison
+environment scans its own project roots. The runner shares one operator-scope plugin inventory
+lookup across the preparation and enforces a five-second deadline. Schema-v3 `plugin-shadow.json`
+records the inventory outcome alongside any findings from project, user, admin, or plugin roots.
+Findings include canonical and discovery paths, logical and runtime names, affected cells, and
 per-source remediation. Codex can expose same-name skills together, so duplicate runtime IDs are
-recorded as `coexisting`. The shared banner and `aggregate` validity warnings render this same
-report; historical unversioned artifacts remain readable.
+recorded as `coexisting`. The shared banner and `aggregate` validity warnings render these
+findings. Schema-v2 and historical unversioned artifacts remain readable.
 
 `--disable plugins` is a **global** option, so it has to precede `exec` — for example
 `codex --disable plugins --ask-for-approval never exec ...`; codex-cli rejects it after `exec`. By
@@ -91,12 +91,13 @@ eval-magic cannot observe manually added launch arguments. The operator-facing r
 move-or-rename for a direct skill collision, and the clean-`HOME`/`CODEX_HOME` caveat — are in the
 shipped `eval-magic docs isolation` topic ([isolation guide](guides/isolation.md)).
 
-When a descriptor overlay excludes **every** reported source from every initial and resumed
-dispatch, it may declare `[shadow] isolates_live_sources = true`. Preflight and
-`plugin-shadow.json` remain as auditable provenance, while `run` prints an informational notice
-and `aggregate` omits the shadow validity warnings. eval-magic does not inspect the recipes or
-otherwise verify the assertion; the honesty rules, including which Codex remedies can and cannot
-justify it, are in `eval-magic docs isolation`.
+When a descriptor overlay excludes every reported operator-environment source from all initial
+and resumed dispatches, it may declare `[shadow] isolates_live_sources = true`. The preflight
+retains findings in `plugin-shadow.json` as auditable provenance. `run` presents the affected
+findings as informational, and `aggregate` suppresses their warnings unless verified evidence
+contradicts the declaration. An incomplete plugin lookup remains visible in both commands, and
+direct skill discovery continues. See `eval-magic docs isolation` for the status values and
+the requirements for declaring isolation.
 
 **Known limit:** Codex also ships bundled system skills, but exposes no stable
 enumeration mechanism for them. The preflight therefore cannot detect a collision with a bundled

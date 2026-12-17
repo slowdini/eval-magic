@@ -6,6 +6,7 @@ use predicates::str::contains;
 use std::fs;
 use std::path::Path;
 
+mod plugin_inventory;
 mod skill_access;
 
 #[test]

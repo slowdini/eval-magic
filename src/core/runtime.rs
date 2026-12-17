@@ -279,6 +279,18 @@ pub(crate) fn run_captured_in_posix_shell(
     timeout: Option<Duration>,
 ) -> Result<CapturedRun, String> {
     let shell = posix_shell().map_err(str::to_string)?;
+    let mut process = Command::new(shell);
+    process.arg("-c").arg(command).current_dir(cwd);
+    clear_git_environment(&mut process);
+    process.envs(env);
+    run_captured_command(&mut process, timeout)
+}
+
+/// Run a configured command with captured streams and an optional deadline.
+pub(crate) fn run_captured_command(
+    process: &mut Command,
+    timeout: Option<Duration>,
+) -> Result<CapturedRun, String> {
     let capture = |what: &str| {
         tempfile::tempfile().map_err(|error| format!("could not create a file for {what}: {error}"))
     };
@@ -289,21 +301,27 @@ pub(crate) fn run_captured_in_posix_shell(
             .map_err(|error| format!("could not share a capture file with the command: {error}"))
     };
 
-    let mut process = Command::new(shell);
-    process.arg("-c").arg(command).current_dir(cwd);
-    clear_git_environment(&mut process);
     let mut child = process
-        .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::from(duplicate(&stdout_file)?))
         .stderr(Stdio::from(duplicate(&stderr_file)?))
         .process_group(0)
         .spawn()
-        .map_err(|error| format!("failed to start {}: {error}", shell.display()))?;
-    let pid = child.id();
-    let outcome = wait_with_deadline(&mut child, timeout, |child| {
-        kill_process_group(shell, pid);
+        .map_err(|error| {
+            format!(
+                "failed to start {}: {error}",
+                Path::new(process.get_program()).display()
+            )
+        })?;
+    let terminate = |child: &mut Child| {
+        if let Ok(shell) = posix_shell() {
+            kill_process_group(shell, child.id());
+        }
         let _ = child.kill();
+    };
+    let outcome = wait_with_deadline(&mut child, timeout, terminate).inspect_err(|_| {
+        terminate(&mut child);
+        let _ = child.wait();
     })?;
 
     let read_back = |file: &mut std::fs::File, what: &str| {

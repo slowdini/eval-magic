@@ -146,6 +146,29 @@ Choose the remedy that matches each reported source:
 Codex also has bundled system skills without a stable enumeration surface. Check possible name
 collisions with them separately.
 
+### Read the plugin preflight status
+
+Each preparation runs `codex plugin list --json` once from the operator's working directory
+with the inherited environment and a five-second deadline. The listing describes installed
+plugins. A session roster would require evidence from the dispatch itself. Task-local skill
+discovery continues for each environment even if the listing fails.
+
+`plugin-shadow.json` records the outcome in `codex_plugin_inventory` alongside any findings:
+
+| Status | Meaning |
+| --- | --- |
+| `complete` | Codex returned valid inventory JSON, including a valid empty installed list. |
+| `timed-out` | The lookup exceeded five seconds and eval-magic terminated it. |
+| `execution-error` | Eval-magic could not start the lookup or capture its result. |
+| `unsuccessful-exit` | Codex exited unsuccessfully. |
+| `invalid-json` | Codex exited successfully and its output failed inventory validation. |
+
+A completed lookup is recorded even when there are no findings. Older reports can omit the
+field, which means the outcome was unrecorded. An incomplete lookup warns once during
+preparation and adds a validity warning to `benchmark.json`. That warning persists when the
+descriptor declares isolation or transcript evidence refutes separate collision findings.
+Each fresh preparation attempts the lookup again.
+
 ## Isolate OpenCode
 
 OpenCode can load skills installed for other harnesses, including `~/.claude/skills` and
