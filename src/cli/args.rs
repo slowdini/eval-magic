@@ -335,24 +335,23 @@ pub(crate) enum Commands {
     /// snapshots every member atomically. Snapshots persist across iterations;
     /// delete them by hand when no longer needed.
     Snapshot(SnapshotArgs),
-    /// Tear down a workspace.
+    /// Tear down one iteration and report remaining guards.
     ///
-    /// Disarms the guard, removes the staged skill set, and reclaims what is safe
-    /// to delete: promoted iterations, iterations that never produced a run record
-    /// or grading, and snapshots reproducible from a git ref. An iteration's task
-    /// environments and judge scratch directories go with it (and the shared
-    /// `.envs/` and `.judges/` directories once they are empty).
+    /// Disarm the guard and remove staged skills in the selected iteration. Stop
+    /// that run before cleanup. With --iteration, only that iteration is cleaned
+    /// and a missing target is an error. Otherwise, cleanup selects the latest
+    /// iteration and may also reclaim idle scaffolding, promoted iterations with
+    /// no task environments or scratch, and reproducible ref snapshots.
+    /// Prepared siblings and their scratch are preserved.
     ///
-    /// A promoted iteration is removed with its dispatch logs; the per-role usage
-    /// totals (`run_summary.<condition>.usage`) survive in the promoted baseline's
-    /// `benchmark.json`. See `eval-magic docs judging`.
-    ///
-    /// An iteration that holds results never promoted to `evals/baseline/` is kept
-    /// with its environments and listed with two ways forward: `promote-baseline`
-    /// to commit it, or `teardown --iteration <N> --discard` to throw it away.
-    /// A kept iteration still loses its `calibration/` directory, the scratch
-    /// space of `eval-magic calibrate`, and its `.judges/` scratch, the
-    /// directories of a judge that was interrupted. Run it at the end of a run.
+    /// Iterations holding unpromoted results keep their task environments. Use
+    /// `promote-baseline` to save results, or name the iteration with `--discard`
+    /// to delete it permanently. Usage totals (`run_summary.<condition>.usage`)
+    /// survive in the promoted baseline's `benchmark.json`. See `eval-magic docs judging`.
+    /// Cleanup removes calibration and judge scratch from the selected iteration.
+    /// The report lists retained runs and their on-disk marker state. See
+    /// `eval-magic docs guard` for marker status and `eval-magic docs codebase`
+    /// for inspecting and removing generated dependencies in stopped task repos.
     Teardown(TeardownArgs),
     /// Disarm the write guard.
     ///

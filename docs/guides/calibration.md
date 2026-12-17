@@ -195,8 +195,9 @@ Everything is written under `iteration-N/calibration/`: `calibration.json`, `jud
 one `eval-<eval-id>/fixture-<hash>/` cell per fixture holding its run record, evidence bundle,
 prompts and verdicts. Nothing is written to the iteration's `eval-*` directories, its
 `judge-tasks.json`, `grading.json` or `benchmark.json`, or to `evals/baseline/`, and
-`promote-baseline` never copies the directory. `teardown` deletes it, even from an iteration it
-keeps. A removed or renamed fixture leaves its old cell there until `teardown`; nothing reads it.
+`promote-baseline` never copies the directory. `teardown` deletes it from the selected iteration,
+even if it keeps that iteration's results. A removed or renamed fixture leaves its old cell there
+until teardown selects that iteration.
 
 A judge runs from its own directory under `<workspace>/.judges/`, exactly as in a real run: a copy
 of its cell's judge files and of its prompt, removed once the verdict is copied to the cell's
@@ -207,7 +208,7 @@ Cell names are opaque hashes, so a path a judge can see never carries a fixture 
 maps each fixture to its cell. `run` leaves `evals/calibration/` out of the skill copy it puts in
 the iteration (`.skills/<skill>/`), and `calibration/` out of a standalone suite's copy (`.suite/`),
 so no fixture and no `expected_points` is in the iteration
-directory. An iteration made by an older eval-magic still holds them until `teardown`.
+directory. An iteration made by an older eval-magic can still hold them until it is reclaimed.
 
 ## Reuse, limits and cost
 

@@ -643,3 +643,129 @@ fn empty_summary_when_skill_has_no_workspace() {
 
     assert_eq!(summary, WorkspaceCleanupSummary::default());
 }
+
+#[test]
+fn scoped_cleanup_keeps_prepared_siblings_and_reclaims_idle_scaffolding() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path();
+    let selected = make_iteration(
+        ws,
+        "skill",
+        "iteration-6",
+        IterOpts {
+            benchmark: true,
+            ..Default::default()
+        },
+    );
+    let prepared = make_iteration(
+        ws,
+        "skill",
+        "iteration-1",
+        IterOpts {
+            promoted: true,
+            ..Default::default()
+        },
+    );
+    let staged = make_iteration(ws, "skill", "iteration-2", IterOpts::default());
+    let incomplete = make_iteration(ws, "skill", "iteration-3", IterOpts::default());
+    let bare = make_iteration(ws, "skill", "iteration-4", IterOpts::default());
+    let promoted = make_iteration(
+        ws,
+        "skill",
+        "iteration-5",
+        IterOpts {
+            promoted: true,
+            ..Default::default()
+        },
+    );
+    write(
+        &make_environment(&prepared).join(".claude/skills/.write-guard.json"),
+        "{\"active\":true}",
+    );
+    let staged_env = make_environment(&staged);
+    let scratch = layout::judges_dir(&staged);
+    write(&scratch.join("judge.txt"), "scratch");
+    write(&incomplete.join("env-prep.json"), "partial");
+    let snapshot = make_snapshot(ws, "skill", "ref", Some("ref"));
+
+    cleanup_workspace_for_teardown(
+        ws,
+        "skill",
+        TeardownScope {
+            selected: Some(6),
+            sweep_siblings: false,
+            discard_selected: false,
+            selected_inspection_incomplete: false,
+        },
+    );
+    for path in [
+        &selected,
+        &prepared,
+        &staged_env,
+        &scratch,
+        &incomplete,
+        &bare,
+        &promoted,
+        &snapshot,
+    ] {
+        assert!(
+            path.exists(),
+            "{} should survive explicit teardown",
+            path.display()
+        );
+    }
+
+    cleanup_workspace_for_teardown(
+        ws,
+        "skill",
+        TeardownScope {
+            selected: Some(6),
+            sweep_siblings: true,
+            discard_selected: false,
+            selected_inspection_incomplete: false,
+        },
+    );
+    for path in [
+        &selected,
+        &prepared,
+        &staged_env,
+        &scratch,
+        &incomplete,
+        &snapshot,
+    ] {
+        assert!(
+            path.exists(),
+            "{} should survive default teardown",
+            path.display()
+        );
+    }
+    assert!(!bare.exists());
+    assert!(!promoted.exists());
+}
+
+#[test]
+fn teardown_does_not_read_linked_result_paths() {
+    let tmp = TempDir::new().unwrap();
+    if crate::core::fs::skip_without_symlinks(
+        tmp.path(),
+        "teardown_does_not_read_linked_result_paths",
+    ) {
+        return;
+    }
+    let ws = tmp.path().join("workspace");
+    let iter = make_iteration(&ws, "skill", "iteration-1", IterOpts::default());
+    let unrelated = tmp.path().join("unrelated");
+    fs::create_dir_all(&unrelated).unwrap();
+    crate::core::fs::create_symlink(&unrelated, &iter.join("eval-1")).unwrap();
+    cleanup_workspace_for_teardown(
+        &ws,
+        "skill",
+        TeardownScope {
+            selected: Some(1),
+            sweep_siblings: true,
+            discard_selected: false,
+            selected_inspection_incomplete: false,
+        },
+    );
+    assert!(iter.exists(), "unknown result state should be preserved");
+}

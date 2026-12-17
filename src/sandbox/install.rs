@@ -10,12 +10,14 @@
 //! The hook command points at the running binary (`std::env::current_exe`), so
 //! there is no separate hook script to ship and no interpreter to select.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::core::fs::write_json;
+use crate::adapters::adapter_for;
+use crate::core::fs::{checked_path, write_json};
 use chrono::{DateTime, SecondsFormat};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -23,7 +25,7 @@ use serde_json::json;
 use crate::core::{GuardPolicyConfig, Harness};
 
 use super::now_ms;
-use super::{guard::read_marker, marker_is_armed};
+use super::{GuardMarker, guard::read_marker, marker_is_armed};
 
 /// Marker file (under the staged skills dir) that arms the guard.
 pub const GUARD_MARKER: &str = ".write-guard.json";
@@ -141,7 +143,7 @@ pub fn teardown_guard(stage_root: &Path) -> bool {
         // A harness without a skills dir cannot host a guard (descriptor
         // validation rejects the combination), so there is nothing to sweep.
         if let Some(skills_dir) = adapter.skills_dir(stage_root) {
-            torn |= teardown_guard_from_skills_dir(&skills_dir);
+            torn |= teardown_guard_from_skills_dir(&skills_dir, false).unwrap_or(false);
         }
         if let Some(hook_dir) = adapter.guard_hook_cleanup_dir(stage_root) {
             let _ = prune_if_empty(&hook_dir);
@@ -163,37 +165,197 @@ pub(crate) fn guard_is_armed(stage_root: &Path) -> bool {
     })
 }
 
-fn teardown_guard_from_skills_dir(skills_dir: &Path) -> bool {
-    let manifest_path = skills_dir.join(GUARD_MANIFEST);
-    let marker_path = skills_dir.join(GUARD_MARKER);
+#[derive(Default)]
+pub(crate) struct GuardDiskState {
+    pub active: usize,
+    pub expired: usize,
+    pub present: usize,
+    pub unknown: usize,
+    pub has_manifest: bool,
+    pub checked: usize,
+}
 
-    let Ok(manifest_text) = fs::read_to_string(&manifest_path) else {
-        // No manifest — still sweep a stray marker so the guard can't stay armed.
-        if marker_path.exists() {
-            let _ = fs::remove_file(&marker_path);
-            return true;
+impl GuardDiskState {
+    pub(crate) fn include(&mut self, other: Self) {
+        self.active += other.active;
+        self.expired += other.expired;
+        self.present += other.present;
+        self.unknown += other.unknown;
+        self.has_manifest |= other.has_manifest;
+        self.checked += other.checked;
+    }
+}
+
+pub(crate) fn guard_disk_state(stage_root: &Path, now_ms: i64) -> GuardDiskState {
+    scan_guard(stage_root, now_ms).0
+}
+
+fn guard_skills_dirs(root: &Path) -> BTreeSet<PathBuf> {
+    Harness::known()
+        .filter_map(|h| adapter_for(h).skills_dir(root))
+        .collect()
+}
+
+fn scan_guard(root: &Path, now_ms: i64) -> (GuardDiskState, Vec<String>) {
+    let mut state = GuardDiskState::default();
+    let mut unsafe_paths = Vec::new();
+    for dir in guard_skills_dirs(root) {
+        let marker = dir.join(GUARD_MARKER);
+        let manifest = dir.join(GUARD_MANIFEST);
+        match checked_path(root, &dir, true) {
+            Ok(false) => {
+                state.checked += 1;
+                continue;
+            }
+            Ok(true) => {}
+            Err(e) => {
+                state.unknown += 1;
+                unsafe_paths.push(e.to_string());
+                continue;
+            }
         }
-        return false;
-    };
-
-    let Ok(manifest) = serde_json::from_str::<GuardManifest>(&manifest_text) else {
-        // Corrupt manifest: drop both files and report a teardown.
-        let _ = fs::remove_file(&manifest_path);
-        let _ = fs::remove_file(&marker_path);
-        return true;
-    };
-
-    match (manifest.settings_existed, &manifest.settings_backup) {
-        (true, Some(backup)) => {
-            let _ = fs::write(&manifest.settings_path, backup);
+        match checked_path(root, &marker, false) {
+            Ok(true) => {
+                state.present += 1;
+                match fs::read(&marker) {
+                    Ok(bytes) => match serde_json::from_slice::<GuardMarker>(&bytes) {
+                        Ok(parsed) => {
+                            state.checked += 1;
+                            if parsed.active == Some(true) {
+                                state.active += 1;
+                                state.expired +=
+                                    usize::from(!marker_is_armed(Some(&parsed), now_ms));
+                            }
+                        }
+                        Err(_) => state.unknown += 1,
+                    },
+                    Err(e) => {
+                        state.unknown += 1;
+                        unsafe_paths.push(format!("{}: {e}", marker.display()));
+                    }
+                }
+            }
+            Ok(false) => state.checked += 1,
+            Err(e) => {
+                state.unknown += 1;
+                unsafe_paths.push(e.to_string());
+            }
         }
-        _ => {
-            let _ = fs::remove_file(&manifest.settings_path);
+        match checked_path(root, &manifest, false) {
+            Ok(false) => {}
+            Ok(true) => {
+                state.has_manifest = true;
+                let parsed = (|| -> anyhow::Result<()> {
+                    let record: GuardManifest = serde_json::from_slice(&fs::read(&manifest)?)?;
+                    let settings = Path::new(&record.settings_path);
+                    if Path::new(&record.marker_path) != marker
+                        || settings == marker
+                        || settings == manifest
+                        || (record.settings_existed && record.settings_backup.is_none())
+                    {
+                        anyhow::bail!("unexpected restoration paths or missing settings backup");
+                    }
+                    if !checked_path(root, settings, false)?
+                        && record.settings_existed
+                        && !checked_path(root, settings.parent().unwrap_or(root), true)?
+                    {
+                        anyhow::bail!("settings parent is missing");
+                    }
+                    Ok(())
+                })();
+                if let Err(e) = parsed {
+                    state.unknown += 1;
+                    unsafe_paths.push(format!("{}: {e}", manifest.display()));
+                }
+            }
+            Err(e) => {
+                state.unknown += 1;
+                unsafe_paths.push(e.to_string());
+            }
         }
     }
-    let _ = fs::remove_file(&manifest.marker_path);
-    let _ = fs::remove_file(&manifest_path);
-    true
+    (state, unsafe_paths)
+}
+
+pub(crate) fn teardown_guard_checked(root: &Path, now_ms: i64) -> anyhow::Result<bool> {
+    let (before, unsafe_paths) = scan_guard(root, now_ms);
+    if !unsafe_paths.is_empty() {
+        anyhow::bail!("{}", unsafe_paths.join(", "));
+    }
+    if before.present == 0 && !before.has_manifest {
+        return Ok(false);
+    }
+    let hook_dirs: Vec<_> = Harness::known()
+        .filter_map(|h| adapter_for(h).guard_hook_cleanup_dir(root))
+        .collect();
+    for dir in &hook_dirs {
+        checked_path(root, dir, true)?;
+    }
+    for dir in guard_skills_dirs(root) {
+        teardown_guard_from_skills_dir(&dir, true)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dir.display())))?;
+    }
+    for dir in hook_dirs {
+        prune_if_empty(&dir)?;
+    }
+    let after = guard_disk_state(root, now_ms);
+    if after.present != 0 || after.has_manifest || after.unknown != 0 {
+        anyhow::bail!(
+            "marker or restoration manifest remains in {}",
+            root.display()
+        );
+    }
+    Ok(true)
+}
+
+fn teardown_guard_from_skills_dir(skills_dir: &Path, checked: bool) -> io::Result<bool> {
+    let manifest_path = skills_dir.join(GUARD_MANIFEST);
+    let marker_path = skills_dir.join(GUARD_MARKER);
+    let manifest_text = match fs::read_to_string(&manifest_path) {
+        Ok(text) => text,
+        Err(e) if checked && e.kind() != io::ErrorKind::NotFound => return Err(e),
+        Err(_) => {
+            if checked {
+                return remove_guard_file(&marker_path);
+            }
+            let existed = marker_path.exists();
+            if existed {
+                let _ = fs::remove_file(&marker_path);
+            }
+            return Ok(existed);
+        }
+    };
+    let manifest = match serde_json::from_str::<GuardManifest>(&manifest_text) {
+        Ok(manifest) => manifest,
+        Err(e) if checked => return Err(e.into()),
+        Err(_) => {
+            let _ = fs::remove_file(&manifest_path);
+            let _ = fs::remove_file(&marker_path);
+            return Ok(true);
+        }
+    };
+    let restored = match (manifest.settings_existed, &manifest.settings_backup) {
+        (true, Some(backup)) => fs::write(&manifest.settings_path, backup),
+        _ => remove_guard_file(Path::new(&manifest.settings_path)).map(|_| ()),
+    };
+    if checked {
+        restored?;
+        remove_guard_file(Path::new(&manifest.marker_path))?;
+        remove_guard_file(&manifest_path)?;
+    } else {
+        let _ = restored;
+        let _ = fs::remove_file(&manifest.marker_path);
+        let _ = fs::remove_file(&manifest_path);
+    }
+    Ok(true)
+}
+
+fn remove_guard_file(path: &Path) -> io::Result<bool> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 fn prune_if_empty(dir: &Path) -> io::Result<()> {

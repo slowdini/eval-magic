@@ -216,8 +216,8 @@ The judge writes its verdict to `verdict.json` in that directory. When the judge
 however it ends, eval-magic copies a non-empty `verdict.json` to the task's response path and
 removes the directory. A verdict written before a crash or a timeout is kept, and the failure is
 still reported. A `verdict.json` that is a symbolic link is refused, and a judge that writes none
-leaves its response missing. `teardown` removes the directories a killed run left behind. The
-directory's name is a digest of the response path, so it names neither the skill, the eval, the
+leaves its response missing. `teardown` removes the directories a killed run left behind in the
+selected iteration. The directory's name is a digest of the response path, so it names neither the skill, the eval, the
 assertion nor the condition.
 
 The Claude Code judge template allows only its `Read` and `Write` tools. The other built-in
@@ -752,6 +752,6 @@ The totals count what the retained logs hold:
 - A run with no `timing.json` counts no agent dispatch. The incomplete-timing validity warning
   reports that gap.
 
-`promote-baseline` copies `benchmark.json`, so a baseline keeps the figures. `teardown` removes a
-promoted iteration together with its capture logs, which leaves the baseline's copy as the record
-of what the campaign cost.
+`promote-baseline` copies `benchmark.json`, so a baseline keeps the figures. When `teardown`
+reclaims a promoted iteration and its capture logs, the baseline's copy records what the campaign
+cost.

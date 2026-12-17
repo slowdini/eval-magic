@@ -94,5 +94,5 @@ Read it for the per-condition pass rates and the `old_skill` − `new_skill` del
 ## 5. Tear down
 
 ```
-eval-magic teardown --skill-dir /tmp/skills --skill widget-skill --harness codex
+eval-magic teardown --skill-dir /tmp/skills --skill widget-skill --iteration 2 --harness codex
 ```

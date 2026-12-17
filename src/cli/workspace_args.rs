@@ -68,8 +68,8 @@ pub struct TeardownArgs {
     /// The deletion is permanent: nothing moves to a trash, and the results are
     /// gone unless `promote-baseline` already copied them to `evals/baseline/`.
     /// Requires `--iteration`, so the iteration to lose is always named, never
-    /// "the latest". Every other iteration follows the normal rules. The command
-    /// fails before deleting anything when the named iteration does not exist.
+    /// "the latest". The command fails before cleanup when the named iteration
+    /// does not exist.
     #[arg(long, requires = "iteration")]
     pub discard: bool,
 }
