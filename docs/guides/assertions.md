@@ -123,7 +123,8 @@ Matches a regex against the run's recorded tool calls or assistant messages. No 
   fails. When the native tool name misses, the pattern is retried with the portable spellings that
   the harness descriptors declare for the tool's role (write, patch, shell, read), so one pattern
   grades the same on every harness. Arguments are never rewritten. A tool outside every declared
-  role matches by its native name only.
+  role matches by its native name only. Codex errors and warnings are diagnostics and do not
+  count as tool calls. Failed commands remain recorded as tool calls.
 - `assistant_message_matches`: `pattern` runs against the text of each assistant message in the
   run's conversation, across every round, including the final message. Tool calls and user prompts
   are not matched. It works on a one-shot run (no `turns`, no `responder`), whose conversation is
@@ -133,7 +134,7 @@ Matches a regex against the run's recorded tool calls or assistant messages. No 
 
 A run that has no recorded tool calls fails `tool_invocation_matches` with the default `expect`,
 and a run with no conversation record fails `assistant_message_matches`. With `expect: "absent"`,
-an empty transcript is a legitimate pass.
+a recorded answer can support a no-tool result. A round of diagnostics alone cannot.
 
 `expect` values:
 

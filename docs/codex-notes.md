@@ -116,8 +116,10 @@ serializes completed command output in `aggregated_output`. Both readers prefer 
 retain `output`, `result`, and `error` as compatibility fallbacks. All four result-bearing fields
 are omitted from tool arguments so `run.json` records command output once, in `result`.
 
-`item.completed` events whose item type is not an agent message / reasoning / plan update become
+Among `item.completed` events, the following are examples of recorded
 tool invocations: `command_execution`, `file_change`, `web_search`, and MCP items.
+Completed errors and warnings remain in the raw JSONL as diagnostics. Failed commands
+remain tool invocations with their output and exit code.
 `thread.started.thread_id` is normalized as the resumable session id, and every completed
 `agent_message` is preserved in event order for conversation gating. `transcript_check` matches
 these parsed items, and because the `[tools]` vocabulary declares `command_execution` and

@@ -2,7 +2,7 @@
 //!
 //! Codex emits a JSONL event stream;
 //! `item.completed` events whose item type is not an agent message / reasoning /
-//! plan update become ordered [`ToolInvocation`]s. Produces the same
+//! plan update / error / warning become ordered [`ToolInvocation`]s. Produces the same
 //! [`TranscriptSummary`] shape as the Claude adapter, but with Codex's blended
 //! token accounting: non-cached input plus output.
 
@@ -14,7 +14,13 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-const NON_TOOL_ITEMS: [&str; 3] = ["agent_message", "reasoning", "plan_update"];
+const NON_TOOL_ITEMS: &[&str] = &[
+    "agent_message",
+    "reasoning",
+    "plan_update",
+    "error",
+    "warning",
+];
 const ARG_OMIT_KEYS: [&str; 7] = [
     "id",
     "type",
@@ -291,6 +297,40 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         fs::write(path, format!("{body}\n")).unwrap();
+    }
+
+    #[test]
+    fn diagnostics_are_not_tool_events() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("diagnostics.jsonl");
+        write_jsonl(
+            &path,
+            &[
+                json!({"type":"item.completed","item":{"type":"error","message":"hook warning"}}),
+                json!({"type":"item.completed","item":{"type":"command_execution","command":"bad","exit_code":1,"aggregated_output":"failed","status":"failed"}}),
+                json!({"type":"item.completed","item":{"type":"warning","message":"notice"}}),
+                json!({"type":"item.completed","item":{"type":"agent_message","text":"Done"}}),
+                json!({"type":"item.completed","item":{"type":"command_execution","command":"good","exit_code":0,"aggregated_output":"ok","status":"completed"}}),
+            ],
+        );
+        let full = parse_codex_events_full(&path).unwrap();
+        let tools = parse_codex_events(&path).unwrap();
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[0].name, "command_execution");
+        assert_eq!(tools[0].args, Some(json!({"command":"bad","exit_code":1})));
+        assert_eq!(tools[0].result, Some(json!("failed")));
+        assert_eq!(tools[0].ordinal, 0);
+        assert_eq!(tools[1].args, Some(json!({"command":"good","exit_code":0})));
+        assert_eq!(tools[1].result, Some(json!("ok")));
+        assert_eq!(tools[1].ordinal, 1);
+        assert_eq!(full.tool_invocations, tools);
+        assert_eq!(full.events.len(), 3);
+        assert!(
+            matches!(&full.events[1], TranscriptEvent::AssistantMessage { ordinal: 1, text } if text == "Done")
+        );
+        assert!(
+            matches!(&full.events[2], TranscriptEvent::ToolInvocation { ordinal: 2, name, .. } if name == "command_execution")
+        );
     }
 
     #[test]
