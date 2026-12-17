@@ -37,17 +37,28 @@ eval-magic run --harness-file ./cool-custom-harness.toml
 ```
 
 Its `label` becomes the default harness for that invocation. Every follow-up command `run`
-generates — the printed Next: steps and each `eval-magic …` line in RUNBOOK.md — re-emits
-`--harness-file`, because the descriptor can decide whether a comparison is valid (dispatch
-templates, shadow isolation). Follow the generated commands verbatim: dropping the flag resolves a
-different descriptor, and `dispatch`/`ingest` compare the resolved descriptor against the digest
-`run` records in `conditions.json` and warn when the two differ.
+generates re-emits `--harness-file`. Follow the printed next steps or the commands in
+`RUNBOOK.md` to resolve the same descriptor when its layers are unchanged.
 
-`dispatch` runs the descriptor frozen into `dispatch.json` at prep whatever it resolves now, so
-the warning is about the stages that resolve the descriptor by label. After a deliberate edit to a
-descriptor file, pass `--accept-harness-drift` to `dispatch` or `ingest` once: it records the new
-digest in `conditions.json` (`harness_descriptor_acknowledged`), and later invocations that
-resolve that digest stay silent. A further edit produces a new digest and warns again.
+## Descriptor changes after preparation
+
+- `run` resolves the descriptor layers, freezes the descriptor and launch inputs in
+  `dispatch.json`, and records the preparation digest in `conditions.json`.
+- `dispatch` uses the frozen initial, resume, and responder templates. It also uses the
+  preparation-time launch arguments, environment, and transcript parser.
+- `ingest` resolves the current parser and tool declarations for transcript parsing and grading.
+  It reads prepared evidence and emits judge tasks locally, without launching a harness process.
+- `dispatch --judges` uses the frozen judge override or the initial-template fallback.
+
+`dispatch` and `ingest` warn when the resolved descriptor digest differs from the preparation
+digest. After a deliberate edit, pass `--accept-harness-drift` once to record the resolved digest
+in `conditions.json` (`harness_descriptor_acknowledged`) and silence the general warning for
+that digest. A further edit can trigger the warning again.
+
+When an effective launch template differs, dispatch names its role and the preparation snapshot
+field if present. Launch template notices repeat after acknowledgment, even when results are
+cached. `--overwrite` reruns selected tasks with the same preparation-time templates. Run
+`eval-magic run` to prepare a fresh iteration with changed templates.
 
 ## Add a dispatch command first
 
@@ -193,9 +204,9 @@ The rules, all checked when the descriptor loads:
   agent command is not runner-ready.
 
 Descriptor layers merge by key, so a project layer can add either field to a built-in harness. A
-layer that changes `exec_template` does not change a role template; change both. `run` freezes the
-resolved descriptor into the iteration's `dispatch.json`, and `dispatch --judges` reads that copy,
-so an iteration keeps the role templates it was created with.
+layer that changes `exec_template` leaves explicit role overrides in place. See
+[Descriptor changes after preparation](#descriptor-changes-after-preparation) for which template
+each command uses.
 
 Check a role template by running its role after a real eval round. `eval-magic dispatch --judges
 --only <eval-id>` after `ingest` runs the judges for one eval, and a template that cannot write its

@@ -74,6 +74,13 @@ pub(crate) fn run_dispatch(args: DispatchArgs) -> anyhow::Result<()> {
         iteration,
         args.accept_harness_drift,
     )?;
+    for warning in crate::cli::launch_drift::planned_launch_template_warnings(
+        &ctx,
+        &iteration_dir,
+        args.judges,
+    ) {
+        eprintln!("⚠ {warning}");
+    }
     // `--timeout 0` means "no deadline", which is the only way to say it with a
     // plain seconds flag.
     let timeout = (args.timeout > 0).then(|| std::time::Duration::from_secs(args.timeout));

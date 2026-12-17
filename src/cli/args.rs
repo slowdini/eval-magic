@@ -55,8 +55,9 @@ pub(crate) struct Cli {
     /// descriptor's digest in conditions.json, and `dispatch`/`ingest` warn
     /// when a follow-up resolves a different one. When the difference is a
     /// deliberate descriptor edit, pass `--accept-harness-drift` to `dispatch`
-    /// or `ingest` once to record the new digest in conditions.json and
-    /// silence the warning for it.
+    /// or `ingest` once to record the new digest in conditions.json and silence
+    /// the general descriptor drift warning for it. Launch templates stay
+    /// frozen at preparation.
     #[arg(long, global = true, value_name = "PATH")]
     pub harness_file: Option<String>,
     #[command(subcommand)]
@@ -235,6 +236,9 @@ pub(crate) enum Commands {
     /// selected harness's project skill roots symmetrically before staging. See
     /// `eval-magic docs codebase` for configuration and provenance, and
     /// `eval-magic docs isolation` for operator-source remedies and verification.
+    /// Codex looks up installed plugins once per preparation, with a five-second
+    /// deadline. A failed lookup warns, records the result in plugin-shadow.json,
+    /// and preparation continues.
     ///
     /// Staged skills, guard files, and framework outputs sit inside the task
     /// repository, so every environment also gets the project's own ignore files
@@ -634,7 +638,9 @@ pub(crate) enum Commands {
     /// `operator-environment` sources from `codebase-sourced` project skills.
     /// The resolved descriptor's `isolates_live_sources = true` assertion
     /// suppresses only operator-environment findings; codebase findings require
-    /// the eval's separate `codebase.exclude_skill_sources` policy. The benchmark
+    /// the eval's separate `codebase.exclude_skill_sources` policy. Incomplete Codex
+    /// plugin inventory adds a validity warning even when the descriptor asserts
+    /// isolation. The benchmark
     /// also carries raw per-run files/lines/hunks totals from `diff-scope.json`. Each
     /// run's per-diff changed-file lists, the environment's `diff.patch`, and the
     /// patch of each worktree or branch the agent moved stay in the run directory.

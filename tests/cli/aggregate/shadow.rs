@@ -2,6 +2,60 @@
 
 use super::*;
 
+#[test]
+fn aggregate_warns_about_incomplete_codex_inventory_with_declared_isolation() {
+    use serde_json::json;
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration_dir, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration_dir, &skill_md);
+    for cond in ["with_skill", "without_skill"] {
+        write_grading(&iteration_dir, cond, 1.0);
+        write_timing(
+            &iteration_dir,
+            cond,
+            json!({"total_tokens": 100, "duration_ms": 1}),
+        );
+    }
+    for (status, expected) in [
+        (Some("unsuccessful-exit"), 1),
+        (Some("complete"), 0),
+        (None, 0),
+    ] {
+        let mut report = json!({
+            "schema_version": 3,
+            "config_dir": "/home/u/.codex",
+            "isolates_live_sources": true,
+            "findings": [],
+        });
+        if let Some(status) = status {
+            report["codex_plugin_inventory"] = json!(status);
+        }
+        fs::write(
+            iteration_dir.join("plugin-shadow.json"),
+            serde_json::to_vec(&report).unwrap(),
+        )
+        .unwrap();
+
+        agg_cmd(&cwd, &skill_dir).assert().success();
+
+        let benchmark = read_benchmark(&iteration_dir);
+        let matching: Vec<_> = benchmark["validity_warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .filter(|text| text.contains("Codex plugin shadow preflight incomplete"))
+            .collect();
+        assert_eq!(matching.len(), expected, "{status:?}: {benchmark}");
+        if expected == 1 {
+            assert_eq!(
+                matching[0],
+                "Codex plugin shadow preflight incomplete: codex plugin list --json exited unsuccessfully. Plugin isolation is unverified. See eval-magic docs isolation."
+            );
+        }
+    }
+}
+
 /// `aggregate`: plugin-shadow findings surface as validity_warnings.
 #[test]
 fn aggregate_surfaces_plugin_shadow_findings() {

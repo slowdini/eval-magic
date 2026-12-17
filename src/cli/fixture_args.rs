@@ -40,8 +40,10 @@ pub struct FixtureArgs {
     /// output larger than the diagnostic truncation limit.
     #[arg(long)]
     pub pad: Option<usize>,
-    /// Sleep this many milliseconds before doing anything else, so a caller can
-    /// overrun a deadline without depending on an external `sleep` binary.
+    /// Append a fixed started marker before sleeping.
+    #[arg(long, value_name = "FILE")]
+    pub append_started: Option<PathBuf>,
+    /// Sleep this many milliseconds before producing output or checking requirements.
     #[arg(long = "sleep-ms")]
     pub sleep_ms: Option<u64>,
     /// Joins the fragments. Empty by default.

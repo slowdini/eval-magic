@@ -411,7 +411,7 @@ mod tests {
             where = { type = "item.completed" }
             item = "item"
             name_field = "type"
-            skip_names = ["agent_message", "reasoning", "plan_update"]
+            skip_names = ["agent_message", "reasoning", "plan_update", "error", "warning"]
             args_omit = ["id", "type", "status", "aggregated_output", "output", "result", "error"]
             result_coalesce = ["aggregated_output", "output", "result", "error"]
 
@@ -808,6 +808,13 @@ mod tests {
         use crate::adapters::codex::transcript::{parse_codex_events, parse_codex_events_full};
 
         let corpora: Vec<Vec<Value>> = vec![
+            vec![
+                json!({"type":"item.completed","item":{"type":"error","message":"hook warning"}}),
+                json!({"type":"item.completed","item":{"type":"command_execution","command":"bad","exit_code":1,"aggregated_output":"failed"}}),
+                json!({"type":"item.completed","item":{"type":"warning","message":"notice"}}),
+                json!({"type":"item.completed","item":{"type":"agent_message","text":"Done"}}),
+                json!({"type":"item.completed","item":{"type":"command_execution","command":"good","exit_code":0,"aggregated_output":"ok"}}),
+            ],
             vec![
                 json!({"type": "item.started", "timestamp": "2026-06-07T10:00:00.000Z", "item": {"id": "item_1", "type": "command_execution", "command": "bash -lc 'bun test'", "status": "in_progress"}}),
                 json!({"type": "item.completed", "timestamp": "2026-06-07T10:00:02.000Z", "item": {"id": "item_1", "type": "command_execution", "command": "bash -lc 'bun test'", "aggregated_output": "2 pass\n0 fail", "status": "completed"}}),
