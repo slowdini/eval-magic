@@ -21,7 +21,10 @@ mod grouping;
 mod resolution;
 pub(crate) mod verification;
 
-pub(crate) use artifact::{PluginShadowArtifact, format_isolated_shadow_notice};
+pub(crate) use artifact::{
+    CODEX_PLUGIN_INVENTORY_TIMEOUT, CodexPluginInventoryStatus, PluginShadowArtifact,
+    format_isolated_shadow_notice,
+};
 pub use artifact::{
     format_shadow_banner, format_shadow_banner_with_verification, shadow_validity_warnings,
 };
@@ -35,6 +38,12 @@ pub use verification::{
 };
 
 pub const PLUGIN_SHADOW_SCHEMA_VERSION: u8 = 3;
+
+#[doc(hidden)]
+#[derive(Default)]
+pub struct ShadowPreflightState {
+    pub(crate) codex_inventory: Option<super::codex::skill_shadow::CodexInventory>,
+}
 
 /// Which environment contributed the non-staged side of a finding.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

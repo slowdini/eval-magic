@@ -420,7 +420,10 @@ conditionally; the verdict is settled afterwards by the session-surface sub-capa
 the resolved descriptor declares `isolates_live_sources = true`, operator-source scan facts,
 intrinsic severity, and artifact are retained, but the banner becomes informational and `aggregate`
 omits those findings. Codebase findings use the eval's separate `exclude_skill_sources` policy and
-remain warnings when preserved. Schema-v2 and historical unversioned artifacts remain readable.
+remain warnings when preserved. Codex runs its installed-plugin lookup once per preparation with a
+five-second deadline, and records its outcome even when the findings are empty. An incomplete
+lookup warns during preparation and aggregation regardless of an isolation declaration or the
+resolution of individual findings. Schema-v2 and historical unversioned artifacts remain readable.
 
 ### Session surface (sub-capability of transcript ingest)
 

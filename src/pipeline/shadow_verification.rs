@@ -271,6 +271,30 @@ mod tests {
     }
 
     #[test]
+    fn verification_preserves_incomplete_codex_inventory() {
+        let dir = TempDir::new().unwrap();
+        write_both(
+            dir.path(),
+            &shadow_artifact(false),
+            &surface_report(vec![
+                task("with_skill", &[], true),
+                task("without_skill", &[], true),
+            ]),
+        );
+        let path = dir.path().join("plugin-shadow.json");
+        let mut artifact: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        artifact["codex_plugin_inventory"] = serde_json::json!("timed-out");
+        write_json(&path, &artifact).unwrap();
+
+        verify_iteration(dir.path()).unwrap();
+
+        let verified: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(verified["verification"]["refuted_findings"], 1);
+        assert_eq!(verified["codex_plugin_inventory"], "timed-out");
+    }
+
+    #[test]
     fn a_loaded_plugin_keeps_the_finding_comparison_invalid() {
         let dir = TempDir::new().unwrap();
         write_both(

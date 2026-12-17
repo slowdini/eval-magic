@@ -23,7 +23,7 @@ use super::descriptor::{
 use super::harness::{
     CliDispatchContext, CliManifestContext, GuardNativeTools, HarnessAdapter, ToolVocabulary,
 };
-use super::skill_shadow::{PluginShadowReport, ShadowSource};
+use super::skill_shadow::{PluginShadowReport, ShadowPreflightState, ShadowSource};
 use super::skills_block::{DEFAULT_HEADER, DEFAULT_ITEM, render_skills_block};
 use super::{PermissionDenial, SessionSurface, TranscriptSummary};
 
@@ -467,10 +467,24 @@ impl HarnessAdapter for DescriptorAdapter {
         scan_root: &Path,
         staged_skill_names: &[&str],
     ) -> Option<PluginShadowReport> {
-        self.descriptor
-            .shadow
-            .as_ref()
-            .and_then(|s| s.preflight.detect(scan_root, staged_skill_names))
+        self.detect_shadowed_skills_with_state(
+            scan_root,
+            staged_skill_names,
+            &mut ShadowPreflightState::default(),
+        )
+        .filter(|report| !report.is_empty())
+    }
+
+    fn detect_shadowed_skills_with_state(
+        &self,
+        scan_root: &Path,
+        staged_skill_names: &[&str],
+        state: &mut ShadowPreflightState,
+    ) -> Option<PluginShadowReport> {
+        self.descriptor.shadow.as_ref().and_then(|s| {
+            s.preflight
+                .detect_with_state(scan_root, staged_skill_names, state)
+        })
     }
 
     fn isolates_live_sources(&self) -> bool {

@@ -854,6 +854,12 @@ fn collect_shadow_warnings(
     let Ok(artifact) = serde_json::from_str::<PluginShadowArtifact>(&raw) else {
         return;
     };
+    if let Some(warning) = artifact
+        .codex_plugin_inventory
+        .and_then(|status| status.warning())
+    {
+        warnings.push(warning);
+    }
     // Evidence outranks the assertion. A declared isolation that transcripts
     // contradict means the suppressed findings were real, so the contradiction
     // is reported rather than trusted.

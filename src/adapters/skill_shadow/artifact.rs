@@ -1,5 +1,7 @@
 //! Persistence compatibility and user-facing rendering for shadow reports.
 
+use std::time::Duration;
+
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -13,12 +15,43 @@ pub use render::{
     format_shadow_banner, format_shadow_banner_with_verification, shadow_validity_warnings,
 };
 
+pub(crate) const CODEX_PLUGIN_INVENTORY_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum CodexPluginInventoryStatus {
+    Complete,
+    TimedOut,
+    ExecutionError,
+    UnsuccessfulExit,
+    InvalidJson,
+}
+
+impl CodexPluginInventoryStatus {
+    pub(crate) fn warning(self) -> Option<String> {
+        let reason = match self {
+            Self::Complete => return None,
+            Self::TimedOut => format!(
+                "codex plugin list --json timed out after {} seconds",
+                CODEX_PLUGIN_INVENTORY_TIMEOUT.as_secs()
+            ),
+            Self::ExecutionError => "could not run or capture codex plugin list --json".into(),
+            Self::UnsuccessfulExit => "codex plugin list --json exited unsuccessfully".into(),
+            Self::InvalidJson => "codex plugin list --json returned invalid inventory JSON".into(),
+        };
+        Some(format!(
+            "Codex plugin shadow preflight incomplete: {reason}. Plugin isolation is unverified. See eval-magic docs isolation."
+        ))
+    }
+}
+
 /// The persisted v3 artifact. Deserialization also accepts schema v2 and the
 /// unversioned `shadowed` shape so artifacts from that contract remain aggregatable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PluginShadowArtifact {
     pub report: PluginShadowReport,
     pub isolates_live_sources: bool,
+    pub codex_plugin_inventory: Option<CodexPluginInventoryStatus>,
     /// Run-level verification totals, written by `ingest` once transcripts exist.
     /// Absent on an artifact `run` just wrote, and on a harness that reports no
     /// session surface.
@@ -31,6 +64,7 @@ impl PluginShadowArtifact {
         Self {
             report,
             isolates_live_sources,
+            codex_plugin_inventory: None,
             verification: None,
             legacy_shadowed: None,
         }
@@ -78,6 +112,8 @@ struct PluginShadowArtifactRef<'a> {
     #[serde(skip_serializing_if = "is_false")]
     isolates_live_sources: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    codex_plugin_inventory: Option<CodexPluginInventoryStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     verification: &'a Option<ReportVerification>,
 }
 
@@ -91,6 +127,7 @@ impl Serialize for PluginShadowArtifact {
             config_dir: &self.report.config_dir,
             findings: &self.report.findings,
             isolates_live_sources: self.isolates_live_sources,
+            codex_plugin_inventory: self.codex_plugin_inventory,
             verification: &self.verification,
         }
         .serialize(serializer)
@@ -105,6 +142,8 @@ struct VersionedPluginShadowArtifact {
     findings: Vec<ShadowFinding>,
     #[serde(default)]
     isolates_live_sources: bool,
+    #[serde(default)]
+    codex_plugin_inventory: Option<CodexPluginInventoryStatus>,
     #[serde(default)]
     verification: Option<ReportVerification>,
 }
@@ -197,6 +236,7 @@ impl<'de> Deserialize<'de> for PluginShadowArtifact {
                         findings: artifact.findings,
                     },
                     isolates_live_sources: artifact.isolates_live_sources,
+                    codex_plugin_inventory: artifact.codex_plugin_inventory,
                     verification: artifact.verification,
                     legacy_shadowed: None,
                 })
@@ -218,6 +258,7 @@ impl<'de> Deserialize<'de> for PluginShadowArtifact {
                 Ok(Self {
                     report,
                     isolates_live_sources: legacy.isolates_live_sources,
+                    codex_plugin_inventory: None,
                     verification: None,
                     legacy_shadowed: Some(legacy.shadowed),
                 })

@@ -6,8 +6,9 @@ use std::path::Path;
 
 use crate::adapters::skill_shadow::{
     PluginShadowArtifact, PluginShadowReport, ShadowAppearance, ShadowFindingClass,
-    ShadowNamespace, ShadowRelation, ShadowResolution, ShadowRoot, ShadowRootScope, ShadowSource,
-    format_isolated_shadow_notice, format_shadow_banner_with_verification,
+    ShadowNamespace, ShadowPreflightState, ShadowRelation, ShadowResolution, ShadowRoot,
+    ShadowRootScope, ShadowSource, format_isolated_shadow_notice,
+    format_shadow_banner_with_verification,
 };
 use crate::adapters::{HarnessAdapter, adapter_for};
 use crate::core::fs::artifact_path;
@@ -151,6 +152,7 @@ pub(super) fn run(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
+    let mut state = ShadowPreflightState::default();
     let mut config_dir = None;
     let mut operator_shadowed_names = BTreeSet::new();
     let mut operator_scans = Vec::with_capacity(targets.len());
@@ -168,7 +170,7 @@ pub(super) fn run(
             precedence_rank: None,
         };
         let mut sources = adapter
-            .detect_shadowed_skills(&target.root, &names)
+            .detect_shadowed_skills_with_state(&target.root, &names, &mut state)
             .map(|report| {
                 config_dir.get_or_insert(report.config_dir.clone());
                 report.into_sources()
@@ -193,7 +195,17 @@ pub(super) fn run(
         codebase_scans.push((target, appearance, codebase_sources));
     }
 
-    if operator_shadowed_names.is_empty() && codebase_shadowed_names.is_empty() {
+    let status = state.codex_inventory.map(|inventory| inventory.status);
+    let shadow_path = r.iteration_dir.join("plugin-shadow.json");
+    if operator_shadowed_names.is_empty() && codebase_shadowed_names.is_empty() && status.is_none()
+    {
+        if opts.iteration.is_some() {
+            match fs::remove_file(&shadow_path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
         return Ok(());
     }
 
@@ -263,16 +275,19 @@ pub(super) fn run(
         };
         (class_key(a.class), &a.skill_name).cmp(&(class_key(b.class), &b.skill_name))
     });
-    let artifact = PluginShadowArtifact::new(
+    let mut artifact = PluginShadowArtifact::new(
         PluginShadowReport {
             config_dir: config_dir.unwrap_or_default(),
             findings,
         },
         adapter.isolates_live_sources(),
     );
+    artifact.codex_plugin_inventory = status;
     let verifies = adapter.surfaces_session_surface();
-    write_verified(&r.iteration_dir.join("plugin-shadow.json"), &artifact)
-        .map_err(|e| RunError::Message(e.to_string()))?;
+    write_verified(&shadow_path, &artifact).map_err(|e| RunError::Message(e.to_string()))?;
+    if let Some(warning) = status.and_then(|status| status.warning()) {
+        eprintln!("⚠ {warning}");
+    }
     if artifact.isolates_live_sources {
         if !operator_report.is_empty() {
             eprintln!(
@@ -286,7 +301,7 @@ pub(super) fn run(
                 format_shadow_banner_with_verification(&codebase_report, verifies)
             );
         }
-    } else {
+    } else if !artifact.report.is_empty() {
         eprintln!(
             "{}",
             format_shadow_banner_with_verification(&artifact.report, verifies)
