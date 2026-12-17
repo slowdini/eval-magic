@@ -116,7 +116,7 @@ serializes completed command output in `aggregated_output`. Both readers prefer 
 retain `output`, `result`, and `error` as compatibility fallbacks. All four result-bearing fields
 are omitted from tool arguments so `run.json` records command output once, in `result`.
 
-`item.completed` events whose item type is other than agent message / reasoning / plan update / error / warning become
+Among `item.completed` events, the following are examples of recorded
 tool invocations: `command_execution`, `file_change`, `web_search`, and MCP items.
 Completed errors and warnings remain in the raw JSONL as diagnostics. Failed commands
 remain tool invocations with their output and exit code.

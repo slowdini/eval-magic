@@ -134,7 +134,7 @@ Matches a regex against the run's recorded tool calls or assistant messages. No 
 
 A run that has no recorded tool calls fails `tool_invocation_matches` with the default `expect`,
 and a run with no conversation record fails `assistant_message_matches`. With `expect: "absent"`,
-an empty recorded event list can pass only when the evidence is complete.
+a recorded answer can support a no-tool result. A round of diagnostics alone cannot.
 
 `expect` values:
 
