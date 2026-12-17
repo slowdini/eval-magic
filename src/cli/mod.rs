@@ -38,6 +38,7 @@ mod fixture_args;
 mod harness_args;
 mod help;
 mod init_args;
+mod launch_drift;
 mod pipeline_args;
 mod run;
 mod run_args;
@@ -230,15 +231,8 @@ pub(crate) fn command_target_args(ctx: &RunContext) -> String {
     args
 }
 
-/// The warn-loudly backstop for #294. Post-prep stages resolve the harness
-/// descriptor by label, so a follow-up that drops `--harness-file` (or runs
-/// where project descriptor layers differ) silently switches descriptors
-/// mid-campaign while the iteration's artifacts keep the prep-time
-/// declarations. Returns the warning when this invocation's resolved
-/// descriptor differs from the one the iteration was prepared with; `None`
-/// when they match, when the operator accepted the resolved digest with
-/// `--accept-harness-drift`, or when the iteration predates descriptor
-/// provenance.
+/// Compare the resolved descriptor against the preparation digest, unless the
+/// operator already accepted that digest or the iteration predates provenance.
 fn harness_descriptor_drift_warning(ctx: &RunContext, iteration_dir: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(iteration_dir.join("conditions.json")).ok()?;
     let conditions: crate::core::ConditionsRecord = serde_json::from_str(&raw).ok()?;
@@ -252,14 +246,17 @@ fn harness_descriptor_drift_warning(ctx: &RunContext, iteration_dir: &Path) -> O
         return None;
     }
     let label = ctx.harness.name();
-    Some(match (&conditions.harness_file, &ctx.harness_file) {
+    let drift = match (&conditions.harness_file, &ctx.harness_file) {
         (Some(file), None) => format!(
-            "harness descriptor drift: this iteration was prepared with --harness-file {file} (descriptor digest {prepared}), but this invocation resolved '{label}' as digest {current}. Re-run with --harness-file {file}: the iteration's dispatch templates and shadow declarations came from that descriptor. If the change was deliberate, pass --accept-harness-drift to record it and silence this warning."
+            "harness descriptor drift: this iteration was prepared with --harness-file {file} (descriptor digest {prepared}), but this invocation resolved '{label}' as digest {current}. Re-run with --harness-file {file} to resolve the preparation descriptor."
         ),
         _ => format!(
-            "harness descriptor drift: '{label}' resolves to digest {current}, but this iteration was prepared with digest {prepared} — descriptor files changed since prep. Stages resolve the descriptor by label, so continuing mixes two descriptors in one comparison. If the change was deliberate, pass --accept-harness-drift to record it and silence this warning."
+            "harness descriptor drift: '{label}' resolves to digest {current}, but this iteration was prepared with digest {prepared} — descriptor files changed since prep."
         ),
-    })
+    };
+    Some(format!(
+        "{drift} Dispatch uses the descriptor frozen at preparation. Ingest resolves its transcript reader from the current descriptor. If the change was deliberate, pass --accept-harness-drift to record it and silence this warning."
+    ))
 }
 
 /// Record the descriptor digest this invocation resolved as accepted for the iteration, when it
