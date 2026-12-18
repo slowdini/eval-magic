@@ -6,12 +6,31 @@ use serde_json::json;
 use std::fs;
 
 mod lifecycle;
+mod result_tree;
 mod staleness;
 mod unverifiable;
+
+fn execute_command_check(
+    assertion: &AssertionCommandCheck,
+    eval_root: &Path,
+    outputs_dir: &Path,
+    diff_scope_path: Option<&Path>,
+) -> Result<CommandCheckResult, PipelineError> {
+    super::execute_command_check(
+        assertion,
+        CheckLocation {
+            eval_root,
+            outputs_dir,
+            diff_scope_path,
+            task_root: None,
+        },
+    )
+}
 
 fn check(command: &str) -> AssertionCommandCheck {
     AssertionCommandCheck {
         id: "check".into(),
+        result: None,
         setup_files: None,
         command: command.into(),
         env: None,

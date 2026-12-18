@@ -32,7 +32,7 @@
       "type": ["integer", "null"],
       "minimum": -2147483648,
       "maximum": 2147483647,
-      "description": "The single command's exit code, null for signal termination or a matrix result."
+      "description": "The single command's exit code, null for signal termination, timeout, a matrix result, or no command run."
     },
     "stdout": {
       "type": "string",
@@ -49,6 +49,10 @@
     "run_record_digest": {
       "type": "string",
       "description": "Digest of the exact runner-owned run.json bytes this result graded. A result is reusable only when this and definition_digest match the current run record and check. Absent in legacy results, which are rerun."
+    },
+    "diff_scope_digest": {
+      "type": "string",
+      "description": "Digest of the recorded diff-scope.json used for result selection. Only checks with result set depend on this additional cache key."
     },
     "setup_digest": {
       "type": "string",

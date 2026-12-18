@@ -362,6 +362,22 @@ fn a_worktree_outside_the_environment_is_named_by_its_absolute_path() {
 }
 
 #[test]
+fn duplicate_trees_keep_bounded_extra_candidates_without_more_patches() {
+    let f = fixture();
+    f.branch_with_file("first", "answer");
+    for n in 0..17 {
+        f.git(&f.eval_root, &["branch", &format!("other-{n:02}"), "first"]);
+    }
+    let record = f.measure();
+    assert_eq!(record.diffs.len(), 2);
+    assert_eq!(record.metrics.files_touched, 1);
+    assert_eq!(record.extra_results.len(), 16);
+    assert!(record.extra_results_truncated);
+    assert!(record.omitted.is_empty());
+    assert_eq!(f.run_dir_files().len(), 2);
+}
+
+#[test]
 fn more_than_sixteen_other_diffs_are_capped_and_the_rest_named_in_omitted() {
     let f = fixture();
     for n in 1..=18 {

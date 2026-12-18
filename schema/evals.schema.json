@@ -471,15 +471,20 @@
       "properties": {
         "id": { "type": "string" },
         "type": { "const": "command_check" },
+        "result": {
+          "type": "string",
+          "enum": ["working", "committed"],
+          "description": "Run in temporary checkouts of the captured working trees (falling back to moved branches), or only new commits. One candidate must pass every matrix cell. Omit to run in the original task environment. See eval-magic docs assertions."
+        },
         "setup_files": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
-          "description": "Optional held-out paths relative to the skill's evals/ directory. The runner injects them at the same relative path in the task environment during grading (ingest runs grade), once per assertion before its command and every matrix cell, and removes them afterward, restoring any file they overwrote. Editing one re-runs the check. An entry whose first component is .git (case-insensitive) is rejected by validate and by grading, because root Git metadata is runner-owned; nested .git paths are allowed."
+          "description": "Optional held-out paths relative to the suite directory. The runner injects them into the selected checkout once before all matrix cells. It then discards a temporary checkout or restores the original task environment. Editing a source reruns the check. The first path component cannot be .git (case-insensitive) because root Git metadata is runner-owned. Nested .git paths are allowed."
         },
         "command": {
           "type": "string",
           "minLength": 1,
-          "description": "Trusted eval-author POSIX shell command executed by the runner with `sh -c` in the task environment after agent dispatch. The shell is the one `dispatch` uses, so EVAL_MAGIC_SH selects it."
+          "description": "Trusted eval-author POSIX shell command executed by the runner with `sh -c` in the selected checkout after agent dispatch. The shell is the one `dispatch` uses, so EVAL_MAGIC_SH selects it."
         },
         "env": {
           "type": "object",

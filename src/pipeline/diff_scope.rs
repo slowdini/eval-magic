@@ -64,6 +64,34 @@ pub struct DiffScopeRecord {
     /// order. Absent when nothing was left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub omitted: Vec<String>,
+    /// Sources hidden by diff accounting that can still have distinct commits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_results: Vec<ResultCandidate>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra_results_truncated: bool,
+}
+
+/// A checkout or branch as it stood when its diff was measured. Names are
+/// labels only. The objects live in the task repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResultCandidate {
+    pub kind: DiffKind,
+    pub name: String,
+    pub head: String,
+    pub tree: String,
+    pub changed: bool,
+}
+
+impl From<&DiffRecord> for ResultCandidate {
+    fn from(diff: &DiffRecord) -> Self {
+        Self {
+            kind: diff.kind,
+            name: diff.name.clone(),
+            head: diff.head.clone(),
+            tree: diff.tree.clone(),
+            changed: !diff.files.is_empty(),
+        }
+    }
 }
 
 impl DiffScopeRecord {
@@ -88,12 +116,14 @@ impl DiffScopeRecord {
             metrics,
             diffs,
             omitted: Vec::new(),
+            extra_results: Vec::new(),
+            extra_results_truncated: false,
         }
     }
 }
 
-/// Where a diff's source lives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Where a diff's source lives, in result selection order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiffKind {
     /// The task environment's working tree.
@@ -519,6 +549,8 @@ fn measure_task_diff(eval_root: &Path, run_dir: &Path) -> Result<DiffScopeRecord
     diffs.extend(others.diffs);
     let mut record = DiffScopeRecord::from_diffs(diffs);
     record.omitted = others.omitted;
+    record.extra_results = others.extra_results;
+    record.extra_results_truncated = others.extra_results_truncated;
     Ok(record)
 }
 
@@ -863,7 +895,7 @@ fn count_hunks(patch: &[u8]) -> u64 {
         .count() as u64
 }
 
-fn git_checked(
+pub(super) fn git_checked(
     git: &IsolatedGit,
     cwd: &Path,
     args: &[&str],
@@ -891,4 +923,4 @@ mod other_diff_tests;
 #[cfg(test)]
 mod patch_record_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

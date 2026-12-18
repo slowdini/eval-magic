@@ -312,8 +312,10 @@ pub(super) fn persist_result<R: Serialize + DeserializeOwned>(
 /// Where a check command runs and what it is told about the run.
 #[derive(Clone, Copy)]
 pub(super) struct CheckLocation<'a> {
-    /// The working directory: the task environment.
+    /// The working directory, either the task environment or a disposable checkout.
     pub eval_root: &'a Path,
+    /// Original environment, only when the command runs in a disposable checkout.
+    pub task_root: Option<&'a Path>,
     /// Exported as `EVAL_MAGIC_OUTPUTS_DIR`.
     pub outputs_dir: &'a Path,
     /// Exported as `EVAL_MAGIC_DIFF_SCOPE` when present.
@@ -321,9 +323,9 @@ pub(super) struct CheckLocation<'a> {
 }
 
 /// Run a trusted check command in `location.eval_root` the way every runner-owned check does: the Git
-/// routing variables are cleared by the shell helper, then `EVAL_MAGIC_OUTPUTS_DIR` and, when the
-/// run has a diff-scope record, `EVAL_MAGIC_DIFF_SCOPE` are set, then `env` is applied on top so
-/// an author may replace either. The command is killed with everything it started after
+/// routing variables are cleared by the shell helper. Apply the runner's output, diff-scope
+/// and task paths before authored overrides, so an author may replace any of them.
+/// The command is killed with everything it started after
 /// `timeout`.
 pub(super) fn run_check_command(
     kind: &CheckKind,
@@ -340,6 +342,12 @@ pub(super) fn run_check_command(
     if let Some(path) = location.diff_scope_path {
         command_env.insert(
             DIFF_SCOPE_VARIABLE.to_string(),
+            path.to_string_lossy().into_owned(),
+        );
+    }
+    if let Some(path) = location.task_root {
+        command_env.insert(
+            "EVAL_MAGIC_TASK_ROOT".into(),
             path.to_string_lossy().into_owned(),
         );
     }
@@ -453,6 +461,7 @@ mod tests {
             definition_digest: None,
             run_record_digest: None,
             setup_digest: None,
+            diff_scope_digest: None,
         }
     }
 

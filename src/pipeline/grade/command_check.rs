@@ -16,6 +16,7 @@ use crate::core::{
 };
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::grade::instrument::GradingInstrument;
+use crate::pipeline::grade::result_tree::CapturedScope;
 use crate::pipeline::grade::runner_checks::{
     COMMAND_CHECK, CheckKind, CheckLocation, CheckSummary, ReadyTask, RunnerCheck, grade_tasks,
     is_reusable, persist_result, run_check_command, validate_assertion_id,
@@ -27,6 +28,7 @@ use cache::{definition_digest, setup_digest};
 const DIAGNOSTIC_LIMIT: usize = 2 * 1024;
 
 mod cache;
+mod selected;
 
 /// The schema-gated intermediate result persisted before finalize converts it
 /// into a normal [`crate::core::AssertionResult`].
@@ -58,6 +60,9 @@ pub struct CommandCheckResult {
     /// it existed, which are never reusable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup_digest: Option<String>,
+    /// Bound only for checks that select a captured result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_scope_digest: Option<String>,
 }
 
 /// The result of one environment-matrix cell.
@@ -97,8 +102,17 @@ pub fn grade_command_checks(
     overwrite: bool,
 ) -> Result<CheckSummary, PipelineError> {
     grade_tasks::<AssertionCommandCheck, _>(iteration_dir, instrument, |ready, checks, summary| {
+        let scope = if checks.iter().any(|c| c.result.is_some()) {
+            ready
+                .diff_scope_path
+                .as_deref()
+                .map(CapturedScope::load)
+                .transpose()?
+        } else {
+            None
+        };
         for check in checks {
-            grade_command_check(check, ready, instrument, overwrite, summary)?;
+            grade_command_check(check, ready, instrument, scope.as_ref(), overwrite, summary)?;
         }
         Ok(())
     })
@@ -110,6 +124,7 @@ fn grade_command_check(
     check: &AssertionCommandCheck,
     ready: &ReadyTask<'_>,
     instrument: &GradingInstrument,
+    scope: Option<&CapturedScope>,
     overwrite: bool,
     summary: &mut CheckSummary,
 ) -> Result<(), PipelineError> {
@@ -117,6 +132,7 @@ fn grade_command_check(
     let digest = definition_digest(check);
     let setup_root = instrument.setup_root_for(&ready.task.eval_id);
     let setup_digest = setup_digest(check, setup_root)?;
+    let scope_digest = check.result.and(scope).map(|s| s.digest.as_str());
     let result_path = ready.results_dir.join(format!("{}.json", check.id));
     if is_reusable::<CommandCheckResult>(
         &result_path,
@@ -126,27 +142,32 @@ fn grade_command_check(
             reused.definition_digest.as_deref() == Some(digest.as_str())
                 && reused.run_record_digest.as_deref() == Some(ready.run_record_digest.as_str())
                 && reused.setup_digest.as_deref() == Some(setup_digest.as_str())
+                && reused.diff_scope_digest.as_deref() == scope_digest
         },
     )? {
         summary.reused += 1;
         return Ok(());
     }
 
-    let mut injection = Injection::default();
-    let executed = injection
-        .inject(check, setup_root, ready.eval_root)
-        .and_then(|()| {
-            execute_command_check(
-                check,
-                ready.eval_root,
-                ready.outputs_dir,
-                ready.diff_scope_path.as_deref(),
-            )
-        });
-    // Restore on every outcome, then report the check's own error first.
-    let restored = injection.restore();
-    let mut result = executed?;
-    restored?;
+    let location = CheckLocation {
+        eval_root: ready.eval_root,
+        task_root: None,
+        outputs_dir: ready.outputs_dir,
+        diff_scope_path: ready.diff_scope_path.as_deref(),
+    };
+    let mut result = if let Some(mode) = check.result {
+        selected::execute(check, mode, scope, setup_root, location)?
+    } else {
+        let mut injection = Injection::default();
+        let executed = injection
+            .inject(check, setup_root, ready.eval_root)
+            .and_then(|()| execute_command_check(check, location));
+        let restored = injection.restore();
+        let result = executed?;
+        restored?;
+        result
+    };
+    result.diff_scope_digest = scope_digest.map(str::to_owned);
     result.run_record_digest = Some(ready.run_record_digest.clone());
     result.setup_digest = Some(setup_digest);
     if result.unverifiable.is_some() {
@@ -185,6 +206,8 @@ pub(super) fn resolve_setup_source(
 /// the env back exactly as the agent left it.
 #[derive(Default)]
 pub(super) struct Injection {
+    /// A selected tree may contain agent-authored symlinks at any depth.
+    scratch_root: Option<PathBuf>,
     /// Directories injection created, in creation order (parents first).
     created_dirs: Vec<PathBuf>,
     /// Files injection created.
@@ -218,7 +241,22 @@ impl Injection {
     ) -> Result<(), PipelineError> {
         // `metadata` follows links, so a symlinked directory recurses and a
         // symlinked file is copied as its content.
-        if fs::metadata(source)?.is_dir() {
+        let directory = fs::metadata(source)?.is_dir();
+        if let Some(root) = &self.scratch_root {
+            crate::core::fs::checked_path(root, destination, directory)?;
+            let relative = destination.strip_prefix(root).map_err(io::Error::other)?;
+            if crate::core::git::is_root_git_metadata(relative) {
+                return Err(PipelineError::Message(
+                    "setup_files reaches checkout Git metadata".into(),
+                ));
+            }
+            // The disposable checkout needs no backup of overwritten files.
+            if !directory {
+                crate::core::fs::copy_entry_materialized(source, destination)?;
+                return Ok(());
+            }
+        }
+        if directory {
             self.create_dir(destination)?;
             for entry in fs::read_dir(source)? {
                 let entry = entry?;
@@ -316,16 +354,13 @@ pub(super) fn validate_setup_relative(subject: &str, relative: &str) -> Result<(
 /// each command run by its `timeout_seconds`.
 pub(super) fn execute_command_check(
     assertion: &AssertionCommandCheck,
-    eval_root: &Path,
-    outputs_dir: &Path,
-    diff_scope_path: Option<&Path>,
+    location: CheckLocation<'_>,
 ) -> Result<CommandCheckResult, PipelineError> {
     validate_command_environment(assertion)?;
 
     let Some(matrix) = &assertion.matrix else {
         let env = assertion.env.clone().unwrap_or_default();
-        let cell =
-            execute_command_check_cell(assertion, eval_root, outputs_dir, diff_scope_path, env)?;
+        let cell = execute_command_check_cell(assertion, location, env)?;
         return Ok(CommandCheckResult {
             id: assertion.id.clone(),
             passed: cell.passed,
@@ -339,14 +374,13 @@ pub(super) fn execute_command_check(
             definition_digest: Some(definition_digest(assertion)),
             run_record_digest: None,
             setup_digest: None,
+            diff_scope_digest: None,
         });
     };
 
     let cells = matrix_environments(assertion)
         .into_iter()
-        .map(|env| {
-            execute_command_check_cell(assertion, eval_root, outputs_dir, diff_scope_path, env)
-        })
+        .map(|env| execute_command_check_cell(assertion, location, env))
         .collect::<Result<Vec<_>, _>>()?;
     let passed_count = cells.iter().filter(|cell| cell.passed).count();
     let passed = passed_count == cells.len();
@@ -393,6 +427,7 @@ pub(super) fn execute_command_check(
         definition_digest: Some(definition_digest(assertion)),
         run_record_digest: None,
         setup_digest: None,
+        diff_scope_digest: None,
     })
 }
 
@@ -466,20 +501,14 @@ fn effective_timeout_seconds(assertion: &AssertionCommandCheck) -> u64 {
 /// [`classify_unverifiable`]), then the ordinary exit-code, signal and `expect_stdout` judgment.
 fn execute_command_check_cell(
     assertion: &AssertionCommandCheck,
-    eval_root: &Path,
-    outputs_dir: &Path,
-    diff_scope_path: Option<&Path>,
+    location: CheckLocation<'_>,
     env: BTreeMap<String, String>,
 ) -> Result<CommandCheckCellResult, PipelineError> {
     let run = run_check_command(
         &COMMAND_CHECK,
         &assertion.id,
         &assertion.command,
-        CheckLocation {
-            eval_root,
-            outputs_dir,
-            diff_scope_path,
-        },
+        location,
         &env,
         Duration::from_secs(effective_timeout_seconds(assertion)),
     )?;

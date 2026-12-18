@@ -14,8 +14,8 @@ use crate::core::{BASELINE_REF, IsolatedGit};
 use crate::pipeline::error::PipelineError;
 
 use super::{
-    ContentBudget, DiffKind, DiffRecord, DiffTarget, Measured, finish_diff, git_checked,
-    measure_commit, measure_working_tree,
+    ContentBudget, DiffKind, DiffRecord, DiffTarget, Measured, ResultCandidate, finish_diff,
+    git_checked, measure_commit, measure_working_tree,
 };
 
 /// The most worktree and ref diffs one run keeps. Past it, candidates are named
@@ -264,9 +264,12 @@ fn slug(source: &str) -> String {
     }
 }
 
+#[derive(Default)]
 pub(super) struct OtherDiffs {
     pub diffs: Vec<DiffRecord>,
     pub omitted: Vec<String>,
+    pub extra_results: Vec<ResultCandidate>,
+    pub extra_results_truncated: bool,
 }
 
 pub(super) struct OtherDiffContext<'a> {
@@ -284,15 +287,14 @@ struct Collected<'a> {
     git: &'a IsolatedGit,
     run_dir: &'a Path,
     budget: &'a mut ContentBudget,
-    diffs: Vec<DiffRecord>,
-    omitted: Vec<String>,
+    results: OtherDiffs,
     kept_trees: Vec<String>,
     taken: HashSet<String>,
 }
 
 impl Collected<'_> {
     fn is_full(&self) -> bool {
-        self.diffs.len() >= MAX_OTHER_DIFFS
+        self.results.diffs.len() >= MAX_OTHER_DIFFS
     }
 
     /// Keep `measured` as a diff unless it adds nothing: no changed files, or a
@@ -305,11 +307,27 @@ impl Collected<'_> {
         measured: Measured,
     ) -> Result<(), PipelineError> {
         if measured.output.files.is_empty() || self.kept_trees.contains(&measured.tree) {
+            // A clean worktree can sit on a new commit, and two different
+            // commits can have identical working trees. Keep their identities
+            // without spending any of the patch or modified-file budget.
+            if target.kind != DiffKind::Ref || target.name.starts_with("refs/heads/") {
+                if self.results.extra_results.len() < MAX_OTHER_DIFFS {
+                    self.results.extra_results.push(ResultCandidate {
+                        kind: target.kind,
+                        name: target.name.to_owned(),
+                        head: target.head.to_owned(),
+                        tree: measured.tree,
+                        changed: !measured.output.files.is_empty(),
+                    });
+                } else {
+                    self.results.extra_results_truncated = true;
+                }
+            }
             return Ok(());
         }
         self.kept_trees.push(measured.tree.clone());
         let patch_name = patch_file_name(target.kind, slug_source, &mut self.taken);
-        self.diffs.push(finish_diff(
+        self.results.diffs.push(finish_diff(
             self.git,
             self.run_dir,
             target,
@@ -340,8 +358,7 @@ pub(super) fn measure_other_diffs(
         git,
         run_dir: context.run_dir,
         budget,
-        diffs: Vec::new(),
-        omitted: Vec::new(),
+        results: OtherDiffs::default(),
         kept_trees: vec![context.environment_tree.to_string()],
         taken: HashSet::new(),
     };
@@ -349,7 +366,7 @@ pub(super) fn measure_other_diffs(
     for worktree in &context.listing.linked {
         let name = worktree_name(context.canonical_root, &worktree.path);
         if collected.is_full() {
-            collected.omitted.push(name);
+            collected.results.omitted.push(name);
             continue;
         }
         let base = base_for(git, context.eval_root, &worktree.head, context.baseline);
@@ -374,7 +391,7 @@ pub(super) fn measure_other_diffs(
 
     for moved in &refs {
         if collected.is_full() {
-            collected.omitted.push(moved.name.clone());
+            collected.results.omitted.push(moved.name.clone());
             continue;
         }
         let base = base_for(git, context.eval_root, &moved.tip, context.baseline);
@@ -396,10 +413,7 @@ pub(super) fn measure_other_diffs(
         collected.keep(&target, short, measured)?;
     }
 
-    Ok(OtherDiffs {
-        diffs: collected.diffs,
-        omitted: collected.omitted,
-    })
+    Ok(collected.results)
 }
 
 #[cfg(test)]

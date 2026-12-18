@@ -23,7 +23,8 @@ pub struct GradeArgs {
     #[command(flatten)]
     pub common: CommonArgs,
     /// Run every command check and mutation check again, even one whose cached result still
-    /// matches.
+    /// matches. Checks with `result` reuse captured Git objects even if the original
+    /// branch or working directory has changed. This does not recapture diff scope.
     ///
     /// Judge verdicts are not affected (re-judge with `dispatch --judges --overwrite`);
     /// not accepted with --finalize.

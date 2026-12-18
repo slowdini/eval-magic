@@ -67,9 +67,9 @@ A runner-owned check can end without establishing a pass or a failure. Its resul
 
 - `timed_out`: a `command_check` command, or a run of a `mutation_check` command, outran its
   `timeout_seconds` and was killed.
-- `could_not_run`: a `command_check` command was not found, was not executable, or exited with its
-  `unverifiable_exit_code`; or a `mutation_check` command was not found or not executable, or its
-  `replace` or `patch` could not be applied.
+- `could_not_run`: a `command_check` could not prepare a selected result, find or execute the
+  command, or the command exited with its `unverifiable_exit_code`. For a `mutation_check`,
+  the command was not found or not executable, or its `replace` or `patch` could not be applied.
 - `inconclusive`: a `mutation_check` could not give a verdict, because its reference run failed or a
   signal ended one of its runs, so the result proves nothing.
 - `evidence_incomplete`: a `transcript_check` with `expect: "absent"` could not be graded, because
@@ -359,7 +359,7 @@ reported. To test a rubric's lower levels against hand-written outputs, see `eva
 
 ## `command_check`
 
-Runs your shell command in the finished task environment after the agent is done. The check passes
+Runs your shell command after the agent is done. The check passes
 when the exit code, and the stdout pattern if given, match.
 
 ```json
@@ -375,6 +375,7 @@ when the exit code, and the stdout pattern if given, match.
 |-------|------|----------|---------|
 | `id` | string | yes | Names the assertion in results. It also names the result file `command-checks/<id>.json`, so it must be a single path component with no separators or `..`. |
 | `type` | `"command_check"` | yes | Selects this assertion type. |
+| `result` | `"working"` or `"committed"` | no | Selects a captured result to check in a temporary checkout. Omit to run in the original task environment. |
 | `command` | string | yes | A POSIX shell command line. Non-empty. You write it, and the runner trusts it. |
 | `setup_files` | array of strings | no | Held-out files copied into the environment before the command runs and removed after it. See below. |
 | `env` | object of strings | no | Environment variables for the command. At least one entry. Values may be empty strings. |
@@ -385,13 +386,54 @@ when the exit code, and the stdout pattern if given, match.
 | `unverifiable_exit_code` | integer | no | An exit code that means the command could not run. Must differ from `expect_exit_code`. See Timeout and unverifiable results. |
 | `weight` | number, at least 0 | no, default 1 | How much this result counts toward `pass_rate`. `0` records it without counting it. See How results count. |
 
+### Choose which tree to check
+
+An agent may work in a linked worktree or commit on a branch and switch back. Set `result` to
+grade that work without writing a command that searches the repository. For example, this check
+requires a commit and runs the project's tests on its contents.
+
+```json
+{
+  "id": "committed-tests-pass",
+  "type": "command_check",
+  "result": "committed",
+  "command": "cargo test"
+}
+```
+
+- **Omit `result`** to run in the original task root as it stands at grading time. Use this for
+  checks that inspect the live branch, index, or ignored files.
+- **`"working"`** tries the changed root and linked worktrees, including uncommitted edits and
+  untracked files captured by Git. A checkout counts as changed if its measured diff has files
+  or its `HEAD` is outside the baseline's history. If no checkout changed, the runner tries moved
+  local branch tips. If neither changed, it runs against the captured root. A fix left uncommitted
+  in a linked worktree is visible to `"working"` even when the root is clean.
+- **`"committed"`** tries local branch tips and detached checkout heads outside the recorded
+  baseline's history. Uncommitted edits never count. If there is no such commit the assertion
+  fails without running the command, regardless of `expect_exit_code`.
+
+The runner considers the root first, then worktrees by path, then branches by name. It tries
+each distinct working tree ID or commit ID once. Stashes, tags, and remote-tracking refs are
+excluded. The first candidate to pass **every** matrix cell wins. Different assertions may pass
+on different candidates. Use `diff_scope` for restrictions that apply to every measured change.
+
+Each attempt gets a fresh Git repository with a detached `HEAD` at the captured commit and
+`refs/eval-magic/baseline` at the run's starting snapshot. In `"working"` mode the index matches
+`HEAD`, so uncommitted edits appear as unstaged or untracked. The runner reads Git objects
+directly. A truncated patch does not shorten a file in the checkout.
+
+The result's evidence identifies the candidate and Git object, with bounded diagnostics for
+other attempts. If none passes, the runner reports the first unverifiable attempt, or the first
+failure if all attempts failed definitively. A missing diff record, incomplete discovery, or
+unavailable Git objects can make a check `could_not_run`. See `eval-magic docs codebase` for
+capture limits.
+
 ### Where it runs
 
 The command runs through the same POSIX shell as `dispatch`, so `EVAL_MAGIC_SH` selects it here too.
-The working directory is the task environment: the per-task copy of the codebase that the agent
-worked in. The runner clears the Git routing variables it inherited, so Git commands inside the
-check act on that environment's repository. `env`, then `matrix`, are applied afterward and may
-restore any of them.
+The working directory is the selected checkout. The runner clears the Git routing variables it
+inherited, so Git commands inside the check act on that checkout. `env`, then `matrix`, are
+applied afterward and may restore any of them.
 
 The command's environment includes:
 
@@ -404,8 +446,24 @@ The command's environment includes:
   and the diff of each worktree or branch the agent moved to (see `eval-magic docs codebase`). It
   is not set when the run has no `diff-scope.json`. An `env` entry with the same name replaces the
   value.
+- `EVAL_MAGIC_TASK_ROOT` points to the original task environment when `result` is set. The
+  outputs and diff-scope paths above also refer to the original run. Authored overrides still win.
 
-A check that grades work wherever it landed reads `diffs[]`. Each entry has a `kind`
+Ignored dependencies installed by `setup` are absent from captured trees. If `setup` installed
+`node_modules` in the task root, a check with `"result": "working"` can link it explicitly.
+
+```sh
+if [ ! -e node_modules ]; then
+  ln -s "$EVAL_MAGIC_TASK_ROOT/node_modules" node_modules || exit 125
+fi
+npm test
+```
+
+Writes through the link affect the original dependencies. Copy them instead if the command
+modifies them. Matrix cells share the checkout. Set `unverifiable_exit_code` to `125` to
+distinguish a link failure from a test failure in this example.
+
+For custom selection, a command can still read `diffs[]`. Each entry has a `kind`
 (`environment`, `worktree` or `ref`), a `name` (`.` for the environment, the path for a worktree,
 the full ref name for a ref) and a `head` commit. The check then runs in the worktree or at the
 commit it picks:
@@ -502,7 +560,7 @@ is a path relative to the suite directory: the skill's `evals/`, or the `--evals
   source fails grading with an error naming the path. When the live `evals.json` has been edited
   since the run, the check's sources come from the live suite directory; otherwise they come from
   the copy the run froze.
-- **Destination.** The entry's own path, resolved against the task environment's root. A source
+- **Destination.** The entry's own path, resolved against the selected checkout's root. A source
   `<suite>/holdout/test.rs` lands at `holdout/test.rs`. The destination cannot be remapped or renamed,
   and an existing file at that path is overwritten. A directory merges into one already there, and
   a symlink in the source is copied as its content.
@@ -514,11 +572,12 @@ is a path relative to the suite directory: the skill's `evals/`, or the `--evals
 - **Timing.** The files are injected during `grade` (and during `ingest`, which ends by running
   `grade`), after the agent has finished and after the run's diff scope was captured. They are not
   present while the agent works, and a `diff_scope` assertion never counts them. A task with no
-  `run.json` yet is skipped before any file is copied. Injection happens once per assertion,
+  `run.json` yet is skipped before any file is copied. Injection happens once per attempted checkout,
   before its command, and the files stay in place across every `matrix` cell, so each cell sees
   them.
-- **Cleanup.** When the check ends, whether it passed, failed, or errored, the runner restores the
-  environment. It removes every file and directory that injection created, and it writes back the
+- **Cleanup.** With `result`, the runner refuses symlinks along a destination path and discards
+  the temporary checkout after each attempt, including files the command created there.
+  In the original environment the runner removes what injection created and writes back the
   previous bytes of any file that injection overwrote. A directory that injection created is
   removed only when it is empty, so files the command itself creates are never deleted. As a
   result, a later check, and any project command such as a test runner or linter, never sees an
@@ -527,7 +586,7 @@ is a path relative to the suite directory: the skill's `evals/`, or the `--evals
 ### Reuse and re-running
 
 `grade` writes each result to `command-checks/<id>.json` beside the run record and reuses it on the
-next `grade` when all three of these match: a digest of the assertion's authored definition, a
+next `grade` when the inputs match. These include a digest of the assertion's authored definition, a
 digest of the run's `run.json` bytes, and a digest of the content of its resolved `setup_files`
 (each file's relative path and bytes, with a directory walked in sorted order). A reused check does
 not run again, and its `setup_files` are not copied again. Editing the assertion, editing a setup
@@ -535,7 +594,13 @@ file, or recording a different run makes the next `grade` execute it. The digest
 so editing only the weight reuses the stored result. A setup file whose source is
 missing fails grading even when a stored result exists. `eval-magic grade --overwrite` ignores
 every stored result and executes each check again. A result stored by an older version of
-eval-magic, without all three digests, is executed once.
+eval-magic without the required digests is executed once.
+
+Setting, changing, or removing `result` reruns the check. With `result`, the cache also uses the
+digest of `diff-scope.json`. Even `eval-magic grade --overwrite` uses the captured objects, so
+branch switches and edits after capture do not change the selected tree. Use a fresh iteration
+to capture different work. Changes to ignored dependencies accessed via `EVAL_MAGIC_TASK_ROOT`
+require `--overwrite` to retry an otherwise cached check.
 
 An unverifiable result is stored and reused like any other, so a command that timed out is not run
 again by the next `grade`. To retry it, run `grade --overwrite`, or edit the check: changing
@@ -753,8 +818,8 @@ changing unrelated lines of the same file, which a whole-file `replace` cannot.
 
 ### Where it runs and what is restored
 
-The command runs through the same POSIX shell as a `command_check` command, in the same working
-directory (the task environment), with the Git routing variables cleared and `EVAL_MAGIC_OUTPUTS_DIR`
+The command runs through the same POSIX shell as a `command_check` command, always in the
+original task environment, with the Git routing variables cleared and `EVAL_MAGIC_OUTPUTS_DIR`
 and `EVAL_MAGIC_DIFF_SCOPE` set. There is no `env`. See Where it runs under `command_check`.
 
 Each change is taken back after each run, whether the command passed, failed, timed out, or the
