@@ -23,6 +23,7 @@ pub mod judge_files;
 pub mod judge_tasks;
 pub mod mutation_check;
 mod non_invocation_run;
+mod result_tree;
 mod rubric_verdict;
 mod runner_checks;
 pub mod stale_verdicts;

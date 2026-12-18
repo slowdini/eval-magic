@@ -127,8 +127,9 @@ Cached judge responses are keyed by assertion id. Rewording an `llm_judge` rubri
 `rubric_judge` question or level, under the same id leaves the previous verdict in place; `grade`
 names each such assertion, and `eval-magic dispatch --judges --overwrite` re-judges it.
 
-Command-check results are keyed by three digests: the authored definition, the
-exact `run.json` digest, and the content of the resolved `setup_files`. `grade` reuses only an exact
+Command checks use the digest of the authored definition, the exact `run.json` digest, and the
+content of the resolved `setup_files`. Checks with `result` also use the digest of the captured
+`diff-scope.json`. See `eval-magic docs assertions` for tree selection. `grade` reuses only an exact
 match. A missing or mismatched digest executes the check again and replaces the result, so a legacy
 result, an edited check, an edited setup file, or a changed run record refreshes without
 `eval-magic grade --overwrite`; that option forces even an exact match to execute again. The

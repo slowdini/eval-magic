@@ -3,6 +3,42 @@
 use super::*;
 
 #[test]
+fn command_result_only_accepts_working_and_committed() {
+    for mode in [
+        json!("working"),
+        json!("committed"),
+        json!("root"),
+        Value::Null,
+        json!({"working": null}),
+        json!(5),
+    ] {
+        let mut config = base();
+        let assertion =
+            json!({"id": "c", "type": "command_check", "command": "cargo test", "result": mode});
+        config["evals"][0]["assertions"] = json!([assertion]);
+        let typed = serde_json::from_value::<Assertion>(assertion.clone());
+        let validated = validate_evals_config(&config, "evals.json");
+        if mode == "working" || mode == "committed" {
+            validated.unwrap();
+            assert_eq!(serde_json::to_value(typed.unwrap()).unwrap(), assertion);
+        } else {
+            assert!(validated.is_err(), "{mode}");
+            assert!(typed.is_err(), "{mode}");
+        }
+    }
+}
+
+#[test]
+fn result_selection_is_specific_to_command_checks() {
+    let mut config = base();
+    config["evals"][0]["assertions"] = json!([{
+        "id": "mutant", "type": "mutation_check", "command": "cargo test",
+        "mutant": {"patch": "mutant.patch"}, "result": "working"
+    }]);
+    assert!(validate_evals_config(&config, "evals.json").is_err());
+}
+
+#[test]
 fn accepts_command_check_with_optional_setup_stdout_and_exit_code() {
     let mut config = base();
     config["evals"][0]["assertions"] = json!([

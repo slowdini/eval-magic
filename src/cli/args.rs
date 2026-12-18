@@ -388,8 +388,12 @@ pub(crate) enum Commands {
     /// `diff_scope` grading for finalize (its counts include those worktrees and
     /// branches), injects held-out
     /// `command_check.setup_files` (removed again after each check), and executes each
-    /// runner-owned command check in its task environment, applying its
-    /// environment overrides and running every environment matrix cell. Each
+    /// runner-owned command check in its task environment by default.
+    /// Set `command_check.result` to `working` to include uncommitted work or
+    /// `committed` to require a new commit. Checks then run in temporary
+    /// checkouts of recorded results, including linked worktrees and moved
+    /// branches. One checkout must pass every environment matrix cell. `EVAL_MAGIC_TASK_ROOT`
+    /// points back to the original environment in those checkouts. Each
     /// command sees `EVAL_MAGIC_OUTPUTS_DIR`, the run's outputs directory, where
     /// a plan-mode run leaves `plan.md`, and `EVAL_MAGIC_DIFF_SCOPE`, the path of
     /// the run's `diff-scope.json`. Every assertion field is documented in
@@ -400,14 +404,14 @@ pub(crate) enum Commands {
     /// there are any. A task
     /// is eligible only after its runner-owned `run.json` exists, so a partial
     /// ingest leaves incomplete task environments untouched. A cached result is
-    /// reused only when its authored definition, run-record and setup-file content digests match;
-    /// legacy or stale results are executed again. Diff scope is captured before
+    /// reused only when its authored definition, run-record and setup-file content digests
+    /// match, plus the diff-scope digest when selecting a result. Diff scope is captured before
     /// held-out files are injected or any mutant is swapped in. A `mutation_check`
     /// assertion then swaps its mutant (replacement files or a patch) into the
     /// environment, runs its command, restores the files, and passes when the
     /// command fails; see
-    /// `eval-magic docs assertions`. Its results are reused on the same terms as
-    /// command results; the line `Mutation checks:` reports them. Then stops at the
+    /// `eval-magic docs assertions`. Mutation results depend on the definition,
+    /// run record and mutation sources. The line `Mutation checks:` reports them. Then stops at the
     /// judge hand-off, writing one bounded `judge-evidence.md` per recorded run
     /// and listing the effective sample count of judge tasks per `llm_judge` or
     /// `rubric_judge` assertion. The exact evidence bundle is shared by that run's tasks and
@@ -529,10 +533,13 @@ pub(crate) enum Commands {
     /// evidence names the alias that matched. See `eval-magic docs judging`. A `diff_scope` assertion gates the captured file count
     /// and/or added-plus-removed line count. Git supplies both, so the codebase's
     /// own `.gitignore` decides what counts and ignored build output stays out.
-    /// Grade captures scope before it injects
-    /// held-out `command_check.setup_files` (removed again after each check) and executes each runner-owned command
-    /// in its task environment, applying fixed environment overrides and running
-    /// every environment matrix cell. Each command sees `EVAL_MAGIC_OUTPUTS_DIR`,
+    /// Grade captures scope before it injects held-out `command_check.setup_files`
+    /// (removed again after the check). Commands run in the task environment by
+    /// default. Set `command_check.result` to `working` to try changed
+    /// checkouts including uncommitted work, falling back to moved branches, or
+    /// `committed` to require a new commit. One temporary checkout must pass every
+    /// environment matrix cell. These checks get the original environment as `EVAL_MAGIC_TASK_ROOT`.
+    /// Each command sees `EVAL_MAGIC_OUTPUTS_DIR`,
     /// the run's outputs directory, where a plan-mode run leaves `plan.md`, and
     /// `EVAL_MAGIC_DIFF_SCOPE`, the path of the run's `diff-scope.json`. Every
     /// assertion field is documented in `eval-magic docs assertions`. A command is
@@ -541,11 +548,12 @@ pub(crate) enum Commands {
     /// result that counts as failed and is tallied separately, and the `Command
     /// checks:` line gains `N unverifiable` when there are any. Tasks without `run.json` are skipped before
     /// setup injection or command execution. A command result is reused only when
-    /// its authored definition, run-record and setup-file content digests match; legacy or stale
-    /// results execute again. A `mutation_check` then swaps its mutant (replacement
+    /// its authored definition, run-record and setup-file content digests match,
+    /// plus the diff-scope digest when selecting a result.
+    /// A `mutation_check` then swaps its mutant (replacement
     /// files or a patch) into the environment, runs its command, restores the files,
     /// and passes when the command fails; see `eval-magic docs assertions`. Its
-    /// results are reused on the same terms as command results; the line
+    /// results depend on the definition, run record and mutation sources. The line
     /// `Mutation checks:` reports them.
     /// Completed diff-scope results are reused. Before
     /// emitting tasks, writes one `judge-evidence.md` beside

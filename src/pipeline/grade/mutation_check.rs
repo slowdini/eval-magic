@@ -565,6 +565,7 @@ fn execute_mutation_check(
         .unwrap_or(DEFAULT_CHECK_TIMEOUT_SECONDS);
     let location = CheckLocation {
         eval_root,
+        task_root: None,
         outputs_dir,
         diff_scope_path,
     };

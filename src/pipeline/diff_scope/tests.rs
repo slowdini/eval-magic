@@ -22,7 +22,7 @@ pub(super) fn git(isolated: &IsolatedGit, root: &Path, args: &[&str]) {
 
 /// `git` in `root`, returning its trimmed stdout and failing the test on a
 /// non-zero exit.
-pub(super) fn git_out(isolated: &IsolatedGit, root: &Path, args: &[&str]) -> String {
+pub(crate) fn git_out(isolated: &IsolatedGit, root: &Path, args: &[&str]) -> String {
     let output = isolated.run(root, args, &[]);
     assert_eq!(
         output.status,
@@ -40,7 +40,7 @@ pub(super) fn git_out(isolated: &IsolatedGit, root: &Path, args: &[&str]) -> Str
 /// Mirrors the steps of `initialize_task_repository`
 /// (`src/cli/run/orchestrate/git.rs`) that a measurement actually depends
 /// on, so each test below states only its own mutation.
-pub(super) fn baselined_repo(root: &Path) {
+pub(crate) fn baselined_repo(root: &Path) {
     let isolated = IsolatedGit::new().expect("isolated Git configuration");
     let template = isolated.template_dir().to_string_lossy().into_owned();
     git(

@@ -12,8 +12,10 @@ use serde::{Deserialize, Serialize};
 
 // Preserve the established `core::types::*` artifact API while focused
 // implementations live in sibling modules.
+mod command_check;
 pub use super::grading::*;
 pub use super::timing::{TimingRecord, TimingSource};
+pub use command_check::{AssertionCommandCheck, ResultTree};
 use serde_json::Value;
 
 use crate::core::context::Harness;
@@ -208,34 +210,6 @@ impl AssertionRubricJudge {
     }
 }
 
-/// A runner-owned command assertion evaluated against the final task environment.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AssertionCommandCheck {
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub setup_files: Option<Vec<String>>,
-    pub command: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub env: Option<BTreeMap<String, String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub matrix: Option<BTreeMap<String, Vec<String>>>,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub expect_exit_code: i32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expect_stdout: Option<String>,
-    /// Longest the command may run, in seconds, per run (so per matrix cell). Absent means 1800.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout_seconds: Option<u64>,
-    /// An exit code that means "could not run" rather than "failed", for a command that checks
-    /// its own dependencies. Must differ from `expect_exit_code`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unverifiable_exit_code: Option<i32>,
-    /// How much this result counts toward `pass_rate`; absent means 1, and 0 records the result
-    /// without counting it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub weight: Option<f64>,
-}
-
 /// The longest a runner-owned check command may run when it sets no `timeout_seconds`, in
 /// seconds. Matches the default of `dispatch --timeout`.
 pub const DEFAULT_CHECK_TIMEOUT_SECONDS: u64 = 1800;
@@ -291,10 +265,6 @@ pub struct AssertionDiffScope {
     /// without counting it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
-}
-
-fn is_zero(value: &i32) -> bool {
-    *value == 0
 }
 
 /// Ordering constraint for a transcript check.

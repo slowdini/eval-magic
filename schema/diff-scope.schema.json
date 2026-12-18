@@ -17,6 +17,28 @@
       "description": "One entry per diff. The first is always the environment diff.",
       "items": { "$ref": "#/definitions/diff" }
     },
+    "extra_results": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "description": "Worktrees and local branches dropped from diffs for an empty or duplicate tree. Retained for command_check result selection only. changed indicates a nonempty measured diff.",
+      "items": {
+        "type": "object",
+        "required": ["kind", "name", "head", "tree", "changed"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": { "enum": ["worktree", "ref"] },
+          "name": { "type": "string", "minLength": 1 },
+          "head": { "$ref": "#/definitions/objectId" },
+          "tree": { "$ref": "#/definitions/objectId" },
+          "changed": { "type": "boolean" }
+        }
+      }
+    },
+    "extra_results_truncated": {
+      "const": true,
+      "description": "More than 16 extra sources were dropped. A command_check requesting a result cannot verify this run."
+    },
     "omitted": {
       "type": "array",
       "minItems": 1,

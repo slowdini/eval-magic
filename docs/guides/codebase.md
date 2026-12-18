@@ -588,6 +588,16 @@ Diffs are ordered environment first, then worktrees by path, then refs by name. 
 its absolute path when it lies outside the root. A ref is named by its full ref name. Paths inside
 a diff are relative to that worktree's own root.
 
+A `command_check` with `result` uses the recorded Git object IDs. Two checkouts can have the
+same files but different commits. To preserve those commits, `diff-scope.json` keeps up to 16
+additional worktrees and local branches with empty or duplicate diffs in `extra_results`.
+These entries add no patches, file counts, or judge evidence. Capture runs even before a suite
+has assertions. Older records can supply only the candidates retained in `diffs`.
+
+If `omitted` is present or `extra_results_truncated` is true, a check with `result` reports
+`could_not_run` because the candidate list is incomplete. Keep the task repository until grading
+is complete. Removing its Git objects, including pruning unreferenced trees, can prevent a retry.
+
 Tags, notes, remote-tracking refs, and deleted branches are never measured. The baseline keeps no
 snapshot of the refs that existed, so upstream tags that point at other branches would show as huge
 diffs, and a deleted branch leaves nothing to read. Known limits:
@@ -887,7 +897,8 @@ git worktree list
 ```
 
 A `command_check` or `mutation_check` command receives this file's absolute path as
-`EVAL_MAGIC_DIFF_SCOPE`, so a check can find the work wherever it landed. See
+`EVAL_MAGIC_DIFF_SCOPE`. Set `command_check.result` to `working` or `committed` to have the
+runner find the work and check it in a temporary repository. See
 `eval-magic docs assertions`.
 
 The resolved commit and effective skill-source policy appear in `conditions.json`, each `run.json`,
