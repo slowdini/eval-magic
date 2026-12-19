@@ -283,8 +283,8 @@ exec_template = '''
 responder_exec_template = '''
 : <eval-root> <dispatch_prompt_path> && {responder} &&
 case <outputs_dir> in
-  */turn-1) {answer} > <outputs_dir>/verdict.json ;;
-  *) {done} > <outputs_dir>/verdict.json ;;
+  */turn-1) {answer} > verdict.json ;;
+  *) {done} > verdict.json ;;
 esac # {LAUNCH_SECRET}
 '''
 judge_exec_template = '''

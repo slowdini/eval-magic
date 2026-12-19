@@ -278,11 +278,10 @@ detached, so a harness-native question tool has no channel to be answered on; th
 send free text as the next user turn. Text is therefore the only mechanism that fits, and it is the
 one every transcript parser already normalizes into `final_text`.
 
-A consultation binds its template's placeholders the way a judge dispatch does — guard
-arguments off, its own capture directory, its own prompt — with one addition: `<eval-root>` is the
-run's `responder/turn-N/` directory rather than the task env. A consultation must not be able to
-write into the codebase under measurement, nor inherit that codebase's `CLAUDE.md` as instructions
-to itself.
+Each consultation runs without guard arguments. Its `<eval-root>` is a temporary directory under
+`<workspace>/.responders/<scope>/` holding only `prompt.txt`. Like a judge, the responder writes
+`verdict.json` beside its prompt. The runner copies that verdict back to the run's
+`responder/turn-N/` directory, where `<outputs_dir>` captures the harness logs.
 
 *Fallback:* none. `run` rejects selected multi-turn evals — scripted or responder-driven — when the
 harness omits this capability; silently starting a fresh session would make the answer meaningless.

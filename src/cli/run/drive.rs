@@ -205,6 +205,9 @@ pub fn command_dispatch(
     jobs: usize,
 ) -> anyhow::Result<DispatchSummary> {
     let envelope = DispatchEnvelope::load(dispatch_path)?;
+    let iteration_dir = dispatch_path
+        .parent()
+        .context("dispatch plan has no parent directory")?;
     check_plan_selection(&envelope, only, skip)?;
     let selected = select_tasks(&envelope, task_indices, only, skip)?;
     // Fail before spawning anything if this host has no shell, and warm the
@@ -226,6 +229,7 @@ pub fn command_dispatch(
             &adapter,
             task,
             &DispatchSettings {
+                iteration_dir,
                 guard: envelope.guard,
                 agent_model: envelope.agent_model.as_deref(),
                 responder_model: envelope.responder_model.as_deref(),

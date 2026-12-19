@@ -685,6 +685,16 @@ fn scoped_cleanup_keeps_prepared_siblings_and_reclaims_idle_scaffolding() {
     let staged_env = make_environment(&staged);
     let scratch = layout::judges_dir(&staged);
     write(&scratch.join("judge.txt"), "scratch");
+    let consulting = make_iteration(ws, "skill", "iteration-7", IterOpts::default());
+    for iteration in [&selected, &consulting] {
+        write(
+            &layout::responders_dir(iteration).join("r123/prompt.txt"),
+            "interrupted",
+        );
+    }
+    let capture =
+        layout::cell_dir(&selected, "e1", "with_skill").join("responder/turn-1/verdict.json");
+    write(&capture, "{}");
     write(&incomplete.join("env-prep.json"), "partial");
     let snapshot = make_snapshot(ws, "skill", "ref", Some("ref"));
 
@@ -698,8 +708,11 @@ fn scoped_cleanup_keeps_prepared_siblings_and_reclaims_idle_scaffolding() {
             selected_inspection_incomplete: false,
         },
     );
+    assert!(!layout::responders_dir(&selected).exists());
     for path in [
-        &selected,
+        &capture,
+        &consulting,
+        &layout::responders_dir(&consulting),
         &prepared,
         &staged_env,
         &scratch,
@@ -726,7 +739,9 @@ fn scoped_cleanup_keeps_prepared_siblings_and_reclaims_idle_scaffolding() {
         },
     );
     for path in [
-        &selected,
+        &capture,
+        &consulting,
+        &layout::responders_dir(&consulting),
         &prepared,
         &staged_env,
         &scratch,

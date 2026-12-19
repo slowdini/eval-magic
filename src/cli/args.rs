@@ -295,13 +295,13 @@ pub(crate) enum Commands {
     /// `delivered_followups`; a harness failure commits no artifact, so a rerun
     /// picks it up.
     ///
-    /// A responder task adds one small consultation after every round, run
-    /// on `run --responder-model` through the harness's
-    /// `responder_exec_template` when it declares one, else its `exec_template`,
-    /// and captured under the run's `responder/` directory. A responder that produced no usable
-    /// reply, or that hit its `max_turns` bound, is recorded and warned about by
-    /// cause: the run ended mid-task, so read its last assistant message before
-    /// trusting it. See `eval-magic docs conversations`.
+    /// After each round, a responder task consults `run --responder-model` through
+    /// `responder_exec_template` or, by default, `exec_template`. Each consultation
+    /// runs unguarded with only `prompt.txt` in a fresh directory under
+    /// `<workspace>/.responders/` and writes `verdict.json` beside it. The runner keeps
+    /// the prompt, verdict and logs under the run's `responder/turn-N/`. If the responder
+    /// gives no usable reply or hits `max_turns`, check the warning and last assistant
+    /// message before trusting the result. See `eval-magic docs conversations`.
     ///
     /// A `plan_mode` task runs its opening round in the harness's plan mode
     /// and saves the presented plan as `outputs/plan.md`. It then approves the
@@ -348,7 +348,7 @@ pub(crate) enum Commands {
     /// `promote-baseline` to save results, or name the iteration with `--discard`
     /// to delete it permanently. Usage totals (`run_summary.<condition>.usage`)
     /// survive in the promoted baseline's `benchmark.json`. See `eval-magic docs judging`.
-    /// Cleanup removes calibration and judge scratch from the selected iteration.
+    /// Cleanup removes calibration, judge and responder scratch for the selected iteration.
     /// The report lists retained runs and their on-disk marker state. See
     /// `eval-magic docs guard` for marker status and `eval-magic docs codebase`
     /// for inspecting and removing generated dependencies in stopped task repos.

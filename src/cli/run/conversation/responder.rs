@@ -9,12 +9,15 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::adapters::descriptor_adapter::DescriptorAdapter;
 use crate::adapters::harness::HarnessAdapter;
-use crate::core::{DispatchRole, ResponderStopCause, ShellOutcome, run_in_posix_shell};
+use crate::core::{
+    DispatchRole, ResponderStopCause, ShellOutcome, layout, run_in_posix_shell, verdict,
+};
 
 use super::render_dispatch_command;
 
@@ -29,10 +32,6 @@ const CONSULT_TIMEOUT: Duration = Duration::from_secs(300);
 /// that in the transcript would credit the agent under test with work it did
 /// not do.
 const MAX_REPLY_BYTES: usize = 2_000;
-
-/// The line the responder is told to write its verdict by. Named here because
-/// the prompt states it and a test reads it back.
-const VERDICT_PATH_LINE: &str = "Write your verdict as a JSON file to:";
 
 /// What the responder is shown. Deliberately only what the agent already knows:
 /// the request it was given, what the user has said since, and what it just
@@ -81,10 +80,9 @@ pub(super) struct ResponderRuntime<'a> {
     pub(super) adapter: &'a DescriptorAdapter,
     pub(super) model: Option<&'a str>,
     pub(super) agent_env: &'a BTreeMap<String, String>,
-    /// Where consultations run and are captured — outside every task env, so
-    /// nothing the responder does can reach the codebase under measurement or
-    /// pick up its `CLAUDE.md` as instructions.
-    pub(super) responder_dir: PathBuf,
+    pub(super) iteration_dir: &'a Path,
+    /// The cell's audit directory, with one capture per consultation.
+    pub(super) capture_dir: &'a Path,
     pub(super) deadline: Option<Instant>,
 }
 
@@ -98,24 +96,10 @@ impl ResponderRuntime<'_> {
         consultation: &Consultation<'_>,
         previous_reply: Option<&str>,
     ) -> Result<Verdict, ResponderStopCause> {
-        let dir = self.responder_dir.join(format!("turn-{round}"));
-        fs::create_dir_all(&dir).map_err(|_| ResponderStopCause::DispatchFailed)?;
-        let prompt_path = dir.join("prompt.txt");
-        let verdict_path = dir.join("verdict.json");
-
-        // Clear any verdict left by an earlier dispatch of this task, or by a
-        // consultation that was killed part way through writing one. The file's
-        // presence is the only evidence that this consultation answered, so a
-        // stale one would be read as a reply written about a different
-        // conversation.
-        match fs::remove_file(&verdict_path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(ResponderStopCause::DispatchFailed),
-        }
-
-        fs::write(&prompt_path, build_prompt(consultation, &verdict_path))
+        let capture = self.capture_dir.join(format!("turn-{round}"));
+        let scratch = stage_consultation(self.iteration_dir, &capture, &build_prompt(consultation))
             .map_err(|_| ResponderStopCause::DispatchFailed)?;
+        let prompt_path = scratch.path().join(verdict::PROMPT_FILE);
 
         // Guard arguments are deliberately off, for the reason a judge's are:
         // this dispatch runs outside every guarded task env.
@@ -125,9 +109,9 @@ impl ResponderRuntime<'_> {
             .ok_or(ResponderStopCause::DispatchFailed)?;
         let command = render_dispatch_command(
             &template,
-            &dir.to_string_lossy(),
+            &scratch.path().to_string_lossy(),
             &prompt_path.to_string_lossy(),
-            &dir,
+            &capture,
         );
 
         let budget = match self.deadline {
@@ -136,12 +120,20 @@ impl ResponderRuntime<'_> {
             }
             None => CONSULT_TIMEOUT,
         };
-        match run_in_posix_shell(&command, &dir, self.agent_env, Some(budget)) {
+        let process = run_in_posix_shell(&command, scratch.path(), self.agent_env, Some(budget));
+        // Keep a verdict for audit even on failure. Only a successful process can
+        // supply the next user turn, and only through its own scratch file.
+        let verdict_path = capture.join(verdict::VERDICT_FILE);
+        let collected = verdict::collect(scratch.path(), &verdict_path, DispatchRole::Responder);
+        match process {
             Ok(ShellOutcome::Exited(status)) if status.success() => {}
             Ok(ShellOutcome::Exited(_)) | Err(_) => return Err(ResponderStopCause::DispatchFailed),
             Ok(ShellOutcome::TimedOut) => return Err(ResponderStopCause::DispatchTimedOut),
         }
 
+        if !collected.map_err(|_| ResponderStopCause::DispatchFailed)? {
+            return Err(ResponderStopCause::MissingVerdict);
+        }
         let raw = fs::read_to_string(&verdict_path)
             .ok()
             .filter(|body| !body.trim().is_empty())
@@ -154,6 +146,29 @@ impl ResponderRuntime<'_> {
     }
 }
 
+/// Keep the original prompt for audit. Give the responder a separate copy so its
+/// working directory and prompt path reveal nothing about the cell.
+fn stage_consultation(
+    iteration: &Path,
+    capture: &Path,
+    prompt: &str,
+) -> io::Result<tempfile::TempDir> {
+    fs::create_dir_all(capture)?;
+    // A retry that produces no verdict must leave none in the audit record.
+    match fs::remove_file(capture.join(verdict::VERDICT_FILE)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    fs::write(capture.join(verdict::PROMPT_FILE), prompt)?;
+
+    let scope = layout::responders_dir(iteration);
+    fs::create_dir_all(&scope)?;
+    let scratch = tempfile::Builder::new().prefix("r").tempdir_in(scope)?;
+    fs::write(scratch.path().join(verdict::PROMPT_FILE), prompt)?;
+    Ok(scratch)
+}
+
 /// Build one consultation's prompt. Pure, so what the responder is and is not
 /// shown is testable without dispatching anything.
 ///
@@ -162,7 +177,7 @@ impl ResponderRuntime<'_> {
 /// runner reading the verdict from the path it chose rather than one parsed
 /// out of anything: a redirected write is a missing verdict, which stops the
 /// run.
-fn build_prompt(consultation: &Consultation<'_>, verdict_path: &Path) -> String {
+fn build_prompt(consultation: &Consultation<'_>) -> String {
     let said_since = if consultation.prior_replies.is_empty() {
         String::new()
     } else {
@@ -226,7 +241,7 @@ fn build_prompt(consultation: &Consultation<'_>, verdict_path: &Path) -> String 
         "",
         "# Task",
         "",
-        &format!("{VERDICT_PATH_LINE} {}", verdict_path.display()),
+        &verdict::write_instruction(),
         "",
         "The JSON must match this schema (exactly these keys, no extra prose in the file):",
         "",
@@ -300,7 +315,6 @@ fn validate_reply(reply: &str, previous: Option<&str>) -> Result<(), ResponderSt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn consultation() -> Consultation<'static> {
         Consultation {
@@ -315,7 +329,7 @@ mod tests {
     /// so they are pinned verbatim: the planning variant must not drift them.
     #[test]
     fn the_act_phase_decision_rules_render_verbatim() {
-        let prompt = build_prompt(&consultation(), Path::new("/w/v.json"));
+        let prompt = build_prompt(&consultation());
         let expected = "\
 # How to decide
 
@@ -344,7 +358,7 @@ mod tests {
             final_message: "Here is my plan: 1. add an LRU. 2. test it.",
             ..consultation()
         };
-        let prompt = build_prompt(&planning, Path::new("/w/v.json"));
+        let prompt = build_prompt(&planning);
         assert!(prompt.contains("plan"), "{prompt}");
         assert!(prompt.contains("approve"), "{prompt}");
         assert!(prompt.contains("`done`"), "{prompt}");
@@ -353,25 +367,21 @@ mod tests {
             "the act-phase meaning of done is not offered while planning: {prompt}"
         );
 
-        let acting = build_prompt(&consultation(), Path::new("/w/v.json"));
+        let acting = build_prompt(&consultation());
         assert!(acting.contains("reporting the task finished"), "{acting}");
         assert!(!acting.contains("approve"), "{acting}");
     }
 
     #[test]
     fn the_prompt_carries_the_exchange_and_names_where_to_write() {
-        let prompt = build_prompt(
-            &consultation(),
-            Path::new("/w/responder/turn-1/verdict.json"),
-        );
+        let prompt = build_prompt(&consultation());
 
         assert!(prompt.contains("Requests to the pricing API are slow. Add caching."));
         assert!(prompt.contains("Which cache should I use?"));
         assert!(
-            prompt.contains(VERDICT_PATH_LINE),
+            prompt.contains("named `verdict.json` in the same directory as this prompt file."),
             "the responder is told where to write: {prompt}"
         );
-        assert!(prompt.contains("/w/responder/turn-1/verdict.json"));
     }
 
     /// A simulated user remembers what they already said, so a later round does
@@ -384,7 +394,7 @@ mod tests {
             ..consultation()
         };
 
-        let prompt = build_prompt(&consultation, Path::new("/w/v.json"));
+        let prompt = build_prompt(&consultation);
         assert!(prompt.contains("1. An in-process LRU is fine."));
         assert!(!prompt.contains("\n\n\n"), "{prompt}");
     }

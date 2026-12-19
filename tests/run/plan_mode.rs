@@ -147,11 +147,11 @@ fn stub_script(dir: &Path) -> PathBuf {
 outputs=$1; prompt_path=$2; label=$3; flag=$4; mode=$5; rounds=$7; session=$8; prompt=$9
 events=${EVENTS_FILE:-claude-events.jsonl}
 case "$prompt_path" in
-  */responder/*)
+  */prompt.txt)
     round=$(basename "$outputs" | sed 's/^turn-//')
     file="$rounds/verdict-$round.json"
     [ -f "$file" ] || exit 47
-    cat "$file" > "$outputs/verdict.json"
+    cat "$file" > verdict.json
     exit 0
     ;;
 esac

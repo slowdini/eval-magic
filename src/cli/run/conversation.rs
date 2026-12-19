@@ -169,11 +169,10 @@ pub fn cause_label(cause: Option<ResponderStopCause>) -> &'static str {
     cause.map_or("cause unrecorded", ResponderStopCause::wire_name)
 }
 
-/// The dispatch-wide settings every task shares, frozen in `dispatch.json` and
-/// read back once by the batch driver. Grouped rather than passed one by one
-/// because they travel together and always come from the same envelope.
+/// The location of the dispatch plan and the settings every task shares.
 #[derive(Debug, Clone, Copy)]
 pub struct DispatchSettings<'a> {
+    pub iteration_dir: &'a Path,
     pub guard: bool,
     pub agent_model: Option<&'a str>,
     /// The model consulted after each round of a responder task. `None` runs the
@@ -226,6 +225,7 @@ fn run_rounds(
     plan_files: &mut Option<CreatedPlanFiles>,
 ) -> anyhow::Result<TaskOutcome> {
     let DispatchSettings {
+        iteration_dir,
         guard,
         agent_model,
         responder_model,
@@ -315,14 +315,13 @@ fn run_rounds(
         })?;
     }
 
-    // Consultations run outside every task env, so nothing the responder does
-    // reaches the codebase under measurement or picks up its `CLAUDE.md`.
     let responder_runtime = match &plan {
         TurnPlan::Responder(_) => Some(ResponderRuntime {
+            iteration_dir,
             adapter,
             model: responder_model,
             agent_env,
-            responder_dir: PathBuf::from(
+            capture_dir: Path::new(
                 task.responder_dir
                     .as_deref()
                     .ok_or_else(|| anyhow!("responder task is missing responder_dir"))?,

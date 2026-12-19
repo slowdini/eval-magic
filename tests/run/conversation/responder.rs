@@ -57,7 +57,7 @@ pub(super) fn prepare(skill_dir: &Path, cwd: &Path) {
 }
 
 /// A stub standing in for both agents. Pointed at a responder prompt it copies
-/// the canned verdict for that round into the consultation's output directory;
+/// the canned verdict for that round beside the prompt;
 /// pointed at a task prompt it emits `$3` as the agent's message, plus the
 /// session id and usage events a transcript needs to parse. Two canned bodies
 /// are sentinels rather than verdicts: `EXIT-NONZERO` fails the dispatch, and
@@ -75,7 +75,7 @@ exe=$5
 agent_delay=$6
 responder_delay=$7
 case "$prompt_path" in
-  */responder/*)
+  */prompt.txt)
     if [ -n "$responder_delay" ]; then
       "$exe" __fixture --sleep-ms "$responder_delay"
     fi
@@ -86,7 +86,7 @@ case "$prompt_path" in
       EXIT-NONZERO) exit 3 ;;
       NO-WRITE) exit 0 ;;
     esac
-    cat "$file" > "$outputs/verdict.json"
+    cat "$file" > verdict.json
     exit 0
     ;;
 esac
@@ -349,19 +349,14 @@ fn a_consultation_runs_the_responder_exec_template() {
         "Caching is in place.",
         &[("1", ANSWER)],
     );
-    // The trailing `:` names the two paths a role template must reference; the
+    // The trailing `:` names the paths a role template must reference. The
     // builtin ignores the words it expands to.
     set_dispatch_field(
         &cwd,
         "responder_exec_template",
         &format!(
-            "{} && : <eval-root> <dispatch_prompt_path>",
-            fixture(&[
-                "--text",
-                ROLE_ANSWER,
-                "--write",
-                "<outputs_dir>/verdict.json"
-            ])
+            "{} && : <eval-root> <dispatch_prompt_path> <outputs_dir>",
+            fixture(&["--text", ROLE_ANSWER, "--write", "verdict.json"])
         ),
     );
 
