@@ -75,7 +75,6 @@ pub struct JudgeTask {
     pub model: Option<String>,
     pub is_meta: bool,
     pub run_record_path: String,
-    pub outputs_dir: String,
     pub response_path: String,
     pub dispatch_prompt_path: String,
     pub evidence_bundle: EvidenceBundleRef,
@@ -313,7 +312,6 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
             }
             for slot in run_slots(&cond_dir) {
                 let run_record_path = slot.dir.join("run.json");
-                let outputs_dir = slot.dir.join("outputs");
                 let judge_responses_dir = slot.dir.join("judge-responses");
                 let judge_prompts_dir = slot.dir.join("judge-prompts");
 
@@ -341,13 +339,9 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                 )?;
                 let evidence_path = slot.dir.join(JUDGE_EVIDENCE_FILE);
                 let judge_record_path = write_judge_run_record(&run_record, &slot.dir)?;
-                write_judge_plan(&run_record, &outputs_dir, &slot.dir)?;
-                let evidence = build_evidence_bundle(
-                    &run_record,
-                    &judge_record_path,
-                    &outputs_dir,
-                    &evidence_path,
-                )?;
+                write_judge_plan(&run_record, &slot.dir)?;
+                let evidence =
+                    build_evidence_bundle(&run_record, &judge_record_path, &evidence_path)?;
                 fs::write(&evidence_path, &evidence.content)?;
 
                 let mut task_stem_owners: HashMap<String, String> = HashMap::new();
@@ -404,7 +398,6 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                             model: model.clone().or_else(|| default_judge_model.clone()),
                             is_meta: false,
                             run_record_path: artifact_path(&run_record_path),
-                            outputs_dir: artifact_path(&outputs_dir),
                             response_path: artifact_path(&response_path),
                             dispatch_prompt_path: artifact_path(&prompt_path),
                             evidence_bundle: evidence.reference.clone(),
@@ -619,7 +612,6 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                                 model: default_judge_model.clone(),
                                 is_meta: true,
                                 run_record_path: artifact_path(&run_record_path),
-                                outputs_dir: artifact_path(&outputs_dir),
                                 response_path: artifact_path(&response_path),
                                 dispatch_prompt_path: artifact_path(&prompt_path),
                                 evidence_bundle: evidence.reference.clone(),

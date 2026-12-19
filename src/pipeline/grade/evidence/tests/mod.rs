@@ -131,7 +131,6 @@ pub(super) fn bundle_with(record: &RunRecord, run_dir: &Path) -> EvidenceBundle 
     build_evidence_bundle(
         record,
         &run_dir.join("run.json"),
-        &run_dir.join("outputs"),
         &run_dir.join("judge-evidence.md"),
     )
     .unwrap()

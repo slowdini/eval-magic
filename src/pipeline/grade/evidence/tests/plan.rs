@@ -8,7 +8,8 @@ use super::*;
 fn a_plan_mode_run_renders_its_plan_section() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    let outputs_dir = run_dir.join("outputs");
+    fs::create_dir_all(&run_dir).unwrap();
+    let outputs_dir = temp.path().join("env/.eval-magic-outputs/task");
     fs::create_dir_all(outputs_dir.join("turn-1")).unwrap();
     fs::write(
         outputs_dir.join("plan.md"),
@@ -27,13 +28,7 @@ fn a_plan_mode_run_renders_its_plan_section() {
     });
     let record: RunRecord = serde_json::from_value(record).unwrap();
 
-    let bundle = build_evidence_bundle(
-        &record,
-        &run_dir.join("run.json"),
-        &outputs_dir,
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
+    let bundle = bundle_with(&record, &run_dir);
 
     for expected in [
         "## Plan",
@@ -60,7 +55,8 @@ fn a_plan_mode_run_renders_its_plan_section() {
 fn a_plan_only_run_renders_its_plan_without_an_approval_round() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    let outputs_dir = run_dir.join("outputs");
+    fs::create_dir_all(&run_dir).unwrap();
+    let outputs_dir = temp.path().join("env/.eval-magic-outputs/task");
     fs::create_dir_all(&outputs_dir).unwrap();
     fs::write(outputs_dir.join("plan.md"), "1. Add an LRU\n").unwrap();
 
@@ -72,13 +68,7 @@ fn a_plan_only_run_renders_its_plan_without_an_approval_round() {
     });
     let record: RunRecord = serde_json::from_value(record).unwrap();
 
-    let bundle = build_evidence_bundle(
-        &record,
-        &run_dir.join("run.json"),
-        &outputs_dir,
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
+    let bundle = bundle_with(&record, &run_dir);
 
     assert!(bundle.content.contains("## Plan"), "{}", bundle.content);
     assert!(
@@ -103,16 +93,11 @@ fn a_plan_only_run_renders_its_plan_without_an_approval_round() {
     );
 }
 
-/// The plan artifact lives where the driver wrote it — inside the task
-/// environment's outputs — which is not the directory the judge stage
-/// resolves for raw harness outputs. The record's own path is what locates
-/// it.
 #[test]
 fn the_plan_is_read_from_the_path_the_record_names() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    let outputs_dir = run_dir.join("outputs");
-    fs::create_dir_all(&outputs_dir).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let elsewhere = temp.path().join("env-g1-with_skill/.eval-magic-outputs");
     fs::create_dir_all(&elsewhere).unwrap();
     fs::write(elsewhere.join("plan.md"), "1. Add an LRU\n").unwrap();
@@ -126,13 +111,7 @@ fn the_plan_is_read_from_the_path_the_record_names() {
     });
     let record: RunRecord = serde_json::from_value(record).unwrap();
 
-    let bundle = build_evidence_bundle(
-        &record,
-        &run_dir.join("run.json"),
-        &outputs_dir,
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
+    let bundle = bundle_with(&record, &run_dir);
 
     assert!(
         bundle.content.contains("1. Add an LRU"),
@@ -150,16 +129,9 @@ fn the_plan_is_read_from_the_path_the_record_names() {
 fn a_run_without_a_plan_omits_the_section() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    let outputs_dir = run_dir.join("outputs");
-    fs::create_dir_all(outputs_dir.join("turn-1")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
 
-    let bundle = build_evidence_bundle(
-        &realistic_record(),
-        &run_dir.join("run.json"),
-        &outputs_dir,
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
+    let bundle = bundle_with(&realistic_record(), &run_dir);
 
     assert!(!bundle.content.contains("## Plan"), "{}", bundle.content);
 }
@@ -170,7 +142,7 @@ fn a_run_without_a_plan_omits_the_section() {
 fn the_plan_section_names_the_cells_plan_file_when_it_is_cut() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let elsewhere = temp.path().join("env-g1-with_skill/.eval-magic-outputs");
     fs::create_dir_all(&elsewhere).unwrap();
     let plan_path = elsewhere.join("plan.md");
@@ -195,7 +167,7 @@ fn the_plan_section_names_the_cells_plan_file_when_it_is_cut() {
 fn an_unreadable_plan_says_unavailable_without_a_path() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let missing = temp
         .path()
         .join("env-g1-with_skill/.eval-magic-outputs/plan.md");
@@ -236,7 +208,7 @@ fn manifest_entries(content: &str) -> Vec<&str> {
 fn the_manifest_lists_the_plan_file_after_the_patches() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     fs::write(run_dir.join("diff.patch"), "+a\n").unwrap();
     let elsewhere = temp.path().join("env-g1-with_skill/.eval-magic-outputs");
     fs::create_dir_all(&elsewhere).unwrap();
@@ -254,34 +226,23 @@ fn the_manifest_lists_the_plan_file_after_the_patches() {
     fs::write(run_dir.join("plan.md"), "1. Add an LRU\n").unwrap();
     let with = bundle_with(&record, &run_dir);
 
-    let entries = manifest_entries(&with.content);
-    let position = |prefix: &str| {
-        entries
-            .iter()
-            .position(|line| line.starts_with(prefix))
-            .unwrap_or_else(|| panic!("no {prefix:?} entry in {entries:#?}"))
-    };
-    assert_eq!(
-        entries[position("- Complete plan")],
-        "- Complete plan: plan.md"
-    );
-    assert!(position("- Complete captured patch") < position("- Complete plan"));
-    assert!(position("- Complete plan") < position("- Raw harness outputs"));
+    assert!(manifest_entries(&with.content).ends_with(&[
+        "- Complete captured patch: diff.patch",
+        "- Complete plan: plan.md",
+    ]));
 }
 
-/// The path the plan is read from: the record's own, else the outputs directory's `plan.md`,
-/// and none for a run that presented no plan.
 #[test]
-fn plan_source_follows_the_record_then_the_outputs_directory() {
-    let outputs_dir = Path::new("/cell/outputs");
+fn plan_source_uses_the_fallback_only_for_a_plan_without_a_path() {
+    let cell = Path::new("/cell");
 
-    assert_eq!(plan_source(&realistic_record(), outputs_dir), None);
+    assert_eq!(plan_source(&realistic_record(), cell), None);
     assert_eq!(
-        plan_source(&record_with_plan(Some("/env/out/plan.md")), outputs_dir),
+        plan_source(&record_with_plan(Some("/env/out/plan.md")), cell),
         Some(PathBuf::from("/env/out/plan.md"))
     );
     assert_eq!(
-        plan_source(&record_with_plan(None), outputs_dir),
+        plan_source(&record_with_plan(None), cell),
         Some(PathBuf::from("/cell/outputs/plan.md"))
     );
 }

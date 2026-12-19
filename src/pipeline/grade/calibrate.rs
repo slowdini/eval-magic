@@ -400,7 +400,7 @@ fn built_conversation(
 /// recorded from a run. The diff is always written: a fixture without a `patch_file` gets an
 /// explicit empty one, since with no `diff-scope.json` the bundle says "diff evidence is
 /// unavailable", which is not the same claim as "changed nothing". A patch is read, never applied,
-/// and no file contents come with it. `outputs/` and `timing.json` are not written.
+/// and no file contents come with it. The fixture has no `timing.json`.
 fn write_cell(
     fixture: &ResolvedFixture,
     codebase: Option<CodebaseRecord>,
@@ -461,12 +461,7 @@ fn write_cell(
     write_json(&scope_path, &scope)?;
 
     let bundle_path = cell_dir.join(JUDGE_EVIDENCE_FILE);
-    let bundle = build_evidence_bundle(
-        &record,
-        &judge_record_path,
-        &cell_dir.join("outputs"),
-        &bundle_path,
-    )?;
+    let bundle = build_evidence_bundle(&record, &judge_record_path, &bundle_path)?;
     fs::write(&bundle_path, &bundle.content)?;
     Ok(bundle)
 }
@@ -519,7 +514,6 @@ fn plan_sample(
             .or_else(|| inputs.judge_model.map(str::to_string)),
         is_meta: false,
         run_record_path: artifact_path(&cell_dir.join("run.json")),
-        outputs_dir: artifact_path(&cell_dir.join("outputs")),
         response_path: artifact_path(&response_path),
         dispatch_prompt_path: artifact_path(&prompt_path),
         evidence_bundle: bundle.reference.clone(),

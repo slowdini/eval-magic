@@ -89,7 +89,6 @@ struct DiffEvidence {
 pub fn build_evidence_bundle(
     run_record: &RunRecord,
     run_record_path: &Path,
-    outputs_dir: &Path,
     bundle_path: &Path,
 ) -> Result<EvidenceBundle, PipelineError> {
     let run_dir = run_record_path.parent().ok_or_else(|| {
@@ -152,7 +151,6 @@ pub fn build_evidence_bundle(
     // them, so no line names where the originals live.
     for file in judge_files(
         captured_diff.as_ref(),
-        outputs_dir.is_dir(),
         run_dir.join(JUDGE_PLAN_FILE).is_file(),
     ) {
         sections.push(format!("- {}: {}", file.label, file.name));
@@ -172,7 +170,7 @@ pub fn build_evidence_bundle(
         JUDGE_RUN_RECORD_FILE,
     );
     let diff = render_diff(captured_diff.as_ref(), &patch_paths)?;
-    let plan = render_plan(run_record, outputs_dir);
+    let plan = render_plan(run_record, run_dir);
     let conversation = render_conversation(run_record);
     let tool_log = ToolLog::new(&run_record.tool_invocations);
 
@@ -458,30 +456,27 @@ fn final_files(record: &DiffScopeRecord) -> (Vec<FinalFile>, bool) {
     (files, capped)
 }
 
-/// Where the plan text of a plan-mode run is read from; `None` for a run that never approved a
-/// plan.
+/// Locate the presented plan, if the run has one.
 ///
-/// The driver saved the plan inside the task environment's outputs and recorded where. That is not
-/// the directory the judge stage resolves for raw harness outputs, so the record's own path
-/// locates the file; a record that names none falls back to `plan.md` in `outputs_dir`.
-pub(crate) fn plan_source(run_record: &RunRecord, outputs_dir: &Path) -> Option<PathBuf> {
+/// The runner records the path inside the task environment. Only a plan record without
+/// `artifact_path` uses the fallback file at `<cell>/outputs/plan.md`.
+fn plan_source(run_record: &RunRecord, cell_dir: &Path) -> Option<PathBuf> {
     let plan = run_record.conversation.as_ref()?.plan.as_ref()?;
     Some(
         plan.artifact_path
             .as_deref()
             .map(PathBuf::from)
-            .unwrap_or_else(|| outputs_dir.join("plan.md")),
+            .unwrap_or_else(|| cell_dir.join("outputs/plan.md")),
     )
 }
 
-/// The approved plan of a plan-mode run: how it was presented and approved, then the plan text
-/// read from [`plan_source`]. `None` for a run that never approved a plan.
+/// Render the presented plan and its approval status. A run without a plan has no section.
 ///
 /// The section names the plan by [`JUDGE_PLAN_FILE`], the copy `grade` puts beside the bundle,
 /// and never by the path the text was read from.
-fn render_plan(run_record: &RunRecord, outputs_dir: &Path) -> Option<Rendered> {
+fn render_plan(run_record: &RunRecord, cell_dir: &Path) -> Option<Rendered> {
     let plan = run_record.conversation.as_ref()?.plan.as_ref()?;
-    let text = plan_source(run_record, outputs_dir)
+    let text = plan_source(run_record, cell_dir)
         .and_then(|source| fs::read_to_string(source).ok())
         .unwrap_or_else(|| "[eval-magic] plan artifact unavailable".to_string());
     let body = bounded_fenced("markdown", &text, PLAN_BYTE_LIMIT, JUDGE_PLAN_FILE);

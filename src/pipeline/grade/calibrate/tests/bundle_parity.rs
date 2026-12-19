@@ -112,7 +112,6 @@ fn real_bundle(cell: &Path) -> EvidenceBundle {
     build_evidence_bundle(
         &record,
         &cell.join("judge-run.json"),
-        &cell.join("outputs"),
         &cell.join("judge-evidence.real.md"),
     )
     .unwrap()

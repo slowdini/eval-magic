@@ -33,7 +33,6 @@
         "model",
         "is_meta",
         "run_record_path",
-        "outputs_dir",
         "response_path",
         "dispatch_prompt_path",
         "evidence_bundle",
@@ -75,7 +74,6 @@
         },
         "is_meta": { "type": "boolean" },
         "run_record_path": { "type": "string" },
-        "outputs_dir": { "type": "string" },
         "response_path": { "type": "string" },
         "dispatch_prompt_path": {
           "type": "string",

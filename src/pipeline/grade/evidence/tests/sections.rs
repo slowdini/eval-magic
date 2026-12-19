@@ -1,4 +1,4 @@
-//! What a bundle holds: task, diff, conversation, tools and the outputs manifest.
+//! What a bundle holds: task, diff, conversation, tools and the artifact manifest.
 
 use super::*;
 
@@ -6,7 +6,7 @@ use super::*;
 fn bundle_contains_task_diff_conversation_tools_and_provenance() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs/turn-1")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let patch = "diff --git a/src/cache.rs b/src/cache.rs\n+pub struct Cache;\n";
     fs::write(run_dir.join("diff.patch"), patch).unwrap();
     fs::write(
@@ -27,16 +27,7 @@ fn bundle_contains_task_diff_conversation_tools_and_provenance() {
     )
     .unwrap();
 
-    let run_record_path = run_dir.join("run.json");
-    let outputs_dir = run_dir.join("outputs");
-    let bundle_path = run_dir.join("judge-evidence.md");
-    let bundle = build_evidence_bundle(
-        &realistic_record(),
-        &run_record_path,
-        &outputs_dir,
-        &bundle_path,
-    )
-    .unwrap();
+    let bundle = bundle_with(&realistic_record(), &run_dir);
 
     for expected in [
         "Fields truncated: false",
@@ -63,25 +54,13 @@ fn bundle_contains_task_diff_conversation_tools_and_provenance() {
     }
 }
 
-/// The judge must not learn which arm produced the run, so the bundle never
-/// states the condition or the resolved skill source. The bundle prints the
-/// artifact paths it is given; the cell directory in them is named by the
-/// condition's blind key, which
-/// `judge_task_paths_and_prompt_name_the_blind_key_and_never_the_condition`
-/// (`tests/cli/grade/blind_cell_paths.rs`) pins. This test pins only the
-/// labelled lines.
+/// Naming the condition or the skill source would tell the judge which arm produced the run.
 #[test]
 fn bundle_does_not_state_the_condition_or_the_skill_source() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs/turn-1")).unwrap();
-    let bundle = build_evidence_bundle(
-        &realistic_record(),
-        &run_dir.join("run.json"),
-        &run_dir.join("outputs"),
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
+    let bundle = bundle_with(&realistic_record(), &run_dir);
 
     for line in bundle.content.lines() {
         assert!(!line.contains("Condition:"), "condition leaked: {line:?}");
@@ -103,79 +82,45 @@ fn bundle_does_not_state_the_condition_or_the_skill_source() {
 fn the_bundle_has_no_timing_line_even_when_timing_json_exists() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     fs::write(
             run_dir.join("timing.json"),
             r#"{"total_tokens": 1234, "duration_ms": 56789, "token_source": "transcript", "duration_source": "runner"}"#,
         )
         .unwrap();
 
-    let bundle = build_evidence_bundle(
-        &realistic_record(),
-        &run_dir.join("run.json"),
-        &run_dir.join("outputs"),
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
+    let bundle = bundle_with(&realistic_record(), &run_dir);
 
     assert!(!bundle.content.contains("Timing"), "{}", bundle.content);
     assert!(!bundle.content.contains("56789"), "{}", bundle.content);
 }
 
-fn outputs_entry(content: &str) -> Option<&str> {
-    content
-        .lines()
-        .find(|line| line.starts_with("- Raw harness outputs:"))
-}
-
 #[test]
-fn manifest_names_the_outputs_directory_by_bare_name() {
+fn a_plan_without_an_artifact_path_keeps_only_the_plan_from_cell_outputs() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
     let outputs_dir = run_dir.join("outputs");
     fs::create_dir_all(&outputs_dir).unwrap();
+    let plan = "Evict the least recently used item first.";
+    fs::write(outputs_dir.join("plan.md"), plan).unwrap();
+    let record = record_with_plan(None);
 
-    let bundle = build_evidence_bundle(
-        &realistic_record(),
-        &run_dir.join("run.json"),
-        &outputs_dir,
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
+    write_judge_plan(&record, &run_dir).unwrap();
+    let bundle = bundle_with(&record, &run_dir);
 
-    assert_eq!(
-        outputs_entry(&bundle.content),
-        Some("- Raw harness outputs: outputs")
-    );
+    assert_eq!(fs::read_to_string(run_dir.join("plan.md")).unwrap(), plan);
+    assert!(bundle.content.contains(plan));
+    assert!(bundle.content.contains("- Complete plan: plan.md"));
+    assert!(!bundle.content.contains("Raw harness outputs"));
 }
 
-#[test]
-fn manifest_omits_the_outputs_entry_when_the_directory_is_missing() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(&run_dir).unwrap();
-
-    let bundle = build_evidence_bundle(
-        &realistic_record(),
-        &run_dir.join("run.json"),
-        &run_dir.join("outputs"),
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
-
-    assert_eq!(outputs_entry(&bundle.content), None);
-}
-
-/// Every line of the manifest, in order, by bare file name: the bundle, the run record and the
-/// outputs directory are deliberately passed at paths other than their usual ones, so a manifest
-/// that printed them would differ. The patch lines come from `diff-scope.json`, one per captured
-/// diff, the environment's unlabelled. The last bullet says where the named files are.
+/// The manifest names the bundle and run record by bare name even when their paths differ
+/// from the names in the judge's directory. Each captured diff has a patch entry.
 #[test]
 fn the_manifest_lists_its_files_in_order_by_bare_name() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    let outputs_dir = run_dir.join("harness-outputs");
-    fs::create_dir_all(&outputs_dir).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let env_patch = "diff --git a/NOTES.md b/NOTES.md\n+env-line\n";
     let worktree_patch = "diff --git a/src/cache.rs b/src/cache.rs\n+wt-line\n";
     fs::write(run_dir.join("diff.patch"), env_patch).unwrap();
@@ -210,13 +155,8 @@ fn the_manifest_lists_its_files_in_order_by_bare_name() {
     let run_record_path = run_dir.join("run.json");
     let bundle_path = temp.path().join("bundles").join("judge-evidence.md");
 
-    let bundle = build_evidence_bundle(
-        &realistic_record(),
-        &run_record_path,
-        &outputs_dir,
-        &bundle_path,
-    )
-    .unwrap();
+    let bundle =
+        build_evidence_bundle(&realistic_record(), &run_record_path, &bundle_path).unwrap();
 
     let after_heading = bundle
         .content
@@ -233,7 +173,6 @@ fn the_manifest_lists_its_files_in_order_by_bare_name() {
         "- Diff metrics and file list: diff-scope.json",
         "- Complete captured patch: diff.patch",
         "- Complete captured patch, worktree .claude/worktrees/add-cache: diff.worktree-add-cache.patch",
-        "- Raw harness outputs: outputs",
         "- The files above are in your working directory.",
     ]
     .join("\n");
@@ -246,15 +185,9 @@ fn the_manifest_lists_its_files_in_order_by_bare_name() {
 fn manifest_names_files_by_bare_name() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
 
-    let bundle = build_evidence_bundle(
-        &realistic_record(),
-        &run_dir.join("run.json"),
-        &run_dir.join("outputs"),
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
+    let bundle = bundle_with(&realistic_record(), &run_dir);
 
     let manifest = bundle
         .content
