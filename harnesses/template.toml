@@ -59,10 +59,10 @@ label = "{label}"
 ## judge_exec_template and responder_exec_template are optional per-role overrides of
 ## exec_template. `eval-magic dispatch --judges` runs the first for every judge task, and every
 ## responder consultation runs the second; eval agents always run exec_template. Absent, the role
-## runs exec_template. A judge or responder reads one prompt file and writes one verdict file (a
-## judge's is verdict.json next to its prompt), so a harness flag that narrows its tools or skills
-## lowers its cost without touching the eval agent. For a judge, <eval-root> is its own working
-## directory, holding the task's files and prompt.txt, the copy that <dispatch_prompt_path> names.
+## runs exec_template. Both roles read prompt.txt and write verdict.json beside it in their own
+## <eval-root>. A judge also gets the task's evidence files. A responder starts with only its
+## prompt. Use <outputs_dir> for harness logs and keep it out of the model's prompt because it
+## points into the iteration. Narrowing the role's tools or skills leaves the eval agent unchanged.
 ## A role template takes the same {model_arg} slot, must reference <eval-root>,
 ## <dispatch_prompt_path>, and <outputs_dir>, and must capture the event stream at
 ## <outputs_dir>/<[transcript].events_filename>. It must not reference {guard_args}: these

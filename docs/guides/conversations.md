@@ -48,9 +48,9 @@ reason for answering that way. A turn the eval authored — the opening prompt, 
 scripted turn — carries no `origin`; the one turn the runner itself authors, a
 plan-mode eval's approval, carries `origin.runner` instead.
 
-The full prompt and verdict of every consultation are kept on disk under the
-run's `responder/turn-<n>/`, so you can audit what the responder was shown and
-what it wrote without rerunning anything.
+To audit a consultation, open the run's `responder/turn-<n>/`. It holds the
+original `prompt.txt`, the harness logs and `verdict.json` when the responder
+wrote one.
 
 ## What the responder is shown
 
@@ -60,11 +60,24 @@ last message. It does not carry `expected_output` and it does not carry the
 assertions: those are the grading criteria, and a responder that had read them
 could hand the agent the rubric.
 
-It is told to answer as the person who asked for the work — take whatever the
-agent marked as recommended, else the simplest option and the least work; add no
-requirements; invent no facts; write no code; keep it short.
+The responder answers as the person who asked for the work. It should take the
+agent's recommendation or choose the simplest option, add no requirements, invent
+no facts, write no code and keep its reply short.
 
-It answers with one of three verdicts:
+Each consultation starts in a fresh directory under `<workspace>/.responders/<scope>/`,
+outside the iteration and the task environments. It contains only `prompt.txt`.
+The prompt asks the responder to write `verdict.json` beside it, so the instruction
+reveals no path into the iteration. The runner copies a nonempty regular verdict
+file back to the run and removes the temporary directory. It refuses symbolic links.
+If the process fails or times out, the runner keeps any verdict for audit and
+delivers no reply. `eval-magic teardown` clears scratch left by an interrupted run.
+
+The directory limits what a responder sees at startup. Responders run without the
+write guard. A responder with file tools can still follow parent directories or
+absolute paths to anything its harness lets it read. To limit its tools, see
+"Give judges and responders their own command" in `eval-magic docs byoh`.
+
+The responder chooses one of three verdicts.
 
 | Verdict | What it means |
 | --- | --- |
@@ -165,11 +178,6 @@ Nothing is read from a harness-native question tool, and nothing needs to be: a
 dispatch runs headless with stdin detached, so a tool that asks the user has no
 channel to be answered on. Free text is the only mechanism that fits, and it
 happens to be the portable one.
-
-Consultations run in the run's own `responder/` directory, which sits above the
-task environment. That is deliberate — a consultation must not be able to write
-into the codebase under measurement, and must not pick up that codebase's
-`CLAUDE.md` or `AGENTS.md` as instructions to itself.
 
 ## Scripted turns
 

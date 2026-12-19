@@ -35,7 +35,7 @@ use super::evidence::{
     EvidenceBundleRef, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle, write_judge_plan,
     write_judge_run_record,
 };
-use super::judge_files::{JUDGE_EVIDENCE_FILE, JUDGE_VERDICT_FILE};
+use super::judge_files::JUDGE_EVIDENCE_FILE;
 use super::judge_sample_count;
 use super::stale_verdicts;
 
@@ -198,9 +198,7 @@ fn assemble_judge_prompt(
         }
     };
     let limit_line = format!("This complete prompt is capped at {JUDGE_PROMPT_BYTE_LIMIT} bytes.");
-    let write_line = format!(
-        "Write your verdict as a JSON file named `{JUDGE_VERDICT_FILE}` in the same directory as this prompt file."
-    );
+    let write_line = crate::core::verdict::write_instruction();
     let mut lines: Vec<&str> = vec![
         "You are grading one assertion for a skill evaluation run. Be strict but fair.",
         "Grade only this one assertion. Do not run eval-magic. Do not dispatch other judge tasks. Do not wait for other workers.",

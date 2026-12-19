@@ -150,13 +150,10 @@ use defaults to no; `--yes` explicitly accepts the dispatch and `--probe-timeout
 
 ## Give judges and responders their own command
 
-`exec_template` runs every process eval-magic spawns through the harness: eval agents, judges, and
-responder consultations. A judge or responder reads one prompt file and writes one verdict file (a
-judge's is `verdict.json`, next to its prompt), so it rarely needs what an eval agent needs. A
-harness flag that narrows its tools or drops its skill inventory lowers its cost, and putting that
-flag in `exec_template` would narrow the eval agent too.
-Judges run without the write guard, so a `judge_exec_template` is also where to limit what a judge
-can write.
+By default, eval agents, judges and responders all use `exec_template`. A judge or responder
+reads `prompt.txt` and writes `verdict.json` beside it. Both run without the write guard.
+Use a role template to limit their tools or drop their skill inventory while leaving the
+eval agent's command unchanged.
 
 Two optional `[dispatch]` fields give a role its own command:
 
@@ -185,13 +182,15 @@ The placeholders bind per role:
 
 | Placeholder | Judge | Responder |
 |---|---|---|
-| `<eval-root>` | the judge's own working directory, holding the prompt copy and the task's files | the run's `responder/turn-N/` directory |
-| `<dispatch_prompt_path>` | `prompt.txt` in that directory, a copy of the prompt `grade` wrote | the responder prompt for that round, in the same directory |
-| `<outputs_dir>` | a per-verdict capture directory: the verdict path without `.json` | the same `responder/turn-N/` directory as `<eval-root>` |
+| `<eval-root>` | the judge's own working directory, holding the prompt copy and the task's files | a fresh directory under `<workspace>/.responders/<scope>/` holding only `prompt.txt` |
+| `<dispatch_prompt_path>` | `prompt.txt` in that directory, a copy of the prompt `grade` wrote | `prompt.txt` in the consultation's working directory |
+| `<outputs_dir>` | a per-verdict capture directory: the verdict path without `.json` | the run's `responder/turn-N/` capture directory |
 
-A judge's process starts in its `<eval-root>` and writes `verdict.json` there. When the process
-ends, eval-magic copies that file to the task's verdict path and removes the directory; see "What a
-judge can read" in `eval-magic docs judging`.
+Both processes start in their own `<eval-root>`. Write the verdict to `verdict.json` there.
+Use `<outputs_dir>` for harness logs and keep that path out of the model's prompt because it
+points into the iteration. When the process ends, eval-magic copies the verdict back to the
+iteration and removes the working directory. See "What a judge can read" in
+`eval-magic docs judging` and "What the responder is shown" in `eval-magic docs conversations`.
 
 The rules, all checked when the descriptor loads:
 

@@ -67,7 +67,10 @@ preconditions, handoffs, and recovery commands.
   `conditions.json`. A judge task runs from `<workspace>/.judges/<scope>/j<hash>`, beside `.envs/`
   and scoped the same way; the name digests the task's response path alone, so run cells and
   calibration cells follow one rule and the name carries nothing about the skill, eval, assertion
-  or condition. `eval-magic teardown` removes those directories too.
+  or condition. Each responder consultation runs in a fresh temporary directory under
+  `<workspace>/.responders/<scope>/`. Both roles write `verdict.json` beside `prompt.txt`.
+  `src/core/verdict.rs` owns the instruction and collection rules. `eval-magic teardown`
+  removes scratch left by either role.
 - `schema/` contains the JSON schemas for user input and generated artifacts.
 - `harnesses/` contains built-in descriptors, descriptor scaffolding, and embedded harness assets.
 - `guard-profiles/` contains packaged command-policy defaults discovered and embedded by `build.rs`.

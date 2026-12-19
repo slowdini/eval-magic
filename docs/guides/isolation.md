@@ -526,11 +526,13 @@ nothing about the arm or the skill.
 Cell directories, where a judge's evidence and verdicts are kept, are named by the same key:
 `eval-<id>/<key>/`. To open one by hand, take its path from `dispatch.json`
 (`tasks[].run_record_path`) or the key from `conditions.json`. A judge does not run in one: it runs
-from a scratch directory of its own that holds copies of the cell's judge files.
+from a scratch directory of its own that holds copies of the cell's judge files. A responder
+starts with only its prompt in a fresh directory under `<workspace>/.responders/<scope>/`.
+See "What the responder is shown" in `eval-magic docs conversations`.
 
-It does not stop the agent reading further up. The write guard blocks an agent's writes, not its
-reads, and no judge runs under it, so a dispatch or a judge that lists the parents of its working
-directory finds the skill's directory in the workspace root. `<workspace>/<skill>/iteration-N/`
+The write guard restricts agent writes and permits reads. Judges and responders run without it.
+Any of these processes can find the skill's directory in the workspace root if its harness lets
+it list the parents of its working directory. `<workspace>/<skill>/iteration-N/`
 holds `conditions.json`, which maps each key to its condition, along with `dispatch.json` and the
 skill copy (without its calibration fixtures). A judge's working directory is
 `<workspace>/.judges/<scope>/j<hash>/`, which holds none of those files; see "What a judge can

@@ -14,10 +14,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::core::fs::copy_entry_materialized;
-use crate::core::layout;
-use crate::pipeline::grade::judge_files::{
-    JUDGE_PROMPT_FILE, JUDGE_VERDICT_FILE, cell_judge_files,
-};
+use crate::core::{DispatchRole, layout, verdict};
+use crate::pipeline::grade::judge_files::{JUDGE_PROMPT_FILE, cell_judge_files};
 
 /// A staged judge directory. Dropping it removes the directory.
 #[derive(Debug)]
@@ -113,31 +111,7 @@ impl JudgeDir {
     /// judge is an agent whose output is untrusted, and following the link would copy whatever it
     /// points at into the results.
     pub(super) fn collect_verdict(&self, response_path: &Path) -> Result<(), String> {
-        let verdict = self.path.join(JUDGE_VERDICT_FILE);
-        let metadata = match fs::symlink_metadata(&verdict) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(format!("failed to inspect {}: {error}", verdict.display())),
-        };
-        if metadata.file_type().is_symlink() {
-            return Err(format!(
-                "{JUDGE_VERDICT_FILE} in the judge directory is a symbolic link; refusing to follow it"
-            ));
-        }
-        if !metadata.is_file() || metadata.len() == 0 {
-            return Ok(());
-        }
-        if let Some(parent) = response_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
-        }
-        fs::copy(&verdict, response_path).map_err(|error| {
-            format!(
-                "failed to copy the verdict to {}: {error}",
-                response_path.display()
-            )
-        })?;
-        Ok(())
+        verdict::collect(&self.path, response_path, DispatchRole::Judge).map(|_| ())
     }
 }
 
@@ -497,6 +471,27 @@ mod tests {
             "verdict.json in the judge directory is a symbolic link; refusing to follow it"
         );
         assert!(!staged.response.exists(), "nothing was copied");
+    }
+
+    #[test]
+    fn collecting_a_verdict_replaces_a_destination_link_without_writing_through_it() {
+        let staged = Staged::new();
+        if skip_without_symlinks(
+            staged.temp.path(),
+            "collecting_a_verdict_replaces_a_destination_link_without_writing_through_it",
+        ) {
+            return;
+        }
+        let judge_dir = staged.stage().unwrap();
+        write(&judge_dir.path().join("verdict.json"), "{}");
+        let other = staged.temp.path().join("other.txt");
+        write(&other, "untouched");
+        create_symlink(&other, &staged.response).unwrap();
+
+        judge_dir.collect_verdict(&staged.response).unwrap();
+
+        assert_eq!(fs::read_to_string(other).unwrap(), "untouched");
+        assert_eq!(fs::read_to_string(staged.response).unwrap(), "{}");
     }
 
     #[test]

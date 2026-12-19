@@ -25,6 +25,7 @@ pub mod timing;
 pub mod tree_profiles;
 pub mod types;
 pub mod usage;
+pub(crate) mod verdict;
 
 pub use capabilities::HarnessRunCapabilities;
 pub use context::{ContextError, DetectInput, Harness, RunContext, detect_run_context};

@@ -84,6 +84,16 @@ pub fn judges_dir(iteration_dir: &Path) -> PathBuf {
         .join(env_scope(iteration_dir))
 }
 
+/// The workspace-level directory for responder scratch.
+pub const RESPONDERS_DIR_NAME: &str = ".responders";
+
+/// Each consultation gets a fresh temporary directory under this iteration's scope.
+pub fn responders_dir(iteration_dir: &Path) -> PathBuf {
+    workspace_dir(iteration_dir)
+        .join(RESPONDERS_DIR_NAME)
+        .join(env_scope(iteration_dir))
+}
+
 /// The directory one judge task runs from: `<judges_dir>/j<16 hex>`.
 ///
 /// The name is a digest of the task's response path alone, taken relative to the iteration

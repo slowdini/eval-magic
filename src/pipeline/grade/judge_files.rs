@@ -12,15 +12,13 @@ use crate::pipeline::error::PipelineError;
 use crate::validation::{SchemaName, validate_against_schema};
 
 pub use super::evidence::JUDGE_RUN_RECORD_FILE;
+pub use crate::core::verdict::{
+    PROMPT_FILE as JUDGE_PROMPT_FILE, VERDICT_FILE as JUDGE_VERDICT_FILE,
+};
 pub use crate::pipeline::diff_scope::{PATCH_FILE, RESULT_FILE as DIFF_SCOPE_FILE};
 
 /// The bounded evidence bundle's file name, in the cell directory.
 pub const JUDGE_EVIDENCE_FILE: &str = "judge-evidence.md";
-/// The copy of the judge prompt `grade` wrote, in the judge's own directory.
-pub const JUDGE_PROMPT_FILE: &str = "prompt.txt";
-/// The verdict a judge writes, in the judge's own directory; the runner copies it to the task's
-/// response path.
-pub const JUDGE_VERDICT_FILE: &str = "verdict.json";
 /// The approved plan of a plan-mode run: a copy `grade` writes into the cell directory, which the
 /// runner then copies into the judge's own directory.
 pub const JUDGE_PLAN_FILE: &str = "plan.md";
