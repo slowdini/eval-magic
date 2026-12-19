@@ -403,6 +403,7 @@ fn plan_writes_judge_tasks_matching_the_samples() {
         assert_eq!(task["model"], model);
         assert_eq!(task["is_meta"], false);
         assert!(task.get("run_index").is_none(), "{task}");
+        assert!(task.get("outputs_dir").is_none(), "{task}");
         let fixture = plan
             .fixtures
             .iter()

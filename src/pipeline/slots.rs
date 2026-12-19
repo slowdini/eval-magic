@@ -113,7 +113,7 @@ mod tests {
         let root = TempDir::new().unwrap();
         let cond_dir = root.path().join("with_skill");
         fs::create_dir_all(cond_dir.join("run-1")).unwrap();
-        fs::create_dir_all(cond_dir.join("outputs")).unwrap();
+        fs::create_dir_all(cond_dir.join("judge-responses")).unwrap();
         fs::create_dir_all(cond_dir.join("run-zero")).unwrap();
         fs::write(cond_dir.join("run-2"), "a file, not a dir").unwrap();
 
@@ -131,7 +131,7 @@ mod tests {
     fn cond_dir_with_only_non_run_entries_is_a_legacy_slot() {
         let root = TempDir::new().unwrap();
         let cond_dir = root.path().join("with_skill");
-        fs::create_dir_all(cond_dir.join("outputs")).unwrap();
+        fs::create_dir_all(cond_dir.join("judge-responses")).unwrap();
         fs::write(cond_dir.join("grading.json"), "{}").unwrap();
 
         assert_eq!(run_slots(&cond_dir), legacy_slot(&cond_dir));

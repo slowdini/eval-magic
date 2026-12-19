@@ -151,19 +151,17 @@ The bundle combines the evidence that establishes what the agent was asked to do
 what it changed:
 
 - run identity (eval and completion state) and codebase provenance
-- an artifact manifest naming `judge-run.json`, `diff-scope.json`, and each captured patch
-  (`diff.patch` is the environment's), plus `plan.md` when `grade` copied a plan into the cell and
-  the raw harness outputs directory when it exists; an entry is omitted when its file or directory
-  is absent. Every entry is a bare file name, and the manifest ends by saying the files are in the
-  judge's working directory (see "What a judge can read"). `judge-run.json` is a copy of the cell's
-  `run.json` without the condition, the skill fields, and the token and timing counts; a plan's
-  `artifact_path` in it is `plan.md`, not the path inside the task environment
+- an artifact manifest naming `judge-evidence.md`, `judge-run.json`, `diff-scope.json`, and each
+  captured patch (`diff.patch` is the environment's), plus `plan.md` when `grade` copied a plan
+  into the cell. Each entry is a bare file name in the judge's working directory (see "What a
+  judge can read"). `judge-run.json` is a copy of the cell's `run.json` without the condition,
+  skill fields, token counts or timing. If the plan has an `artifact_path`, the copy sets it
+  to `plan.md`
 - the original task `prompt` and the agent's `final_message`
-- the approved plan, when the eval started in plan mode. `grade` copies the plan the runner saved
-  as `outputs/plan.md` into the cell as `plan.md`, which the manifest lists and the judge finds in
-  its working directory; a plan too long for the bundle is cut with a marker naming `plan.md`. A
-  plan `grade` cannot read leaves the cell without a `plan.md`, and the section says the plan
-  artifact is unavailable
+- the plan, when the agent presented one in plan mode. `grade` copies the plan the runner saved
+  in the task environment into the cell as `plan.md`. If the plan is too long for the bundle,
+  a truncation marker points the judge to the complete `plan.md`. If `grade` cannot read the
+  plan, the cell has no `plan.md` and the bundle says the plan artifact is unavailable
 - changed-file metrics, a changed-file list, and the captured patch for each diff: the environment's
   and those of any worktree or branch the agent moved (see `eval-magic docs codebase`). When the run
   has more than one diff, each is named under its own heading above its changed files and above its
@@ -206,8 +204,7 @@ it with copies of the files the manifest names and a copy of the judge prompt:
 - `prompt.txt`, the prompt `grade` wrote
 - `judge-evidence.md` and `judge-run.json`
 - `diff-scope.json` and each captured patch, when the cell has them
-- `plan.md`, the approved plan of a plan-mode run, when the cell has one
-- the raw harness outputs directory, when the cell has one
+- `plan.md`, the plan from a plan-mode run, when the cell has one
 
 Nothing else from the cell is copied: not `run.json`, `grading.json`, any verdict, or the other
 judges' prompts. Nothing outside the cell is copied either, so the directory holds no

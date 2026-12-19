@@ -202,7 +202,7 @@ fn prompt_treats_agent_evidence_as_untrusted_read_only_data() {
 fn judge_prompt_built_from_a_bundle_omits_the_condition_and_skill_source() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let record: RunRecord = serde_json::from_value(json!({
         "eval_id": "add-cache",
         "condition": "with_skill",
@@ -220,7 +220,6 @@ fn judge_prompt_built_from_a_bundle_omits_the_condition_and_skill_source() {
     let bundle = build_evidence_bundle(
         &record,
         &run_dir.join("run.json"),
-        &run_dir.join("outputs"),
         &run_dir.join("judge-evidence.md"),
     )
     .unwrap();

@@ -6,7 +6,6 @@ fn bundle_for(run_dir: &Path) -> Result<EvidenceBundle, PipelineError> {
     build_evidence_bundle(
         &realistic_record(),
         &run_dir.join("run.json"),
-        &run_dir.join("outputs"),
         &run_dir.join("judge-evidence.md"),
     )
 }
@@ -17,7 +16,7 @@ fn bundle_for(run_dir: &Path) -> Result<EvidenceBundle, PipelineError> {
 fn bundle_renders_each_diff_with_its_own_files_and_patch() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let env_patch = "diff --git a/NOTES.md b/NOTES.md\n+env-line\n";
     let worktree_patch = "diff --git a/src/cache.rs b/src/cache.rs\n+wt-line\n";
     fs::write(run_dir.join("diff.patch"), env_patch).unwrap();
@@ -84,7 +83,7 @@ fn bundle_renders_each_diff_with_its_own_files_and_patch() {
 fn a_single_diff_renders_without_diff_headings() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let patch = "diff --git a/NOTES.md b/NOTES.md\n+env-line\n";
     fs::write(run_dir.join("diff.patch"), patch).unwrap();
     write_diff_scope(
@@ -111,7 +110,7 @@ fn a_single_diff_renders_without_diff_headings() {
 fn a_diff_scope_in_the_old_shape_fails_the_bundle() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     write_diff_scope(
         &run_dir,
         &json!({
@@ -136,7 +135,7 @@ fn a_diff_scope_in_the_old_shape_fails_the_bundle() {
 fn a_large_patch_is_cut_before_a_small_one() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let large: String = (0..15_000)
         .map(|n| format!("+large patch line {n:06}\n"))
         .collect();

@@ -276,16 +276,19 @@ mod tests {
     }
 
     #[test]
-    fn stage_copies_the_plan_file_when_the_cell_has_one() {
+    fn stage_copies_the_plan_file_but_leaves_cell_outputs_behind() {
         let staged = Staged::new();
         let without = staged.stage().unwrap();
         assert!(!names_below(without.path()).contains("plan.md"));
         drop(without);
         write(&staged.cell.join("plan.md"), "1. Add an LRU\n");
+        write(&staged.cell.join("outputs/extra.log"), "raw transcript");
 
         let with = staged.stage().unwrap();
 
-        assert!(names_below(with.path()).contains("plan.md"));
+        let names = names_below(with.path());
+        assert!(names.contains("plan.md"));
+        assert!(!names.contains("outputs"), "{names:?}");
         assert_eq!(
             fs::read_to_string(with.path().join("plan.md")).unwrap(),
             "1. Add an LRU\n"

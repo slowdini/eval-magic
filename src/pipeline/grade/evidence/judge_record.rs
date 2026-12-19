@@ -100,13 +100,9 @@ pub(crate) fn write_judge_run_record(
 /// The text is read from [`plan_source`]. A run without a plan, or a plan that cannot be read,
 /// leaves the cell without the file and removes the copy an earlier `grade` wrote, so the cell
 /// never carries a plan the record no longer backs. Failing to write the copy is an error.
-pub(crate) fn write_judge_plan(
-    record: &RunRecord,
-    outputs_dir: &Path,
-    cell_dir: &Path,
-) -> Result<bool, PipelineError> {
+pub(crate) fn write_judge_plan(record: &RunRecord, cell_dir: &Path) -> Result<bool, PipelineError> {
     let copy = cell_dir.join(JUDGE_PLAN_FILE);
-    let text = plan_source(record, outputs_dir).and_then(|source| fs::read_to_string(source).ok());
+    let text = plan_source(record, cell_dir).and_then(|source| fs::read_to_string(source).ok());
     match text {
         Some(text) => {
             fs::write(&copy, text)?;

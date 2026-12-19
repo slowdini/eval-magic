@@ -923,7 +923,7 @@ mod tests {
     }
 
     #[test]
-    fn validates_a_well_formed_judge_tasks_file() {
+    fn judge_tasks_schema_rejects_outputs_dir_and_inlined_dispatch_prompt() {
         let tasks = json!({
             "generated": "2026-06-08T00:00:00.000Z",
             "total_tasks": 1,
@@ -932,7 +932,7 @@ mod tests {
             "tasks": [{
                 "eval_id": "e1", "condition": "with_skill", "assertion_id": "__skill_invoked",
                 "rubric": "did it apply the skill?", "model": null, "is_meta": true,
-                "run_record_path": "/w/run.json", "outputs_dir": "/w/outputs",
+                "run_record_path": "/w/run.json",
                 "response_path": "/w/judge-responses/__skill_invoked.json",
                 "dispatch_prompt_path": "/w/judge-prompts/__skill_invoked.txt",
                 "evidence_bundle": {
@@ -947,32 +947,14 @@ mod tests {
         let r: Result<Value, _> =
             validate_against_schema(SchemaName::JudgeTasks, &tasks, "judge-tasks.json");
         assert!(r.is_ok(), "judge-tasks should validate: {r:?}");
-    }
 
-    #[test]
-    fn rejects_a_judge_task_with_an_inlined_dispatch_prompt() {
-        // dispatch_prompt is stripped before write; the schema forbids extras.
-        let tasks = json!({
-            "generated": "t", "total_tasks": 1, "meta_tasks_injected": 0,
-            "skipped_transcript_checks": 0,
-            "tasks": [{
-                "eval_id": "e1", "condition": "with_skill", "assertion_id": "a1",
-                "rubric": "r", "model": null, "is_meta": false,
-                "run_record_path": "/w/run.json", "outputs_dir": "/w/outputs",
-                "response_path": "/w/r.json", "dispatch_prompt_path": "/w/p.txt",
-                "evidence_bundle": {
-                    "path": "/w/judge-evidence.md", "bytes": 1024,
-                    "byte_limit": 98304, "fields_truncated": false,
-                    "bundle_cap_reached": false
-                },
-                "dispatch_prompt_bytes": 4096,
-                "dispatch_prompt_byte_limit": 131072,
-                "dispatch_prompt": "SHOULD NOT BE HERE"
-            }]
-        });
-        let r: Result<Value, _> =
-            validate_against_schema(SchemaName::JudgeTasks, &tasks, "judge-tasks.json");
-        assert!(r.is_err());
+        for field in ["outputs_dir", "dispatch_prompt"] {
+            let mut extra = tasks.clone();
+            extra["tasks"][0][field] = json!("unexpected");
+            let r: Result<Value, _> =
+                validate_against_schema(SchemaName::JudgeTasks, &extra, "judge-tasks.json");
+            assert!(r.is_err(), "judge tasks must omit {field}");
+        }
     }
 
     #[test]

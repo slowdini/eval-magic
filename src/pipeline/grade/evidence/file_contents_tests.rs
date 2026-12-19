@@ -41,7 +41,7 @@ fn bundle_for_files(files: Vec<Value>, patch: &str, record: &RunRecord) -> Evide
 fn bundle_for_diffs(diffs: Vec<Value>, patch: &str, record: &RunRecord) -> EvidenceBundle {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     fs::write(run_dir.join("diff.patch"), patch).unwrap();
     write_diff_scope(&run_dir, &diff_scope_json(diffs));
     bundle_with(record, &run_dir)

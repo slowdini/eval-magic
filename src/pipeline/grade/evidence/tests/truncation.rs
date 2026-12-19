@@ -6,7 +6,7 @@ use super::*;
 fn oversized_bundle_is_bounded_marked_utf8_safe_and_keeps_each_sections_tail() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "large", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
 
     let patch = format!(
         "PATCH-BEGIN\n```diff\n{}PATCH-END\n",
@@ -73,14 +73,7 @@ fn oversized_bundle_is_bounded_marked_utf8_safe_and_keeps_each_sections_tail() {
         ))),
     }];
 
-    let run_record_path = run_dir.join("run.json");
-    let bundle = build_evidence_bundle(
-        &record,
-        &run_record_path,
-        &run_dir.join("outputs"),
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
+    let bundle = bundle_with(&record, &run_dir);
 
     assert!(bundle.content.len() <= EVIDENCE_BUNDLE_BYTE_LIMIT);
     assert_eq!(bundle.reference.bytes, bundle.content.len());
@@ -133,7 +126,7 @@ fn oversized_bundle_is_bounded_marked_utf8_safe_and_keeps_each_sections_tail() {
 fn a_long_tool_argument_stays_whole_when_the_bundle_has_room() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let command = "x".repeat(2_000);
     let mut record = realistic_record();
     record.tool_invocations = vec![ToolInvocation {
@@ -143,13 +136,7 @@ fn a_long_tool_argument_stays_whole_when_the_bundle_has_room() {
         result: Some(json!("ok")),
     }];
 
-    let bundle = build_evidence_bundle(
-        &record,
-        &run_dir.join("run.json"),
-        &run_dir.join("outputs"),
-        &run_dir.join("judge-evidence.md"),
-    )
-    .unwrap();
+    let bundle = bundle_with(&record, &run_dir);
 
     assert!(bundle.content.contains(&command));
     assert!(!bundle.content.contains("Shortened to fit"));
@@ -176,7 +163,7 @@ fn bash_invocations(count: u32, result_bytes: usize) -> Vec<ToolInvocation> {
 fn a_tool_cut_reports_the_bundle_cap_but_not_fields_truncated() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let mut record = realistic_record();
     record.tool_invocations = bash_invocations(120, 6_000);
 
@@ -202,7 +189,7 @@ fn a_tool_cut_reports_the_bundle_cap_but_not_fields_truncated() {
 fn a_huge_patch_does_not_flatten_a_tool_log_that_fits_its_share() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let huge: String = (0..30_000)
         .map(|n| format!("+huge patch line {n:06}\n"))
         .collect();
@@ -244,7 +231,7 @@ fn a_huge_patch_does_not_flatten_a_tool_log_that_fits_its_share() {
 fn a_huge_log_does_not_hide_the_patch() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let patch = format!("PATCH-BEGIN\n{}PATCH-END\n", "+patch line\n".repeat(2_000));
     fs::write(run_dir.join("diff.patch"), &patch).unwrap();
     write_diff_scope(
@@ -303,7 +290,7 @@ fn excerpt_marker_never_exceeds_a_tiny_budget() {
 fn truncation_markers_name_the_file_not_its_path() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let mut record = realistic_record();
     record.prompt = format!("PROMPT-BEGIN\n{}PROMPT-END", "prompt line\n".repeat(2_000));
     record.final_message = format!("FINAL-BEGIN\n{}FINAL-END", "final line\n".repeat(2_000));
@@ -374,7 +361,7 @@ fn truncation_markers_name_the_file_not_its_path() {
 fn a_patch_marker_names_the_patch_file_not_its_path() {
     let temp = tempfile::TempDir::new().unwrap();
     let run_dir = layout::cell_dir(temp.path(), "add-cache", "with_skill");
-    fs::create_dir_all(run_dir.join("outputs")).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
     let huge = |marker: &str| -> String {
         (0..30_000)
             .map(|n| format!("+{marker} patch line {n:06}\n"))

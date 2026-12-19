@@ -88,7 +88,7 @@ The judge reads the same evidence bundle and prompt as in `grade`, built from th
 | Conversation | One round built from the eval's `prompt`, the fixture's tool calls and its `final_message`, with status `completed` and no followups. It is built for the judge, not recorded from a run. |
 | Codebase | The `Codebase:` line a real run's bundle carries, from the codebase `conditions.json` recorded for the eval. Absent when the eval has none. The fixture's patch is not checked against that codebase. |
 | Declared files | The eval's `files`, listed in `judge-run.json` as in a real run. |
-| Raw outputs | Omitted. |
+| Raw harness outputs | Omitted in both calibration and grading. |
 
 The patch's files keep the patch's order. `hunks` is the number of `@@` headers the patch holds, so
 at the usual three lines of context it can be lower than the zero-context count a real run

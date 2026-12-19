@@ -89,9 +89,9 @@ fn judge_task_paths_and_prompt_name_the_blind_key_and_never_the_condition() {
             condition,
             "the {condition} cell is named by its key"
         );
+        assert!(task.get("outputs_dir").is_none(), "{task}");
         for (field, path) in [
             ("run_record_path", &task["run_record_path"]),
-            ("outputs_dir", &task["outputs_dir"]),
             ("response_path", &task["response_path"]),
             ("dispatch_prompt_path", &task["dispatch_prompt_path"]),
             ("evidence_bundle.path", &task["evidence_bundle"]["path"]),
