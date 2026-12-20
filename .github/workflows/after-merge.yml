@@ -1,0 +1,31 @@
+name: After merge
+
+# Two pull requests can each pass against the same dev commit and break dev together.
+# Check each merge and recheck open pull requests against it without pushing to their
+# branches, so approvals stand.
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+# ci.yml owns the concurrency group. Sharing it here would make the caller wait on itself.
+jobs:
+  # The prefix keeps push results distinct from required pull request checks.
+  checks:
+    name: After merge
+    permissions:
+      contents: read
+      # The coverage job in ci.yml uses OIDC to upload to Codecov.
+      id-token: write
+    uses: ./.github/workflows/ci.yml
+
+  recheck:
+    name: Recheck pull requests
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: slowdini/developer-toolkit/actions/recheck-pull-requests@v0
