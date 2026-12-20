@@ -298,6 +298,82 @@ fn verdict(command: &str, policy: &crate::core::GuardPolicyConfig) -> Option<Bas
     )
 }
 
+#[test]
+fn assignment_values_do_not_change_containment_or_command_policy() {
+    let policy = crate::core::GuardPolicyConfig {
+        allow_commands: vec!["npx --version".to_string()],
+        ..Default::default()
+    };
+    let mut mismatches = Vec::new();
+    for prefix in [
+        "FOO=$BAR",
+        "FOO=${BAR}",
+        r#"HOME="$PWD/tmp/home""#,
+        "FOO=*.txt",
+        "PATH+=$TOOLS",
+        r#"MODE=test _X2="a b=$BAR""#,
+        r#"env FOO="$BAR""#,
+        "env -u HOME -- MODE=test FOO=$BAR",
+        "env -- MODE=test",
+        "command /usr/bin/env MODE=test",
+        r#"command /usr/bin/env FOO="$BAR""#,
+    ] {
+        for (suffix, expected) in [
+            ("npx --version", None),
+            ("npx cowsay hi", Some(POLICY)),
+            ("npx $ACTION", Some(POLICY)),
+            ("cp a.txt out", None),
+            ("rm /outside/out", Some("file removal (rm)")),
+            ("bash -lc 'cp a.txt /outside/out'", Some("file copy (cp)")),
+        ] {
+            let command = format!("{prefix} {suffix}");
+            let actual = verdict(&command, &policy).map(|d| d.reason);
+            if actual != expected {
+                mismatches.push(format!("{command}: expected {expected:?}, got {actual:?}"));
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+#[test]
+fn redirections_keep_the_same_command_arguments_and_write_targets() {
+    let policy = crate::core::GuardPolicyConfig {
+        allow_commands: vec!["mytool check".to_string()],
+        ..Default::default()
+    };
+    for command in [
+        "cp src /outside/dst 2>tmp/log",
+        "cp src /outside/dst 2>&1",
+        "cp src /outside/dst < input",
+        "MODE=$MODE >tmp/log cp src /outside/dst",
+    ] {
+        let denial = verdict(command, &policy).unwrap_or_else(|| panic!("{command}"));
+        assert_eq!(denial.reason, "file copy (cp)", "{command}");
+        assert_eq!(denial.resolved_targets, ["/outside/dst"], "{command}");
+    }
+    for command in [
+        "mytool 2>tmp/log check",
+        "mytool < input check",
+        "cp /outside/src dst 2>&1",
+    ] {
+        assert_eq!(verdict(command, &policy), None, "{command}");
+    }
+    for command in [
+        "2>tmp/log mytool run",
+        "env MODE=$MODE < input mytool run",
+        "mytool >check run",
+        "mytool 2 >tmp/log check",
+        "mytool '2'>tmp/log check",
+    ] {
+        assert_eq!(
+            verdict(command, &policy).map(|d| d.reason),
+            Some(POLICY),
+            "{command}"
+        );
+    }
+}
+
 /// An unquoted `( … )` group or `$( … )` body used to hide its first word from
 /// every classifier, because the parenthesis glued onto it made it dynamic.
 #[test]

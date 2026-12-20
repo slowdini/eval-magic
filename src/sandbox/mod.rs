@@ -27,6 +27,7 @@ mod mutation_targets;
 pub mod policy;
 mod shell_targets;
 mod shell_writes;
+mod wrappers;
 
 pub(crate) use decide::marker_is_armed;
 pub use decide::{GUARD_REASON_PREFIX, GuardDecision, GuardMarker, decide};

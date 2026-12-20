@@ -114,7 +114,9 @@ pub(crate) struct RunArgs {
     /// allowance from the eval's `guard` configuration. `allow_commands` grants
     /// literal shell-token prefixes; `allow_tools` grants every invocation of an
     /// executable basename and, on Claude Code, names the MCP tools the agent may
-    /// call. A per-eval block replaces the config-level default. With
+    /// call. Matching skips leading assignments such as `HOME="$PWD/tmp/home"`,
+    /// including those passed to `env`. Redirect targets are checked separately
+    /// from command arguments. A per-eval block replaces the config-level default. With
     /// no explicit block, eval-magic composes packaged profiles detected from the
     /// staged task tree. See `eval-magic docs guard` for configuration, matching,
     /// packaged profiles, and examples.
@@ -129,9 +131,9 @@ pub(crate) struct RunArgs {
     /// operands, their `-t`/`--target-directory` destinations, and the sources a
     /// `mv` unlinks must all resolve inside the environment. A glob confined to one
     /// path component under an in-env directory stays allowed; a variable or command
-    /// expansion names no path and is blocked. This is still not a complete shell
-    /// parser: scripts, interpreters, shell functions, and utilities outside these
-    /// families remain after-the-fact `detect-stray-writes` concerns.
+    /// expansion names no path and is blocked. The guard and `detect-stray-writes`
+    /// share a shell scanner. Both can miss writes through dynamic executable
+    /// names, scripts, interpreters, shell functions, or unrecognized utilities.
     ///
     /// Local Git operations such as status, diff, add, commit, and branching are
     /// allowed inside the task repository. Repository-routing escapes and remote Git

@@ -65,6 +65,8 @@ fn realistic_development_commands_match_between_guard_and_stray_write_audit() {
         "mv build/app dist/app",
         "install -Dm 755 build/app bin/app",
         "install -d build/generated",
+        r#"HOME="$PWD/tmp/home" npx --version"#,
+        "env MODE=$MODE cp src dst",
     ]
     .map(|command| Case {
         command,
@@ -133,6 +135,9 @@ fn realistic_development_commands_match_between_guard_and_stray_write_audit() {
         ("install -m 755 build/app /usr/local/bin/app", ALLOWED_ROOT),
         ("install -d /private/tmp/probe", ALLOWED_ROOT),
         ("sudo rm -rf /etc", ALLOWED_ROOT),
+        (r#"HOME="$PWD/tmp/home" npx cowsay hi"#, ALLOWED_ROOT),
+        ("env MODE=$MODE cp src /outside/dst", ALLOWED_ROOT),
+        ("cp src /outside/dst 2>tmp/log", ALLOWED_ROOT),
     ]
     .map(|(command, cwd)| Case {
         command,
@@ -146,6 +151,7 @@ fn realistic_development_commands_match_between_guard_and_stray_write_audit() {
         ]
         .map(str::to_string)
         .to_vec(),
+        allow_commands: vec!["npx --version".to_string()],
         ..GuardPolicyConfig::default()
     };
     let marker = GuardMarker {
@@ -173,14 +179,9 @@ fn realistic_development_commands_match_between_guard_and_stray_write_audit() {
             );
 
             assert_eq!(
-                evaluation.decision.allow, case.allow,
-                "guard mismatch for {tool}: {}",
-                case.command
-            );
-            assert_eq!(
-                findings.warnings.is_empty(),
-                case.allow,
-                "stray-write mismatch for {tool}: {}",
+                (evaluation.decision.allow, findings.warnings.is_empty()),
+                (case.allow, case.allow),
+                "(guard allowed, audit clean) for {tool}: {}",
                 case.command
             );
             if let Some(finding) = findings.warnings.first() {
