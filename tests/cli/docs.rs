@@ -682,12 +682,12 @@ fn readme_opens_with_live_project_branding() {
 
     for expected in [
         r#"alt="eval-magic — Prove your skills actually work with structured, iterative eval loops""#,
-        "https://img.shields.io/github/actions/workflow/status/slowdini/eval-magic/ci.yml?branch=dev",
+        "https://img.shields.io/github/actions/workflow/status/slowdini/eval-magic/after-merge.yml?branch=dev",
         "https://codecov.io/gh/slowdini/eval-magic/branch/dev/graph/badge.svg",
         "https://img.shields.io/github/v/release/slowdini/eval-magic",
         "https://img.shields.io/crates/v/eval-magic",
         "https://img.shields.io/github/license/slowdini/eval-magic",
-        "https://github.com/slowdini/eval-magic/actions/workflows/ci.yml",
+        "https://github.com/slowdini/eval-magic/actions/workflows/after-merge.yml",
         "https://app.codecov.io/gh/slowdini/eval-magic",
         "https://github.com/slowdini/eval-magic/releases/latest",
         "https://crates.io/crates/eval-magic",

@@ -119,10 +119,17 @@ fn release_workflow_publishes_homebrew_formula_to_tap() {
 
 #[test]
 fn ci_publishes_default_branch_coverage_for_readme_badge() {
-    let workflow = read_repo_file(".github/workflows/ci.yml");
+    let after_merge = read_repo_file(".github/workflows/after-merge.yml");
+    assert!(after_merge.contains("  push:\n    branches: [dev]"));
+    // The called workflow can only use permissions granted by its caller.
+    let (caller, _) = after_merge
+        .split_once("    uses: ./.github/workflows/ci.yml")
+        .expect("after-merge.yml should call CI");
+    assert!(caller.contains("id-token: write"));
 
+    let workflow = read_repo_file(".github/workflows/ci.yml");
     for expected in [
-        "  push:\n    branches: [dev]",
+        "  workflow_call:",
         "if: github.event_name == 'push'",
         "id-token: write",
         "components: llvm-tools-preview",
@@ -136,6 +143,32 @@ fn ci_publishes_default_branch_coverage_for_readme_badge() {
     ] {
         assert!(workflow.contains(expected), "CI is missing {expected}");
     }
+}
+
+#[test]
+fn ci_rechecks_pull_requests_against_the_updated_base() {
+    let after_merge = read_repo_file(".github/workflows/after-merge.yml");
+    assert!(after_merge.contains("slowdini/developer-toolkit/actions/recheck-pull-requests@v0"));
+    assert!(after_merge.contains("actions: write"));
+    assert!(after_merge.contains("pull-requests: read"));
+
+    let ci = read_repo_file(".github/workflows/ci.yml");
+    assert!(
+        !ci.contains("\n  push:"),
+        "only after-merge.yml should trigger CI on push"
+    );
+    assert!(ci.contains("github.event_name == 'push' && github.sha || github.ref"));
+    let (_, test) = ci
+        .split_once("name: Test suite")
+        .expect("missing Test suite");
+    let mut actions = test
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("- uses: "));
+    assert!(actions.next().unwrap().starts_with("actions/checkout@"));
+    assert_eq!(
+        actions.next(),
+        Some("slowdini/developer-toolkit/actions/merge-base-in@v0")
+    );
 }
 
 #[test]

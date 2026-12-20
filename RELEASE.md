@@ -40,9 +40,9 @@ command in the README keeps working during the build and after a failed one.
    delete the body's first two lines: the marker `<!-- release-notes:todo -->` and the comment that
    explains it. The body becomes the notes of the GitHub release. While the marker is present, the
    release uses GitHub's generated notes instead.
-3. Once **Test suite**, **Checks**, and **Release guard** pass, merge the pull request. `main`
-   takes merge commits only: a squash or rebase merge would give `main` commits that `dev` doesn't
-   have, and the next release pull request would conflict.
+3. Once **Test suite**, **Checks**, and **Release guard** pass, a repository admin merges the
+   pull request. `main` takes merge commits only. A squash or rebase merge would give `main` commits
+   that `dev` doesn't have, and the next release pull request would conflict.
 4. Confirm that the release went through:
    - The **Tag and draft release** run on `main` succeeded.
    - The **Release** and **Publish to crates.io** runs on the tag succeeded.
@@ -59,7 +59,9 @@ To ship a fix without releasing everything on `dev`:
 
 1. Branch `hotfix/<name>` from `main`.
 2. Make the fix, and raise the version in `Cargo.toml` and `Cargo.lock` in the same branch.
-3. Open a pull request into `main` and merge it. Its body becomes the release notes, and the
+3. Open a pull request into `main`. A repository admin reviews it and merges it. This may be the
+   hotfix's only review before release because GitHub requires no approval and the pull request
+   can change the workflows that run its own checks. Its body becomes the release notes, and the
    release runs as described in [How it works](#how-it-works).
 4. Bring the fix and the new version back into `dev`: branch from `main`, open a pull request from
    that branch into `dev`, and merge it with a merge commit, so the next release pull request
@@ -103,7 +105,11 @@ These are in place. They're listed so they can be checked or rebuilt.
     with the owner's token, and nobody can approve their own pull request.
   - Blocks force pushes and deletion.
   - Nobody can bypass it.
-- Neither branch ruleset requires a branch to be up to date before merging.
+- **Ruleset on who updates `main`**
+  - Only repository admins can merge into `main`. Without this restriction, anyone with write
+    access, including a GitHub App bot, could release by merging their own pull request.
+  - Admins are exempt only from this restriction. Their merges still have to pass all checks.
+- No branch ruleset requires a branch to be up to date before merging.
 - **Ruleset on `v*` tags:** only repository admins can create, move, or delete a tag that matches
   `v*`. A `vX.Y.Z` tag starts the release workflows, and `v*` tags are the only refs the
   `homebrew-tap` environment accepts. Without this ruleset, anyone who can push could tag any

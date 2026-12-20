@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/slowdini/eval-magic/actions/workflows/ci.yml"><img
-    src="https://img.shields.io/github/actions/workflow/status/slowdini/eval-magic/ci.yml?branch=dev"
+  <a href="https://github.com/slowdini/eval-magic/actions/workflows/after-merge.yml"><img
+    src="https://img.shields.io/github/actions/workflow/status/slowdini/eval-magic/after-merge.yml?branch=dev"
     alt="CI status" /></a>
   <a href="https://app.codecov.io/gh/slowdini/eval-magic"><img
     src="https://codecov.io/gh/slowdini/eval-magic/branch/dev/graph/badge.svg"
