@@ -304,3 +304,172 @@ fn teardown_accepts_descriptor_drift_that_preserves_the_staging_layout() {
     assert!(!guard_marker(&cwd, "with_skill").exists());
     assert!(dir.join("benchmark.json").exists());
 }
+
+/// Simulate an iteration prepared with the historical plugin file and digest.
+fn prepare_legacy_plugin(
+    root: &Path,
+    harness: &str,
+    plugin: &str,
+    skills_rel: &str,
+) -> (PathBuf, PathBuf) {
+    let (skills, cwd) = setup(root, DEFAULT_EVALS);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skills)
+        .args(["--skill", "mr-review", "--harness", harness])
+        .assert()
+        .success();
+    let dir = iteration_dir(&cwd);
+    fs::write(dir.join("benchmark.json"), "{}").unwrap();
+    let dispatch_path = dir.join("dispatch.json");
+    let mut dispatch = read_json(&dispatch_path);
+    let descriptor = &mut dispatch["harness_descriptor"];
+    descriptor["guard"]["plugin_file"] = serde_json::json!(plugin);
+    let digest = eval_magic::core::fs::fnv1a_hex(&serde_json::to_vec(descriptor).unwrap());
+    fs::write(dispatch_path, serde_json::to_vec(&dispatch).unwrap()).unwrap();
+    let path = dir.join("conditions.json");
+    let mut conditions = read_json(&path);
+    conditions["harness_descriptor_digest"] = serde_json::json!(digest);
+    fs::write(path, serde_json::to_vec(&conditions).unwrap()).unwrap();
+
+    for condition in ["with_skill", "without_skill"] {
+        let env = cli_env_dir(&cwd, "g1", condition);
+        let manifest_path = env.join(skills_rel).join(".write-guard-manifest.json");
+        let mut manifest = read_json(&manifest_path);
+        let target = fs::canonicalize(&env).unwrap().join(plugin);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let staged = PathBuf::from(manifest["settings_path"].as_str().unwrap());
+        if staged != target {
+            fs::rename(staged, &target).unwrap();
+        }
+        manifest["settings_path"] = serde_json::json!(target);
+        if condition == "with_skill" {
+            manifest["settings_existed"] = serde_json::json!(true);
+            manifest["settings_backup"] = serde_json::json!("project plugin\n");
+        }
+        fs::write(manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    }
+    (skills, cwd)
+}
+
+#[test]
+fn legacy_guard_teardown_restores_only_the_recorded_plugin() {
+    for (harness, plugin, skills_rel) in [
+        (
+            "opencode",
+            ".opencode/plugins/slow-powers-eval-guard.js",
+            ".opencode/skills",
+        ),
+        (
+            "cline",
+            ".cline/plugins/slow-powers-eval-guard/index.js",
+            ".cline/skills",
+        ),
+    ] {
+        for command in ["teardown", "teardown-guard"] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let (skills, cwd) = prepare_legacy_plugin(tmp.path(), harness, plugin, skills_rel);
+            let control = cli_env_dir(&cwd, "g1", "without_skill");
+            let other = control.join(plugin.replace("slow-powers-eval-guard", "write-guard"));
+            fs::create_dir_all(other.parent().unwrap()).unwrap();
+            fs::write(&other, "independent").unwrap();
+            skill_eval()
+                .current_dir(&cwd)
+                .args([command, "--skill-dir"])
+                .arg(&skills)
+                .args([
+                    "--skill",
+                    "mr-review",
+                    "--iteration",
+                    "1",
+                    "--harness",
+                    harness,
+                ])
+                .assert()
+                .success();
+            assert_eq!(
+                read_str(&cli_env_dir(&cwd, "g1", "with_skill").join(plugin)),
+                "project plugin\n"
+            );
+            assert!(!control.join(plugin).exists());
+            if harness == "cline" {
+                assert!(!control.join(plugin).parent().unwrap().exists());
+            }
+            assert_eq!(read_str(&other), "independent");
+            assert!(!control.join(skills_rel).join(".write-guard.json").exists());
+        }
+    }
+}
+
+#[test]
+fn checked_teardown_rejects_unrelated_plugin_paths_and_descriptor_tampering() {
+    for (plugin, tamper) in [
+        (".opencode/plugins/unrelated.js", false),
+        (".opencode/plugins/slow-powers-eval-guard.js", true),
+    ] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (skills, cwd) =
+            prepare_legacy_plugin(tmp.path(), "opencode", plugin, ".opencode/skills");
+        if tamper {
+            let path = iteration_dir(&cwd).join("conditions.json");
+            let mut conditions = read_json(&path);
+            conditions["harness_descriptor_digest"] = serde_json::json!("mismatch");
+            fs::write(path, serde_json::to_vec(&conditions).unwrap()).unwrap();
+        }
+        let control = cli_env_dir(&cwd, "g1", "without_skill");
+        skill_eval()
+            .current_dir(&cwd)
+            .args(["teardown", "--skill-dir"])
+            .arg(&skills)
+            .args([
+                "--skill",
+                "mr-review",
+                "--iteration",
+                "1",
+                "--harness",
+                "opencode",
+            ])
+            .assert()
+            .success()
+            .stderr(contains(
+                "could not verify the prep-time harness descriptor",
+            ));
+        assert!(control.join(plugin).is_file());
+        assert!(control.join(".opencode/skills/.write-guard.json").is_file());
+    }
+}
+
+#[test]
+fn legacy_plugin_manifest_must_agree_with_the_frozen_destination() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let legacy = ".opencode/plugins/slow-powers-eval-guard.js";
+    let (skills, cwd) = prepare_legacy_plugin(tmp.path(), "opencode", legacy, ".opencode/skills");
+    let env = cli_env_dir(&cwd, "g1", "without_skill")
+        .canonicalize()
+        .unwrap();
+    let manifest_path = env.join(".opencode/skills/.write-guard-manifest.json");
+    let another = env.join(".opencode/plugins/write-guard.js");
+    fs::write(&another, "independent").unwrap();
+    let mut manifest = read_json(&manifest_path);
+    manifest["settings_path"] = serde_json::json!(another);
+    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["teardown", "--skill-dir"])
+        .arg(&skills)
+        .args([
+            "--skill",
+            "mr-review",
+            "--iteration",
+            "1",
+            "--harness",
+            "opencode",
+        ])
+        .assert()
+        .success()
+        .stderr(contains("guard plugin path"));
+    assert!(env.join(legacy).is_file());
+    assert_eq!(read_str(&another), "independent");
+    assert!(manifest_path.is_file());
+}

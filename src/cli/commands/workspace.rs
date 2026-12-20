@@ -6,24 +6,22 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, bail};
-use serde::Deserialize;
+use anyhow::bail;
 
-use crate::adapters::{
-    adapter_for,
-    cli_command::shell_quote_arg,
-    registry::{descriptor_digest, descriptor_value_for},
-};
+use crate::adapters::{adapter_for, cli_command::shell_quote_arg};
 use crate::cli::args::{PromoteBaselineArgs, SnapshotArgs, TeardownArgs};
 use crate::cli::run::staging::{STAGED_SIBLING_MANIFEST, cleanup_staged_skills};
 use crate::cli::{command_namespace_args, iteration_dir, resolve_iteration, run_context_from};
-use crate::core::fs::{artifact_path, checked_path, fnv1a_hex};
-use crate::core::{Harness, RunContext, SkillNames, layout};
+use crate::core::fs::{artifact_path, checked_path};
+use crate::core::{RunContext, SkillNames, layout};
 use crate::sandbox;
 use crate::workspace;
 use crate::workspace::teardown::{
     TeardownScope, cleanup_workspace_for_teardown, teardown_iterations,
 };
+
+mod cleanup_layout;
+use cleanup_layout::PrepHarness;
 
 /// Snapshot the skill (`SKILL.md` + sibling assets, excluding `evals/`) into
 /// `<workspace>/<skill>/snapshots/<label>/`, from the working tree or — with
@@ -282,87 +280,6 @@ pub(super) fn teardown_envs(iteration_dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(envs)
 }
 
-#[derive(Default, Deserialize)]
-struct PrepHarness {
-    harness: Option<String>,
-    harness_file: Option<String>,
-    harness_descriptor_digest: Option<String>,
-}
-
-impl PrepHarness {
-    fn read(dir: &Path) -> anyhow::Result<Self> {
-        let path = dir.join("conditions.json");
-        if !checked_path(dir, &path, false)? {
-            return Ok(Self::default());
-        }
-        serde_json::from_slice(&fs::read(&path)?)
-            .with_context(|| format!("could not read {}", path.display()))
-    }
-
-    fn file(&self) -> anyhow::Result<Option<&str>> {
-        let Some(file) = self.harness_file.as_deref() else {
-            return Ok(None);
-        };
-        let path = Path::new(file);
-        if !path.is_absolute() || !fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
-            bail!("recorded harness descriptor unavailable: {file}");
-        }
-        Ok(Some(file))
-    }
-
-    fn resolve(&self, dir: &Path, default: Harness, explicit: bool) -> anyhow::Result<Harness> {
-        let file = self.file()?;
-        if file.is_some() && (self.harness.is_none() || self.harness_descriptor_digest.is_none()) {
-            bail!("recorded harness descriptor has incomplete provenance");
-        }
-        let prepared = self.harness.as_deref().map(Harness::resolve).transpose()?;
-        let harness = if explicit {
-            default
-        } else {
-            prepared.unwrap_or(default)
-        };
-        if let Some(prepared) = prepared.filter(|prepared| *prepared != harness) {
-            bail!("this iteration was prepared with {}", prepared.name());
-        }
-        if let Some(digest) = &self.harness_descriptor_digest
-            && (prepared.is_none()
-                || (digest != &descriptor_digest(harness)
-                    && !same_cleanup_layout(dir, digest, harness)?))
-        {
-            bail!(
-                "could not verify the prep-time harness descriptor for {}",
-                harness.name()
-            );
-        }
-        Ok(harness)
-    }
-}
-
-fn same_cleanup_layout(dir: &Path, digest: &str, harness: Harness) -> anyhow::Result<bool> {
-    #[derive(Deserialize)]
-    struct DispatchLayout {
-        harness_descriptor: serde_json::Value,
-    }
-
-    let path = dir.join("dispatch.json");
-    if !checked_path(dir, &path, false)? {
-        return Ok(false);
-    }
-    let DispatchLayout {
-        harness_descriptor: frozen,
-    } = serde_json::from_slice(&fs::read(path)?)?;
-    let registered = descriptor_value_for(harness);
-    // The prepared descriptor is data here. Only compare fields that locate files
-    // touched by guard or staged-skill cleanup.
-    Ok(digest == fnv1a_hex(&serde_json::to_vec(&frozen)?)
-        && ["label", "skills_dir", "additional_project_skill_dirs"]
-            .iter()
-            .all(|field| frozen[*field] == registered[*field])
-        && ["engine", "hooks_file", "plugin_file"]
-            .iter()
-            .all(|field| frozen["guard"][*field] == registered["guard"][*field]))
-}
-
 fn cleanup_selected(
     ctx: &RunContext,
     dir: &Path,
@@ -371,13 +288,14 @@ fn cleanup_selected(
 ) -> (usize, Vec<String>) {
     let prepared = (|| {
         let envs = teardown_envs(dir)?;
-        let harness = PrepHarness::read(dir)?.resolve(dir, ctx.harness, explicit)?;
-        Ok::<_, anyhow::Error>((envs, harness))
+        let layout = PrepHarness::read(dir)?.resolve(dir, ctx.harness, explicit)?;
+        Ok::<_, anyhow::Error>((envs, layout))
     })();
-    let (envs, harness) = match prepared {
+    let (envs, layout) = match prepared {
         Ok(value) => value,
         Err(e) => return (0, vec![format!("{e:#}")]),
     };
+    let harness = layout.harness;
     let mut disarmed = 0;
     let mut errors = Vec::new();
     for env in envs {
@@ -389,7 +307,11 @@ fn cleanup_selected(
                     checked_path(&env, &root, true)?;
                 }
             }
-            disarmed += usize::from(sandbox::teardown_guard_checked(&env, now)?);
+            disarmed += usize::from(sandbox::teardown_guard_checked(
+                &env,
+                now,
+                layout.plugin_file,
+            )?);
             if adapter.skills_dir(&env).is_some() {
                 cleanup_staged_skills(&env, harness)?;
             }

@@ -366,7 +366,7 @@
         "plugin_file": {
           "type": "string",
           "minLength": 1,
-          "description": "(opencode-plugin/cline-plugin) Plugin file staged from the embedded JS template ({exe}/{marker} substituted), `/`-separated relative to the staged env root (e.g. \".opencode/plugins/slow-powers-eval-guard.js\" or \".cline/plugins/slow-powers-eval-guard/index.js\")."
+          "description": "(opencode-plugin/cline-plugin) Plugin file staged from the embedded JS template ({exe}/{marker} substituted), `/`-separated relative to the staged env root (e.g. \".opencode/plugins/write-guard.js\" or \".cline/plugins/write-guard/index.js\")."
         },
         "verdict_template": {
           "type": "string",

@@ -181,7 +181,7 @@ fn opencode_guard_installs_project_plugin() {
     // startup, plus the marker that arms the arbiter.
     for condition in ["with_skill", "without_skill"] {
         let env = cli_env_dir(&cwd, "g1", condition);
-        let plugin = env.join(".opencode/plugins/slow-powers-eval-guard.js");
+        let plugin = env.join(".opencode/plugins/write-guard.js");
         let content = read_str(&plugin);
         assert!(
             content.contains("guard-hook"),
@@ -229,13 +229,13 @@ fn opencode_default_run_auto_arms_guard() {
         "the run plan reports the armed guard: {stdout}"
     );
     assert!(
-        stdout.contains(".opencode/plugins/slow-powers-eval-guard.js"),
+        stdout.contains(".opencode/plugins/write-guard.js"),
         "the armed banner names the plugin file: {stdout}"
     );
 
     assert!(
         cli_env_dir(&cwd, "g1", "with_skill")
-            .join(".opencode/plugins/slow-powers-eval-guard.js")
+            .join(".opencode/plugins/write-guard.js")
             .exists(),
         "opencode guard plugin staged in the env"
     );
@@ -267,10 +267,7 @@ fn opencode_no_guard_installs_no_plugin() {
     );
 
     let env = cli_env_dir(&cwd, "g1", "with_skill");
-    assert!(
-        !env.join(".opencode/plugins/slow-powers-eval-guard.js")
-            .exists()
-    );
+    assert!(!env.join(".opencode/plugins/write-guard.js").exists());
     assert!(!env.join(".opencode/skills/.write-guard.json").exists());
 }
 

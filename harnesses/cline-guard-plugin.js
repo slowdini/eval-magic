@@ -1,4 +1,4 @@
-// slow-powers eval write guard — staged by `eval-magic` into this env's
+// Project write guard — staged by `eval-magic` into this env's
 // project plugins; removed by `eval-magic teardown-guard` (or the next run).
 // Do not edit: re-staging overwrites, and teardown restores the original.
 //
@@ -14,8 +14,8 @@ const MARKER = {marker};
 // Cline's plugin hook surface (3.0.53): the runtime calls `beforeTool` with
 // {snapshot, tool, toolCall, input}; returning {skip: true, reason} blocks
 // the call and the reason reaches the agent (and the transcript).
-const SlowPowersEvalGuard = {
-  name: "slow-powers-eval-guard",
+const WriteGuard = {
+  name: "write-guard",
   manifest: { capabilities: ["hooks"] },
   hooks: {
     beforeTool(context) {
@@ -55,4 +55,4 @@ const SlowPowersEvalGuard = {
   },
 };
 
-export default SlowPowersEvalGuard;
+export default WriteGuard;

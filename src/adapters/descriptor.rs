@@ -275,7 +275,7 @@ pub struct GuardSection {
     pub mcp_tool_prefixes: Vec<String>,
     /// (opencode-plugin) Plugin file staged from the embedded JS template
     /// (`{exe}`/`{marker}` substituted), `/`-separated relative to the staged
-    /// env root (e.g. `.opencode/plugins/slow-powers-eval-guard.js`).
+    /// env root (e.g. `.opencode/plugins/write-guard.js`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_file: Option<String>,
     /// JSON template of the deny verdict printed on stdout, with a `{reason}`

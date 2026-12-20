@@ -424,7 +424,7 @@ fn hook_cleanup_dir_derivation_table() {
     // skills dir is its sibling, not inside it) — prune it.
     assert_eq!(
         hook_cleanup_dir(
-            &with_plugin(".opencode/plugins/slow-powers-eval-guard.js"),
+            &with_plugin(".opencode/plugins/write-guard.js"),
             Some(".opencode/skills"),
             root
         ),
@@ -456,14 +456,14 @@ fn opencode_plugin_path(stage_root: &Path) -> PathBuf {
     stage_root
         .join(".opencode")
         .join("plugins")
-        .join("slow-powers-eval-guard.js")
+        .join("write-guard.js")
 }
 
 /// The staged plugin file, byte-for-byte: the embedded template with
 /// `{exe}`/`{marker}` substituted as JSON string literals. Written out
 /// here in full so any template edit forces a reviewed re-pin — the file
 /// is the on-disk contract armed envs run.
-const EXPECTED_PLUGIN_TEMPLATE: &str = r#"// slow-powers eval write guard — staged by `eval-magic` into this env's
+const EXPECTED_PLUGIN_TEMPLATE: &str = r#"// Project write guard — staged by `eval-magic` into this env's
 // project plugins; removed by `eval-magic teardown-guard` (or the next run).
 // Do not edit: re-staging overwrites, and teardown restores the original.
 //
@@ -476,7 +476,7 @@ import { spawnSync } from "node:child_process";
 const EXE = {exe};
 const MARKER = {marker};
 
-export const SlowPowersEvalGuard = async () => {
+export const WriteGuard = async () => {
   return {
     "tool.execute.before": async (input, output) => {
       const payload = JSON.stringify({
@@ -582,7 +582,7 @@ fn opencode_teardown_restores_a_pre_existing_plugin_verbatim() {
     assert!(
         fs::read_to_string(opencode_plugin_path(&c.stage_root))
             .unwrap()
-            .contains("SlowPowersEvalGuard")
+            .contains("WriteGuard")
     );
 
     teardown_guard(&c.stage_root);
@@ -618,7 +618,7 @@ fn json_hooks_with_custom_hooks_key_nests_pretooluse_under_named_key() {
     let c = setup();
     let mut guard = descriptor("codex").guard.unwrap();
     guard.hooks_file = Some(".agents/hooks.json".to_string());
-    guard.hooks_key = Some("slow-powers-eval-guard".to_string());
+    guard.hooks_key = Some("write-guard".to_string());
     guard.matcher = Some("^write_file$|^run_command$".to_string());
     let skills = c.stage_root.join(".agents").join("skills");
 
@@ -636,7 +636,7 @@ fn json_hooks_with_custom_hooks_key_nests_pretooluse_under_named_key() {
     let hooks = read_json(&c.stage_root.join(".agents").join("hooks.json"));
     assert!(hooks.get("hooks").is_none(), "{hooks}");
     assert_eq!(
-        hooks["slow-powers-eval-guard"]["PreToolUse"][0]["matcher"],
+        hooks["write-guard"]["PreToolUse"][0]["matcher"],
         "^write_file$|^run_command$"
     );
 }
