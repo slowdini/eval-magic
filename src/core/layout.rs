@@ -10,6 +10,9 @@ use crate::core::fs::{fnv1a_hex, normalize_separators};
 /// The workspace-level directory that holds every iteration's task environments.
 pub const ENVS_DIR_NAME: &str = ".envs";
 
+/// The built-in alias is stable across environments and revisions.
+pub const STAGED_SKILL_PREFIX: &str = "local-";
+
 /// The skill and iteration names an iteration directory spells:
 /// `<workspace>/<skill>/iteration-N`. A missing component is the empty string.
 fn path_names(iteration_dir: &Path) -> (String, String) {

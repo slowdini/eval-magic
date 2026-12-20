@@ -224,8 +224,8 @@ operators in `eval-magic docs isolation`.)
 
 OpenCode skill names must be 1–64 characters, lowercase alphanumeric with single-hyphen separators
 (no leading/trailing/consecutive hyphens), and match the containing directory name. `staged_slug`
-sanitizes the generated slug while preserving the `slow-powers-eval-` cleanup prefix (truncating
-the skill portion if the combination exceeds 64 chars); `validate_stage_name` applies the same
+adds `local-` and reserves a stable name digest when normalization or truncation changes the
+skill name. `validate_stage_name` applies the same
 rules to `--stage-name` overrides and to the real names `--neutral-prompt` stages, so a skill name
 that breaks them fails that run instead of being renamed. Sibling skills stage at their natural
 names and must already satisfy the rules.

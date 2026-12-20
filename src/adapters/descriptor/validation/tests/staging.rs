@@ -19,8 +19,6 @@ fn rejects_slug_template_and_capability_together() {
 
 #[test]
 fn rejects_slug_that_fails_its_own_stage_name_rules() {
-    // The default slug shape emits `__`, which the single-hyphen pattern
-    // rejects — the staged-slug↔naming-rules invariant.
     let err = err_of(&format!(
         "{MINIMAL}\n[staging]\nslug_template = \"{{prefix}}{{iteration}}-{{condition}}__{{skill_name}}\"\nstage_name_pattern = \"^[a-z0-9]+(-[a-z0-9]+)*$\"\nstage_name_max_len = 64\n"
     ));
@@ -29,9 +27,6 @@ fn rejects_slug_that_fails_its_own_stage_name_rules() {
 
 #[test]
 fn slug_sample_is_rendered_with_a_blind_key_not_a_condition_name() {
-    // A hyphen-only rule accepts what the runner generates for this template
-    // (`slow-powers-eval-2-c…-my-skill`) but rejected the old sample, whose
-    // condition name carried an underscore.
     let source = format!(
         "{MINIMAL}\n[staging]\nslug_template = \"{{prefix}}{{iteration}}-{{condition}}-{{skill_name}}\"\n\
          stage_name_pattern = \"^[a-z0-9]+(-[a-z0-9]+)*$\"\nstage_name_max_len = 64\n"
@@ -54,4 +49,14 @@ fn rejects_stage_name_pattern_that_does_not_compile() {
         "{MINIMAL}\n[staging]\nstage_name_pattern = \"[unclosed\"\n"
     ));
     assert!(err.contains("does not compile"), "{err}");
+}
+
+#[test]
+fn neutral_template_uses_the_runtime_prefix_at_lint_time() {
+    let source = format!(
+        "{MINIMAL}\n[staging]\nslug_template = '{{prefix}}{{skill_name}}'\nstage_name_pattern = '^local-[a-z-]+$'"
+    );
+    load_descriptor(&source, "test.toml").unwrap();
+    let err = err_of(&source.replace("{prefix}{skill_name}", "{skill_name}{prefix}"));
+    assert!(err.contains("prefix"), "{err}");
 }

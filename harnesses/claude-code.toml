@@ -21,7 +21,7 @@ shell = ["Bash"]
 read = ["Glob", "Grep", "Read"]
 
 [staging]
-slug_template = "{prefix}{iteration}-{condition}__{skill_name}"
+slug_template = "{prefix}{skill_name}"
 rewrites_frontmatter_name = false
 advertises_staged_slug_name = false
 surface_phrase = "via the Skill tool"

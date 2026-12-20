@@ -166,3 +166,30 @@ fn claude_refutes_a_live_skill_when_only_the_staged_slug_is_reported() {
         );
     }
 }
+
+#[test]
+fn live_alias_collision_is_attributed_to_the_logical_subject() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skills, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let config = tmp.path().join("claude");
+    let live = config.join("skills/local-mr-review");
+    fs::create_dir_all(&live).unwrap();
+    fs::write(live.join("SKILL.md"), "---\nname: local-mr-review\n---\n").unwrap();
+    skill_eval()
+        .current_dir(&cwd)
+        .env("CLAUDE_CONFIG_DIR", config)
+        .args(["run", "--skill-dir"])
+        .arg(&skills)
+        .args(["--skill", "mr-review", "--no-guard"])
+        .assert()
+        .success();
+    let report = read_json(&iteration_dir(&cwd).join("plugin-shadow.json"));
+    let finding = &report["findings"][0];
+    assert_eq!(finding["skill_name"], "mr-review");
+    let sources = finding["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 2, "{finding}");
+    assert!(
+        sources.iter().all(|s| s["runtime_id"] == "local-mr-review"),
+        "{finding}"
+    );
+}

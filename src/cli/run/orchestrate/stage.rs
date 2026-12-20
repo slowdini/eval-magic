@@ -17,16 +17,89 @@ use super::super::dispatch::get_skill_description;
 use super::super::overlays::copy_overlay_files;
 use super::super::staging::{
     StageSiblingOpts, StageSkillOpts, cleanup_staged_skills, exclude_codebase_skill_sources,
-    register_staged_skill_for_cleanup, sibling_links_into_subject, skills_dir_for_harness,
-    stage_sibling_skills, stage_sibling_skills_excluding, stage_skill_for_harness,
+    sibling_links_into_subject, stage_sibling_skills, stage_sibling_skills_excluding,
+    stage_skill_for_harness, validate_entry_name,
 };
 use super::envs::{EnvLayoutInput, env_targets};
-use super::{Resolved, RunOptions, Staged, skills_copy_root};
+use super::{Resolved, RunOptions, Staged, StagedTreatmentSkill, skills_copy_root};
+
+pub(super) struct StagingPlan {
+    a: Vec<StagedTreatmentSkill>,
+    b: Vec<StagedTreatmentSkill>,
+}
+
+/// Resolve once before the dry-run boundary. Duplicate destinations would
+/// otherwise look like re-staging the same entry and overwrite the first copy.
+pub(super) fn plan(
+    ctx: &RunContext,
+    opts: &RunOptions,
+    r: &Resolved,
+) -> Result<StagingPlan, RunError> {
+    if opts.stage_name.is_some() && r.skill.multi {
+        return Err(RunError::msg(
+            "--stage-name is only supported for a single skill under test",
+        ));
+    }
+
+    if opts.stage_name.is_some()
+        && !opts.no_stage
+        && r.skill_path_a.is_some()
+        && r.skill_path_b.is_some()
+    {
+        return Err(RunError::msg(
+            "--stage-name is only supported when exactly one condition stages the skill (e.g. --mode new-skill); both conditions stage here.",
+        ));
+    }
+
+    let adapter = adapter_for(ctx.harness);
+    let resolve = |condition: &str, paths: &[(String, String)]| {
+        let mut destinations = HashMap::new();
+        if !opts.no_stage {
+            for sibling in &r.skill.siblings {
+                validate_entry_name(sibling)?;
+                destinations.insert(sibling.clone(), sibling.clone());
+            }
+        }
+        let key = layout::blind_key(&r.iteration_dir, condition);
+        let mut roster = Vec::with_capacity(paths.len());
+        for (name, _) in paths {
+            let slug = if opts.no_stage {
+                None
+            } else {
+                let slug = if let Some(explicit) = opts.stage_name {
+                    explicit.to_string()
+                } else if opts.neutral_prompt {
+                    name.clone()
+                } else {
+                    adapter.staged_slug(layout::STAGED_SKILL_PREFIX, r.iteration, &key, name)
+                };
+                validate_entry_name(&slug)?;
+                adapter.validate_stage_name(&slug).map_err(RunError::msg)?;
+                if let Some(other) = destinations.insert(slug.clone(), name.clone()) {
+                    return Err(RunError::msg(format!(
+                        "skills '{other}' and '{name}' both stage as '{slug}'"
+                    )));
+                }
+                Some(slug)
+            };
+            roster.push(StagedTreatmentSkill {
+                name: name.clone(),
+                slug,
+            });
+        }
+        Ok(roster)
+    };
+    Ok(StagingPlan {
+        a: resolve(r.cond_a, &r.skill_paths_a)?,
+        b: resolve(r.cond_b, &r.skill_paths_b)?,
+    })
+}
 
 pub(super) fn stage_conditions(
     ctx: &RunContext,
     opts: &RunOptions,
     r: &Resolved,
+    plan: StagingPlan,
 ) -> Result<Staged, RunError> {
     fs::create_dir_all(&r.iteration_dir)?;
     // Before anything reads a skill: the copy every condition stages from. Made
@@ -79,24 +152,6 @@ pub(super) fn stage_conditions(
         .flat_map(|skill| sibling_links_into_subject(&skills.join(&skill.name), &sibling_sources))
         .collect();
 
-    if opts.stage_name.is_some() && r.skill.multi {
-        return Err(RunError::msg(
-            "--stage-name is only supported for a single skill under test",
-        ));
-    }
-
-    // --stage-name overrides the conspicuous slug with a verbatim name; it targets
-    // the single staging condition, so reject the both-stage case up front.
-    if let Some(_stage_name) = opts.stage_name
-        && !opts.no_stage
-        && r.skill_path_a.is_some()
-        && r.skill_path_b.is_some()
-    {
-        return Err(RunError::msg(
-            "--stage-name is only supported when exactly one condition stages the skill (e.g. --mode new-skill); both conditions stage here.",
-        ));
-    }
-
     // The environments to stage: one per (group, condition), each with only its
     // condition's skill and its eval's overlay files.
     let targets = env_targets(&EnvLayoutInput {
@@ -108,10 +163,18 @@ pub(super) fn stage_conditions(
         skill_path_b: r.skill_path_b.as_deref(),
     });
 
-    let mut cond_a_slug = None;
-    let mut cond_b_slug = None;
-    let mut cond_a_skills = Vec::new();
-    let mut cond_b_skills = Vec::new();
+    let subject_slug = |roster: &[StagedTreatmentSkill]| {
+        roster
+            .iter()
+            .find(|skill| Some(skill.name.as_str()) == r.skill.subject())
+            .and_then(|skill| skill.slug.clone())
+    };
+    let StagingPlan {
+        a: cond_a_skills,
+        b: cond_b_skills,
+    } = plan;
+    let cond_a_slug = subject_slug(&cond_a_skills);
+    let cond_b_slug = subject_slug(&cond_b_skills);
     // Distinct codebases materialized so far this iteration, by key. Every
     // environment sharing a codebase is provisioned from one materialization.
     let mut materialized: HashMap<String, PathBuf> = HashMap::new();
@@ -123,6 +186,12 @@ pub(super) fn stage_conditions(
         .iter()
         .map(|skill| skill.name.as_str())
         .chain(r.skill.siblings.iter().map(String::as_str))
+        .chain(
+            cond_a_skills
+                .iter()
+                .chain(&cond_b_skills)
+                .filter_map(|skill| skill.slug.as_deref()),
+        )
         .collect::<Vec<_>>();
 
     for target in &targets {
@@ -189,59 +258,24 @@ pub(super) fn stage_conditions(
             }
         }
 
-        for (cond_name, _cond_skill_path) in &target.conditions {
-            let condition_skills = if *cond_name == r.cond_a {
-                &r.skill_paths_a
+        for (condition, _) in &target.conditions {
+            let (paths, roster) = if *condition == r.cond_a {
+                (&r.skill_paths_a, &cond_a_skills)
             } else {
-                &r.skill_paths_b
+                (&r.skill_paths_b, &cond_b_skills)
             };
-            // Refuse to clobber a pre-existing --stage-name dir in this env.
-            if let Some(stage_name) = opts.stage_name
-                && !opts.no_stage
-                && !condition_skills.is_empty()
-            {
-                let dir = skills_dir_for_harness(&target.root, ctx.harness).join(stage_name);
-                if dir.exists() {
-                    return Err(RunError::msg(format!(
-                        "--stage-name \"{stage_name}\": {} already exists; refusing to clobber it. Remove it or choose a different name.",
-                        dir.display()
-                    )));
-                }
-            }
-
-            let mut staged_condition = Vec::new();
-            for (skill_name, skill_path) in condition_skills {
-                let slug = stage_for(
-                    ctx,
-                    opts,
-                    r,
-                    cond_name,
-                    skill_name,
-                    Some(skill_path),
-                    &target.root,
-                )?;
-                if let Some(slug) = &slug
-                    && opts.stage_name == Some(slug.as_str())
-                {
-                    register_staged_skill_for_cleanup(&target.root, slug, ctx.harness)?;
-                }
-                staged_condition.push(super::StagedTreatmentSkill {
-                    name: skill_name.clone(),
+            for ((_, path), skill) in paths.iter().zip(roster) {
+                let Some(slug) = skill.slug.as_deref() else {
+                    continue;
+                };
+                stage_skill_for_harness(&StageSkillOpts {
+                    content: &fs::read_to_string(path)?,
                     slug,
-                });
-            }
-            if *cond_name == r.cond_a {
-                cond_a_skills = staged_condition;
-                cond_a_slug = cond_a_skills
-                    .iter()
-                    .find(|skill| Some(skill.name.as_str()) == r.skill.subject())
-                    .and_then(|skill| skill.slug.clone());
-            } else {
-                cond_b_skills = staged_condition;
-                cond_b_slug = cond_b_skills
-                    .iter()
-                    .find(|skill| Some(skill.name.as_str()) == r.skill.subject())
-                    .and_then(|skill| skill.slug.clone());
+                    repo_root: &target.root,
+                    assets_dir: Path::new(path).parent(),
+                    refuse_overwrite: opts.stage_name.is_some(),
+                    harness: ctx.harness,
+                })?;
             }
         }
 
@@ -398,36 +432,4 @@ fn materialize_codebase(
         .map_err(|error| RunError::msg(error.to_string()))?;
     materialized.insert(codebase.key.clone(), tree.clone());
     Ok(tree)
-}
-
-/// Stage one condition's skill into `root` and return its slug; `Ok(None)` when
-/// the condition stages no skill (the new-skill control arm) or under --no-stage.
-fn stage_for(
-    ctx: &RunContext,
-    opts: &RunOptions,
-    r: &Resolved,
-    cond_name: &str,
-    skill_name: &str,
-    cond_skill_path: Option<&str>,
-    root: &Path,
-) -> Result<Option<String>, RunError> {
-    let Some(path) = cond_skill_path.filter(|_| !opts.no_stage) else {
-        return Ok(None);
-    };
-    let content = fs::read_to_string(path)?;
-    // The slug is a directory name inside the environment, where the agent can list it. It
-    // carries the condition's blind key so it never names the arm.
-    let key = crate::core::layout::blind_key(&r.iteration_dir, cond_name);
-    let slug = stage_skill_for_harness(&StageSkillOpts {
-        content: &content,
-        iteration: r.iteration,
-        condition: &key,
-        skill_name,
-        repo_root: root,
-        assets_dir: Path::new(path).parent(),
-        stage_name_override: opts.stage_name,
-        real_name: opts.neutral_prompt,
-        harness: ctx.harness,
-    })?;
-    Ok(Some(slug))
 }

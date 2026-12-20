@@ -183,10 +183,16 @@ remain in place. OpenCode, for example, excludes `.opencode/skills`, `.claude/sk
 and `_agent/skills`, because their descriptors declare all of those discovery roots. For a BYOH descriptor
 with no project skill roots, the setting is recorded and makes no filesystem change.
 
-Generated staging slugs are collision-safe: if the codebase owns that exact directory, the
+If the codebase owns a generated destination such as `local-widget-audit`, the
 runner backs it up, stages the evaluated copy for that arm, and restores the original during
 cleanup. The real names `--neutral-prompt` stages are backed up and restored the same way. An
-explicit `--stage-name` remains stricter and refuses to clobber an occupied directory.
+explicit `--stage-name` refuses to overwrite an occupied directory.
+
+Cleanup uses `.skills-manifest.json` in the harness skills directory. In a pre-existing root
+it restores the listed entries and preserves unrelated skills, including those beginning with
+`local-`. A root created for staging can be removed as a whole. Without the manifest, skill
+cleanup leaves the directory alone. An unreadable or invalid manifest stops skill cleanup.
+Keep the manifest and its backups until teardown succeeds.
 
 The effective `exclude_skill_sources` value is recorded with each codebase in `conditions.json`,
 every task in `dispatch.json`, every `run.json`, `benchmark.json`, and promoted `BASELINE.md`.

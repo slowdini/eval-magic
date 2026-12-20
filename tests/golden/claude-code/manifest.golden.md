@@ -60,8 +60,8 @@ The following skills are available for use with the Skill tool:
 You are executing a single test case for a skill evaluation framework.
 Treat this as a real user request — do NOT optimize behavior for the eval.
 
-The `widget-skill` skill is registered under the identifier `slow-powers-eval-2-with_skill__widget-skill` and is discoverable via the Skill tool. If you invoke it, use that identifier.
-If the Skill tool cannot resolve that identifier, read the skill from `/work/staged/widget-skill/SKILL.md` instead.
+The `widget-skill` skill is registered under the identifier `local-widget-skill` and is discoverable via the Skill tool. If you invoke it, use that identifier.
+If the Skill tool cannot resolve that identifier, read the skill from `/work/staged/local-widget-skill/SKILL.md` instead.
 
 Codebase overlay files:
   - /work/overlays/input.txt

@@ -308,26 +308,17 @@ fn guard_armed_message_is_harness_specific() {
 }
 
 #[test]
-fn staged_slug_default_and_opencode_override_preserve_the_prefix() {
-    let prefix = "slow-powers-eval-";
-    assert_eq!(
-        adapter_for(Harness::resolve("claude-code").unwrap()).staged_slug(
-            prefix,
-            2,
-            "with_skill",
-            "my-skill"
-        ),
-        "slow-powers-eval-2-with_skill__my-skill"
-    );
-    assert_eq!(
-        adapter_for(Harness::resolve("opencode").unwrap()).staged_slug(
-            prefix,
-            2,
-            "with_skill",
-            "my-skill"
-        ),
-        "slow-powers-eval-2-with-skill-my-skill"
-    );
+fn builtin_slugs_ignore_iteration_and_condition() {
+    for harness in Harness::known() {
+        for (iteration, key) in [(1, "c12345678"), (12, "c98765432")] {
+            assert_eq!(
+                adapter_for(harness).staged_slug("local-", iteration, key, "my-skill"),
+                "local-my-skill",
+                "{}",
+                harness.name()
+            );
+        }
+    }
 }
 
 fn vocabulary() -> ToolVocabulary {

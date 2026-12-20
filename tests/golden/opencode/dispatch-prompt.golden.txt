@@ -10,7 +10,7 @@ Session guidelines: be concise.
     <description>Assists with auxiliary chores.</description>
   </skill>
   <skill>
-    <name>widget-skill</name>
+    <name>local-widget-skill</name>
     <description>Builds widgets the house way.</description>
   </skill>
 </available_skills>
@@ -18,8 +18,8 @@ Session guidelines: be concise.
 You are executing a single test case for a skill evaluation framework.
 Treat this as a real user request — do NOT optimize behavior for the eval.
 
-The `widget-skill` skill is registered under the identifier `slow-powers-eval-2-with-skill-widget-skill` and is discoverable as an OpenCode skill. If you invoke it, use that identifier.
-If it does not load as an OpenCode skill, read the skill from `/work/staged/widget-skill/SKILL.md` instead.
+The `widget-skill` skill is registered under the identifier `local-widget-skill` and is discoverable as an OpenCode skill. If you invoke it, use that identifier.
+If it does not load as an OpenCode skill, read the skill from `/work/staged/local-widget-skill/SKILL.md` instead.
 
 Codebase overlay files:
   - /work/overlays/input.txt

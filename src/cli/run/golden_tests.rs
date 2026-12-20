@@ -64,11 +64,17 @@ fn fixed_skills() -> Vec<AvailableSkill> {
     ]
 }
 
-fn staged_task(harness: Harness) -> DispatchTaskOpts<'static> {
+fn staged_task<'a>(harness: Harness, slug: &'a str, path: &'a str) -> DispatchTaskOpts<'a> {
+    let mut skills = fixed_skills();
+    if adapter_for(harness).advertises_staged_slug_name() {
+        skills[0].name = slug.to_owned();
+    }
+    skills[0].path = path.to_owned();
     DispatchTaskOpts {
         eval_id: "demo-eval",
         condition: "with_skill",
-        staged_skill_path: Some("/work/staged/widget-skill/SKILL.md"),
+        staged_skill_path: Some(path),
+        staged_skill_slug: Some(slug),
         user_prompt: "Build me a widget.",
         files: vec!["/work/overlays/input.txt".to_string()],
         outputs_dir: "/work/outputs",
@@ -76,7 +82,7 @@ fn staged_task(harness: Harness) -> DispatchTaskOpts<'static> {
         cond_dir: "/work/cond",
         bootstrap_content: Some("Session guidelines: be concise."),
         skill_name: "widget-skill",
-        available_skills: fixed_skills(),
+        available_skills: skills,
         harness,
         ..Default::default()
     }
@@ -97,13 +103,20 @@ fn bare_task(harness: Harness) -> DispatchTaskOpts<'static> {
     }
 }
 
+fn generated_task(harness: Harness) -> super::dispatch::DispatchTask {
+    let slug = adapter_for(harness).staged_slug(
+        crate::core::layout::STAGED_SKILL_PREFIX,
+        2,
+        "c12345678",
+        "widget-skill",
+    );
+    let path = format!("/work/staged/{slug}/SKILL.md");
+    build_dispatch_task(&staged_task(harness, &slug, &path)).unwrap()
+}
+
 fn render_manifest(harness: Harness) -> String {
-    let slug =
-        adapter_for(harness).staged_slug("slow-powers-eval-", 2, "with_skill", "widget-skill");
-    let mut staged = staged_task(harness);
-    staged.staged_skill_slug = Some(&slug);
     let tasks = vec![
-        build_dispatch_task(&staged).unwrap(),
+        generated_task(harness),
         build_dispatch_task(&bare_task(harness)).unwrap(),
     ];
     build_manifest(
@@ -166,11 +179,7 @@ fn golden_manifest_per_harness() {
 fn golden_dispatch_prompt_per_harness() {
     for harness in Harness::known() {
         let label = adapter_for(harness).label();
-        let slug =
-            adapter_for(harness).staged_slug("slow-powers-eval-", 2, "with_skill", "widget-skill");
-        let mut opts = staged_task(harness);
-        opts.staged_skill_slug = Some(&slug);
-        let task = build_dispatch_task(&opts).unwrap();
+        let task = generated_task(harness);
         assert_golden(
             &format!("{label}/dispatch-prompt.golden.txt"),
             &task.dispatch_prompt,
@@ -182,9 +191,12 @@ fn golden_dispatch_prompt_per_harness() {
 fn golden_neutral_dispatch_prompt_per_harness() {
     for harness in Harness::known() {
         let label = adapter_for(harness).label();
-        let mut opts = staged_task(harness);
+        let mut opts = staged_task(
+            harness,
+            "widget-skill",
+            "/work/staged/widget-skill/SKILL.md",
+        );
         opts.neutral_prompt = true;
-        opts.staged_skill_slug = Some("widget-skill");
         let task = build_dispatch_task(&opts).unwrap();
         assert_golden(
             &format!("{label}/dispatch-prompt-neutral.golden.txt"),

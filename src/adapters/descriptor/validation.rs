@@ -17,9 +17,7 @@ mod plan_mode;
 mod role_templates;
 mod transcript;
 
-/// The placeholders a slug template must carry to keep cleanup prefix-scans
-/// and per-cell uniqueness working.
-const SLUG_PLACEHOLDERS: [&str; 4] = ["{prefix}", "{iteration}", "{condition}", "{skill_name}"];
+use crate::core::layout::STAGED_SKILL_PREFIX;
 
 /// One cross-field invariant: it either passes or reports the violation as an
 /// actionable message, which [`validate_descriptor`] pairs with the source path.
@@ -164,8 +162,7 @@ fn check_skills_dir_requirements(d: &HarnessDescriptor) -> Result<(), String> {
     Ok(())
 }
 
-/// Slug shape: one source of truth, all four placeholders, and the generated
-/// slug must satisfy the descriptor's own naming rules.
+/// Check the naming rule against the same renderer and prefix used at staging.
 fn check_slug_shape(d: &HarnessDescriptor) -> Result<(), String> {
     if d.staging.slug_template.is_some() && d.staging.slug_capability.is_some() {
         return Err(
@@ -173,13 +170,11 @@ fn check_slug_shape(d: &HarnessDescriptor) -> Result<(), String> {
         );
     }
     if let Some(template) = &d.staging.slug_template {
-        for placeholder in SLUG_PLACEHOLDERS {
-            if !template.contains(placeholder) {
-                return Err(format!(
-                    "staging.slug_template must contain {placeholder} — cleanup prefix-scans \
-                     and per-cell uniqueness rely on all four placeholders"
-                ));
-            }
+        if !template.starts_with("{prefix}") {
+            return Err("staging.slug_template must start with {prefix}".into());
+        }
+        if !template.contains("{skill_name}") {
+            return Err("staging.slug_template must contain {skill_name}".into());
         }
     }
     let stage_regex = match &d.staging.stage_name_pattern {
@@ -197,13 +192,7 @@ fn check_slug_shape(d: &HarnessDescriptor) -> Result<(), String> {
         std::path::Path::new("sample-skill/iteration-2"),
         "with_skill",
     );
-    let sample = render_staged_slug(&d.staging, "slow-powers-eval-", 2, &sample_key, "my-skill");
-    if !sample.starts_with("slow-powers-eval-") {
-        return Err(format!(
-            "the staged slug must preserve the prefix (cleanup prefix-scans rely on it); \
-             sample slug: \"{sample}\""
-        ));
-    }
+    let sample = render_staged_slug(&d.staging, STAGED_SKILL_PREFIX, 2, &sample_key, "my-skill");
     if let Some(message) = stage_name_error(&d.staging, stage_regex.as_ref(), &sample) {
         return Err(format!(
             "the staged slug \"{sample}\" fails its own stage-name rules ({message}); \

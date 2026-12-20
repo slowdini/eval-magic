@@ -57,14 +57,14 @@ If a skill seems relevant to your current task, read its `SKILL.md` instructions
 
 Available skills:
 - aux-helper (/work/staged/aux-helper/SKILL.md): Assists with auxiliary chores.
-- widget-skill (/work/staged/widget-skill/SKILL.md): Builds widgets the house way.
+- local-widget-skill (/work/staged/local-widget-skill/SKILL.md): Builds widgets the house way.
 </skills>
 
 You are executing a single test case for a skill evaluation framework.
 Treat this as a real user request — do NOT optimize behavior for the eval.
 
-The `widget-skill` skill is registered under the identifier `slow-powers-eval-2-with-skill-widget-skill` and is discoverable as an Antigravity skill. If you invoke it, use that identifier.
-If it does not load as an Antigravity skill, read the skill from `/work/staged/widget-skill/SKILL.md` instead.
+The `widget-skill` skill is registered under the identifier `local-widget-skill` and is discoverable as an Antigravity skill. If you invoke it, use that identifier.
+If it does not load as an Antigravity skill, read the skill from `/work/staged/local-widget-skill/SKILL.md` instead.
 
 Codebase overlay files:
   - /work/overlays/input.txt

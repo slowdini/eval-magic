@@ -9,8 +9,6 @@ use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Sanitized slug for `(iteration 1, with_skill, mr-review)`: the condition's blind
-/// key joined with hyphens via `slug_capability = "opencode"`.
 fn antigravity_slug(cwd: &Path) -> String {
     cli_staged_slug(cwd, "antigravity", "with_skill", "mr-review")
 }

@@ -349,11 +349,16 @@ fn mode_b_snapshots_and_stages_every_treatment_member() {
     );
     let old_root = cli_env_dir(&cwd, "g1", "old_skill").join(".claude/skills");
     let new_root = cli_env_dir(&cwd, "g1", "new_skill").join(".claude/skills");
-    let old_slug = cli_staged_slug(&cwd, "claude-code", "old_skill", "supporting-skill");
-    let new_slug = cli_staged_slug(&cwd, "claude-code", "new_skill", "supporting-skill");
-    assert_ne!(old_slug, new_slug, "each arm's slug carries its own key");
-    assert!(read_str(&old_root.join(&old_slug).join("SKILL.md")).contains("supporting-skill body"));
-    assert!(read_str(&new_root.join(&new_slug).join("SKILL.md")).contains("NEW SUPPORT"));
+    assert_ne!(old_root, new_root);
+    for condition in conditions["conditions"].as_array().unwrap() {
+        assert_eq!(
+            condition["skills"][1]["staged_skill_slug"],
+            "local-supporting-skill"
+        );
+    }
+    let file = "local-supporting-skill/SKILL.md";
+    assert!(read_str(&old_root.join(file)).contains("supporting-skill body"));
+    assert!(read_str(&new_root.join(file)).contains("NEW SUPPORT"));
 }
 
 #[test]
@@ -617,4 +622,65 @@ fn live_source_detection_checks_every_treatment_member() {
             .unwrap()
             .contains("supporting-skill/SKILL.md")
     );
+}
+
+#[test]
+fn lossy_names_keep_distinct_staged_contents_and_paths() {
+    let long = "x".repeat(60);
+    let names = [
+        "mr-review",
+        "mr_review",
+        &format!("{long}-one"),
+        &format!("{long}-two"),
+    ];
+    for harness in ["opencode", "antigravity"] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut config = multi_evals();
+        config["skill_name"] = json!(names);
+        let (skills, cwd) = setup(tmp.path(), &config.to_string());
+        for name in names {
+            add_skill(&skills, name);
+        }
+        skill_eval()
+            .current_dir(&cwd)
+            .args(["run", "--skill-dir"])
+            .arg(&skills)
+            .args(["--skill", "mr-review", "--harness", harness, "--no-guard"])
+            .assert()
+            .success();
+        let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+        let roster = dispatch["tasks"][0]["skills"].as_array().unwrap();
+        assert_eq!(roster.len(), names.len());
+        for (entry, name) in roster.iter().zip(names) {
+            let path = resolve_task_path(&cwd, &entry["staged_skill_path"]);
+            let slug = entry["staged_skill_slug"].as_str().unwrap();
+            assert!(path.ends_with(format!("{slug}/SKILL.md")));
+            let content = read_str(&path);
+            assert!(content.contains(&format!("name: {slug}\n")), "{content}");
+            assert!(content.contains(&format!("{name} body")), "{content}");
+        }
+    }
+}
+
+#[test]
+fn alias_colliding_with_sibling_fails_before_preparation() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skills, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    add_skill(&skills, "local-mr-review");
+    for extra in [vec!["--dry-run"], vec![]] {
+        let result = skill_eval()
+            .current_dir(&cwd)
+            .args(["run", "--skill-dir"])
+            .arg(&skills)
+            .args(["--skill", "mr-review"])
+            .args(extra)
+            .assert()
+            .failure();
+        let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+        assert!(
+            stderr.contains("local-mr-review") && stderr.contains("'mr-review'"),
+            "{stderr}"
+        );
+        assert!(!iteration_dir(&cwd).exists());
+    }
 }

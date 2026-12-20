@@ -449,6 +449,28 @@ treatment and with `--no-stage`, where the treatment is inlined rather than stag
 bootstrap, and `promote-baseline` adds a `Bootstrap scope` row to `BASELINE.md`. A run without
 `--bootstrap` records neither; `--bootstrap-scope` without `--bootstrap` is rejected.
 
+## Staged skill names
+
+Built-in harnesses stage `widget-audit` as `local-widget-audit`. The identifier stays the
+same across iterations, repetitions and both arms of a revision comparison. Each task has a
+private directory. The alias helps distinguish the staged copy from an installed `widget-audit`.
+A live copy named `local-widget-audit` can still conflict. Check `plugin-shadow.json` for
+collisions under either name.
+
+OpenCode and Antigravity normalize names to lowercase letters and digits separated by single
+hyphens. When the spelling changes or the generated name would exceed 64 characters, they
+reserve room for a hyphen and eight hex digits derived from the original name. For example,
+`widget_audit` becomes `local-widget-audit-214f579f`. If two destinations still coincide,
+including a sibling's directory, `run` reports both names before staging. `--dry-run` checks
+these conflicts too. Project-owned directories have separate backup and restore rules
+described in `eval-magic docs codebase`.
+
+Use `--stage-name` to supply a verbatim identifier for a single scalar skill staged in only
+one arm. It refuses to replace an occupied directory. Use `--neutral-prompt` for real names
+and reduced prompt framing. These options conflict. With `--no-stage` the runner inlines
+the treatment and skips directory staging. Custom naming templates can include the iteration
+and condition key (see `eval-magic docs byoh`).
+
 ## Neutral dispatch prompt
 
 By default the dispatch prompt tells both arms that the task is a skill evaluation, lists the
@@ -465,7 +487,7 @@ its `SKILL.md` is. `eval-magic run --neutral-prompt` removes that text:
 
 So that the harness resolves the skill without being told an identifier, every skill under test
 is staged under its real name (for example `.claude/skills/my-skill/`) instead of the
-`slow-powers-eval-…` slug. The skill stays in the available-skills inventory, because that
+generated identifier. The skill stays in the available-skills inventory, because that
 listing is the treatment. The flag works in both modes, with a multi-skill treatment, and on
 every built-in harness. It is mutually exclusive with `--stage-name`, and `conditions.json`
 records `neutral_prompt: true`.
@@ -476,7 +498,7 @@ reduces what a dispatch discloses; it does not make a dispatch indistinguishable
 
 ### Real names and live copies
 
-A real name can collide with a live copy of the same skill, which the slug avoided:
+A real name can collide with a live copy of the same skill:
 
 - On Claude Code a user-scope skill of the same name takes precedence over the project skill,
   so the staged copy can be the one that does not load. A live copy of the subject is a
@@ -541,10 +563,8 @@ digest, so a skills directory named after one skill carries that name into the r
 stable digest of the skill, the iteration and the condition, not a secret. Closing these reads
 takes read denial in the harness sandbox, which eval-magic does not provide.
 
-The staged skill's directory name is built from the iteration, the condition's key and the skill's
-name, never the condition's name. Which arm an environment belongs to is still inferable from what
-is staged, because the treatment arm holds the skill under test and the control arm does not; that
-is the experiment itself, not a leak a layout can close.
+A treatment arm contains the skill being tested and a skill-free control omits it. An agent
+that recognizes the skill can infer which arm it is in.
 
 ## When a source cannot be isolated
 

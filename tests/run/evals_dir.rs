@@ -198,10 +198,8 @@ fn a_multi_skill_suite_outside_the_skills_runs_from_its_evals_dir() {
     assert_eq!(with_skill.len(), 3, "{with_skill:?}");
     assert!(with_skill.contains(&"ambient".to_string()));
     for member in ["alpha", "beta"] {
-        let slug = with_skill
-            .iter()
-            .find(|entry| entry.ends_with(&format!("__{member}")))
-            .unwrap_or_else(|| panic!("{member} staged: {with_skill:?}"));
+        let slug = format!("local-{member}");
+        assert!(with_skill.contains(&slug), "{with_skill:?}");
         // A skill's own evals/ is never staged.
         assert!(
             !env(&plugin.cwd, "with_skill")
@@ -273,7 +271,7 @@ fn a_scalar_suite_runs_its_one_skill_without_making_it_the_owner() {
 
     let with_skill = staged(&plugin.cwd, "with_skill");
     assert_eq!(with_skill.len(), 3, "{with_skill:?}");
-    assert!(with_skill.iter().any(|entry| entry.ends_with("__beta")));
+    assert!(with_skill.contains(&"local-beta".to_string()));
     assert!(with_skill.contains(&"alpha".to_string()));
     assert_eq!(staged(&plugin.cwd, "without_skill"), ["alpha", "ambient"]);
     assert!(prompt(&plugin.cwd, "with_skill").contains("The `beta` skill is registered"));

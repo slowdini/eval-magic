@@ -1,4 +1,4 @@
-//! Teardown (`cleanup_staged_skills`): prefix scan, manifest-aware restore, and
+//! Teardown (`cleanup_staged_skills`): manifest-aware restore, and
 //! the runner-created-tree removal/prune cases.
 
 use super::super::*;
@@ -9,21 +9,42 @@ use tempfile::TempDir;
 // ── basic ─────────────────────────────────────────────────────────────
 
 #[test]
-fn cleanup_removes_only_prefixed_dirs() {
+fn cleanup_rejects_malformed_manifest_without_losing_evidence() {
     let tmp = TempDir::new().unwrap();
-    let skills_dir = tmp.path().join(".claude/skills");
-    let staged_a = skills_dir.join("slow-powers-eval-1-with_skill__foo");
-    let staged_b = skills_dir.join("slow-powers-eval-1-new_skill__bar");
-    let production = skills_dir.join("user-custom-skill");
-    for d in [&staged_a, &staged_b, &production] {
-        fs::create_dir_all(d).unwrap();
+    let root = tmp.path().join(".claude/skills");
+    let manifest = root.join(STAGED_SIBLING_MANIFEST);
+    write(&manifest, "bad");
+    let owned = root.join("slow-powers-eval-owned/SKILL.md");
+    write(&owned, "owned");
+
+    let err = cleanup_staged_skills(tmp.path(), Harness::default()).unwrap_err();
+    assert!(err.to_string().contains(STAGED_SIBLING_MANIFEST));
+    assert_eq!(read(&manifest), "bad");
+    assert_eq!(read(&owned), "owned");
+}
+
+#[test]
+fn cleanup_validates_every_destination_and_backup_before_removing_anything() {
+    for invalid in [
+        serde_json::json!({"name":"../other","preexisting":false}),
+        serde_json::json!({"name":"other","preexisting":true}),
+        serde_json::json!({"name":"other","preexisting":true,"backup_path":"/unmanaged/other"}),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join(".claude/skills");
+        let manifest = root.join(STAGED_SIBLING_MANIFEST);
+        write(
+            &manifest,
+            &serde_json::json!({
+               "created_at":"test", "created_entries":[{"name":"first","preexisting":false},invalid]
+            })
+            .to_string(),
+        );
+        write(&root.join("first/SKILL.md"), "keep");
+        assert!(cleanup_staged_skills(tmp.path(), Harness::default()).is_err());
+        assert_eq!(read(&root.join("first/SKILL.md")), "keep");
+        assert!(manifest.exists());
     }
-
-    cleanup_staged_skills(tmp.path(), Harness::resolve("claude-code").unwrap()).unwrap();
-
-    assert!(!staged_a.exists());
-    assert!(!staged_b.exists());
-    assert!(production.exists());
 }
 
 #[test]
@@ -85,7 +106,7 @@ fn removes_sibling_entries_and_restores_backups() {
 }
 
 #[test]
-fn sweeps_prefix_entries_when_no_manifest() {
+fn preserves_prefixed_entries_without_a_manifest() {
     let tmp = TempDir::new().unwrap();
     let skills_dir = tmp.path().join(".claude/skills");
     fs::create_dir_all(skills_dir.join("slow-powers-eval-1-with_skill__foo")).unwrap();
@@ -94,7 +115,7 @@ fn sweeps_prefix_entries_when_no_manifest() {
     cleanup_staged_skills(tmp.path(), Harness::resolve("claude-code").unwrap()).unwrap();
 
     assert!(
-        !skills_dir
+        skills_dir
             .join("slow-powers-eval-1-with_skill__foo")
             .exists()
     );
@@ -294,7 +315,11 @@ fn cleanup_rejects_unmanaged_exclusion_backup_before_removing_native_skills() {
 fn cleanup_restores_from_manifest_that_still_carries_staged_under_test() {
     let tmp = TempDir::new().unwrap();
     let skills_dir = tmp.path().join(".claude/skills");
-    let backup = tmp.path().join("backup/alpha");
+    let legacy = tempfile::Builder::new()
+        .prefix("slow-powers-eval-backup-")
+        .tempdir()
+        .unwrap();
+    let backup = legacy.path().join("alpha");
     write(&backup.join("SKILL.md"), "USER OWNED");
     write(&skills_dir.join("alpha/SKILL.md"), "staged");
     write(

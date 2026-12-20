@@ -415,10 +415,8 @@ fn treatment_env_names_neither_the_arm_nor_the_iteration() {
     );
 }
 
-/// The staged skill's directory name is a path the agent can list. It is built from the
-/// iteration, the condition's key and the skill, never the condition's name.
 #[test]
-fn staged_skill_slug_names_the_blind_key_and_never_the_condition() {
+fn staged_skill_slug_omits_the_iteration_and_condition_key() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
     skill_eval()
@@ -440,7 +438,8 @@ fn staged_skill_slug_names_the_blind_key_and_never_the_condition() {
     let treatment = entry("with_skill");
     let key = treatment["blind_key"].as_str().unwrap();
     let slug = treatment["staged_skill_slug"].as_str().unwrap();
-    assert_eq!(slug, format!("slow-powers-eval-1-{key}__mr-review"));
+    assert_eq!(slug, "local-mr-review");
+    assert!(!slug.contains(key));
     assert!(!slug.contains("with_skill"), "{slug}");
     assert_eq!(
         cli_staged_slug(&cwd, "claude-code", "with_skill", "mr-review"),

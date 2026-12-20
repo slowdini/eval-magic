@@ -187,16 +187,16 @@ pub(crate) struct RunArgs {
     /// with no boundary at all, not merely a weaker one.
     #[arg(long, conflicts_with = "guard")]
     pub no_guard: bool,
-    /// Stage the skill-under-test under this verbatim name instead of the
-    /// conspicuous `slow-powers-eval-…` slug.
+    /// Stage the skill under this verbatim name. Built-ins default to `local-<skill-name>`.
     ///
     /// For name-confound experiments. A scalar `skill_name` and one staging
     /// condition are required; a multi-skill treatment is rejected because one
     /// override cannot name every member. Refuses to clobber an existing dir and
     /// registers the staged name for next-run cleanup. Mutually exclusive with
     /// --neutral-prompt, which stages every skill under test under its real name.
-    /// The generated slug names the iteration, the skill and an opaque
-    /// per-condition key, never the condition.
+    /// Built-ins use the same identifier across iterations and revisions. OpenCode and
+    /// Antigravity add a stable suffix when sanitizing or truncating a name. Two staged
+    /// skills cannot share a destination, including a sibling. See `eval-magic docs isolation`.
     #[arg(long)]
     pub stage_name: Option<String>,
     /// Keep the dispatch prompt free of eval framing and of the subject skill's staged name.
@@ -209,7 +209,7 @@ pub(crate) struct RunArgs {
     /// `<session-start-context>`). In the treatment arm it also omits the sentence naming the
     /// staged identifier and the fallback path to the staged SKILL.md; to make that safe it stages
     /// every skill under test under its real name (`.claude/skills/<name>/`) instead of the
-    /// `slow-powers-eval-…` slug, so the harness's own skill listing, the prompt's inventory and
+    /// generated identifier, so the harness's own skill listing, the prompt's inventory and
     /// the Skill tool agree. The subject still appears in the available-skills inventory: that is
     /// the treatment. The task environment and scratch lines, the `Instructions:` block and the
     /// path of the prompt file stay. Works in both modes, with a multi-skill treatment and with

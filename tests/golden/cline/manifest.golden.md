@@ -55,13 +55,13 @@ Session guidelines: be concise.
 ## Skills
 
 - aux-helper: Assists with auxiliary chores. (file: /work/staged/aux-helper/SKILL.md)
-- widget-skill: Builds widgets the house way. (file: /work/staged/widget-skill/SKILL.md)
+- local-widget-skill: Builds widgets the house way. (file: /work/staged/local-widget-skill/SKILL.md)
 
 You are executing a single test case for a skill evaluation framework.
 Treat this as a real user request — do NOT optimize behavior for the eval.
 
-The `widget-skill` skill is registered under the identifier `slow-powers-eval-2-with_skill__widget-skill` and is discoverable as a Cline skill. If you invoke it, use that identifier.
-If it does not load as a Cline skill, read the skill from `/work/staged/widget-skill/SKILL.md` instead.
+The `widget-skill` skill is registered under the identifier `local-widget-skill` and is discoverable as a Cline skill. If you invoke it, use that identifier.
+If it does not load as a Cline skill, read the skill from `/work/staged/local-widget-skill/SKILL.md` instead.
 
 Codebase overlay files:
   - /work/overlays/input.txt

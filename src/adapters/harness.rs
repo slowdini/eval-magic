@@ -247,20 +247,16 @@ pub trait HarnessAdapter {
     // Fallback without it: `--no-stage` inlines each SKILL.md into its
     // dispatch prompt instead of staging files for native discovery.
 
-    /// **Enhancement: native staging.** Build the conspicuous staged-skill
-    /// slug. The default underscore form is fine for any harness without
-    /// naming rules; a harness with constrained skill names (e.g. OpenCode)
-    /// overrides it. `prefix` must be preserved so cleanup prefix-scans still
-    /// find the staged dir. `condition` is the label to embed; the runner passes
-    /// the condition's blind key.
+    /// **Enhancement: native staging.** Custom templates can include the iteration
+    /// and condition's blind key. Built-ins share one alias across task roots.
     fn staged_slug(
         &self,
         prefix: &str,
-        iteration: u32,
-        condition: &str,
+        _iteration: u32,
+        _condition: &str,
         skill_name: &str,
     ) -> String {
-        format!("{prefix}{iteration}-{condition}__{skill_name}")
+        format!("{prefix}{skill_name}")
     }
 
     /// **Enhancement: native staging.** Validate a staged-skill identifier

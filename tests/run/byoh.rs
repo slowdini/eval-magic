@@ -618,3 +618,30 @@ exec_template = "cool-cli run --cd <eval-root> <dispatch_prompt_path> > <outputs
         );
     }
 }
+
+#[test]
+fn layered_template_can_explicitly_request_the_iteration_and_key() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skills, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    write_project_descriptor(
+        &cwd,
+        "label = 'claude-code'\n[staging]\nslug_template = '{prefix}{iteration}-{condition}__{skill_name}'\n",
+    );
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skills)
+        .args(["--skill", "mr-review", "--no-guard"])
+        .assert()
+        .success();
+    let dir = iteration_dir(&cwd);
+    let conditions = read_json(&dir.join("conditions.json"));
+    let key = conditions["conditions"][0]["blind_key"].as_str().unwrap();
+    let task = &dispatch_tasks(&cwd)[0];
+    let expected = format!("local-1-{key}__mr-review");
+    assert_eq!(task["staged_skill_slug"], expected);
+    assert!(
+        resolve_task_path(&cwd, &task["staged_skill_path"])
+            .ends_with(format!("{expected}/SKILL.md"))
+    );
+}
