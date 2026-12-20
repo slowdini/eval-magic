@@ -382,7 +382,7 @@ pub fn walk_paths(root: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Every file under `root` whose relative path or contents contain one of `needles`,
+/// Files under `root` whose relative path or contents match a needle ignoring ASCII case,
 /// as `"<relative path>: <needle>"`, sorted. Walks with `fs::read_dir`, never follows a
 /// symlink (use `symlink_metadata`), and skips every directory named `objects` that is a
 /// direct child of a directory named `.git`. Reads files with `fs::read` and matches on
@@ -411,8 +411,9 @@ pub fn files_naming(root: &Path, needles: &[&str]) -> Vec<String> {
                 let contents = fs::read(&path)
                     .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                     .unwrap_or_default();
+                let text = format!("{relative}\n{contents}").to_ascii_lowercase();
                 for needle in needles {
-                    if relative.contains(needle) || contents.contains(needle) {
+                    if text.contains(&needle.to_ascii_lowercase()) {
                         found.push(format!("{relative}: {needle}"));
                     }
                 }

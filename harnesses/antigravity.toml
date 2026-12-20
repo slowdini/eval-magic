@@ -82,11 +82,11 @@ tools = ["read_file", "view_file"]
 flag = "--model"
 
 # Guard data rendered by the generic engine (src/adapters/guard.rs) into
-# `.agents/hooks.json` under the top-level `"slow-powers-eval-guard"` key so
+# `.agents/hooks.json` under the top-level `"write-guard"` key so
 # existing workspace hooks under other keys remain untouched.
 [guard]
 hooks_file = ".agents/hooks.json"
-hooks_key = "slow-powers-eval-guard"
+hooks_key = "write-guard"
 matcher = "edit_file|multi_replace_file_content|notebook_edit|replace_file_content|run_command|write_file|write_to_file"
 command_template = '"{exe}" guard-hook --harness antigravity "{marker}"'
 hook_entry = '{"matcher":"{matcher}","hooks":[{"type":"command","command":"{command}","timeout":30}]}'

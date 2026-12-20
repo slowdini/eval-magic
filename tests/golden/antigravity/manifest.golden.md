@@ -47,9 +47,6 @@ After all dispatches:
 
 ```
 <session-start-context>
-The following guidelines were loaded at session start by the slow-powers plugin
-(equivalent to the SessionStart hook firing in a real user's environment):
-
 Session guidelines: be concise.
 </session-start-context>
 <skills>

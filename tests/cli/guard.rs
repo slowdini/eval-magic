@@ -369,7 +369,7 @@ fn guard_hook_opencode_allows_bash_work_inside_the_environment() {
                 "tool_name": "bash",
                 "cwd": workspace,
                 "tool_input": {
-                    "command": "touch .opencode/plugins/slow-powers-eval-guard.js"
+                    "command": "touch .opencode/plugins/write-guard.js"
                 },
             })
             .to_string(),
@@ -420,7 +420,7 @@ fn teardown_guard_removes_an_installed_opencode_plugin() {
     .unwrap();
     let plugins = tmp.path().join(".opencode").join("plugins");
     fs::create_dir_all(&plugins).unwrap();
-    let plugin = plugins.join("slow-powers-eval-guard.js");
+    let plugin = plugins.join("write-guard.js");
     fs::write(&plugin, "// staged plugin\n").unwrap();
     fs::write(
         skills.join(".write-guard-manifest.json"),

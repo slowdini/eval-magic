@@ -156,8 +156,7 @@ pub struct DispatchTaskOpts<'a> {
     pub skill_source: Option<&'a SkillSource>,
     /// The responder policy this eval declares, if any.
     pub responder: Option<&'a ResponderPolicy>,
-    /// Omit the eval framing, the overlay list, the staged-identifier sentences and the bootstrap
-    /// preamble (`run --neutral-prompt`). Default false keeps the prompt byte-identical.
+    /// Omit the eval framing, overlay list and staged identifier (`run --neutral-prompt`).
     pub neutral_prompt: bool,
 }
 
@@ -205,26 +204,10 @@ pub fn build_dispatch_task(opts: &DispatchTaskOpts) -> Result<DispatchTask, RunE
 
     let mut sections: Vec<String> = Vec::new();
     if let Some(boot) = &effective_bootstrap {
-        sections.push(if opts.neutral_prompt {
-            [
-                "<session-start-context>",
-                boot.trim(),
-                "</session-start-context>",
-                "",
-            ]
-            .join("\n")
-        } else {
-            [
-                "<session-start-context>",
-                "The following guidelines were loaded at session start by the slow-powers plugin",
-                "(equivalent to the SessionStart hook firing in a real user's environment):",
-                "",
-                boot.trim(),
-                "</session-start-context>",
-                "",
-            ]
-            .join("\n")
-        });
+        sections.push(format!(
+            "<session-start-context>\n{}\n</session-start-context>\n",
+            boot.trim()
+        ));
     }
     let available_skills_block = render_available_skills_block_for_harness(harness, &staged_skills);
     if !available_skills_block.is_empty() {
@@ -350,9 +333,7 @@ pub fn select_evals(
         .collect())
 }
 
-/// Remove the skill-under-test's "Active Skills Directory" entry (its bullet +
-/// indented continuation lines) from bootstrap content, leaving siblings and the
-/// heading intact.
+/// Drop bullets naming this skill in backticks together with indented continuations.
 pub fn redact_skill_from_bootstrap(content: &str, skill_name: &str) -> String {
     let bullet = Regex::new(r"^[*-]\s").unwrap();
     let indented = Regex::new(r"^\s+\S").unwrap();
@@ -376,16 +357,17 @@ pub fn redact_skill_from_bootstrap(content: &str, skill_name: &str) -> String {
     out.join("\n")
 }
 
+pub(super) const MISSING_DESCRIPTION: &str = "No description available.";
+
 /// Read the `description:` frontmatter value (unquoted) from a skill's
 /// `SKILL.md`, falling back to a placeholder.
 pub fn get_skill_description(skill_path: &Path) -> String {
-    const FALLBACK: &str = "No description available.";
     let Ok(content) = fs::read_to_string(skill_path) else {
-        return FALLBACK.to_string();
+        return MISSING_DESCRIPTION.to_string();
     };
     let re = Regex::new(r"description:\s*([^\n\r]+)").unwrap();
     let Some(caps) = re.captures(&content) else {
-        return FALLBACK.to_string();
+        return MISSING_DESCRIPTION.to_string();
     };
     let desc = caps[1].trim();
     let unquoted = if (desc.starts_with('"') && desc.ends_with('"'))

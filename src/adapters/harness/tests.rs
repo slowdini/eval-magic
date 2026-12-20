@@ -107,7 +107,7 @@ fn framework_ignore_paths_cover_the_staged_skills_the_guard_file_and_what_the_fr
             "/.eval-magic-outputs/".to_string(),
             "/tmp/".to_string(),
             "/.opencode/skills/".to_string(),
-            "/.opencode/plugins/slow-powers-eval-guard.js".to_string(),
+            "/.opencode/plugins/write-guard.js".to_string(),
         ]
     );
     assert_eq!(
@@ -302,7 +302,7 @@ fn guard_armed_message_is_harness_specific() {
         .guard_armed_message()
         .expect("opencode has a write guard");
     assert!(
-        opencode.contains(".opencode/plugins/slow-powers-eval-guard.js"),
+        opencode.contains(".opencode/plugins/write-guard.js"),
         "opencode banner names its plugin file: {opencode}"
     );
 }

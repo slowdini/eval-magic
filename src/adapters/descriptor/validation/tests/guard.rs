@@ -228,12 +228,12 @@ fn rejects_json_hooks_engine_with_a_plugin_file() {
 fn accepts_json_hooks_engine_with_custom_hooks_key() {
     let src = GUARDED.replace(
         "hooks_file = \".demo/hooks.json\"",
-        "hooks_file = \".demo/hooks.json\"\nhooks_key = \"slow-powers-eval-guard\"",
+        "hooks_file = \".demo/hooks.json\"\nhooks_key = \"write-guard\"",
     );
     let descriptor = load_descriptor(&src, "test.toml").expect("hooks_key should be valid");
     assert_eq!(
         descriptor.guard.unwrap().hooks_key.as_deref(),
-        Some("slow-powers-eval-guard")
+        Some("write-guard")
     );
 }
 
@@ -241,7 +241,7 @@ fn accepts_json_hooks_engine_with_custom_hooks_key() {
 fn rejects_plugin_engine_with_hooks_key() {
     let src = PLUGIN_GUARDED.replace(
         "engine = \"opencode-plugin\"",
-        "engine = \"opencode-plugin\"\nhooks_key = \"slow-powers-eval-guard\"",
+        "engine = \"opencode-plugin\"\nhooks_key = \"write-guard\"",
     );
     let err = err_of(&src);
     assert!(err.contains("hooks_key"), "{err}");

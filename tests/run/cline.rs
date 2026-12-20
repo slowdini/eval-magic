@@ -155,13 +155,13 @@ fn cline_default_run_auto_arms_guard() {
         "the run plan reports the armed guard: {stdout}"
     );
     assert!(
-        stdout.contains(".cline/plugins/slow-powers-eval-guard/index.js"),
+        stdout.contains(".cline/plugins/write-guard/index.js"),
         "the armed banner names the plugin file: {stdout}"
     );
 
     assert!(
         cli_env_dir(&cwd, "g1", "with_skill")
-            .join(".cline/plugins/slow-powers-eval-guard/index.js")
+            .join(".cline/plugins/write-guard/index.js")
             .exists(),
         "cline guard plugin staged in the env"
     );

@@ -86,10 +86,10 @@ flag = "-m"
 # guard-attributed denial. All 3.0.53 spike-verified: docs/cline-notes.md.
 [guard]
 engine = "cline-plugin"
-plugin_file = ".cline/plugins/slow-powers-eval-guard/index.js"
+plugin_file = ".cline/plugins/write-guard/index.js"
 verdict_template = '{"decision":"block","reason":"{reason}"}'
 armed_message = '''
-🛡 Write guard armed: a project plugin is staged in .cline/plugins/slow-powers-eval-guard/index.js
+🛡 Write guard armed: a project plugin is staged in .cline/plugins/write-guard/index.js
    and will block writes/installs outside the eval sandbox during Cline dispatches.
    Each `cline` dispatch auto-loads the plugin from the env's .cline/plugins directory.
    It auto-expires in 6h and is removed on the next run; to remove it now:

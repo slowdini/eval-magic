@@ -1,4 +1,4 @@
-// slow-powers eval write guard — staged by `eval-magic` into this env's
+// Project write guard — staged by `eval-magic` into this env's
 // project plugins; removed by `eval-magic teardown-guard` (or the next run).
 // Do not edit: re-staging overwrites, and teardown restores the original.
 //
@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 const EXE = {exe};
 const MARKER = {marker};
 
-export const SlowPowersEvalGuard = async () => {
+export const WriteGuard = async () => {
   return {
     "tool.execute.before": async (input, output) => {
       const payload = JSON.stringify({

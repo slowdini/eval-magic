@@ -389,3 +389,21 @@ fn opencode_real_name_that_breaks_the_naming_rule_is_rejected() {
     assert!(msg.contains("OpenCode"), "{msg}");
     assert!(!tmp.path().join(".opencode/skills").exists());
 }
+
+#[test]
+fn missing_frontmatter_uses_the_inventory_description_fallback() {
+    let tmp = TempDir::new().unwrap();
+    stage_skill_for_harness(&StageSkillOpts {
+        content: "Check widgets.",
+        slug: "widget-audit",
+        repo_root: tmp.path(),
+        harness: Harness::resolve("codex").unwrap(),
+        ..Default::default()
+    })
+    .unwrap();
+    let staged = read(&tmp.path().join(".agents/skills/widget-audit/SKILL.md"));
+    assert_eq!(
+        staged,
+        "---\nname: widget-audit\ndescription: No description available.\n---\n\nCheck widgets."
+    );
+}

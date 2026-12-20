@@ -138,7 +138,7 @@ fn antigravity_guard_installs_evaluates_tool_call_and_tears_down_cleanly() {
     let env_dir = cli_env_dir(&cwd, "g1", "with_skill");
     let hooks_path = env_dir.join(".agents/hooks.json");
     let hooks = read_json(&hooks_path);
-    assert!(hooks.get("slow-powers-eval-guard").is_some(), "{hooks}");
+    assert!(hooks.get("write-guard").is_some(), "{hooks}");
 
     let marker_path = env_dir.join(".agents/skills/.write-guard.json");
     assert!(

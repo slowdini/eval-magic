@@ -272,6 +272,12 @@ eval does not need every operation a tool exposes.
 
 ## Check guards left by retained iterations
 
+OpenCode loads `.opencode/plugins/write-guard.js`, Cline loads
+`.cline/plugins/write-guard/index.js` and Antigravity uses the `write-guard` group in
+`.agents/hooks.json`. Teardown also recognizes the previous built-in plugin paths for
+OpenCode and Cline. Keep the prepared descriptor and restoration manifest intact so
+teardown can restore the original file at the path used during preparation.
+
 Stop an iteration before running `teardown --iteration N` to disarm its task environments and
 restore staging. Without `--iteration`, teardown selects the latest iteration and may reclaim
 idle workspace artifacts. Keep preparation and a default workspace sweep from running together.

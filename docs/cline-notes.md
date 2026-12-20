@@ -63,7 +63,7 @@ the descriptor references. "Probe capture" refers to the observed dispatches des
 | Parser denial recognition | `content_end` error payloads carrying the guard `eval guard: ` prefix (verbatim) or the runtime's `Tool … is disabled by policy` / `was not approved` / `was blocked by a runtime hook` wordings | guard-spike capture for the shape; the policy wordings are the runtime's fixed strings in the 3.0.53 binary |
 | Parser summary fields | final text + token totals (cache reads subtracted, codex accounting) + the `usage` breakdown (`inputTokens` minus `cacheReadTokens` clamped at 0, `cacheWriteTokens`, `cacheReadTokens`, `outputTokens`, `totalCost`, all from `run_result.usage`, not `aggregateUsage`; whether `inputTokens` already includes `cacheWriteTokens` is unverified, so `input_tokens` may overstate uncached input by the cache-write count) + `durationMs` from the terminal `run_result`; assistant messages from `content_end` text blocks (complete, ordered; `content_start` text chunks are streaming partials) | 3.0.52 + 3.0.53 probe captures |
 | `model.flag` | `-m` | `cline --help`: `-m, --model <model-id>` |
-| `guard.engine` / `plugin_file` | `cline-plugin` / `.cline/plugins/slow-powers-eval-guard/index.js` | 3.0.53 spike: project plugin *dirs* auto-load from `.cline/plugins/` in headless one-shot dispatches (a bare `index.js` needs no package.json; a loose `.js` at the plugins root is ignored) |
+| `guard.engine` / `plugin_file` | `cline-plugin` / `.cline/plugins/write-guard/index.js` | 3.0.53 spike: project plugin *dirs* auto-load from `.cline/plugins/` in headless one-shot dispatches (a bare `index.js` needs no package.json; a loose `.js` at the plugins root is ignored) |
 | `guard.verdict_template` | `{"decision":"block","reason":"{reason}"}` | same shape as the other engines; the staged plugin parses `reason` and returns it as `{skip: true, reason}` — 3.0.53 spike: the reason reaches the stream as the `content_end` `{"error"}` payload |
 | `guard.armed_message` | see descriptor | prose authored for eval-magic output (same structure as the other built-ins) |
 | Plugin hook contract | `beforeTool({snapshot, tool, toolCall, input})`; block with `{skip: true, reason}`; 3000ms default hook budget (plugin spawns with a 2s timeout so a hung arbiter fails open); `spawnSync` works from the plugin sandbox | 3.0.53 spike capture + the binary's runtime hook loop; the docs' `tool_call_before`/`fail_closed` vocabulary lags the binary |
@@ -161,7 +161,7 @@ the descriptor references. "Probe capture" refers to the observed dispatches des
 - **No native conversation resume**: no `[conversation]`, so scripted `turns` and responder evals
   are rejected.
 - **Write guard** (`cline-plugin` engine): `run` auto-arms a staged project plugin at
-  `.cline/plugins/slow-powers-eval-guard/index.js` whose `beforeTool` hook forwards every tool
+  `.cline/plugins/write-guard/index.js` whose `beforeTool` hook forwards every tool
   call to `eval-magic guard-hook --harness cline` (`run_commands`' `commands` array joined into
   one `command` string for the shared arbiter) and returns `{skip: true, reason}` on deny.
   The shared cwd-aware policy allows ordinary installs, builds, tests, and in-place edits inside
@@ -193,7 +193,7 @@ contribution (see docs/progressive-enhancements.md "Guardrails"), in leverage or
    `.cline/skills` is read only at the dispatch cwd (no ancestor walk), so the preflight scans
    no project roots.
 3. ~~**Write guard engine arm** (`cline-plugin`)~~ — **landed**: `GuardEngine::ClinePlugin` +
-   `harnesses/cline-guard-plugin.js` staged at `.cline/plugins/slow-powers-eval-guard/index.js`.
+   `harnesses/cline-guard-plugin.js` staged at `.cline/plugins/write-guard/index.js`.
    Every ticket open item was spike-verified on 3.0.53 (see "What's wired"): headless project
    plugin auto-load, the `{skip, reason}` deny contract, the `{"error"}` stream shape (which the
    `cline-json` parser reads as a guard-attributed denial), and `spawnSync` from the plugin

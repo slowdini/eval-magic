@@ -84,7 +84,7 @@ fn cline_plugin_path(stage_root: &Path) -> PathBuf {
     stage_root
         .join(".cline")
         .join("plugins")
-        .join("slow-powers-eval-guard")
+        .join("write-guard")
         .join("index.js")
 }
 
@@ -101,7 +101,7 @@ fn expected_cline_plugin(marker_path: &Path) -> String {
 /// `{exe}`/`{marker}` substituted as JSON string literals. Written out here
 /// in full so any template edit forces a reviewed re-pin — the file is the
 /// on-disk contract armed envs run.
-const EXPECTED_CLINE_PLUGIN_TEMPLATE: &str = r#"// slow-powers eval write guard — staged by `eval-magic` into this env's
+const EXPECTED_CLINE_PLUGIN_TEMPLATE: &str = r#"// Project write guard — staged by `eval-magic` into this env's
 // project plugins; removed by `eval-magic teardown-guard` (or the next run).
 // Do not edit: re-staging overwrites, and teardown restores the original.
 //
@@ -117,8 +117,8 @@ const MARKER = {marker};
 // Cline's plugin hook surface (3.0.53): the runtime calls `beforeTool` with
 // {snapshot, tool, toolCall, input}; returning {skip: true, reason} blocks
 // the call and the reason reaches the agent (and the transcript).
-const SlowPowersEvalGuard = {
-  name: "slow-powers-eval-guard",
+const WriteGuard = {
+  name: "write-guard",
   manifest: { capabilities: ["hooks"] },
   hooks: {
     beforeTool(context) {
@@ -158,7 +158,7 @@ const SlowPowersEvalGuard = {
   },
 };
 
-export default SlowPowersEvalGuard;
+export default WriteGuard;
 "#;
 
 #[test]
@@ -203,7 +203,7 @@ fn cline_teardown_removes_the_plugin_and_prunes_the_plugin_dir() {
         !c.stage_root
             .join(".cline")
             .join("plugins")
-            .join("slow-powers-eval-guard")
+            .join("write-guard")
             .exists(),
         "the dir created for the plugin alone is pruned"
     );
@@ -222,7 +222,7 @@ fn cline_teardown_restores_a_pre_existing_plugin_verbatim() {
         .stage_root
         .join(".cline")
         .join("plugins")
-        .join("slow-powers-eval-guard");
+        .join("write-guard");
     fs::create_dir_all(&plugin_dir).unwrap();
     let original = "// the user's own plugin\nexport default {};\n";
     fs::write(cline_plugin_path(&c.stage_root), original).unwrap();
@@ -231,7 +231,7 @@ fn cline_teardown_restores_a_pre_existing_plugin_verbatim() {
     assert!(
         fs::read_to_string(cline_plugin_path(&c.stage_root))
             .unwrap()
-            .contains("SlowPowersEvalGuard")
+            .contains("WriteGuard")
     );
 
     teardown_guard(&c.stage_root);

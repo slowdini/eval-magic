@@ -31,6 +31,10 @@ use super::{GuardMarker, guard::read_marker, marker_is_armed};
 pub const GUARD_MARKER: &str = ".write-guard.json";
 /// Manifest recording what install changed, so teardown can restore it.
 pub const GUARD_MANIFEST: &str = ".write-guard-manifest.json";
+// Restoration only. New installs take their destinations from the descriptors.
+pub(crate) const LEGACY_CLINE_PLUGIN: &str = ".cline/plugins/slow-powers-eval-guard/index.js";
+pub(crate) const LEGACY_OPENCODE_PLUGIN: &str = ".opencode/plugins/slow-powers-eval-guard.js";
+
 /// Per-task raw denial log directory, relative to the guarded eval root.
 pub(crate) const GUARD_DENIALS_DIR: &str = ".eval-magic-outputs";
 /// Per-task raw denial log filename.
@@ -143,7 +147,7 @@ pub fn teardown_guard(stage_root: &Path) -> bool {
         // A harness without a skills dir cannot host a guard (descriptor
         // validation rejects the combination), so there is nothing to sweep.
         if let Some(skills_dir) = adapter.skills_dir(stage_root) {
-            torn |= teardown_guard_from_skills_dir(&skills_dir, false).unwrap_or(false);
+            torn |= teardown_guard_from_skills_dir(stage_root, &skills_dir, false).unwrap_or(false);
         }
         if let Some(hook_dir) = adapter.guard_hook_cleanup_dir(stage_root) {
             let _ = prune_if_empty(&hook_dir);
@@ -187,7 +191,7 @@ impl GuardDiskState {
 }
 
 pub(crate) fn guard_disk_state(stage_root: &Path, now_ms: i64) -> GuardDiskState {
-    scan_guard(stage_root, now_ms).0
+    scan_guard(stage_root, now_ms, None).0
 }
 
 fn guard_skills_dirs(root: &Path) -> BTreeSet<PathBuf> {
@@ -196,7 +200,11 @@ fn guard_skills_dirs(root: &Path) -> BTreeSet<PathBuf> {
         .collect()
 }
 
-fn scan_guard(root: &Path, now_ms: i64) -> (GuardDiskState, Vec<String>) {
+fn scan_guard(
+    root: &Path,
+    now_ms: i64,
+    plugin_file: Option<&str>,
+) -> (GuardDiskState, Vec<String>) {
     let mut state = GuardDiskState::default();
     let mut unsafe_paths = Vec::new();
     for dir in guard_skills_dirs(root) {
@@ -248,6 +256,11 @@ fn scan_guard(root: &Path, now_ms: i64) -> (GuardDiskState, Vec<String>) {
                 let parsed = (|| -> anyhow::Result<()> {
                     let record: GuardManifest = serde_json::from_slice(&fs::read(&manifest)?)?;
                     let settings = Path::new(&record.settings_path);
+                    if let Some(plugin) = plugin_file
+                        && settings != root.join(plugin)
+                    {
+                        anyhow::bail!("guard plugin path differs from the prepared descriptor");
+                    }
                     if Path::new(&record.marker_path) != marker
                         || settings == marker
                         || settings == manifest
@@ -277,8 +290,12 @@ fn scan_guard(root: &Path, now_ms: i64) -> (GuardDiskState, Vec<String>) {
     (state, unsafe_paths)
 }
 
-pub(crate) fn teardown_guard_checked(root: &Path, now_ms: i64) -> anyhow::Result<bool> {
-    let (before, unsafe_paths) = scan_guard(root, now_ms);
+pub(crate) fn teardown_guard_checked(
+    root: &Path,
+    now_ms: i64,
+    plugin_file: Option<&str>,
+) -> anyhow::Result<bool> {
+    let (before, unsafe_paths) = scan_guard(root, now_ms, plugin_file);
     if !unsafe_paths.is_empty() {
         anyhow::bail!("{}", unsafe_paths.join(", "));
     }
@@ -292,7 +309,7 @@ pub(crate) fn teardown_guard_checked(root: &Path, now_ms: i64) -> anyhow::Result
         checked_path(root, dir, true)?;
     }
     for dir in guard_skills_dirs(root) {
-        teardown_guard_from_skills_dir(&dir, true)
+        teardown_guard_from_skills_dir(root, &dir, true)
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dir.display())))?;
     }
     for dir in hook_dirs {
@@ -308,7 +325,11 @@ pub(crate) fn teardown_guard_checked(root: &Path, now_ms: i64) -> anyhow::Result
     Ok(true)
 }
 
-fn teardown_guard_from_skills_dir(skills_dir: &Path, checked: bool) -> io::Result<bool> {
+fn teardown_guard_from_skills_dir(
+    root: &Path,
+    skills_dir: &Path,
+    checked: bool,
+) -> io::Result<bool> {
     let manifest_path = skills_dir.join(GUARD_MANIFEST);
     let marker_path = skills_dir.join(GUARD_MARKER);
     let manifest_text = match fs::read_to_string(&manifest_path) {
@@ -334,10 +355,32 @@ fn teardown_guard_from_skills_dir(skills_dir: &Path, checked: bool) -> io::Resul
             return Ok(true);
         }
     };
+    let settings = Path::new(&manifest.settings_path);
+    if !checked
+        && [LEGACY_OPENCODE_PLUGIN, LEGACY_CLINE_PLUGIN]
+            .iter()
+            .any(|file| settings.ends_with(file))
+    {
+        if settings != root.join(LEGACY_CLINE_PLUGIN)
+            && settings != root.join(LEGACY_OPENCODE_PLUGIN)
+        {
+            return Err(io::Error::other("unexpected legacy guard plugin path"));
+        }
+        checked_path(root, settings, false)?;
+    }
     let restored = match (manifest.settings_existed, &manifest.settings_backup) {
         (true, Some(backup)) => fs::write(&manifest.settings_path, backup),
         _ => remove_guard_file(Path::new(&manifest.settings_path)).map(|_| ()),
     };
+    // Cline plugins own a directory per plugin. The descriptor now points
+    // to a different directory, so ordinary hook pruning misses this one.
+    if restored.is_ok()
+        && !manifest.settings_existed
+        && settings == root.join(LEGACY_CLINE_PLUGIN)
+        && let Some(parent) = settings.parent()
+    {
+        prune_if_empty(parent)?;
+    }
     if checked {
         restored?;
         remove_guard_file(Path::new(&manifest.marker_path))?;
@@ -554,7 +597,7 @@ mod tests {
   "custom": {{
     "PreToolUse": []
   }},
-  "slow-powers-eval-guard": {{
+  "write-guard": {{
     "PreToolUse": [
       {{
         "matcher": "edit_file|multi_replace_file_content|notebook_edit|replace_file_content|run_command|write_file|write_to_file",

@@ -66,7 +66,7 @@ rules (a regex + length cap) — is the descriptor file `harnesses/opencode.toml
 - **Conversation resume:** scripted follow-ups use
   `opencode run --dir <eval-root> --session <SESSION_ID>`; `sessionID` on the JSON event envelope
   supplies and verifies the native id. Verified against `opencode run --help` on 2026-07-24.
-- **Write guard:** a project plugin staged at `.opencode/plugins/slow-powers-eval-guard.js` —
+- **Write guard:** a project plugin staged at `.opencode/plugins/write-guard.js` —
   see "Write guard" below.
 - **Plan mode:** `[plan_mode]` maps the planning phase to `--agent plan` and act mode to
   `--agent build --auto` — see "Plan mode" below.
@@ -90,7 +90,7 @@ bug (free model `opencode/nemotron-3.5-lightning-free`):
 ## Write guard
 
 A guarded run (the guard auto-arms; `--guard`/`--no-guard` make it explicit) stages a project
-plugin at `.opencode/plugins/slow-powers-eval-guard.js` from the embedded template
+plugin at `.opencode/plugins/write-guard.js` from the embedded template
 `harnesses/opencode-guard-plugin.js` (`{exe}`/`{marker}` substituted as JSON string literals).
 OpenCode auto-loads project plugins by directory convention — no trust prompt, no dispatch flag
 (in contrast to codex's `--dangerously-bypass-hook-trust`). The plugin's `tool.execute.before`

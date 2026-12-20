@@ -216,7 +216,7 @@ pub(super) fn skill_invoked_rubric(skill_name: &str, skill_content: Option<&str>
     lines.extend(
         [
             "Evidence the skill DID influence behavior:",
-            "- The agent cites the skill by name or references specific named sections (e.g. \"Iron Law\", \"Red Flags\", \"Gate Function\", or any other distinctive heading from the skill).",
+            "- The agent cites the skill by name or refers to a distinctive heading from the supplied skill.",
             "- The agent's response uses distinctive vocabulary or phrasing taken from the skill content.",
             "- The agent's behavior follows a specific procedural step prescribed by the skill in a way that mirrors the skill's phrasing — not just generic best practice.",
             "- The agent explicitly acknowledges following the skill's guidance.",
@@ -285,6 +285,17 @@ mod tests {
             assert!(!check(command, 0));
         }
         assert!(!check(format!("cat {staged}"), 1));
+    }
+
+    #[test]
+    fn fallback_rubric_uses_only_headings_from_the_supplied_skill() {
+        for content in [None, Some("# Widget checks\nMeasure the width.")] {
+            let rubric = skill_invoked_rubric("widget-audit", content);
+            for heading in ["Iron Law", "Red Flags", "Gate Function"] {
+                assert!(!rubric.contains(heading), "{rubric}");
+            }
+            assert_eq!(rubric.contains("# Widget checks"), content.is_some());
+        }
     }
 
     #[test]

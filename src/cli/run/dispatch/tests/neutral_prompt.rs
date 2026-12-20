@@ -77,7 +77,7 @@ fn default_prompt_still_carries_framing_overlay_list_and_identifier() {
         "Codebase overlay files:\n  - src/a.rs",
         "registered under the identifier",
         "read the skill from",
-        "loaded at session start by the slow-powers plugin",
+        "<session-start-context>\nBOOT\n</session-start-context>",
     ] {
         assert!(
             prompt.contains(kept),

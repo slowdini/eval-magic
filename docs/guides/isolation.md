@@ -423,7 +423,8 @@ treatment`, described next.
 ## Session-start context and its scope
 
 `eval-magic run --bootstrap <file>` inlines a Markdown file at the top of a dispatch prompt,
-inside a `<session-start-context>` block, standing in for what a SessionStart hook would inject.
+inside a `<session-start-context>` block. Both prompt styles use the same wrapper.
+Any attribution to a plugin must come from the file itself.
 By default (`--bootstrap-scope all`) every condition receives it. A condition that does not load
 the treatment receives a copy with each treatment skill's bullet removed (a line such as
 ``* **`my-skill`**`` and its indented continuation lines); any other text about the treatment
@@ -482,8 +483,7 @@ its `SKILL.md` is. `eval-magic run --neutral-prompt` removes that text:
   environment, so the eval's `prompt` must name any file the agent needs;
 - the `No skill is loaded.` line a skill-free arm carries when it has neither an inventory nor
   a `--bootstrap` file;
-- the sentences that name the staged identifier and the fallback path to the staged `SKILL.md`;
-- the lines that introduce `--bootstrap` content, which stays inside `<session-start-context>`.
+- the sentences that name the staged identifier and the fallback path to the staged `SKILL.md`.
 
 So that the harness resolves the skill without being told an identifier, every skill under test
 is staged under its real name (for example `.claude/skills/my-skill/`) instead of the
