@@ -204,10 +204,9 @@ pub(crate) struct RunArgs {
     /// Omits, in both arms: the "single test case for a skill evaluation framework" opener, the
     /// `Codebase overlay files:` list (the files are still placed in the environment, so the eval's
     /// `prompt` must name any file the agent needs), the `No skill is loaded.` line a skill-free
-    /// arm carries when it has neither an inventory nor a `--bootstrap` file, and the sentences
-    /// that introduce `--bootstrap` content (the content itself stays inside
-    /// `<session-start-context>`). In the treatment arm it also omits the sentence naming the
-    /// staged identifier and the fallback path to the staged SKILL.md; to make that safe it stages
+    /// arm carries when it has neither an inventory nor a `--bootstrap` file. Both prompt styles
+    /// wrap bootstrap content in `<session-start-context>`. The treatment arm also omits the
+    /// staged identifier and fallback path to SKILL.md. To make that safe, the runner stages
     /// every skill under test under its real name (`.claude/skills/<name>/`) instead of the
     /// generated identifier, so the harness's own skill listing, the prompt's inventory and
     /// the Skill tool agree. The subject still appears in the available-skills inventory: that is

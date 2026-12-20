@@ -123,6 +123,13 @@ fn default_scope_reaches_both_arms_and_is_recorded_as_all() {
     for condition in ["with_skill", "without_skill"] {
         let prompt = prompt_for(&cwd, condition);
         assert!(
+            prompt.starts_with(&format!(
+                "<session-start-context>\n{}</session-start-context>",
+                BOOTSTRAP
+            )),
+            "{prompt}"
+        );
+        assert!(
             prompt.contains("PLUGIN-SESSION-START"),
             "{condition}: {prompt}"
         );
@@ -179,6 +186,13 @@ fn treatment_scope_reaches_both_arms_in_revision_mode() {
 
     for condition in ["old_skill", "new_skill"] {
         let prompt = prompt_for(&cwd, condition);
+        assert!(
+            prompt.starts_with(&format!(
+                "<session-start-context>\n{}</session-start-context>",
+                BOOTSTRAP
+            )),
+            "{prompt}"
+        );
         assert!(
             prompt.contains("PLUGIN-SESSION-START"),
             "{condition}: {prompt}"
@@ -242,4 +256,21 @@ fn treatment_scope_with_no_stage_reaches_only_the_inlined_treatment() {
     let control = prompt_for(&cwd, "without_skill");
     assert!(!control.contains("<session-start-context>"), "{control}");
     assert!(control.contains("No skill is loaded"), "{control}");
+}
+
+#[test]
+fn bootstrap_keeps_the_authors_plugin_name_without_inventing_one() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skills, cwd, bootstrap) = prepare(tmp.path(), json!("mr-review"));
+    fs::write(&bootstrap, "Use slow-powers here.").unwrap();
+    run(&cwd, &skills, &["--bootstrap", bootstrap.to_str().unwrap()]).success();
+    for arm in ["with_skill", "without_skill"] {
+        let prompt = prompt_for(&cwd, arm);
+        assert!(
+            prompt.starts_with(
+                "<session-start-context>\nUse slow-powers here.\n</session-start-context>"
+            ),
+            "{prompt}"
+        );
+    }
 }

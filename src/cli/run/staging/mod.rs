@@ -22,6 +22,7 @@ use crate::sandbox::{GUARD_MANIFEST, GUARD_MARKER};
 use crate::workspace::SNAPSHOT_META;
 
 use super::RunError;
+use super::dispatch::MISSING_DESCRIPTION;
 use crate::core::fs::{checked_path, copy_entry_materialized, write_json};
 
 mod codebase;
@@ -124,7 +125,7 @@ fn is_harness_config_dir(name: &str) -> bool {
 /// declared name matches its staged slug.
 fn rewrite_frontmatter_name(content: &str, name: &str) -> String {
     if !content.starts_with("---") {
-        return format!("---\nname: {name}\ndescription: Staged eval skill.\n---\n\n{content}");
+        return format!("---\nname: {name}\ndescription: {MISSING_DESCRIPTION}\n---\n\n{content}");
     }
     let end = content[3..].find("\n---").map(|i| i + 3);
     let Some(end) = end else {
