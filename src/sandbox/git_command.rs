@@ -7,13 +7,10 @@ use crate::core::fs::artifact_path;
 
 use super::mutation_targets::target_denial;
 use super::policy::{BashClassification, is_under_any, resolve_path};
-use super::shell_targets::{ShellToken, ShellWord, lex_shell};
+use super::shell_targets::{ShellWord, lex_shell};
 
 fn is_git_command(word: &ShellWord) -> bool {
-    Path::new(&word.value)
-        .file_name()
-        .is_some_and(|name| name == "git")
-        && !word.dynamic
+    word.executable_name() == Some("git")
 }
 
 fn git_denial(reason: &'static str, resolved_targets: Vec<String>) -> Option<BashClassification> {
@@ -311,22 +308,9 @@ pub(super) fn classify_git_commands(
     invocation_cwd: &Path,
 ) -> Option<BashClassification> {
     let lexed = lex_shell(command);
-    let mut segment = Vec::new();
-    for token in &lexed.tokens {
-        match token {
-            ShellToken::Word(word) => segment.push(word),
-            ShellToken::Pipe | ShellToken::Separator => {
-                if let Some(denial) =
-                    classify_git_segment(&segment, lexed.malformed, allowed_roots, invocation_cwd)
-                {
-                    return Some(denial);
-                }
-                segment.clear();
-            }
-            ShellToken::OutputRedirect | ShellToken::FdDuplicate | ShellToken::InputRedirect => {}
-        }
-    }
-    classify_git_segment(&segment, lexed.malformed, allowed_roots, invocation_cwd)
+    lexed.command_segments().find_map(|words| {
+        classify_git_segment(&words, lexed.malformed, allowed_roots, invocation_cwd)
+    })
 }
 
 #[cfg(test)]
@@ -405,6 +389,7 @@ mod tests {
         for command in [
             "git worktree move wt-x ../out",
             "git worktree move wt-x /elsewhere/out",
+            "git worktree move wt-x /elsewhere/out 2>tmp/log",
             "git worktree move --force wt-x ../out",
             "git worktree move -- wt-x ../out",
             "git worktree move wt-x \"$DIR/out\"",

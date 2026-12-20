@@ -49,15 +49,18 @@ pub fn clear_git_environment(command: &mut Command) {
     }
 }
 
+pub(crate) fn is_portable_env_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
+        && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+}
+
 /// Validate one environment override that must work in both a POSIX-shell
 /// recipe and a directly spawned scripted round.
 pub(crate) fn validate_agent_environment_entry(name: &str, value: &str) -> Result<(), String> {
-    let mut chars = name.chars();
-    let portable_name = chars
-        .next()
-        .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
-        && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric());
-    if !portable_name {
+    if !is_portable_env_name(name) {
         return Err(format!(
             "agent environment variable name {name:?} must match [A-Za-z_][A-Za-z0-9_]*"
         ));

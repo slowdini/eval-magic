@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use super::{
     DynamicKind, DynamicPrefix, ShellToken, ShellWord, is_leading_reserved_word, lex_shell,
 };
@@ -14,17 +12,10 @@ pub(crate) fn command_reads_literal_path(
     read_commands: &[String],
 ) -> bool {
     fn segment_reads(words: &[ShellWord], expected: &str, read_commands: &[String]) -> bool {
-        let Some(command_index) = words.iter().position(|word| !is_assignment(word)) else {
+        let Some(command_index) = words.iter().position(|word| !word.is_assignment()) else {
             return false;
         };
-        let command = &words[command_index];
-        if command.dynamic {
-            return false;
-        }
-        let Some(name) = Path::new(&command.value)
-            .file_name()
-            .and_then(|name| name.to_str())
-        else {
+        let Some(name) = words[command_index].executable_name() else {
             return false;
         };
         read_commands.iter().any(|allowed| allowed == name)
@@ -67,21 +58,9 @@ pub(crate) fn command_reads_literal_path(
     scan(command, &expected, read_commands, 0)
 }
 
-fn is_assignment(word: &ShellWord) -> bool {
-    !word.dynamic
-        && word
-            .value
-            .split_once('=')
-            .is_some_and(|(name, _)| !name.is_empty() && !name.contains('/'))
-}
-
 fn literal_wrapper_script(words: &[ShellWord]) -> Option<&str> {
-    let command_index = words.iter().position(|word| !is_assignment(word))?;
-    let command = &words[command_index];
-    if command.dynamic {
-        return None;
-    }
-    let name = Path::new(&command.value).file_name()?.to_str()?;
+    let command_index = words.iter().position(|word| !word.is_assignment())?;
+    let name = words[command_index].executable_name()?;
     if !matches!(name, "sh" | "bash" | "dash" | "ksh" | "zsh") {
         return None;
     }
@@ -171,18 +150,11 @@ fn segment_reads_staged(words: &[ShellWord], staged: &str) -> bool {
     let skippable = |word: &ShellWord| is_leading_reserved_word(word) && word.value != "!";
     let Some(command_index) = words
         .iter()
-        .position(|word| !is_assignment(word) && !skippable(word))
+        .position(|word| !word.is_assignment() && !skippable(word))
     else {
         return false;
     };
-    let command = &words[command_index];
-    if command.dynamic {
-        return false;
-    }
-    let Some(name) = Path::new(&command.value)
-        .file_name()
-        .and_then(|name| name.to_str())
-    else {
+    let Some(name) = words[command_index].executable_name() else {
         return false;
     };
     STAGED_READ_COMMANDS.contains(&name)
@@ -272,6 +244,29 @@ mod tests {
     #[test]
     fn staged_read_matches_inside_a_shell_wrapper() {
         assert!(reads(&format!("bash -lc \"cat {REL}\"")));
+    }
+
+    #[test]
+    fn assignment_values_leave_literal_read_evidence_intact() {
+        let readers = ["cat".to_string()];
+        for command in [
+            format!(r#"HOME="$PWD/tmp" cat {STAGED}"#),
+            format!("MODE=ci LANG=$LOCALE bash -lc 'cat {STAGED}'"),
+        ] {
+            assert!(reads(&command), "{command}");
+            assert!(
+                command_reads_literal_path(&command, STAGED, &readers),
+                "{command}"
+            );
+        }
+        for prefix in ["1BAD=x", "not-a-name=1", "$NAME=x", "X$NAME=y", "bin/cat=x"] {
+            let command = format!("{prefix} cat {STAGED}");
+            assert!(!reads(&command), "{command}");
+            assert!(
+                !command_reads_literal_path(&command, STAGED, &readers),
+                "{command}"
+            );
+        }
     }
 
     #[test]

@@ -50,7 +50,7 @@ read-only `sed` (such as `sed -n`) is not a recognized mutation.
 After those checks, the command policy handles recognized development mutations. A recognized
 command that has no matching allowance is blocked. A tool claimed by `allow_commands` also has its
 other subcommands blocked. Commands that neither the containment classifier nor the command policy
-recognizes remain best-effort allowed and are inspected by `detect-stray-writes` after the run.
+recognizes can run. The post-run audit uses the same shell classifier and can miss the same commands.
 
 The guard governs the agent's tool calls from dispatch on. An eval's `setup` and `baseline_check` are
 run by `eval-magic run` itself, outside the guard, with the operator's own environment, so neither
@@ -115,12 +115,19 @@ The `guard` object accepts three arrays:
 - `profiles` contains packaged profile IDs. Profile commands are added to `allow_commands`.
 
 Command rules cannot contain pipes, separators, redirects, variable expansions, or command
-substitutions. Eval validation rejects those shapes. Matching normalizes an executable path to its
+substitutions. Eval validation also checks these restrictions inside literal shell scripts passed
+with `-c` or a flag cluster such as `-lc`. Matching normalizes an executable path to its
 basename, skips leading environment assignments and shell reserved words, and understands the `env`,
 `command`, `exec`, `nice`, and `timeout` wrappers. A literal command passed to `sh`, `bash`, `dash`,
 `ksh`, or `zsh` with `-c`, or with a flag cluster that contains `c` such as `-lc`, is matched
 recursively. Commands inside an unquoted `( … )` group or `$( … )` substitution are matched as
 segments of their own. Every segment of a compound command must be allowed independently.
+
+The guard can identify a command even when a leading assignment has a variable or glob in its
+value. With only `npx --version` allowed for `npx`, both `HOME="$PWD/tmp/home" npx --version` and
+`env HOME="$PWD/tmp/home" npx --version` match. Other `npx` subcommands still need an allowance.
+The guard checks output redirects separately from command arguments. For example, in
+`cp src dst 2>tmp/log` it checks both `dst` and `tmp/log` against the task environment.
 
 For example, this policy permits the listed Next.js lifecycle scripts but claims no other npm
 subcommands:
@@ -263,8 +270,8 @@ with those tokens, so `npm run` allows `npm run <anything>`.
 The scanner is not a shell parser. It reads unquoted `( … )` groups and `$( … )` bodies, and it
 unwraps a shell run with `-c` or a flag cluster that contains `c`. It does not read a substitution
 inside double quotes or backticks, a script file, or a shell started with an option that takes an
-argument before `-c` (`bash -o pipefail -c`). `detect-stray-writes` audits what it cannot read after
-the run.
+argument before `-c` (`bash -o pipefail -c`). Neither the guard nor `detect-stray-writes` expands
+variables to identify an executable. Use literal executable names for predictable matching.
 
 The command policy is not a complete shell sandbox. Keep task environments isolated, inspect guard
 denials and stray-write findings during ingest, and use narrow `allow_commands` entries when the

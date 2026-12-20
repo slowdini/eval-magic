@@ -5,7 +5,8 @@ use std::path::Path;
 use crate::core::GuardPolicyConfig;
 
 use super::policy::BashClassification;
-use super::shell_targets::{ShellToken, ShellWord, is_leading_reserved_word, lex_shell};
+use super::shell_targets::{ShellToken, ShellWord, lex_shell};
+use super::wrappers::{WrapperScope, executable_index};
 
 pub(super) const COMMAND_POLICY_REASON: &str = "command not allowed by eval guard policy";
 
@@ -27,72 +28,17 @@ pub(crate) fn validate_policy_syntax(policy: &GuardPolicyConfig) -> Result<(), S
         }
     }
     for rule in &policy.allow_commands {
-        let lexed = lex_shell(rule);
-        if lexed.malformed
-            || lexed.tokens.is_empty()
-            || lexed
-                .tokens
-                .iter()
-                .any(|token| !matches!(token, ShellToken::Word(word) if !word.dynamic))
-        {
-            return Err(format!(
-                "allow_commands entry {rule:?} must be one literal shell command without operators, redirects, or expansions"
-            ));
-        }
-        let words: Vec<ShellWord> = lexed
-            .tokens
-            .into_iter()
-            .filter_map(|token| match token {
-                ShellToken::Word(word) => Some(word),
-                _ => None,
-            })
-            .collect();
-        if words.first().is_some_and(is_assignment) || normalized_words(&words).is_none() {
-            return Err(format!(
-                "allow_commands entry {rule:?} must begin with a literal executable"
-            ));
-        }
+        parsed_rule(rule).map_err(|reason| format!("allow_commands entry {rule:?} {reason}"))?;
     }
     Ok(())
 }
 
-fn executable_name(word: &ShellWord) -> Option<&str> {
-    (!word.dynamic)
-        .then(|| Path::new(&word.value).file_name()?.to_str())
-        .flatten()
-}
-
-pub(super) fn is_assignment(word: &ShellWord) -> bool {
-    !word.dynamic
-        && word
-            .value
-            .split_once('=')
-            .is_some_and(|(name, _)| !name.is_empty() && !name.contains('/'))
-}
-
-fn command_words(command: &str) -> Option<Vec<ShellWord>> {
-    let lexed = lex_shell(command);
-    if lexed.malformed {
-        return None;
-    }
-    let mut words = Vec::new();
-    for token in lexed.tokens {
-        match token {
-            ShellToken::Word(word) => words.push(word),
-            ShellToken::InputRedirect | ShellToken::FdDuplicate => {}
-            ShellToken::OutputRedirect | ShellToken::Pipe | ShellToken::Separator => return None,
-        }
-    }
-    Some(words)
-}
-
 const SHELL_WRAPPERS: [&str; 5] = ["sh", "bash", "dash", "ksh", "zsh"];
 
-/// Index of the command flag (`-c`, `-lc`, …) of a shell wrapper whose name is
-/// at `command`, skipping option words before it. `None` when a non-option
-/// word or `--` comes first, so `bash script.sh` is an ordinary command.
-fn wrapper_command_flag(literal: &[String], command: usize) -> Option<usize> {
-    for (offset, word) in literal.iter().enumerate().skip(command + 1) {
+/// Find a shell's command flag among its leading options. A positional
+/// argument ends the search so that script files keep their own arguments.
+fn wrapper_command_flag(literal: &[String]) -> Option<usize> {
+    for (offset, word) in literal.iter().enumerate().skip(1) {
         if is_command_flag_cluster(word) {
             return Some(offset);
         }
@@ -117,126 +63,58 @@ enum NormalizedCommand {
     Script(String),
 }
 
-fn normalized_command(words: &[ShellWord]) -> Option<NormalizedCommand> {
-    let command_index = words
-        .iter()
-        .position(|word| !is_assignment(word) && !is_leading_reserved_word(word))?;
-    let mut literal = Vec::with_capacity(words.len() - command_index);
-    literal.push(executable_name(&words[command_index])?.to_string());
-    for word in &words[command_index + 1..] {
-        if word.dynamic {
-            literal.push("\0dynamic".to_string());
-            continue;
-        }
-        literal.push(word.value.clone());
+fn normalized_command(words: &[&ShellWord]) -> Option<NormalizedCommand> {
+    let command = executable_index(words, WrapperScope::Policy)?;
+    let name = words[command].executable_name()?;
+    let mut literal = Vec::with_capacity(words.len() - command);
+    literal.push(name.to_string());
+    for word in &words[command + 1..] {
+        literal.push(if word.dynamic {
+            "\0dynamic".to_string()
+        } else {
+            word.value.clone()
+        });
     }
-    let mut command = 0;
-
-    loop {
-        match literal.get(command)?.as_str() {
-            "env" => {
-                command += 1;
-                while let Some(word) = literal.get(command) {
-                    if word == "--" {
-                        command += 1;
-                        break;
-                    }
-                    if word == "-u" || word == "--unset" || word == "-C" || word == "--chdir" {
-                        command += 2;
-                    } else if word.starts_with('-') || assignment_value(word) {
-                        command += 1;
-                    } else {
-                        break;
-                    }
-                }
-            }
-            "command" => {
-                command += 1;
-                while literal
-                    .get(command)
-                    .is_some_and(|word| word.starts_with('-'))
-                {
-                    command += 1;
-                }
-            }
-            "exec" => {
-                command += 1;
-                while let Some(word) = literal.get(command) {
-                    if word == "-a" {
-                        command += 2;
-                    } else if word.starts_with('-') {
-                        command += 1;
-                    } else {
-                        break;
-                    }
-                }
-            }
-            "nice" => {
-                command += 1;
-                while let Some(word) = literal.get(command) {
-                    if word == "-n" || word == "--adjustment" {
-                        command += 2;
-                    } else if word.starts_with('-') {
-                        command += 1;
-                    } else {
-                        break;
-                    }
-                }
-            }
-            "timeout" => {
-                command += 1;
-                while let Some(word) = literal.get(command) {
-                    if matches!(word.as_str(), "-s" | "--signal" | "-k" | "--kill-after") {
-                        command += 2;
-                    } else if word.starts_with('-') {
-                        command += 1;
-                    } else {
-                        break;
-                    }
-                }
-                command += 1; // duration
-            }
-            name if SHELL_WRAPPERS.contains(&name) => {
-                let Some(flag) = wrapper_command_flag(&literal, command) else {
-                    break;
-                };
-                return Some(NormalizedCommand::Script(literal.get(flag + 1)?.clone()));
-            }
-            _ => break,
-        }
+    if SHELL_WRAPPERS.contains(&name)
+        && let Some(flag) = wrapper_command_flag(&literal)
+    {
+        return Some(NormalizedCommand::Script(literal.get(flag + 1)?.clone()));
     }
-
-    let executable = Path::new(literal.get(command)?)
-        .file_name()?
-        .to_str()?
-        .to_string();
-    let mut out = Vec::with_capacity(literal.len() - command);
-    out.push(executable);
-    out.extend(literal[command + 1..].iter().cloned());
-    Some(NormalizedCommand::Words(out))
+    Some(NormalizedCommand::Words(literal))
 }
 
-fn normalized_words(words: &[ShellWord]) -> Option<Vec<String>> {
-    match normalized_command(words)? {
-        NormalizedCommand::Words(words) => Some(words),
+/// Rules stay literal at every level. Dropping a redirect when parsing an
+/// allowance could grant a broader prefix than the author specified.
+fn parsed_rule(rule: &str) -> Result<Vec<String>, &'static str> {
+    let lexed = lex_shell(rule);
+    if lexed.malformed
+        || lexed.tokens.is_empty()
+        || lexed
+            .tokens
+            .iter()
+            .any(|token| !matches!(token, ShellToken::Word(word) if !word.dynamic))
+    {
+        return Err(
+            "must be one literal shell command without operators, redirects, or expansions",
+        );
+    }
+    let words = lexed.command_segments().next().unwrap_or_default();
+    let invalid = "must begin with a literal executable";
+    if words.first().is_some_and(|word| word.is_assignment()) {
+        return Err(invalid);
+    }
+    match normalized_command(&words).ok_or(invalid)? {
+        NormalizedCommand::Words(words) => Ok(words),
         NormalizedCommand::Script(script) => parsed_rule(&script),
     }
 }
 
-fn assignment_value(word: &str) -> bool {
-    word.split_once('=')
-        .is_some_and(|(name, _)| !name.is_empty() && !name.contains('/'))
-}
-
-fn parsed_rule(rule: &str) -> Option<Vec<String>> {
-    normalized_words(&command_words(rule)?)
-}
-
-fn segment_denied(words: &[ShellWord], policy: &GuardPolicyConfig, malformed: bool) -> bool {
+fn segment_denied(words: &[&ShellWord], policy: &GuardPolicyConfig, malformed: bool) -> bool {
     if words
         .iter()
-        .find(|word| !is_assignment(word))
-        .and_then(executable_name)
+        .copied()
+        .find(|word| !word.is_assignment())
+        .and_then(ShellWord::executable_name)
         .is_some_and(|tool| policy.allow_tools.iter().any(|allowed| allowed == tool))
     {
         return false;
@@ -260,7 +138,7 @@ fn segment_denied(words: &[ShellWord], policy: &GuardPolicyConfig, malformed: bo
 
     let mut claimed = false;
     for rule in &policy.allow_commands {
-        let Some(rule) = parsed_rule(rule) else {
+        let Ok(rule) = parsed_rule(rule) else {
             continue;
         };
         if rule.first() == Some(tool) {
@@ -277,27 +155,13 @@ fn segment_denied(words: &[ShellWord], policy: &GuardPolicyConfig, malformed: bo
 
 pub(super) fn literal_shell_scripts(command: &str) -> Vec<String> {
     let lexed = lex_shell(command);
-    let mut scripts = Vec::new();
-    let mut segment = Vec::new();
-    let collect = |segment: &[ShellWord], scripts: &mut Vec<String>| {
-        if let Some(NormalizedCommand::Script(script)) = normalized_command(segment)
-            && !script.contains('\0')
-        {
-            scripts.push(script);
-        }
-    };
-    for token in lexed.tokens {
-        match token {
-            ShellToken::Word(word) => segment.push(word),
-            ShellToken::Pipe | ShellToken::Separator => {
-                collect(&segment, &mut scripts);
-                segment.clear();
-            }
-            ShellToken::OutputRedirect | ShellToken::FdDuplicate | ShellToken::InputRedirect => {}
-        }
-    }
-    collect(&segment, &mut scripts);
-    scripts
+    lexed
+        .command_segments()
+        .filter_map(|words| match normalized_command(&words)? {
+            NormalizedCommand::Script(script) if !script.contains('\0') => Some(script),
+            _ => None,
+        })
+        .collect()
 }
 
 pub(super) fn classify_command_policy(
@@ -305,23 +169,12 @@ pub(super) fn classify_command_policy(
     policy: &GuardPolicyConfig,
 ) -> Option<BashClassification> {
     let lexed = lex_shell(command);
-    let mut segment = Vec::new();
-    for token in lexed.tokens {
-        match token {
-            ShellToken::Word(word) => segment.push(word),
-            ShellToken::Pipe | ShellToken::Separator => {
-                if segment_denied(&segment, policy, lexed.malformed) {
-                    return Some(policy_denial(&segment));
-                }
-                segment.clear();
-            }
-            ShellToken::OutputRedirect | ShellToken::FdDuplicate | ShellToken::InputRedirect => {}
-        }
-    }
-    segment_denied(&segment, policy, lexed.malformed).then(|| policy_denial(&segment))
+    lexed.command_segments().find_map(|words| {
+        segment_denied(&words, policy, lexed.malformed).then(|| policy_denial(&words))
+    })
 }
 
-fn policy_denial(segment: &[ShellWord]) -> BashClassification {
+fn policy_denial(segment: &[&ShellWord]) -> BashClassification {
     let text = segment
         .iter()
         .map(|word| word.value.as_str())

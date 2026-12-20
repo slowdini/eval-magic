@@ -3,15 +3,14 @@
 //!
 //! Each family is one [`MutatorSpec`] entry and every entry is read by the same
 //! walker, so teaching the guard another mutator is a table row rather than
-//! another hand-written classifier. Deliberately narrower than a shell parser:
-//! scripts, interpreters, and shell functions stay the post-hoc audit's
-//! responsibility.
+//! another hand-written classifier. Both the guard and the post-run audit rely
+//! on this table and cannot infer what arbitrary scripts write.
 
 use std::path::Path;
 
-use crate::sandbox::command_policy::is_assignment;
 use crate::sandbox::policy::BashClassification;
-use crate::sandbox::shell_targets::{ShellWord, is_leading_reserved_word};
+use crate::sandbox::shell_targets::ShellWord;
+use crate::sandbox::wrappers::{WrapperScope, executable_index};
 
 use super::{is_command, target_denial};
 
@@ -188,150 +187,6 @@ pub(in crate::sandbox) fn is_mutator_reason(reason: &str) -> bool {
     MUTATORS.iter().any(|spec| spec.reason == reason)
 }
 
-/// A command that runs another command, described the same declarative way as
-/// [`MutatorSpec`] so the wrapped executable stays visible.
-struct WrapperSpec {
-    name: &'static str,
-    /// Options whose *next* word is their operand.
-    operand_options: &'static [&'static str],
-    /// Words the wrapper consumes after its options and before the command it
-    /// runs — `timeout`'s duration.
-    leading_operands: usize,
-    /// The wrapper accepts `NAME=value` assignments before the command.
-    accepts_assignments: bool,
-}
-
-const WRAPPERS: &[WrapperSpec] = &[
-    WrapperSpec {
-        name: "sudo",
-        operand_options: &[
-            "-u",
-            "--user",
-            "-g",
-            "--group",
-            "-p",
-            "--prompt",
-            "-C",
-            "--close-from",
-            "-D",
-            "--chdir",
-            "-h",
-            "--host",
-            "-U",
-            "--other-user",
-            "-r",
-            "--role",
-            "-t",
-            "--type",
-        ],
-        leading_operands: 0,
-        accepts_assignments: true,
-    },
-    WrapperSpec {
-        name: "env",
-        operand_options: &["-u", "--unset", "-C", "--chdir"],
-        leading_operands: 0,
-        accepts_assignments: true,
-    },
-    WrapperSpec {
-        name: "command",
-        operand_options: &[],
-        leading_operands: 0,
-        accepts_assignments: false,
-    },
-    WrapperSpec {
-        name: "exec",
-        operand_options: &["-a"],
-        leading_operands: 0,
-        accepts_assignments: false,
-    },
-    WrapperSpec {
-        name: "nohup",
-        operand_options: &[],
-        leading_operands: 0,
-        accepts_assignments: false,
-    },
-    WrapperSpec {
-        name: "nice",
-        operand_options: &["-n", "--adjustment"],
-        leading_operands: 0,
-        accepts_assignments: false,
-    },
-    WrapperSpec {
-        name: "time",
-        operand_options: &["-o", "--output", "-f", "--format"],
-        leading_operands: 0,
-        accepts_assignments: false,
-    },
-    WrapperSpec {
-        name: "timeout",
-        operand_options: &["-s", "--signal", "-k", "--kill-after"],
-        leading_operands: 1,
-        accepts_assignments: false,
-    },
-    WrapperSpec {
-        name: "xargs",
-        operand_options: &[
-            "-I",
-            "-i",
-            "--replace",
-            "-n",
-            "--max-args",
-            "-L",
-            "-l",
-            "--max-lines",
-            "-P",
-            "--max-procs",
-            "-s",
-            "--max-chars",
-            "-d",
-            "--delimiter",
-            "-E",
-            "-e",
-            "--eof",
-            "-a",
-            "--arg-file",
-            "--process-slot-var",
-        ],
-        leading_operands: 0,
-        accepts_assignments: false,
-    },
-];
-
-/// Step past leading assignments and any chain of wrappers to the index of the
-/// executable the segment actually runs.
-fn executable_index(words: &[&ShellWord]) -> Option<usize> {
-    let mut index = words
-        .iter()
-        .position(|word| !is_assignment(word) && !is_leading_reserved_word(word))?;
-    while let Some(wrapper) = WRAPPERS
-        .iter()
-        .find(|wrapper| is_command(words[index], wrapper.name))
-    {
-        index += 1;
-        while let Some(word) = words.get(index) {
-            if word.value == "--" {
-                index += 1;
-                break;
-            }
-            if wrapper.accepts_assignments && is_assignment(word) {
-                index += 1;
-                continue;
-            }
-            if word.value.starts_with('-') && word.value != "-" {
-                index += 1 + usize::from(wrapper.operand_options.contains(&word.value.as_str()));
-                continue;
-            }
-            break;
-        }
-        index += wrapper.leading_operands;
-        if index >= words.len() {
-            return None;
-        }
-    }
-    Some(index)
-}
-
 /// The index of the executable this spec claims, or `None` when the segment
 /// runs something else.
 ///
@@ -341,7 +196,7 @@ fn executable_index(words: &[&ShellWord]) -> Option<usize> {
 /// otherwise read as coreutils `install`, and `echo mkdir /outside` as a
 /// directory creation.
 pub(super) fn mutator_command_index(words: &[&ShellWord], names: &[&str]) -> Option<usize> {
-    let index = executable_index(words)?;
+    let index = executable_index(words, WrapperScope::Filesystem)?;
     names
         .iter()
         .any(|name| is_command(words[index], name))

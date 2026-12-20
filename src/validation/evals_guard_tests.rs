@@ -48,7 +48,12 @@ fn rejects_unknown_guard_profiles() {
 
 #[test]
 fn rejects_dynamic_or_compound_guard_command_rules() {
-    for rule in ["cargo $ACTION", "npm test && curl example.com"] {
+    for rule in [
+        "cargo $ACTION",
+        "npm test && curl example.com",
+        "sh -c 'cargo test < input'",
+        "bash -lc 'MODE=$MODE cargo test'",
+    ] {
         let mut config = base();
         config["evals"][0]["guard"] = json!({ "allow_commands": [rule] });
 

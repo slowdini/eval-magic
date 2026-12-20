@@ -18,7 +18,7 @@ fn word(value: &str) -> ShellToken {
 fn lexer_reads_fd_duplication_as_its_own_token() {
     assert_eq!(
         tokens("cmd 2>&1"),
-        vec![word("cmd"), word("2"), ShellToken::FdDuplicate]
+        vec![word("cmd"), ShellToken::FdDuplicate]
     );
     assert_eq!(
         tokens("cmd >&2"),
@@ -49,12 +49,7 @@ fn lexer_keeps_treating_ampersand_before_a_redirect_as_file_output() {
 fn lexer_keeps_appending_and_clobbering_redirects_distinct_from_duplication() {
     assert_eq!(
         tokens("cmd 2>>log.txt"),
-        vec![
-            word("cmd"),
-            word("2"),
-            ShellToken::OutputRedirect,
-            word("log.txt")
-        ]
+        vec![word("cmd"), ShellToken::OutputRedirect, word("log.txt")]
     );
     assert_eq!(
         tokens("cmd >|out.txt"),

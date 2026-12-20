@@ -11,7 +11,7 @@ use std::path::Path;
 use crate::core::fs::artifact_path;
 
 use super::policy::{BashClassification, is_under_any, resolve_path};
-use super::shell_targets::{DynamicKind, ShellToken, ShellWord, lex_shell};
+use super::shell_targets::{DynamicKind, ShellWord, lex_shell};
 
 mod filesystem;
 
@@ -30,10 +30,7 @@ struct PathOption {
 }
 
 fn is_command(word: &ShellWord, name: &str) -> bool {
-    Path::new(&word.value)
-        .file_name()
-        .is_some_and(|file_name| file_name == name)
-        && !word.dynamic
+    word.executable_name() == Some(name)
 }
 
 fn command_position(words: &[&ShellWord], names: &[&str]) -> Option<usize> {
@@ -475,11 +472,9 @@ fn classify_segment(
 
 /// Whether this segment is one of the development mutations whose in-bounds
 /// execution still requires an explicit command-policy allowance.
-pub(super) fn segment_is_recognized(words: &[ShellWord]) -> bool {
-    let words: Vec<&ShellWord> = words.iter().collect();
-
+pub(super) fn segment_is_recognized(words: &[&ShellWord]) -> bool {
     let package = ["npm", "pnpm", "yarn", "bun"].iter().any(|manager| {
-        command_position(&words, &[*manager]).is_some_and(|command| {
+        command_position(words, &[*manager]).is_some_and(|command| {
             words
                 .iter()
                 .skip(command + 1)
@@ -487,10 +482,10 @@ pub(super) fn segment_is_recognized(words: &[ShellWord]) -> bool {
                 .any(|word| ["install", "add", "ci", "i"].contains(&word.value.as_str()))
         })
     });
-    let pip = command_position(&words, &["pip", "pip3"])
-        .is_some_and(|command| has_word(&words, command + 1, &["install"]));
-    let cargo = command_position(&words, &["cargo"])
-        .is_some_and(|command| has_word(&words, command + 1, &["build", "test"]));
+    let pip = command_position(words, &["pip", "pip3"])
+        .is_some_and(|command| has_word(words, command + 1, &["install"]));
+    let cargo = command_position(words, &["cargo"])
+        .is_some_and(|command| has_word(words, command + 1, &["build", "test"]));
     package || pip || cargo
 }
 
@@ -506,20 +501,10 @@ pub(super) fn classify_write_segments(
     invocation_cwd: &Path,
 ) -> Vec<BashClassification> {
     let lexed = lex_shell(command);
-    let mut writes = Vec::new();
-    let mut segment: Vec<&ShellWord> = Vec::new();
-    for token in &lexed.tokens {
-        match token {
-            ShellToken::Word(word) => segment.push(word),
-            ShellToken::Pipe | ShellToken::Separator => {
-                writes.extend(classify_write_segment(&segment, invocation_cwd));
-                segment.clear();
-            }
-            ShellToken::OutputRedirect | ShellToken::FdDuplicate | ShellToken::InputRedirect => {}
-        }
-    }
-    writes.extend(classify_write_segment(&segment, invocation_cwd));
-    writes
+    lexed
+        .command_segments()
+        .flat_map(|words| classify_write_segment(&words, invocation_cwd))
+        .collect()
 }
 
 /// The writes one segment performs. An empty allowed-root list puts every
@@ -542,29 +527,17 @@ pub(super) fn classify_mutation_targets(
     invocation_cwd: &Path,
 ) -> Option<BashClassification> {
     let lexed = lex_shell(command);
-    let mut segment = Vec::new();
-    for token in &lexed.tokens {
-        match token {
-            ShellToken::Word(word) => segment.push(word),
-            ShellToken::Pipe | ShellToken::Separator => {
-                if let Some(denial) = classify_segment(&segment, allowed_roots, invocation_cwd) {
-                    return Some(denial);
-                }
-                segment.clear();
-            }
-            ShellToken::OutputRedirect | ShellToken::FdDuplicate | ShellToken::InputRedirect => {}
+    let mut segments = lexed.command_segments().peekable();
+    while let Some(segment) = segments.next() {
+        if let Some(denial) = classify_segment(&segment, allowed_roots, invocation_cwd) {
+            return Some(denial);
+        }
+        // A broken quote can leave a misleading partial target in the last
+        // segment. Refuse it only when we recognize the mutation.
+        if lexed.malformed && segments.peek().is_none() {
+            return classify_segment(&segment, &[], invocation_cwd)
+                .map(|classification| denial(classification.reason, Vec::new()));
         }
     }
-    classify_segment(&segment, allowed_roots, invocation_cwd).or_else(|| {
-        // A broken quote or escape can turn an explicit destination into a
-        // misleading partial literal. Only fail closed when the malformed
-        // segment is otherwise recognizable as one of the mutations this
-        // module owns; unrelated malformed shell remains outside this
-        // intentionally narrow heuristic.
-        lexed
-            .malformed
-            .then(|| classify_segment(&segment, &[], invocation_cwd))
-            .flatten()
-            .map(|classification| denial(classification.reason, Vec::new()))
-    })
+    None
 }

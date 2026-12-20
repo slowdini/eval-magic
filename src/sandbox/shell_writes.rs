@@ -86,6 +86,12 @@ mod tests {
     }
 
     #[test]
+    fn redirections_and_copies_keep_separate_targets() {
+        assert_eq!(targets("cp src dst 2>log"), [vec!["/log"], vec!["/dst"]]);
+        assert_eq!(targets("cp src 2 2>&1"), [vec!["/2"]]);
+    }
+
+    #[test]
     fn recognizes_tee_including_the_test_that_captures_its_own_output() {
         // The `2>&1` is a descriptor duplication, not a file write.
         let writes = shell_writes("cargo test 2>&1 | tee run.log");
@@ -122,6 +128,7 @@ mod tests {
             "sed -i s/a/b/ f",
             "/usr/bin/sed -i s/a/b/ f",
             "LC_ALL=C sed -i s/a/b/ f",
+            "LC_ALL=$LANG sed -i s/a/b/ f",
             "sudo -u build sed -i s/a/b/ f",
             "env X=1 sed -i s/a/b/ f",
             "timeout 5 sed -i s/a/b/ f",

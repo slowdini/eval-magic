@@ -77,6 +77,31 @@ pub(super) enum DynamicKind {
 }
 
 impl ShellWord {
+    pub(super) fn executable_name(&self) -> Option<&str> {
+        if self.dynamic {
+            return None;
+        }
+        Path::new(&self.value).file_name()?.to_str()
+    }
+
+    /// The name and the equals sign must precede the first expansion. The
+    /// value can stay dynamic even when we know where the command starts.
+    pub(super) fn assignment_name(&self) -> Option<&str> {
+        let prefix = if self.dynamic {
+            &self.dynamic_prefix.as_ref()?.literal
+        } else {
+            &self.value
+        };
+        prefix.split_once('=').map(|(name, _)| name)
+    }
+
+    pub(super) fn is_assignment(&self) -> bool {
+        self.assignment_name().is_some_and(|name| {
+            // Bash and zsh also accept NAME+=value.
+            crate::core::runtime::is_portable_env_name(name.strip_suffix('+').unwrap_or(name))
+        })
+    }
+
     /// A word with nothing left to expand — a spelling a classifier resolved
     /// for itself, such as the value inside `--opt=value`.
     pub(super) fn literal(value: &str) -> Self {
@@ -116,6 +141,29 @@ pub(super) enum ShellToken {
 pub(super) struct LexedShell {
     pub(super) tokens: Vec<ShellToken>,
     pub(super) malformed: bool,
+}
+
+impl LexedShell {
+    /// Return the words passed to each command. The output classifier checks
+    /// redirect targets separately, so they must never stand in for arguments.
+    pub(super) fn command_segments(&self) -> impl Iterator<Item = Vec<&ShellWord>> {
+        self.tokens
+            .split(|token| matches!(token, ShellToken::Pipe | ShellToken::Separator))
+            .map(|segment| {
+                let mut words = Vec::new();
+                let mut tokens = segment.iter().peekable();
+                while let Some(token) = tokens.next() {
+                    match token {
+                        ShellToken::Word(word) => words.push(word),
+                        ShellToken::InputRedirect | ShellToken::OutputRedirect => {
+                            tokens.next_if(|next| matches!(next, ShellToken::Word(_)));
+                        }
+                        ShellToken::FdDuplicate | ShellToken::Pipe | ShellToken::Separator => {}
+                    }
+                }
+                words
+            })
+    }
 }
 
 struct Heredoc {
@@ -269,14 +317,13 @@ pub(super) fn lex_shell(command: &str) -> LexedShell {
             _ => {
                 let mut value = String::new();
                 let mut dynamic_prefix: Option<DynamicPrefix> = None;
-                let mut started = false;
+                let start = i;
 
                 while i < chars.len() {
                     let c = chars[i];
                     if c.is_whitespace() || matches!(c, '>' | '<' | '|' | ';' | '&' | '(' | ')') {
                         break;
                     }
-                    started = true;
                     match c {
                         '\'' => {
                             i += 1;
@@ -376,7 +423,14 @@ pub(super) fn lex_shell(command: &str) -> LexedShell {
                     }
                 }
 
-                if started {
+                // Only unquoted digits touching the operator name a file
+                // descriptor. A quoted or space-separated number is an argument.
+                if matches!(chars.get(i), Some('>' | '<'))
+                    && chars[start..i].iter().all(char::is_ascii_digit)
+                {
+                    continue;
+                }
+                if i > start {
                     if let Some(strip_tabs) = awaiting_heredoc_delimiter.take() {
                         heredocs.push(Heredoc {
                             delimiter: value.clone(),
@@ -445,10 +499,7 @@ fn is_non_file_device(resolved: &Path) -> bool {
 }
 
 fn is_tee_command(word: &ShellWord) -> bool {
-    Path::new(&word.value)
-        .file_name()
-        .is_some_and(|name| name == "tee")
-        && !word.dynamic
+    word.executable_name() == Some("tee")
 }
 
 fn record_literal_target(
@@ -529,15 +580,6 @@ pub(super) fn classify_output_targets(
                     continue;
                 }
                 ShellToken::Word(word) => {
-                    if word.value.chars().all(|c| c.is_ascii_digit())
-                        && matches!(
-                            tokens.get(j + 1),
-                            Some(ShellToken::OutputRedirect | ShellToken::FdDuplicate)
-                        )
-                    {
-                        j += 1;
-                        continue;
-                    }
                     if word.dynamic {
                         saw_file_output = true;
                         unsafe_target = true;
