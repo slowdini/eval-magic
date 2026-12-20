@@ -59,8 +59,8 @@ preconditions, handoffs, and recovery commands.
 - `src/core/layout.rs` owns every on-disk name derived from a skill, an iteration and a condition,
   task-environment and cell directories included; build such names there and nowhere else.
   Environment directories live in `<workspace>/.envs/<scope>`, outside the iteration directory,
-  and `eval-magic teardown` removes them with their iteration; the staged skill's slug takes the
-  same key in place of the condition name. A cell directory (`<iteration>/eval-<id>/<key>/`) is
+  and `eval-magic teardown` removes them with their iteration. Built-in skill aliases stay stable
+  across conditions and iterations. A cell directory (`<iteration>/eval-<id>/<key>/`) is
   named by the condition's blind key too, so the paths into an iteration do not name the arm; it is
   always recomputed from the iteration directory and the condition, never read back from
   `conditions.json`. `promote-baseline` maps the keys back to condition names through

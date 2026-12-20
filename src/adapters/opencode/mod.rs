@@ -10,28 +10,6 @@
 pub mod skill_shadow;
 pub mod transcript;
 
-/// True when `name` satisfies OpenCode's skill-name rules:
-/// - 1–64 characters
-/// - lowercase alphanumeric with single-hyphen separators
-/// - no leading/trailing/consecutive hyphens
-fn is_valid_opencode_name(name: &str) -> bool {
-    if name.is_empty() || name.len() > 64 {
-        return false;
-    }
-    let mut prev = '-';
-    for ch in name.chars() {
-        if ch == '-' {
-            if prev == '-' {
-                return false;
-            }
-        } else if !ch.is_ascii_lowercase() && !ch.is_ascii_digit() {
-            return false;
-        }
-        prev = ch;
-    }
-    !name.starts_with('-') && !name.ends_with('-')
-}
-
 /// Sanitize an arbitrary identifier so it is a valid OpenCode skill name.
 fn sanitize_opencode_name(name: &str) -> String {
     let mut out = String::new();
@@ -54,70 +32,49 @@ fn sanitize_opencode_name(name: &str) -> String {
     if out.is_empty() {
         out.push_str("skill");
     }
-    if out.len() > 64 {
-        out.truncate(64);
-        while out.ends_with('-') {
-            out.pop();
-        }
-    }
     out
 }
 
-/// Build a slug that is valid for OpenCode's skill directory + frontmatter name
-/// constraints. `prefix` is the conspicuous staged-skill prefix, preserved so
-/// cleanup prefix-scans still find it. `pub(crate)` because the `opencode`
-/// named slug capability dispatches here.
-pub(crate) fn opencode_slug(
-    prefix: &str,
-    iteration: u32,
-    condition: &str,
-    skill_name: &str,
-) -> String {
-    let condition = sanitize_opencode_name(condition);
-    let skill = sanitize_opencode_name(skill_name);
-    let base = format!("{prefix}{iteration}-{condition}-{skill}");
-    if base.len() <= 64 && is_valid_opencode_name(&base) {
-        return base;
+/// Preserve the original identity when normalizing or shortening a skill.
+/// The roster still checks uniqueness because a short digest can collide.
+pub(crate) fn opencode_slug(prefix: &str, skill_name: &str) -> String {
+    const LIMIT: usize = 64;
+    let mut stem = sanitize_opencode_name(skill_name);
+    if stem == skill_name && prefix.len() + stem.len() <= LIMIT {
+        return format!("{prefix}{stem}");
     }
-    // If the combined slug is too long, truncate the skill portion.
-    let prefix = format!("{prefix}{iteration}-{condition}-");
-    let budget = 64usize.saturating_sub(prefix.len());
-    let mut truncated = skill.clone();
-    truncated.truncate(budget);
-    while truncated.ends_with('-') {
-        truncated.pop();
-    }
-    if truncated.is_empty() {
-        truncated.push_str("skill");
-    }
-    format!("{prefix}{truncated}")
+    let digest = crate::core::fs::fnv1a_hex(skill_name.as_bytes());
+    let suffix = &digest[..8];
+    stem.truncate(LIMIT.saturating_sub(prefix.len() + 1 + suffix.len()));
+    format!("{prefix}{}-{suffix}", stem.trim_end_matches('-'))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const PREFIX: &str = "slow-powers-eval-";
-
     #[test]
-    fn opencode_slug_sanitizes_underscores_and_special_characters() {
-        assert_eq!(
-            opencode_slug(PREFIX, 1, "with_skill", "My_Skill!"),
-            "slow-powers-eval-1-with-skill-my-skill"
-        );
-        assert_eq!(
-            opencode_slug(PREFIX, 2, "without_skill", "snake_case"),
-            "slow-powers-eval-2-without-skill-snake-case"
-        );
-    }
-
-    #[test]
-    fn opencode_slug_truncates_to_valid_max_length() {
-        let very_long = "a".repeat(200);
-        let slug = opencode_slug(PREFIX, 1, "with_skill", &very_long);
-        assert!(slug.len() <= 64);
-        assert!(is_valid_opencode_name(&slug));
-        assert!(slug.starts_with("slow-powers-eval-1-with-skill-"));
+    fn opencode_slug_distinguishes_lossy_names_and_uses_the_full_budget() {
+        let render = |name: &str| opencode_slug("local-", name);
+        assert_eq!(render("widget-audit"), "local-widget-audit");
+        assert_eq!(render("widget_audit"), "local-widget-audit-214f579f");
+        let stem = "a".repeat(58);
+        assert_eq!(render(&stem), format!("local-{stem}"));
+        let one = render(&format!("{stem}x"));
+        let two = render(&format!("{stem}y"));
+        assert_ne!(one, two);
+        assert_eq!(one.len(), 64);
+        for slug in [
+            one,
+            two,
+            render("!"),
+            render(&format!("{}-a_b", "x".repeat(48))),
+        ] {
+            assert!(
+                slug.len() <= 64 && !slug.contains("--") && !slug.ends_with('-'),
+                "{slug}"
+            );
+        }
     }
 
     #[test]

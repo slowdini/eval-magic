@@ -7,10 +7,10 @@
 //! it backed up, so [`cleanup_staged_skills`] can surgically undo only its own
 //! changes and leave the user's own project skills intact.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -18,20 +18,17 @@ use serde::{Deserialize, Serialize};
 use crate::adapters::{adapter_for, all_config_dir_names};
 use crate::core::Harness;
 use crate::pipeline::io::now_iso8601;
+use crate::sandbox::{GUARD_MANIFEST, GUARD_MARKER};
 use crate::workspace::SNAPSHOT_META;
 
 use super::RunError;
-use crate::core::fs::{copy_entry_materialized, write_json};
+use crate::core::fs::{checked_path, copy_entry_materialized, write_json};
 
 mod codebase;
 mod links;
 pub use codebase::exclude_codebase_skill_sources;
 use codebase::{ExcludedRoot, is_managed_backup_path};
 pub use links::sibling_links_into_subject;
-
-/// Prefix for the conspicuous staged-skill slug. The prefix scan in
-/// [`cleanup_staged_skills`] keys on it to remove staged dirs.
-pub const STAGED_SKILL_PREFIX: &str = "slow-powers-eval-";
 
 /// Filename of the sibling-staging manifest written under the harness skills dir.
 pub const STAGED_SIBLING_MANIFEST: &str = ".skills-manifest.json";
@@ -65,23 +62,13 @@ pub struct SiblingManifest {
 #[derive(Debug, Clone)]
 pub struct StageSkillOpts<'a> {
     pub content: &'a str,
-    pub iteration: u32,
-    /// Label embedded in the generated slug. The runner passes the condition's blind key,
-    /// never the condition name (`core::layout::blind_key`).
-    pub condition: &'a str,
-    pub skill_name: &'a str,
+    pub slug: &'a str,
+    /// An explicit --stage-name must never displace a project entry.
+    pub refuse_overwrite: bool,
     pub repo_root: &'a Path,
     /// Source skill dir whose sibling assets are copied alongside the staged
     /// `SKILL.md` (everything but `SKILL.md`, `evals/`, and the snapshot meta).
     pub assets_dir: Option<&'a Path>,
-    /// Stage under this verbatim identifier instead of the `slow-powers-eval-…`
-    /// slug. Not caught by the prefix scan, so the caller must also call
-    /// [`register_staged_skill_for_cleanup`].
-    pub stage_name_override: Option<&'a str>,
-    /// Stage under `skill_name` itself instead of the generated slug (`run --neutral-prompt`).
-    /// Unlike `stage_name_override` this does not refuse to clobber: a pre-existing directory is
-    /// backed up and replaced like a generated slug, and restored at cleanup.
-    pub real_name: bool,
     pub harness: Harness,
 }
 
@@ -89,13 +76,10 @@ impl Default for StageSkillOpts<'_> {
     fn default() -> Self {
         Self {
             content: "",
-            iteration: 0,
-            condition: "",
-            skill_name: "",
+            slug: "",
+            refuse_overwrite: false,
             repo_root: Path::new(""),
             assets_dir: None,
-            stage_name_override: None,
-            real_name: false,
             harness: Harness::default(),
         }
     }
@@ -167,39 +151,26 @@ fn prune_if_empty(dir: &Path) -> Result<(), RunError> {
     Ok(())
 }
 
-/// Stage one skill under the harness's skills dir and return its slug (the skill's own name
-/// under [`StageSkillOpts::real_name`]). For harnesses whose adapter opts in, the frontmatter
-/// `name:` is rewritten to the slug.
-pub fn stage_skill_for_harness(opts: &StageSkillOpts) -> Result<String, RunError> {
+/// Install a resolved destination. Some harnesses also discover it by frontmatter.
+pub fn stage_skill_for_harness(opts: &StageSkillOpts) -> Result<(), RunError> {
     let adapter = adapter_for(opts.harness);
-    let slug = if opts.real_name {
-        opts.skill_name.to_string()
-    } else {
-        match opts.stage_name_override {
-            Some(name) => name.to_string(),
-            None => adapter.staged_slug(
-                STAGED_SKILL_PREFIX,
-                opts.iteration,
-                opts.condition,
-                opts.skill_name,
-            ),
-        }
-    };
-    adapter.validate_stage_name(&slug).map_err(RunError::msg)?;
+    let slug = opts.slug;
+    validate_entry_name(slug)?;
+    adapter.validate_stage_name(slug).map_err(RunError::msg)?;
     let skills_dir = skills_dir_for_harness(opts.repo_root, opts.harness);
-    let skill_dir = skills_dir.join(&slug);
-    if opts.stage_name_override.is_some() && skill_dir.exists() {
+    let skill_dir = skills_dir.join(slug);
+    if opts.refuse_overwrite && skill_dir.exists() {
         return Err(RunError::msg(format!(
             "--stage-name \"{slug}\": {} already exists; refusing to clobber it. Remove it or choose a different name.",
             skill_dir.display()
         )));
     }
     let mut manifest = load_or_create_manifest(&skills_dir)?;
-    prepare_created_entry(&skills_dir, &slug, &mut manifest)?;
+    prepare_created_entry(&skills_dir, slug, &mut manifest)?;
     fs::create_dir_all(&skill_dir)?;
 
     let content = if adapter.rewrites_frontmatter_name() {
-        rewrite_frontmatter_name(opts.content, &slug)
+        rewrite_frontmatter_name(opts.content, slug)
     } else {
         opts.content.to_string()
     };
@@ -222,40 +193,18 @@ pub fn stage_skill_for_harness(opts: &StageSkillOpts) -> Result<String, RunError
             copy_entry_materialized(&assets_dir.join(&name), &skill_dir.join(&name))?;
         }
     }
-    Ok(slug)
+    Ok(())
 }
 
 /// Stage a skill for Claude Code (`.claude/skills`). Convenience wrapper over
 /// [`stage_skill_for_harness`] for the tests — the orchestrator always passes
 /// an explicit harness.
 #[cfg(test)]
-pub fn stage_skill_for_cc(opts: &StageSkillOpts) -> Result<String, RunError> {
+pub fn stage_skill_for_cc(opts: &StageSkillOpts) -> Result<(), RunError> {
     stage_skill_for_harness(&StageSkillOpts {
         harness: Harness::resolve("claude-code").unwrap(),
         ..opts.clone()
     })
-}
-
-/// Record a custom-named staged dir (one created via `stage_name_override`) in
-/// the sibling manifest so the next run's [`cleanup_staged_skills`] removes it —
-/// the prefix scan only catches `slow-powers-eval-…`. Idempotent.
-pub fn register_staged_skill_for_cleanup(
-    repo_root: &Path,
-    name: &str,
-    harness: Harness,
-) -> Result<(), RunError> {
-    let skills_dir = skills_dir_for_harness(repo_root, harness);
-    let manifest_path = skills_dir.join(STAGED_SIBLING_MANIFEST);
-    let mut manifest = load_or_create_manifest(&skills_dir)?;
-    if manifest.created_entries.iter().any(|e| e.name == name) {
-        return Ok(());
-    }
-    manifest.created_entries.push(CreatedEntry {
-        name: name.to_string(),
-        preexisting: false,
-        backup_path: None,
-    });
-    Ok(write_json(&manifest_path, &manifest)?)
 }
 
 /// Stage every non-test sibling skill (each `<name>/` with a `SKILL.md`, minus
@@ -367,37 +316,63 @@ fn prepare_created_entry(
     Ok(())
 }
 
-/// Remove the staged skills (prefix-scanned + manifest-listed) and restore any
-/// pre-existing siblings the runner displaced.
+/// Every staged entry is a single child of the skills root. Guard and
+/// restoration files share that root and cannot be skill destinations.
+pub(super) fn validate_entry_name(name: &str) -> Result<(), RunError> {
+    if name.is_empty()
+        || name.contains(['/', '\\', '\0'])
+        || matches!(
+            name,
+            "." | ".." | STAGED_SIBLING_MANIFEST | GUARD_MARKER | GUARD_MANIFEST
+        )
+    {
+        return Err(RunError::msg(format!(
+            "invalid staged skill directory name {name:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_created_entries(manifest: &SiblingManifest) -> Result<(), RunError> {
+    let mut names = HashSet::new();
+    for entry in &manifest.created_entries {
+        validate_entry_name(&entry.name)?;
+        if !names.insert(&entry.name) {
+            return Err(RunError::msg(format!(
+                "duplicate staging entry {}",
+                entry.name
+            )));
+        }
+        match (entry.preexisting, entry.backup_path.as_deref()) {
+            (false, None) => {}
+            (true, Some(path)) if is_managed_backup_path(Path::new(path), &entry.name) => {}
+            _ => {
+                return Err(RunError::msg(format!(
+                    "missing or invalid staging backup for {}",
+                    entry.name
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Ownership comes from the manifest. A project may own a skill with any prefix.
 pub fn cleanup_staged_skills(repo_root: &Path, harness: Harness) -> Result<(), RunError> {
     let skills_dir = skills_dir_for_harness(repo_root, harness);
-    if !skills_dir.exists() {
-        return Ok(());
-    }
-
-    for entry in fs::read_dir(&skills_dir)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with(STAGED_SKILL_PREFIX) {
-            continue;
-        }
-        remove_path(&skills_dir.join(&name))?;
-    }
-
     let manifest_path = skills_dir.join(STAGED_SIBLING_MANIFEST);
-    if !manifest_path.exists() {
+    if !checked_path(repo_root, &manifest_path, false)? {
         return Ok(());
     }
-    let manifest: SiblingManifest = match fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-    {
-        Some(m) => m,
-        None => {
-            let _ = fs::remove_file(&manifest_path);
-            return Ok(());
-        }
+    let failure = |e: &dyn std::fmt::Display| {
+        RunError::msg(format!(
+            "cannot restore staging from {}: {e}",
+            manifest_path.display()
+        ))
     };
+    let bytes = fs::read(&manifest_path).map_err(|e| failure(&e))?;
+    let manifest: SiblingManifest = serde_json::from_slice(&bytes).map_err(|e| failure(&e))?;
+    validate_created_entries(&manifest).map_err(|e| failure(&e))?;
 
     if !manifest.excluded_roots.is_empty() {
         let allowed_roots = adapter_for(harness).project_skill_dirs(repo_root);
@@ -410,7 +385,7 @@ pub fn cleanup_staged_skills(repo_root: &Path, harness: Harness) -> Result<(), R
                 )));
             }
             let backup = Path::new(&excluded.backup_path);
-            if !is_managed_backup_path(backup, "skill-root") {
+            if !is_managed_backup_path(backup, "skill-root") || !backup.is_dir() {
                 return Err(RunError::msg(format!(
                     "staging manifest names unmanaged exclusion backup {}",
                     backup.display()
@@ -470,26 +445,14 @@ pub fn cleanup_staged_skills(repo_root: &Path, harness: Harness) -> Result<(), R
     Ok(())
 }
 
-/// Create a fresh, uniquely-named backup dir under the system temp dir, retrying
-/// on the (very unlikely) name collision. `create_dir` is atomic enough to claim
-/// the name.
-fn make_backup_root() -> Result<PathBuf, RunError> {
-    let base = std::env::temp_dir();
-    loop {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let candidate = base.join(format!(
-            "slow-powers-eval-backup-{}-{:06x}",
-            now.as_nanos(),
-            now.subsec_nanos() & 0x00ff_ffff
-        ));
-        match fs::create_dir(&candidate) {
-            Ok(()) => return Ok(candidate),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.into()),
-        }
-    }
+const BACKUP_PREFIX: &str = "skill-backup-";
+
+/// Backups must survive the preparing process until teardown restores them.
+fn make_backup_root() -> io::Result<PathBuf> {
+    Ok(tempfile::Builder::new()
+        .prefix(BACKUP_PREFIX)
+        .tempdir()?
+        .keep())
 }
 
 /// Remove a path whether it is a file or a directory.

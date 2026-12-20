@@ -56,9 +56,12 @@ pub(super) fn is_managed_backup_path(path: &Path, expected_leaf: &str) -> bool {
             .parent()
             .and_then(Path::file_name)
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("slow-powers-eval-backup-"))
+            .is_some_and(|name| {
+                name.starts_with(BACKUP_PREFIX) || name.starts_with("slow-powers-eval-backup-")
+            })
         && path
             .parent()
             .and_then(Path::parent)
             .is_some_and(|parent| parent == std::env::temp_dir())
+        && checked_path(&std::env::temp_dir(), path, path.is_dir()).unwrap_or(false)
 }

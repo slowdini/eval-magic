@@ -30,15 +30,10 @@ patch = []
 shell = ["run_commands"]
 read = ["read_files", "search_codebase"]
 
-# Cline 3.0.52 does NOT enforce the Agent Skills naming spec — a staged skill
-# named `underscore_probe_skill` was discovered and invoked — so the default
-# slug template (with its `__` separator) works as-is. The pattern below only
-# constrains `--stage-name` overrides to slug-safe names the generated slug
-# itself satisfies. Discovery keys on the frontmatter `name:` (the docs require
-# it to match the directory name), so staging rewrites it to the slug and
-# advertises the slug.
+# Cline 3.0.52 discovered and invoked underscore_probe_skill. Discovery uses
+# the frontmatter name, so keep it aligned with the directory and inventory.
 [staging]
-slug_template = "{prefix}{iteration}-{condition}__{skill_name}"
+slug_template = "{prefix}{skill_name}"
 stage_name_pattern = "^[a-z0-9][a-z0-9_-]*$"
 stage_name_invalid_message = 'Cline skill name "{name}" must start lowercase-alphanumeric and use only lowercase letters, numbers, hyphens, and underscores'
 rewrites_frontmatter_name = true

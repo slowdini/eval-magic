@@ -1,6 +1,6 @@
 //! Assemble the harness-neutral skill-shadow report across every comparison cell.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -140,6 +140,21 @@ pub(super) fn run(
         .map(|skill| skill.name.as_str())
         .collect::<Vec<_>>();
     names.extend(r.skill.siblings.iter().map(String::as_str));
+    // Scan both arms for a live copy matching a staged identifier. Group it
+    // with the subject, retaining its actual runtime ID for transcript checks.
+    let aliases: BTreeMap<_, _> = staged
+        .cond_a_skills
+        .iter()
+        .chain(&staged.cond_b_skills)
+        .filter_map(|skill| Some((skill.slug.as_deref()?, skill.name.as_str())))
+        .filter(|(slug, _)| !names.contains(slug))
+        .collect();
+    names.extend(aliases.keys().copied());
+    let attribute_alias = |source: &mut ShadowSource| {
+        if let Some(name) = aliases.get(source.runtime_id.as_str()) {
+            source.skill_name = (*name).to_owned();
+        }
+    };
     let adapter = adapter_for(ctx.harness);
     let expected_cells = targets
         .iter()
@@ -176,7 +191,13 @@ pub(super) fn run(
                 report.into_sources()
             })
             .unwrap_or_default();
+        // A namespaced plugin matching only an alias cannot serve the bare ID.
+        sources.retain(|source| {
+            !aliases.contains_key(source.skill_name.as_str())
+                || aliases.contains_key(source.runtime_id.as_str())
+        });
         for source in &mut sources {
+            attribute_alias(source);
             operator_shadowed_names.insert(source.skill_name.clone());
             source.add_appearance(appearance.clone());
         }
@@ -189,6 +210,7 @@ pub(super) fn run(
             .unwrap_or_default();
         omit_sources_displaced_by_staging(ctx, opts, r, staged, target, &mut codebase_sources);
         for source in &mut codebase_sources {
+            attribute_alias(source);
             codebase_shadowed_names.insert(source.skill_name.clone());
             source.add_appearance(appearance.clone());
         }

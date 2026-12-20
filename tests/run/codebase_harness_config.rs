@@ -229,8 +229,6 @@ fn generated_slug_collision_is_displaced_only_in_the_staged_arm() {
     let source = format!(r#"{{ "url": "{}", "ref": "main" }}"#, wire_path(&origin));
     let (skill_dir, cwd) = setup(tmp.path(), &evals_with_codebase(&source));
     fs::write(skill_dir.join("mr-review/evals/TASK.md"), "task\n").unwrap();
-    // The staged slug carries the condition's blind key, which depends on the workspace
-    // the run will use, so the colliding directory is committed once `setup` has fixed it.
     let slug = cli_staged_slug(&cwd, "claude-code", "with_skill", "mr-review");
     fs::create_dir_all(origin.join(".claude/skills").join(&slug)).unwrap();
     fs::write(
@@ -427,4 +425,43 @@ exec_template = "cool-cli run --cd <eval-root> <dispatch_prompt_path> > <outputs
             .iter()
             .all(|task| task["codebase"]["exclude_skill_sources"] == true)
     );
+}
+
+#[test]
+fn teardown_preserves_unrelated_project_skills_in_both_retained_envs() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skills, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let codebase = tmp.path().join("codebase");
+    let names = [
+        "local-owned",
+        "slow-powers-eval-codebase-owned",
+        "local-mr-review",
+    ];
+    for name in names {
+        let dir = codebase.join(".claude/skills").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), "project").unwrap();
+    }
+    let run = |command| {
+        skill_eval()
+            .current_dir(&cwd)
+            .args([command, "--skill-dir"])
+            .arg(&skills)
+            .args(["--skill", "mr-review", "--iteration", "1"])
+            .assert()
+            .success();
+    };
+    run("run");
+    fs::write(iteration_dir(&cwd).join("benchmark.json"), "{}").unwrap();
+    run("teardown");
+    for root in [
+        codebase,
+        cli_env_dir(&cwd, "g1", "with_skill"),
+        cli_env_dir(&cwd, "g1", "without_skill"),
+    ] {
+        for name in names {
+            let path = root.join(".claude/skills").join(name).join("SKILL.md");
+            assert_eq!(read_str(&path), "project", "{}", path.display());
+        }
+    }
 }

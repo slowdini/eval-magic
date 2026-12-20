@@ -9,9 +9,6 @@ use predicates::str::contains;
 use std::fs;
 use std::path::Path;
 
-/// The sanitized slug the staged skill-under-test gets for `(iteration 1,
-/// with_skill, mr-review)`: the condition's blind key, with the separators the
-/// OpenCode naming rule allows.
 fn opencode_slug(cwd: &Path) -> String {
     cli_staged_slug(cwd, "opencode", "with_skill", "mr-review")
 }

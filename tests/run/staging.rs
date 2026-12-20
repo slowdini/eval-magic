@@ -299,7 +299,7 @@ fn stage_name_threads_verbatim_name_and_registers_cleanup() {
         .unwrap();
     let prompt = read_str(Path::new(task["dispatch_prompt_path"].as_str().unwrap()));
     assert!(prompt.contains("registered under the identifier `mr-review`"));
-    assert!(!prompt.contains("slow-powers-eval-"));
+    assert!(!prompt.contains("local-mr-review"));
 }
 
 #[test]
@@ -407,4 +407,28 @@ fn run_prints_no_link_warning_when_siblings_do_not_link_into_the_skill_under_tes
         !stderr.contains("links into the skill under test"),
         "stderr: {stderr}"
     );
+}
+
+#[test]
+fn unsafe_and_reserved_stage_names_fail_even_on_dry_run() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skills, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    for name in [
+        "..",
+        "nested/entry",
+        ".skills-manifest.json",
+        ".write-guard.json",
+        ".write-guard-manifest.json",
+    ] {
+        skill_eval()
+            .current_dir(&cwd)
+            .args(["run", "--skill-dir"])
+            .arg(&skills)
+            .args(["--skill", "mr-review", "--stage-name", name, "--dry-run"])
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains(
+                "invalid staged skill directory name",
+            ));
+    }
 }

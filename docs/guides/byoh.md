@@ -213,6 +213,18 @@ verdict leaves `N/M verdicts present` and a nonzero exit. `harness lint --probe`
 `exec_template` only. Take the narrowing flags from the harness's own `--help`, and confirm that
 `verdict.json` is still written with them.
 
+## Choose a staged identifier
+
+The default `[staging]` template is `{prefix}{skill_name}`. A `slug_template` must start
+with `{prefix}` and contain `{skill_name}`. The prefix expands to `local-`. Update any
+`stage_name_pattern` tied to the previous prefix and check it with `eval-magic harness lint`.
+
+A custom template such as `{prefix}{iteration}-{condition}__{skill_name}` still works. It
+exposes the iteration number and the condition's blind key (`c` and eight lowercase hex digits)
+in the identifier. Omit both fields to keep names stable between arms. The
+`slug_capability = "opencode"` alternative normalizes and shortens names as described in
+`eval-magic docs isolation`. Choose either a template or a capability.
+
 ## Use the generated field reference
 
 The scaffold is the installed field reference:

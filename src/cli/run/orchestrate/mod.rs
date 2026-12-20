@@ -291,12 +291,13 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
     }
     let opts = &preflight.opts;
 
+    let staging = stage::plan(ctx, opts, &resolved)?;
     print_run_plan(ctx, opts, &resolved);
     if opts.dry_run {
         print_dry_run_summary(opts, &resolved);
         return Ok(());
     }
-    let staged = stage::stage_conditions(ctx, opts, &resolved)?;
+    let staged = stage::stage_conditions(ctx, opts, &resolved, staging)?;
     for warning in &staged.warnings {
         eprintln!("⚠ {warning}");
     }

@@ -24,7 +24,7 @@ shell = ["Bash", "command_execution"]
 read = []
 
 [staging]
-slug_template = "{prefix}{iteration}-{condition}__{skill_name}"
+slug_template = "{prefix}{skill_name}"
 rewrites_frontmatter_name = true
 advertises_staged_slug_name = true
 surface_phrase = "as a Codex skill"

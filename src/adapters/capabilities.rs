@@ -166,18 +166,9 @@ pub enum SlugCapability {
 }
 
 impl SlugCapability {
-    /// Generate the staged slug for one `(iteration, condition, skill)` cell.
-    pub(crate) fn staged_slug(
-        self,
-        prefix: &str,
-        iteration: u32,
-        condition: &str,
-        skill_name: &str,
-    ) -> String {
+    pub(crate) fn staged_slug(self, prefix: &str, skill_name: &str) -> String {
         match self {
-            SlugCapability::Opencode => {
-                super::opencode::opencode_slug(prefix, iteration, condition, skill_name)
-            }
+            SlugCapability::Opencode => super::opencode::opencode_slug(prefix, skill_name),
         }
     }
 }

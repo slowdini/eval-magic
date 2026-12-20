@@ -497,7 +497,7 @@ pub(crate) fn subst(template: &str, vars: &[(&str, &str)]) -> String {
 
 /// The staged-slug shape used when a descriptor declares neither a template
 /// nor a capability.
-pub(crate) const DEFAULT_SLUG_TEMPLATE: &str = "{prefix}{iteration}-{condition}__{skill_name}";
+pub(crate) const DEFAULT_SLUG_TEMPLATE: &str = "{prefix}{skill_name}";
 
 /// Render the staged slug for one `(iteration, condition, skill)` cell from
 /// the descriptor's slug capability or template (or the default template).
@@ -509,7 +509,7 @@ pub(crate) fn render_staged_slug(
     skill_name: &str,
 ) -> String {
     if let Some(capability) = staging.slug_capability {
-        return capability.staged_slug(prefix, iteration, condition, skill_name);
+        return capability.staged_slug(prefix, skill_name);
     }
     let iteration = iteration.to_string();
     subst(

@@ -164,18 +164,11 @@ pub fn cli_env_name(cwd: &Path, group: &str, condition: &str) -> String {
         .into_owned()
 }
 
-/// Prefix of every generated staged-skill slug (mirrors `STAGED_SKILL_PREFIX` in the library,
-/// which this crate cannot reach: `cli::run` is private).
-pub const STAGED_SLUG_PREFIX: &str = "slow-powers-eval-";
-
-/// The identifier the runner stages `skill` under for `condition` in `iteration-1` on `harness`
-/// (`claude-code`, `codex`, `cline`, `opencode` or `antigravity`), for example
-/// `slow-powers-eval-1-c9b2e7d41__mr-review`. It calls the library, so the harness's slug
-/// template and the condition's blind key are followed, not copied.
+/// Render a fixture's identifier with the descriptor inputs for iteration 1.
 pub fn cli_staged_slug(cwd: &Path, harness: &str, condition: &str, skill: &str) -> String {
     let harness = eval_magic::core::Harness::resolve(harness).unwrap();
     eval_magic::adapters::adapter_for(harness).staged_slug(
-        STAGED_SLUG_PREFIX,
+        eval_magic::core::layout::STAGED_SKILL_PREFIX,
         1,
         &eval_magic::core::layout::blind_key(&iteration_dir(cwd), condition),
         skill,

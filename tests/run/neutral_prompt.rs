@@ -125,7 +125,7 @@ fn neutral_prompt_stages_the_subject_under_its_real_name_and_trims_both_prompts(
             "registered under the identifier",
             "read the skill from",
             "No skill is loaded",
-            "slow-powers-eval-",
+            "local-mr-review",
         ] {
             assert!(
                 !prompt.contains(omitted),

@@ -10,10 +10,6 @@ use predicates::str::contains;
 use std::fs;
 use std::path::Path;
 
-/// The slug the default template gives (iteration 1, with_skill, mr-review): the
-/// condition's blind key sits where the condition name used to. Underscores
-/// survive: Cline 3.0.52 does not enforce the Agent Skills naming spec (verified
-/// in docs/cline-notes.md), so no slug capability is needed.
 fn cline_slug(cwd: &Path) -> String {
     cli_staged_slug(cwd, "cline", "with_skill", "mr-review")
 }

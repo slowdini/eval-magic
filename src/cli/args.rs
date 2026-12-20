@@ -70,7 +70,7 @@ pub struct CommonArgs {
     /// Optional directory of skills to stage as the eval environment.
     ///
     /// Use this when the skill under test needs sibling skills available. The
-    /// skill-under-test is staged under a unique slug, and every *other* skill
+    /// built-in harnesses normally stage each treatment as `local-<skill-name>`. Each sibling
     /// folder inside this directory is staged under its natural name so
     /// cross-references resolve. The roster is read once, when the run resolves,
     /// and copied into the eval home with the skill itself; `conditions.json`

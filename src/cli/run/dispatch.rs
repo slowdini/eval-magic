@@ -595,7 +595,7 @@ mod tests {
         DispatchTaskOpts {
             eval_id: "e1",
             condition: "with_skill",
-            staged_skill_slug: Some("slow-powers-eval-1-with_skill__foo"),
+            staged_skill_slug: Some("local-foo"),
             user_prompt: "do the thing",
             outputs_dir: "/tmp/out",
             cond_dir: "/tmp/cond",
@@ -836,7 +836,7 @@ mod tests {
 
         let with_skill = build_dispatch_task(&DispatchTaskOpts {
             condition: "with_skill",
-            staged_skill_slug: Some("slow-powers-eval-1-with_skill__test-driven-development"),
+            staged_skill_slug: Some("local-test-driven-development"),
             skill_name: "test-driven-development",
             bootstrap_content: Some(SAMPLE_DIRECTORY),
             ..base_opts()
@@ -857,7 +857,7 @@ mod tests {
         })
         .unwrap();
         let p = &task.dispatch_prompt;
-        assert!(p.contains("slow-powers-eval-1-with_skill__foo"));
+        assert!(p.contains("local-foo"));
         assert!(!p.contains("invoke that slug"));
         assert!(!p.contains("if the skill applies"));
         assert!(!p.contains("under evaluation"));
@@ -867,7 +867,7 @@ mod tests {
 
     #[test]
     fn adds_staged_snapshot_fallback_claude_code() {
-        let staged = "/repo/.claude/skills/slow-powers-eval-1-with_skill__foo/SKILL.md";
+        let staged = "/repo/.claude/skills/local-foo/SKILL.md";
         let task = build_dispatch_task(&DispatchTaskOpts {
             staged_skill_path: Some(staged),
             ..base_opts()
@@ -875,7 +875,7 @@ mod tests {
         .unwrap();
         assert!(
             task.dispatch_prompt
-                .contains("registered under the identifier `slow-powers-eval-1-with_skill__foo`")
+                .contains("registered under the identifier `local-foo`")
         );
         assert!(
             task.dispatch_prompt
@@ -889,7 +889,7 @@ mod tests {
 
     #[test]
     fn codex_flavored_fallback_wording() {
-        let staged = "/repo/.agents/skills/slow-powers-eval-1-with_skill__foo/SKILL.md";
+        let staged = "/repo/.agents/skills/local-foo/SKILL.md";
         let task = build_dispatch_task(&DispatchTaskOpts {
             harness: Harness::resolve("codex").unwrap(),
             staged_skill_path: Some(staged),
@@ -912,7 +912,7 @@ mod tests {
 
     #[test]
     fn opencode_flavored_fallback_wording() {
-        let staged = "/repo/.opencode/skills/slow-powers-eval-1-with-skill-foo/SKILL.md";
+        let staged = "/repo/.opencode/skills/local-foo/SKILL.md";
         let task = build_dispatch_task(&DispatchTaskOpts {
             harness: Harness::resolve("opencode").unwrap(),
             staged_skill_path: Some(staged),
@@ -953,7 +953,7 @@ mod tests {
         let task = build_dispatch_task(&base_opts()).unwrap();
         assert!(
             task.dispatch_prompt
-                .contains("registered under the identifier `slow-powers-eval-1-with_skill__foo`")
+                .contains("registered under the identifier `local-foo`")
         );
         assert!(!task.dispatch_prompt.contains("read the skill from"));
     }
