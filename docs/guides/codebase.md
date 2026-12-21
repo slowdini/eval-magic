@@ -92,7 +92,7 @@ A git repository, with an explicit ref:
 
 ```json
 {
-  "skill_name": "working-with-tdd",
+  "skill_name": "implement-feature",
   "codebase": { "url": "https://github.com/slowdini/example-project", "ref": "v1.4.0" },
   "evals": [
     { "id": "add-a-feature", "prompt": "...", "expected_output": "..." }
@@ -292,7 +292,7 @@ starts, so both arms begin with the project ready.
 
 ```json
 {
-  "skill_name": "slow-powers",
+  "skill_name": "fix-lint-errors",
   "codebase": { "url": "https://github.com/slowdini/example-project", "ref": "v1.4.0" },
   "setup": { "command": "npm ci", "timeout_seconds": 900 },
   "baseline_check": { "command": "npm run lint" },
@@ -358,7 +358,7 @@ as a result.
 
 ```json
 {
-  "skill_name": "slow-powers",
+  "skill_name": "fix-lint-errors",
   "codebase": { "url": "https://github.com/slowdini/example-project", "ref": "v1.4.0" },
   "baseline_check": { "command": "npm run lint && npm run typecheck", "timeout_seconds": 600 },
   "evals": [

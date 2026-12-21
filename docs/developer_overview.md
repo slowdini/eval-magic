@@ -192,3 +192,5 @@ implementation evidence in an internal note.
   `eval-magic docs judging`.
 - [Shipped calibration guide](guides/calibration.md) is the repository source for
   `eval-magic docs calibration`.
+- [Shipped schema guide](guides/schemas.md) covers schema IDs and registry migration in
+  `eval-magic docs schemas`.

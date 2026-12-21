@@ -766,6 +766,8 @@ pub(crate) enum Commands {
     /// the real paths. See `eval-magic docs judging` for the evidence contract.
     PromoteBaseline(PromoteBaselineArgs),
     /// Validate `evals.json` files against the bundled schemas.
+    ///
+    /// For schema IDs and how to update external validators, see `eval-magic docs schemas`.
     Validate(ValidateArgs),
     /// Inspect and validate harness descriptors (built-in and user-supplied).
     ///

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://slow-powers.dev/schemas/harness-descriptor.schema.json",
+  "$id": "https://eval-magic.dev/schema/harness-descriptor.schema.json",
   "title": "Harness Descriptor",
   "description": "The data half of a harness adapter: every declarative value a harness exposes, plus references to named code capabilities (transcript summary/denial readers, slug generation, shadow preflight). The write guard is pure data (the [guard] block) rendered by one generic engine. Authored as TOML (harnesses/*.toml), validated after transcoding to JSON. Cross-field invariants (transcript composition, guard/banner lockstep, slug/naming-rule agreement, vocabulary coverage, guard template contracts) are enforced by the Rust loader on top of this schema.",
   "type": "object",

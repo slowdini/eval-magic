@@ -80,10 +80,10 @@ pub(crate) fn read_jsonl<T: serde::de::DeserializeOwned>(path: &Path) -> io::Res
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoadedPlugin {
     /// The namespace the harness prefixes this plugin's skills with
-    /// (`slow-powers` in `slow-powers:hardening-plans`).
+    /// (`review-tools` in `review-tools:review-diff`).
     pub name: String,
     /// The identity an operator disables — the `enabledPlugins` key, e.g.
-    /// `slow-powers@slowdini`. Absent when the harness reports only a name.
+    /// `review-tools@team-marketplace`. Absent when the harness reports only a name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

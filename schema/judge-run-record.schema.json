@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://slow-powers.dev/schemas/judge-run-record.schema.json",
+  "$id": "https://eval-magic.dev/schema/judge-run-record.schema.json",
   "title": "Judge-Facing Run Record",
   "description": "The copy of a run record that an artifact manifest hands a judge, written beside run.json as judge-run.json. It carries what the run did and nothing that names its arm: no condition, no skill paths, no skill source, and no token or timing counts. additionalProperties is false so a field added to the run record cannot reach a judge unless it is added here.",
   "type": "object",

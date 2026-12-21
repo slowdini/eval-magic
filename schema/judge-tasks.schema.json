@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://slow-powers.dev/schemas/judge-tasks.schema.json",
+  "$id": "https://eval-magic.dev/schema/judge-tasks.schema.json",
   "title": "Judge Tasks",
   "description": "Output of evals:grade (emit mode). The list of LLM judge tasks the orchestrator dispatches, plus the skill-invocation meta-checks. Lives at <workspace>/iteration-N/judge-tasks.json. The full prompt is written to dispatch_prompt_path and is NOT inlined here; evidence_bundle accounts for the exact bounded run evidence inlined into that prompt.",
   "type": "object",

@@ -118,12 +118,12 @@
         "name": {
           "type": "string",
           "minLength": 1,
-          "description": "The namespace this plugin's skills are prefixed with."
+          "description": "The plugin namespace, such as `review-tools` in `review-tools:review-diff`."
         },
         "source": {
           "type": "string",
           "minLength": 1,
-          "description": "The enabledPlugins key an operator disables, e.g. `slow-powers@slowdini`."
+          "description": "The `enabledPlugins` key an operator disables, such as `review-tools@team-marketplace`."
         },
         "version": {
           "type": "string",
