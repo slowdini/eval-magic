@@ -159,7 +159,8 @@ pub(crate) struct RunArgs {
     /// the cwd guard and every per-`(group, condition)` Cli env's guard). Requires
     /// staging — with `--no-stage` the guard stays off and the run is unguarded.
     /// Hook loading and enforcement are unverified for Codex. The generated hook-review
-    /// argument addresses hook review. Project-local configuration must also load.
+    /// argument addresses hook review. Project-local configuration must also load
+    /// unless --codex-git-writes supplies the runner hook directly.
     /// Codex eval-agent dispatches include `--dangerously-bypass-hook-trust`;
     /// judge dispatches omit it because judges run outside guarded task envs.
     /// Unguarded, stray writes are only *detected* after the fact by
@@ -170,7 +171,7 @@ pub(crate) struct RunArgs {
     /// Antigravity the hook is staged under `.agents/hooks.json`
     /// (`write-guard`).
     /// When invoking this from inside Codex, staging writes `.agents/skills` and
-    /// guarded runs also write `.codex/hooks.json`; Codex protects those paths in
+    /// default guarded runs also write `.codex/hooks.json`. Codex protects those paths in
     /// its default workspace-write sandbox, so approval/escalation may be needed.
     #[arg(long)]
     pub guard: bool,
@@ -189,6 +190,16 @@ pub(crate) struct RunArgs {
     /// with no boundary at all, not merely a weaker one.
     #[arg(long, conflicts_with = "guard")]
     pub no_guard: bool,
+    /// Let the Codex agent branch, stage and commit in its private task repository.
+    ///
+    /// Requires the built-in Codex launch templates, staging and the write guard.
+    /// Both arms receive private Git objects, which can cost a copy of the history
+    /// per task. Dispatch checks the repository and guard before each launch and
+    /// resume. It supplies a workspace permission profile and the runner hook
+    /// directly to Codex. Judges and responders keep their usual permissions.
+    /// See `eval-magic docs isolation` for compatibility and verification.
+    #[arg(long, conflicts_with_all = ["no_guard", "no_stage"])]
+    pub codex_git_writes: bool,
     /// Stage the skill under this verbatim name. Built-ins default to `local-<skill-name>`.
     ///
     /// For name-confound experiments. A scalar `skill_name` and one staging

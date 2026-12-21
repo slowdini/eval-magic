@@ -43,6 +43,7 @@ pub(crate) fn run_run(args: RunArgs) -> anyhow::Result<()> {
             iteration: args.common.iteration,
             dry_run: args.dry_run,
             no_stage: args.no_stage,
+            codex_git_writes: args.codex_git_writes,
             guard: match (args.guard, args.no_guard) {
                 (true, _) => Some(true),
                 (_, true) => Some(false),

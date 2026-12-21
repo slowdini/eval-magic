@@ -1,0 +1,262 @@
+use super::helpers::*;
+use predicates::str::contains;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+fn cli(cwd: &Path, skill: &Path, action: &str) -> assert_cmd::Command {
+    let mut c = skill_eval();
+    c.current_dir(cwd)
+        .args([action, "--skill-dir"])
+        .arg(skill)
+        .args([
+            "--skill",
+            "mr-review",
+            "--iteration",
+            "1",
+            "--harness",
+            "codex",
+        ]);
+    c
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let out = git_command().current_dir(root).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn prepare(cwd: &Path, skill: &Path) -> PathBuf {
+    cli(cwd, skill, "run")
+        .arg("--codex-git-writes")
+        .assert()
+        .success();
+    let dispatch = read_json(&iteration_dir(cwd).join("dispatch.json"));
+    PathBuf::from(dispatch["tasks"][0]["eval_root"].as_str().unwrap())
+}
+
+#[test]
+fn only_opted_in_codex_agents_get_private_git_on_open_and_resume() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (skill, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let code = tmp.path().join("codebase");
+    git(&code, &["init", "-b", "work"]);
+    git(&code, &["add", "README.md"]);
+    git(
+        &code,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@localhost",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-m",
+            "initial",
+        ],
+    );
+    cli(&cwd, &skill, "run")
+        .args(["--codex-git-writes", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(contains("--codex-git-writes"));
+    assert!(!iteration_dir(&cwd).exists());
+    prepare(&cwd, &skill);
+    let dir = iteration_dir(&cwd);
+    let dispatch = read_json(&dir.join("dispatch.json"));
+    assert_eq!(
+        read_json(&dir.join("conditions.json"))["codex_git_writes"],
+        true
+    );
+    assert_eq!(dispatch["codex_git_writes"], true);
+    let desc = &dispatch["harness_descriptor"];
+    let exec = desc["dispatch"]["exec_template"].as_str().unwrap();
+    let resume = desc["conversation"]["resume_exec_template"]
+        .as_str()
+        .unwrap();
+    assert!(exec.contains("{codex_git_args}"), "{exec}");
+    assert!(resume.contains("exec {codex_git_args} resume"), "{resume}");
+    for role in ["judge_exec_template", "responder_exec_template"] {
+        let text = desc["dispatch"][role].as_str().unwrap();
+        assert!(
+            text.contains("--sandbox workspace-write")
+                && !text.contains("codex_git_args")
+                && !text.contains("{guard_args}")
+        );
+    }
+    let id = git(&code, &["rev-parse", "HEAD"]);
+    for task in dispatch["tasks"].as_array().unwrap() {
+        let root = Path::new(task["eval_root"].as_str().unwrap());
+        assert!(!root.join(".codex/hooks.json").exists());
+        assert!(root.join(".agents/skills/.write-guard.json").is_file());
+        let object = root.join(".git/objects").join(&id[..2]).join(&id[2..]);
+        assert_eq!(fs::metadata(object).unwrap().nlink(), 1);
+        assert_eq!(git(root, &["remote"]), "");
+    }
+    assert!(read_str(&dir.join("dispatch-manifest.md")).contains("--codex-git-writes"));
+    let book = read_str(&dir.join("RUNBOOK.md"));
+    assert!(book.contains("--codex-git-writes") && !book.contains("--sandbox workspace-write"));
+    cli(&cwd, &skill, "teardown").assert().success();
+    for t in dispatch["tasks"].as_array().unwrap() {
+        assert!(
+            !Path::new(t["eval_root"].as_str().unwrap())
+                .join(".agents/skills/.write-guard.json")
+                .exists()
+        );
+    }
+}
+
+#[test]
+fn opt_in_refuses_unguarded_or_non_codex_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (skill, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    for flag in ["--no-guard", "--no-stage"] {
+        cli(&cwd, &skill, "run")
+            .args(["--codex-git-writes", flag])
+            .assert()
+            .failure()
+            .stderr(contains("--codex-git-writes"));
+    }
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["run", "--skill-dir"])
+        .arg(&skill)
+        .args([
+            "--skill",
+            "mr-review",
+            "--harness",
+            "claude-code",
+            "--codex-git-writes",
+        ])
+        .assert()
+        .failure()
+        .stderr(contains("requires a staged, guarded Codex run"));
+    assert!(!iteration_dir(&cwd).exists());
+}
+
+#[test]
+fn dispatch_rechecks_the_owned_git_dir_and_guard_before_launch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (skill, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let root = prepare(&cwd, &skill);
+    let reject = |reason: &str| {
+        cli(&cwd, &skill, "dispatch")
+            .args(["--task-index", "0"])
+            .assert()
+            .failure()
+            .stderr(contains(reason));
+        assert!(!root.join(".eval-magic-outputs/task/turn-1").exists());
+    };
+    let private = root.join(".git");
+    let moved = tmp.path().join("outside");
+    fs::rename(&private, &moved).unwrap();
+    fs::write(&private, format!("gitdir: {}\n", moved.display())).unwrap();
+    reject("private .git directory");
+    fs::remove_file(&private).unwrap();
+    git(&root, &["init", "-q"]);
+    reject("replaced");
+    fs::rename(&private, tmp.path().join("replacement")).unwrap();
+    fs::rename(&moved, &private).unwrap();
+    git(&root, &["remote", "add", "origin", "file:///unused"]);
+    reject("remotes");
+    git(&root, &["remote", "remove", "origin"]);
+    fs::write(private.join("commondir"), "../outside").unwrap();
+    reject("commondir");
+    fs::remove_file(private.join("commondir")).unwrap();
+    let linked = tmp.path().join("linked");
+    git(
+        &root,
+        &["worktree", "add", "--detach", linked.to_str().unwrap()],
+    );
+    reject("worktrees");
+    git(&root, &["worktree", "remove", linked.to_str().unwrap()]);
+    let alternate = private.join("objects/info/alternates");
+    fs::create_dir_all(alternate.parent().unwrap()).unwrap();
+    fs::write(&alternate, "/unused").unwrap();
+    reject("alternates");
+    fs::remove_file(alternate).unwrap();
+    let shared = tmp.path().join("shared");
+    fs::hard_link(private.join("HEAD"), &shared).unwrap();
+    reject("shared or foreign");
+    fs::remove_file(shared).unwrap();
+    let marker = root.join(".agents/skills/.write-guard.json");
+    let mut json = read_json(&marker);
+    let valid = json.clone();
+    json["allowedRoots"] = serde_json::json!([tmp.path()]);
+    fs::write(&marker, json.to_string()).unwrap();
+    reject("inconsistent");
+    json = valid;
+    json["expiresAt"] = "2000-01-01T00:00:00Z".into();
+    fs::write(marker, json.to_string()).unwrap();
+    reject("expired");
+}
+
+#[test]
+fn codex_git_requires_the_runner_launch_templates_and_guard_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (skill, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let overlay = tmp.path().join("override.toml");
+    fs::write(
+        &overlay,
+        "label = \"codex\"\n[dispatch]\nguard_args = \" --custom\"\n",
+    )
+    .unwrap();
+    cli(&cwd, &skill, "run")
+        .arg("--codex-git-writes")
+        .arg("--harness-file")
+        .arg(&overlay)
+        .assert()
+        .failure()
+        .stderr(contains("built-in Codex"));
+    prepare(&cwd, &skill);
+    let plan = iteration_dir(&cwd).join("dispatch.json");
+    let mut data = read_json(&plan);
+    data["harness_descriptor"]["dispatch"]["guard_args"] = "".into();
+    fs::write(plan, data.to_string()).unwrap();
+    cli(&cwd, &skill, "dispatch")
+        .args(["--task-index", "0"])
+        .assert()
+        .failure()
+        .stderr(contains("incomplete --codex-git-writes plan"));
+}
+
+#[test]
+fn codex_git_default_keeps_the_project_hook_and_workspace_sandbox() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (skill, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    cli(&cwd, &skill, "run").assert().success();
+    let plan = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let task = &plan["tasks"][0];
+    assert!(plan.get("codex_git_writes").is_none() && task.get("codex_git_dir").is_none());
+    assert!(
+        plan["harness_descriptor"]["dispatch"]["exec_template"]
+            .as_str()
+            .unwrap()
+            .contains("--sandbox workspace-write")
+    );
+    assert!(
+        Path::new(task["eval_root"].as_str().unwrap())
+            .join(".codex/hooks.json")
+            .is_file()
+    );
+}
+
+#[test]
+fn codex_git_writes_is_discoverable_at_preparation_and_dispatch() {
+    for args in [
+        ["run", "--help"],
+        ["dispatch", "--help"],
+        ["docs", "isolation"],
+    ] {
+        skill_eval()
+            .args(args)
+            .assert()
+            .success()
+            .stdout(contains("--codex-git-writes"));
+    }
+}

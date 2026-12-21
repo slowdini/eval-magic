@@ -323,7 +323,12 @@ pub(crate) enum Commands {
     /// ordinary terminal. Alternatively, approve or escalate the outer launch of
     /// `eval-magic dispatch` where the operator surface and policy support it,
     /// limited to the required workspace and process access. Keep the task's
-    /// `--sandbox workspace-write` and eval guard enabled. See
+    /// generated sandbox and eval guard enabled. Codex uses `--sandbox workspace-write`
+    /// by default. For a run prepared with `--codex-git-writes`, dispatch verifies
+    /// each task repository and guard before starting or resuming Codex, then
+    /// supplies a workspace profile with private Git access. An expired marker
+    /// requires a fresh run. The earlier of the task timeout and marker expiry
+    /// limits each agent turn. See
     /// `eval-magic docs isolation` for diagnosis and limits on creating the inner sandbox.
     /// For a prepared guarded Codex batch, dispatch warns that hook enforcement is unverified.
     /// See `eval-magic docs guard`.

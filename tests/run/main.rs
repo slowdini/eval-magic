@@ -22,6 +22,7 @@ mod codebase;
 mod codebase_harness_config;
 mod codebase_support;
 mod codex;
+mod codex_git_writes;
 mod codex_guard;
 mod codex_permission_denials;
 mod command_check;

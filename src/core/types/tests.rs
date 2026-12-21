@@ -619,6 +619,7 @@ fn conditions_record_mode_and_harness_render() {
         harness_file: None,
         harness_descriptor_digest: None,
         guard_armed: None,
+        codex_git_writes: false,
         neutral_prompt: false,
         bootstrap_scope: None,
         harness_descriptor_acknowledged: Vec::new(),

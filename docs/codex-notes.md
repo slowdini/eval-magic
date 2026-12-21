@@ -30,7 +30,10 @@ alias.
   judge's working directory never is, and without the flag `codex exec` exits with "Not inside a
   trusted directory and --skip-git-repo-check was not specified". A task environment is always a
   Git repository, so the flag changes nothing for an agent.
-- `--sandbox workspace-write` bounds writes to the env.
+- The default agent uses `--sandbox workspace-write`. With `run --codex-git-writes`,
+  `src/cli/run/codex_git.rs` freezes a permission argument slot for agents in the dispatch
+  descriptor. Dispatch fills it after validating the repository and marker on each turn.
+  The profile extends `:workspace`. Resume takes the options before the `resume` subcommand.
 - `--json` streams events to stdout — captured as `outputs/codex-events.jsonl`; stderr goes to
   `codex-stderr.log` so progress/status text (e.g. stdin notices) stays out of the JSONL.
 - `--json` is the sole completion source; the configured transcript reader extracts the final
@@ -195,11 +198,14 @@ when Codex changes its stderr logging shape.
 
 ## Write guard
 
-A guarded run (the guard auto-arms; `--guard`/`--no-guard` make it explicit) merges a
+By default a guarded run merges a
 `PreToolUse` hook into `.codex/hooks.json` (matcher:
 `^Bash$|^apply_patch$|^Edit$|^Write$`, with a 30s timeout and status message). Dispatches must pass
 `--dangerously-bypass-hook-trust` for hook review. The generated eval-agent recipes add it
-when the guard is staged during preparation. Project-local configuration must also load.
+when the guard is staged during preparation. This mode depends on project-local configuration.
+With `--codex-git-writes`, preparation writes only the marker and log. Dispatch builds a
+per-invocation hook from the embedded descriptor and runner paths. Installing both hooks
+would duplicate denial records in trusted projects.
 Runtime hook loading and enforcement are unverified. Judge recipes never add the flag: judges
 run in their own scratch directories outside the guarded task envs.
 
@@ -230,7 +236,7 @@ The hook invokes the hidden `guard-codex` subcommand
 ## Running inside Codex itself
 
 Preparation and dispatch can encounter separate restrictions from an operator Codex session.
-During `eval-magic run`, staging writes `.agents/skills` and guarded runs write `.codex/hooks.json`.
+During `eval-magic run`, staging writes `.agents/skills` and default guarded runs write `.codex/hooks.json`.
 The operator's sandbox can protect those paths, so preparation may require outer approval or an
 ordinary terminal invocation.
 

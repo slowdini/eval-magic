@@ -53,6 +53,7 @@ pub struct RunOptions<'a> {
     /// created.
     pub dry_run: bool,
     pub no_stage: bool,
+    pub codex_git_writes: bool,
     /// Tri-state write guard: `None` = auto (the preflight resolves it to
     /// `Some` — armed when the harness declares a guard and staging is
     /// active), `Some` = explicit `--guard` / `--no-guard`.

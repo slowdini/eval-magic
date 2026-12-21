@@ -32,6 +32,8 @@ pub struct DispatchEnvelope {
     #[serde(default)]
     pub guard: bool,
     #[serde(default)]
+    pub codex_git_writes: bool,
+    #[serde(default)]
     pub agent_model: Option<String>,
     #[serde(default)]
     pub responder_model: Option<String>,
@@ -216,6 +218,9 @@ pub fn command_dispatch(
     // Every worker builds its own adapter, so a bad descriptor must fail once,
     // here, rather than identically in each thread.
     let adapter = envelope.adapter(dispatch_path)?;
+    if envelope.codex_git_writes || envelope.tasks.iter().any(|t| t.codex_git_dir.is_some()) {
+        super::codex_git::check_plan(&envelope)?;
+    }
     if !selected.is_empty() && envelope.guard && adapter.descriptor().label == "codex" {
         eprintln!(
             "⚠ This Codex plan was prepared with the write guard. Hook loading and enforcement are unverified. An empty guard denial log is inconclusive. See `eval-magic docs guard`."

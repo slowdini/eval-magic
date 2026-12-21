@@ -10,6 +10,7 @@
 //! The `snapshot` subcommand lives in [`crate::workspace::snapshot`] with the
 //! rest of the workspace-artifact lifecycle, so it has no home here.
 
+mod codex_git;
 pub mod conversation;
 pub mod dispatch;
 pub mod drive;
