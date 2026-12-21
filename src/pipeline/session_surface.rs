@@ -82,9 +82,9 @@ impl TaskSessionSurface {
             })
     }
 
-    /// Whether any round loaded the plugin identified by `plugin_key` (the
-    /// `enabledPlugins` key, e.g. `slow-powers@slowdini`). Matches the reported
-    /// `source` when the harness gives one, else the bare name before `@`.
+    /// Whether any round loaded the plugin with this `enabledPlugins` key,
+    /// such as `review-tools@team-marketplace`. Matches the reported `source`
+    /// when available, otherwise the bare name before `@`.
     pub(crate) fn loaded_plugin(&self, plugin_key: &str) -> bool {
         let bare = plugin_key.split_once('@').map_or(plugin_key, |(n, _)| n);
         self.rounds
@@ -230,30 +230,30 @@ mod tests {
             round: 1,
             surface: Some(surface(
                 &[],
-                &[("slow-powers", Some("slow-powers@slowdini"))],
+                &[("review-tools", Some("review-tools@team-marketplace"))],
             )),
         }]);
-        assert!(with_source.loaded_plugin("slow-powers@slowdini"));
-        assert!(!with_source.loaded_plugin("other@marketplace"));
+        assert!(with_source.loaded_plugin("review-tools@team-marketplace"));
+        assert!(!with_source.loaded_plugin("review-tools@other-marketplace"));
 
         // A harness that reports only a name still matches the key's namespace.
         let name_only = task(vec![RoundSurface {
             round: 1,
-            surface: Some(surface(&[], &[("slow-powers", None)])),
+            surface: Some(surface(&[], &[("review-tools", None)])),
         }]);
-        assert!(name_only.loaded_plugin("slow-powers@slowdini"));
-        assert!(!name_only.loaded_plugin("unrelated@slowdini"));
+        assert!(name_only.loaded_plugin("review-tools@team-marketplace"));
+        assert!(!name_only.loaded_plugin("unrelated@team-marketplace"));
     }
 
     #[test]
     fn advertised_skills_match_the_runtime_id_exactly() {
         let loaded = task(vec![RoundSurface {
             round: 1,
-            surface: Some(surface(&["slow-powers:hardening-plans"], &[])),
+            surface: Some(surface(&["review-tools:review-diff"], &[])),
         }]);
-        assert!(loaded.advertises("slow-powers:hardening-plans"));
+        assert!(loaded.advertises("review-tools:review-diff"));
         // The bare logical name is a different runtime id and must not match.
-        assert!(!loaded.advertises("hardening-plans"));
+        assert!(!loaded.advertises("review-diff"));
     }
 
     #[test]
@@ -265,10 +265,10 @@ mod tests {
             },
             RoundSurface {
                 round: 2,
-                surface: Some(surface(&["slow-powers:hardening-plans"], &[])),
+                surface: Some(surface(&["review-tools:review-diff"], &[])),
             },
         ]);
-        assert!(contaminated.advertises("slow-powers:hardening-plans"));
+        assert!(contaminated.advertises("review-tools:review-diff"));
     }
 
     #[test]

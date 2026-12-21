@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://slow-powers.dev/schemas/diff-scope.schema.json",
+  "$id": "https://eval-magic.dev/schema/diff-scope.schema.json",
   "title": "Diff Scope Metrics",
   "description": "Runner-owned diff evidence for one eval run. Lives beside run.json as diff-scope.json. Each entry of diffs is a tree measured with Git from a base commit; the environment entry is the complete task environment against the refs/eval-magic/baseline ref it was marked with, honoring the codebase's own .gitignore and the .eval-magic-outputs framework exclusion, and its patch is diff.patch. The top-level counters are the sums over diffs.",
   "type": "object",

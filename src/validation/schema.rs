@@ -199,6 +199,7 @@ mod tests {
     use serde_json::{Value, json};
 
     mod benchmark;
+    mod identifiers;
     mod mutation_check;
     mod non_invocation;
     mod unverifiable;
