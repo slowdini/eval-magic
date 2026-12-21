@@ -24,6 +24,7 @@ use super::util::{harness_label, mode_str};
 /// unit-testable on its own.
 pub(crate) struct RunbookContext<'a> {
     pub harness: Harness,
+    pub codex_git_writes: bool,
     /// The skill under test, or a standalone suite's name.
     pub skill_name: &'a str,
     /// A standalone suite's treatment roster (`--evals-dir`): the runbook then names the suite
@@ -81,10 +82,13 @@ pub(crate) fn build_runbook(ctx: &RunbookContext) -> String {
 
     let label = harness_label(ctx.harness);
     let dispatch_note = if label == "codex" {
-        format!(
-            "{}\n\n",
-            include_str!("../../../profiles/codex/dispatch-note.md").trim_end()
-        )
+        let sandbox = if ctx.codex_git_writes {
+            "`--codex-git-writes` workspace profile"
+        } else {
+            "`--sandbox workspace-write`"
+        };
+        let note = include_str!("../../../profiles/codex/dispatch-note.md").trim_end();
+        render(note, &[("TASK_SANDBOX", sandbox)]) + "\n\n"
     } else {
         String::new()
     };
@@ -178,6 +182,7 @@ mod tests {
         let dir = PathBuf::from("/work/.eval-magic/widget-skill/iteration-2");
         let eval_ids = vec!["implement-widget".to_string()];
         let ctx = RunbookContext {
+            codex_git_writes: false,
             harness: Harness::resolve("codex").unwrap(),
             skill_name: "widget-skill",
             suite_treatment: None,
@@ -269,6 +274,7 @@ mod tests {
         let dir = PathBuf::from("/work/.eval-magic/widget-skill/iteration-2");
         let eval_ids = vec!["implement-widget".to_string()];
         let context = |num_tasks: usize| RunbookContext {
+            codex_git_writes: false,
             harness: Harness::resolve("codex").unwrap(),
             skill_name: "widget-skill",
             suite_treatment: None,

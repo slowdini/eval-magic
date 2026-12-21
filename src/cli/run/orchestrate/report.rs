@@ -229,7 +229,9 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
             "  bootstrap: treatment arms only (--bootstrap-scope treatment) — a condition without the treatment gets no session-start context"
         );
     }
-    if opts.guard_armed() && ctx.harness.name() == "codex" {
+    if opts.codex_git_writes {
+        println!("  --codex-git-writes: private Git objects and an inline guard for both arms");
+    } else if opts.guard_armed() && ctx.harness.name() == "codex" {
         let state = if opts.dry_run {
             "would stage"
         } else {

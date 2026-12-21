@@ -183,6 +183,10 @@ pub(crate) fn harness_run_preflight<'a>(
         }
     }
 
+    if opts.codex_git_writes {
+        super::codex_git::check_support(ctx.harness, opts.guard_armed())?;
+    }
+
     if !adapter.surfaces_permission_denials() {
         warnings.push(format!(
             "--harness {label} cannot tell a permission-denied tool result from an ordinary tool \

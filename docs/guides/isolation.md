@@ -12,7 +12,7 @@ harness section for troubleshooting or live-source remedies.
 - **Operator sandbox**: the environment around the process launching `eval-magic dispatch`.
   An operator Codex session can restrict the runner and the harness commands it spawns.
 - **Harness task sandbox**: the harness's own operating-system restrictions on the eval agent.
-  The generated Codex task command uses `--sandbox workspace-write`. This inner sandbox cannot
+  The default Codex task command uses `--sandbox workspace-write`. This inner sandbox cannot
   grant access denied by the operator's outer sandbox.
 - **Eval guard**: eval-magic's tool and command checks enforce task containment for recognized
   operations and apply the eval-authored command policy. These checks complement the harness
@@ -107,6 +107,48 @@ are unreachable by default; see "Control native tools" in `eval-magic docs guard
 
 ## Isolate Codex
 
+### Grade local Git work
+
+Codex can edit a checkout and still fail to create `.git/index.lock`. If the task calls for
+branching, staging or committing, add `--codex-git-writes` when you prepare a fresh iteration.
+For example, from a skill directory with an eval suite, run
+
+```sh
+eval-magic run --harness codex --codex-git-writes
+```
+
+Follow the generated runbook for dispatch and ingest. The choice applies to both arms and
+every agent turn, including resumes. Judges and responders keep their usual permissions.
+The flag requires staging, the write guard and the built-in Codex agent launch templates.
+Each environment gets private Git objects before setup. Budget for a copy of the history
+per environment on filesystems without copy-on-write support.
+
+Dispatch supplies a Codex profile based on `:workspace`, with network access disabled and
+one additional writable directory, the task's own `.git`. Git configuration, hooks, object
+store redirects and the runner's baseline refs stay read-only. The runner passes its
+`PreToolUse` hook directly to Codex. The hook checks remote Git operations such as fetch
+and push. As in other guarded Codex runs, agents use `--dangerously-bypass-hook-trust`.
+Review the hooks in your environment before dispatch. See `eval-magic docs guard` for limits.
+
+Before each launch, dispatch checks the prepared directory's identity and ownership,
+the Git paths, the absence of remotes and shared metadata, and the active guard marker.
+Linked worktrees, redirected Git directories and symlinks in Git metadata fail these
+checks. The guard expiry also limits the agent's runtime. If a check fails, inspect setup
+and prepare a fresh iteration. Use a workspace path without glob characters.
+
+The profile and inline hook were tested with Codex CLI 0.177.4 on macOS. Dispatch uses
+`--strict-config`. Check the turn's `codex-stderr.log` for configuration errors. Other
+versions, host policies and outer sandboxes can change the result. Before scoring a batch, try a
+disposable task under the same configuration. Check that a local commit lands and that
+`git fetch --dry-run` in the remote-free task produces a denial in `guard-denials.json`
+after ingest. Keep the probe separate from scored work.
+
+Use a `command_check` with `"result": "committed"` to test the committed tree. A working
+tree check alone can pass after an edit without a commit. A guard denial has a log entry.
+An operating-system refusal can appear only in the Codex session, and the CLI event stream
+can omit the attempted command. Without that evidence, the reason for a missing commit
+is unknown. Avoid scoring it as a deliberate choice to skip the commit.
+
 ### Diagnose nested sandbox failures
 
 If the same generated task command succeeds in an ordinary terminal with
@@ -128,7 +170,7 @@ Choose one of these remedies:
    operator surface and policy support it. Limit the approval to the workspace and process access
    required to launch the guarded tasks, including creation of their inner sandboxes.
 
-Keep the task command's `--sandbox workspace-write` and eval guard enabled under either remedy.
+Keep the generated sandbox and eval guard enabled under either remedy.
 Do not replace the generated harness command with an unrestricted command or disable the guard.
 Eval-magic does not detect or bypass the operator's sandbox; the remedy belongs to the outer
 execution environment.

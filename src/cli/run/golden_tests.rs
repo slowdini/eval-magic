@@ -143,6 +143,7 @@ fn golden_runbook_per_harness() {
         let eval_ids = vec!["implement-widget".to_string()];
         let book = build_runbook(&RunbookContext {
             harness,
+            codex_git_writes: false,
             skill_name: "widget-skill",
             suite_treatment: None,
             iteration: 2,

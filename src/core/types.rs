@@ -930,6 +930,9 @@ pub struct ConditionsRecord {
     /// requires separate evidence. Historical absence means preparation state is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard_armed: Option<bool>,
+    /// Whether the operator requested private Git writes for the Codex agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_git_writes: bool,
     /// Whether the run used `--neutral-prompt`. Omitted when false, so a record written without the
     /// flag (or before it existed) reads as framed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

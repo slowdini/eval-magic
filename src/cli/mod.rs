@@ -104,6 +104,7 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
         no_stage: false,
         guard: false,
         no_guard: false,
+        codex_git_writes: false,
         stage_name: None,
         neutral_prompt: false,
         runs: 1,

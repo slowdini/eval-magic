@@ -14,7 +14,6 @@ use crate::adapters::adapter_for;
 use crate::core::{AvailableSkill, ConditionEntry, ConditionSkill, ConditionsRecord, RunContext};
 use crate::pipeline::io::now_iso8601;
 
-use super::super::RunError;
 use super::super::dispatch::{
     DispatchTaskOpts, ManifestContext, build_dispatch_task, build_manifest, get_skill_description,
 };
@@ -22,6 +21,7 @@ use super::super::overlays::{overlay_file_pairs, plan_source_text};
 use super::super::runbook::{RunbookContext, build_runbook};
 use super::super::staging::skills_dir_for_harness;
 use super::super::util::unguarded_notice;
+use super::super::{RunError, codex_git};
 use super::envs::{EnvLayoutInput, env_targets, task_run_indices};
 use super::{Resolved, RunOptions, Staged};
 use crate::cli::command_target_args;
@@ -108,6 +108,7 @@ pub(super) fn write_dispatch(
         harness_file: ctx.harness_file.as_deref().map(artifact_path),
         harness_descriptor_digest: Some(crate::adapters::registry::descriptor_digest(ctx.harness)),
         guard_armed: Some(opts.guard_armed()),
+        codex_git_writes: opts.codex_git_writes,
         neutral_prompt: opts.neutral_prompt,
         bootstrap_scope: ctx.bootstrap_path.is_some().then_some(opts.bootstrap_scope),
         harness_descriptor_acknowledged: Vec::new(),
@@ -300,6 +301,9 @@ pub(super) fn write_dispatch(
                         .get(&env_root)
                         .cloned()
                         .expect("every staged task environment has a guard policy");
+                    if opts.codex_git_writes {
+                        task.codex_git_dir = Some(codex_git::identity(&env_root)?);
+                    }
                     tasks.push(task);
                 }
             }
@@ -372,7 +376,12 @@ pub(super) fn write_dispatch(
             .as_object_mut()
             .expect("dispatch envelope is an object");
         envelope.insert("guard".to_string(), Value::Bool(guard_armed));
-        envelope.insert("harness_descriptor".to_string(), descriptor.clone());
+        let mut frozen = descriptor.clone();
+        if opts.codex_git_writes {
+            envelope.insert("codex_git_writes".into(), Value::Bool(true));
+            codex_git::configure_agents(&mut frozen);
+        }
+        envelope.insert("harness_descriptor".to_string(), frozen);
     }
     // The isolation-batch plan the executing session/human follows: which evals
     // share an env, why, and (per condition) the env each batch runs in. There is
@@ -432,6 +441,7 @@ pub(super) fn write_dispatch(
         .collect::<Vec<_>>();
     let runbook = build_runbook(&RunbookContext {
         harness: ctx.harness,
+        codex_git_writes: opts.codex_git_writes,
         skill_name: ctx.suite_label(),
         suite_treatment: ctx
             .suite_name
@@ -473,11 +483,8 @@ pub(super) fn post_build(
         skill_path_b: r.skill_path_b.as_deref(),
     });
 
-    // Hard guard: a PreToolUse hook blocking subagent writes/installs outside
-    // the eval sandbox while dispatches run. Armed in *every* env the run
-    // staged — since each subprocess loads its hook from its own cwd. The
-    // preflight resolved the guard state, so no-stage and guardless-harness runs
-    // arrive with it off.
+    // Every guarded task needs its own marker, including Codex agents
+    // whose hook comes from the launch command.
     //
     // The marker expires, and an expired marker disarms the guard. Preparation
     // commands run between this install and dispatch, so the lifetime is extended
@@ -492,9 +499,17 @@ pub(super) fn post_build(
                 .guard_policies
                 .get(&target.root)
                 .expect("every staged task environment has a guard policy");
-            adapter.install_guard(&target.root, &exe, guard_ttl, policy)?;
+            if opts.codex_git_writes {
+                codex_git::stage_marker(&target.root, guard_ttl, policy)?;
+            } else {
+                adapter.install_guard(&target.root, &exe, guard_ttl, policy)?;
+            }
         }
-        if let Some(msg) = adapter.guard_armed_message() {
+        if opts.codex_git_writes {
+            println!(
+                "Codex guard markers staged. Dispatch supplies the hook per invocation. Enforcement is unverified."
+            );
+        } else if let Some(msg) = adapter.guard_armed_message() {
             println!("{msg}");
         }
     }

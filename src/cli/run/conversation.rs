@@ -350,13 +350,15 @@ fn run_rounds(
         None,
         1,
     );
+    let (initial_command, turn_deadline) =
+        super::codex_git::launch(iteration_dir, task, initial_command, deadline)?;
     let first_execution = execute_round(
         &initial_command,
         Path::new(eval_root),
         &first_outputs,
         agent_env,
         1,
-        deadline,
+        turn_deadline,
     )?;
     harness_duration = harness_duration.saturating_add(first_execution.duration);
     if first_execution.outcome == RoundOutcome::TimedOut {
@@ -546,13 +548,15 @@ fn run_rounds(
             Some(&prompt),
             round,
         );
+        let (command, turn_deadline) =
+            super::codex_git::launch(iteration_dir, task, command, deadline)?;
         let execution = execute_round(
             &command,
             Path::new(eval_root),
             &round_outputs,
             agent_env,
             round,
-            deadline,
+            turn_deadline,
         )?;
         harness_duration = harness_duration.saturating_add(execution.duration);
         if execution.outcome == RoundOutcome::TimedOut {

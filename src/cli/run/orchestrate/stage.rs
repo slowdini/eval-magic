@@ -216,12 +216,14 @@ pub(super) fn stage_conditions(
         }
         // The codebase goes down first: staged skills and the `files` overlay are
         // both applied *on top* of it. Every environment is provisioned from the
-        // iteration's single cached materialization of it — a local clone while
-        // the host allows the hard link, a plain copy otherwise — so `--runs 10`
-        // against a real repository costs one checkout, not ten copies.
+        // iteration's single cached materialization. Only agents with write
+        // access to Git metadata need private copies of hard-linked objects.
         let source_tree = materialize_codebase(&r.iteration_dir, codebase, &mut materialized)?;
         crate::source::provision_env(&codebase.source, &source_tree, &target.root)
             .map_err(|error| RunError::msg(error.to_string()))?;
+        if opts.codex_git_writes {
+            super::super::codex_git::privatize_objects(&target.root)?;
+        }
         // The guard's denial message and the dispatch prompt both send the agent
         // here for temporary files, so it has to exist whether or not the run is
         // guarded. The directory is already git-excluded.
