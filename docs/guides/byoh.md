@@ -251,7 +251,26 @@ the attempt's `actor`. To confirm agent entry through flat mappings, also select
 `call_id` on the attempt and its later `mode_change`, within the same round. A mode report's
 `actor` identifies its reporter. Named readers can separately supply the known initiator.
 Select draft or revision text from records that report a completed write. Keep plan
-presentation and affirmative approval in their own mappings. See `eval-magic docs assertions`.
+presentation and affirmative approval in their own mappings. For bounded checks, supply
+ordered project effects. A `request_and_wait` route needs an attributed question or
+explicitly allowed assistant prose, and either a normal `turn_end` or an explicit user
+`reply` with `actor`, `outcome`, and the matching question's `interaction_id`.
+
+An `initial_mode` mapping can also select switch control from the launch report:
+
+```toml
+[[transcript.extract.observations]]
+kind = "initial_mode"
+where = { type = "launch" }
+mode = "launch.mode"
+switch_control = "launch.switch_control"
+```
+
+The dotted `switch_control` selector is valid only on `initial_mode`. It accepts
+`agent`, `user_only`, or `unknown` as a distinct claim about the current round.
+Missing, invalid, conflicting, or contradicted reports leave control unresolved.
+Preflight warns when eligibility for `when: "user_switch_only"` depends on that runtime
+report. See `eval-magic docs assertions`.
 
 Use one mapping per kind. An overlay that supplies the array replaces the inherited mappings
 as a whole. Run `eval-magic harness lint` to validate the effective descriptor. A descriptor layer

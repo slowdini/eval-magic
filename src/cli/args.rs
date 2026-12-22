@@ -209,7 +209,9 @@ pub(crate) enum Commands {
     /// prints that summary (the plan, the dispatch count and the statistical
     /// floor) and writes nothing. Both modes check the selected evals'
     /// `planning_check` alternatives against the launch and observation
-    /// capabilities before staging.
+    /// capabilities before staging, including the project history, request
+    /// source, and stop evidence required by bounded routes. See
+    /// `eval-magic docs assertions`.
     ///
     /// Git is required. Every task environment is an independent, clean
     /// repository with a deterministic baseline commit and no remotes (clean
@@ -575,8 +577,11 @@ pub(crate) enum Commands {
     /// and/or added-plus-removed line count. Git supplies both, so the codebase's
     /// own `.gitignore` decides what counts and ignored build output stays out.
     /// `planning_check` uses typed observations of attempts, entry, drafts,
-    /// presentations, and approvals. `grade --finalize` grades the alternatives
-    /// from the recorded run and counts unavailable evidence as a failed result by weight.
+    /// presentations, approvals, and requests. A bounded check requires clean
+    /// recorded project history through its outcome. A request-and-wait check
+    /// also requires a linked user decision or a normal turn end.
+    /// `grade --finalize` grades the alternatives from the recorded run and
+    /// counts unavailable evidence as a failed result by weight.
     /// Grade captures scope before it injects held-out `command_check.setup_files`
     /// (removed again after the check). Commands run in the task environment by
     /// default. Set `command_check.result` to `working` to try changed

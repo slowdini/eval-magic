@@ -168,7 +168,11 @@ outcome = "turn.status"
     );
     assert_eq!(
         judge["observations"]["rounds"],
-        serde_json::json!([{ "round": 1, "coverage": observations["rounds"][0]["coverage"] }])
+        serde_json::json!([{
+            "round": 1,
+            "switch_control": "unknown",
+            "coverage": observations["rounds"][0]["coverage"]
+        }])
     );
     assert_eq!(judge["observations"]["events"][1]["mode"], "plan");
 }

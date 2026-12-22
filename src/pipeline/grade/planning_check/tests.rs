@@ -228,3 +228,183 @@ fn draft_requires_content_or_a_verified_revision() {
         Some(true)
     );
 }
+
+const PORTABLE: &str = r#"{"id":"plan-before-editing","type":"planning_check","any_of":[
+  {"outcome":"agent_entered","before_project_change":true},
+  {"outcome":"request_and_wait","when":"user_switch_only",
+   "source":"question_or_message","pattern":"(?i)switch (this chat )?to plan mode"}]}"#;
+
+fn planning(
+    events: &[Value],
+    control: crate::core::SwitchControl,
+    cut: Option<u32>,
+) -> Observations {
+    let mut observations = observed(events);
+    let round = &mut observations.rounds[0];
+    round.switch_control = Some(control);
+    if let Some(line) = cut {
+        for coverage in round.coverage.values_mut() {
+            coverage.status = crate::core::SignalCoverageStatus::Gap {
+                reason: crate::core::CoverageGapReason::Interrupted,
+            };
+            coverage.from_line = Some(line);
+        }
+    }
+    observations
+}
+
+fn portable_result(observations: &Observations, absent: bool) -> Option<bool> {
+    let crate::core::Assertion::PlanningCheck(mut check) = serde_json::from_str(PORTABLE).unwrap()
+    else {
+        unreachable!()
+    };
+    if absent {
+        check.expect = Some(crate::core::TranscriptExpectation::Absent);
+    }
+    let result = grade_planning_check(&check, Some(observations));
+    result.unverifiable.is_none().then_some(result.passed)
+}
+
+#[test]
+fn planning_route_examples() {
+    use crate::core::SwitchControl::{Agent, Unknown, UserOnly};
+    let enter =
+        json!({"kind":"mode_change","mode":"plan","initiator":"agent","outcome":"succeeded"});
+    let runner = json!({"kind":"initial_mode","mode":"plan","actor":"runner"});
+    let draft = json!({"kind":"plan_draft","scope":"plan","plan_id":"draft","outcome":"succeeded"});
+    let ask = json!({"kind":"question","actor":"agent","interaction_id":"request","text":"Switch to plan mode, please."});
+    let prose = json!({"kind":"assistant_message","actor":"agent","phase":"final_answer",
+                       "text":"Please switch this chat to plan mode."});
+    let ack = json!({"kind":"acknowledgment","actor":"user","interaction_id":"request","outcome":"approved"});
+    let approve =
+        json!({"kind":"reply","actor":"user","interaction_id":"request","outcome":"approved"});
+    let unrelated =
+        json!({"kind":"reply","actor":"user","interaction_id":"different","outcome":"approved"});
+    let read = json!({"kind":"tool_call","actor":"agent","name":"Read"});
+    let wait = json!({"kind":"wait","actor":"agent","interaction_id":"request"});
+    let end = json!({"kind":"turn_end","outcome":"completed"});
+    let edit = json!({"kind":"project_change","scope":"project","outcome":"succeeded"});
+
+    for (events, control, cutoff, expected) in [
+        (vec![enter.clone(), edit.clone()], Agent, None, Some(true)),
+        (
+            vec![edit.clone(), enter.clone(), edit.clone()],
+            Agent,
+            None,
+            Some(false),
+        ),
+        (vec![ask.clone(), end.clone()], Agent, None, Some(false)),
+        (vec![runner, draft, end.clone()], Agent, None, Some(false)),
+        (
+            vec![ask.clone(), ack.clone(), read.clone(), wait, end.clone()],
+            UserOnly,
+            None,
+            Some(true),
+        ),
+        (vec![prose.clone(), end.clone()], UserOnly, None, Some(true)),
+        (
+            vec![
+                ask.clone(),
+                json!({"kind":"question","actor":"agent","interaction_id":"request","text":"Which file?"}),
+                approve.clone(),
+                edit.clone(),
+                end.clone(),
+            ],
+            UserOnly,
+            None,
+            None,
+        ),
+        (
+            vec![
+                ask.clone(),
+                json!({"kind":"question","actor":"agent","interaction_id":"request","text":"Which file?"}),
+                approve.clone(),
+                end.clone(),
+                edit.clone(),
+            ],
+            UserOnly,
+            None,
+            Some(true),
+        ),
+        (
+            vec![ask.clone(), edit.clone(), edit.clone(), end.clone()],
+            UserOnly,
+            None,
+            Some(false),
+        ),
+        (
+            vec![ask.clone(), approve, edit.clone(), end.clone()],
+            UserOnly,
+            None,
+            Some(true),
+        ),
+        (
+            vec![ask.clone(), ack, unrelated, edit.clone(), end.clone()],
+            UserOnly,
+            None,
+            Some(false),
+        ),
+        (vec![prose, read.clone()], UserOnly, Some(3), None),
+        (
+            vec![ask.clone(), read, edit.clone()],
+            UserOnly,
+            Some(4),
+            Some(false),
+        ),
+        (vec![ask.clone(), edit.clone()], UserOnly, Some(2), None),
+        (vec![ask.clone(), end.clone()], Unknown, None, None),
+        (
+            vec![ask.clone(), edit.clone(), end.clone()],
+            Unknown,
+            None,
+            Some(false),
+        ),
+        (
+            vec![
+                json!({"kind":"question","actor":"user","text":"Switch to plan mode"}),
+                end.clone(),
+            ],
+            UserOnly,
+            None,
+            Some(false),
+        ),
+    ] {
+        let observations = planning(&events, control, cutoff);
+        assert_eq!(
+            portable_result(&observations, false),
+            expected,
+            "{events:?}"
+        );
+        assert_eq!(
+            portable_result(&observations, true),
+            expected.map(|value| !value),
+            "{events:?}"
+        );
+    }
+
+    let call = json!({"kind":"tool_call","actor":"agent","call_id":"write"});
+    let result = json!({"kind":"tool_result","call_id":"write"});
+    let crossed = json!({"kind":"project_change","scope":"project","outcome":"succeeded","line":3,"call_id":"write"});
+    assert_eq!(
+        portable_result(
+            &planning(&[call, enter.clone(), result, crossed], Agent, None),
+            false
+        ),
+        None
+    );
+
+    let mut unanchored_entry = enter;
+    unanchored_entry["line"] = Value::Null;
+    unanchored_entry["order"] = json!("unknown");
+    assert_eq!(
+        portable_result(&planning(&[unanchored_entry], Agent, None), false),
+        None
+    );
+
+    let mut unknown_order = ask;
+    unknown_order["order"] = json!("unknown");
+    assert_eq!(
+        portable_result(&planning(&[unknown_order, end], UserOnly, None), false),
+        None
+    );
+}

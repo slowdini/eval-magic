@@ -158,9 +158,9 @@ fn planning_check_rejects_empty_and_wrong_fields() {
 
     for routes in [
         json!([]),
-        json!([{"outcome": "agent_entered", "before_project_change": true}]),
+        json!([{"outcome": "agent_entered", "before_project_change": "true"}]),
         json!([{"outcome": "agent_attempted", "pattern": "plan"}]),
-        json!([{"outcome": "request_and_wait", "pattern": "switch"}]),
+        json!([{"outcome": "request_and_wait", "pattern": "switch", "expect": "absent"}]),
         json!([{"name": "agent_entered"}]),
     ] {
         config["evals"][0]["assertions"][0]["any_of"] = routes.clone();
@@ -168,5 +168,47 @@ fn planning_check_rejects_empty_and_wrong_fields() {
             validate_evals_config(&config, "evals.json").is_err(),
             "{routes}"
         );
+    }
+}
+
+#[test]
+fn request_route_rejects_inapplicable_fields() {
+    let mut config = base();
+    let mut request = json!({"outcome":"request_and_wait","pattern":"(?i)switch to plan mode",
+                             "source":"question_or_message","when":"user_switch_only"});
+    let check = |routes: Value| json!([{"type":"planning_check","id":"entry","any_of":routes}]);
+    config["evals"][0]["assertions"] = check(json!([
+        {"outcome":"agent_entered","before_project_change":true}, request.clone()
+    ]));
+    validate_evals_config(&config, "evals.json").unwrap();
+
+    for (field, bad) in [
+        ("before_project_change", json!(true)),
+        ("source", json!("message")),
+        ("when", json!("any")),
+        ("pattern", json!("  ")),
+        ("pattern", json!("[")),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = bad;
+        config["evals"][0]["assertions"] = check(json!([invalid]));
+        let error = validate_evals_config(&config, "evals.json")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("entry"), "{error}");
+        if field == "pattern" {
+            assert!(
+                error.contains("planning_check") && error.contains("pattern"),
+                "{error}"
+            );
+        }
+    }
+    request.as_object_mut().unwrap().remove("pattern");
+    for route in [
+        request,
+        json!({"outcome":"draft_written","source":"question"}),
+    ] {
+        config["evals"][0]["assertions"] = check(json!([route]));
+        assert!(validate_evals_config(&config, "evals.json").is_err());
     }
 }

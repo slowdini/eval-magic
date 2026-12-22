@@ -156,6 +156,60 @@ impl ObservationEvent {
     }
 }
 
+/// Attribute a reported mode change to a unique action in its source turn.
+pub(crate) fn agent_mode_change(
+    change: &ObservationEvent,
+    events: &[ObservationEvent],
+) -> Option<bool> {
+    use ObservationActor::{Agent, Responder, Runner, User};
+    use ObservationKind::{TransitionAttempt, TransitionOutcome};
+    use ObservationOutcome::{Denied, Failed, Rejected};
+
+    if matches!(change.initiator, Some(User | Runner | Responder)) {
+        return Some(false);
+    }
+    let related = |event: &ObservationEvent| {
+        event.round == change.round
+            && event.source == change.source
+            && change
+                .call_id
+                .as_deref()
+                .is_some_and(|id| event.call_id.as_deref() == Some(id))
+            && change
+                .session_id
+                .as_ref()
+                .zip(event.session_id.as_ref())
+                .is_none_or(|(a, b)| a == b)
+            && change
+                .turn_id
+                .as_ref()
+                .zip(event.turn_id.as_ref())
+                .is_none_or(|(a, b)| a == b)
+    };
+    if events.iter().any(|event| {
+        related(event)
+            && event.kind == TransitionOutcome
+            && matches!(event.outcome, Some(Failed | Denied | Rejected))
+    }) {
+        return None;
+    }
+    if change.initiator == Some(Agent) {
+        return Some(true);
+    }
+    let mut attempts = events
+        .iter()
+        .filter(|event| related(event) && event.kind == TransitionAttempt);
+    let attempt = attempts.next().filter(|_| attempts.next().is_none())?;
+    if attempt.relative_order(change) != Some(Ordering::Less) || attempt.mode != change.mode {
+        return None;
+    }
+    match attempt.initiator.unwrap_or(attempt.actor) {
+        Agent => Some(true),
+        User | Runner | Responder => Some(false),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ObservationTimestamp {

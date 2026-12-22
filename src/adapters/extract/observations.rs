@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::adapters::observations::{LocatedObservation, ObservationGap, RoundObservations};
 use crate::core::{
     CoverageGapReason, ObservationActor, ObservationEvent, ObservationKind, ObservationOrder,
-    ObservationOutcome, ObservationSource, ObservationTimestamp,
+    ObservationOutcome, ObservationSource, ObservationTimestamp, SwitchControl,
 };
 
 use super::{Where, matches, resolve};
@@ -39,6 +39,7 @@ enum Selector {
     CallId,
     InteractionId,
     PlanId,
+    SwitchControl,
 }
 
 impl ObservationMapping {
@@ -64,12 +65,29 @@ impl ObservationMapping {
                             )
                     })
             }
+            ObservationKind::Question => has(self, &[Selector::Actor]),
+            ObservationKind::Reply => {
+                has(
+                    self,
+                    &[Selector::Actor, Selector::Outcome, Selector::InteractionId],
+                ) && mappings.iter().any(|mapping| {
+                    mapping.kind == ObservationKind::Question
+                        && has(mapping, &[Selector::Actor, Selector::InteractionId])
+                })
+            }
             _ => true,
         }
     }
 
+    pub(in crate::adapters) fn reports_switch_control(&self) -> bool {
+        self.selectors.contains_key(&Selector::SwitchControl)
+    }
+
     pub(in crate::adapters) fn validate(&self) -> Result<(), String> {
         use ObservationKind::*;
+        if self.reports_switch_control() && self.kind != InitialMode {
+            return Err("switch_control is only valid on an initial_mode mapping".into());
+        }
         let required: &[Selector] = match self.kind {
             UserMessage | AssistantMessage | ToolCall | ToolResult => {
                 return Err(format!(
@@ -107,7 +125,7 @@ impl ObservationMapping {
         record: &Value,
         round: u32,
         line: u32,
-    ) -> Result<Option<ObservationEvent>, ObservationGap> {
+    ) -> Result<Option<(ObservationEvent, Option<SwitchControl>)>, ObservationGap> {
         if !matches(record, &self.r#where) {
             return Ok(None);
         }
@@ -124,7 +142,16 @@ impl ObservationMapping {
             line: Some(line),
             block: None,
         };
+        let mut control = None;
         for (&selector, path) in &self.selectors {
+            if selector == Selector::SwitchControl {
+                control = Some(
+                    resolve(record, path)
+                        .and_then(typed)
+                        .unwrap_or(SwitchControl::Unknown),
+                );
+                continue;
+            }
             let value = resolve(record, path).ok_or(gap)?;
             selector.apply(&mut event, value).ok_or(gap)?;
         }
@@ -133,7 +160,7 @@ impl ObservationMapping {
         {
             return Err(gap);
         }
-        Ok(Some(event))
+        Ok(Some((event, control)))
     }
 }
 
@@ -159,6 +186,7 @@ impl Selector {
             Self::CallId => event.call_id = Some(identifier(value)?),
             Self::InteractionId => event.interaction_id = Some(identifier(value)?),
             Self::PlanId => event.plan_id = Some(identifier(value)?),
+            Self::SwitchControl => return None,
         }
         Some(())
     }

@@ -145,3 +145,242 @@ fn runner_approval_preflight_uses_the_eval_plan_mode() {
     run("plan-and-act").assert().success();
     assert!(!iteration_dir(&cwd).exists());
 }
+
+#[test]
+fn portable_planning_routes_preflight_and_observed_control() {
+    let temp = tempfile::tempdir().unwrap();
+    let evals = r#"{"skill_name":"mr-review","evals":[
+        {"id":"review","prompt":"Review.","expected_output":"Plan.",
+         "assertions":[{"id":"plan-before-editing","type":"planning_check","any_of":[
+             {"outcome":"agent_entered","before_project_change":true},
+             {"outcome":"request_and_wait","when":"user_switch_only","source":"question_or_message",
+              "pattern":"(?i)switch (this chat )?to plan mode"}]}]}
+    ]}"#;
+    let (skill, cwd) = setup(temp.path(), evals);
+    let mut descriptor = COOL_DESCRIPTOR.replace(
+        "parser = \"codex-items\"",
+        "[transcript.extract.final_text]\nwhere = { kind = \"finished\" }\nfield = \"summary\"",
+    );
+    descriptor.push_str(
+        r#"
+[[transcript.extract.observations]]
+kind = "initial_mode"
+where = { kind = "init" }
+mode = "launch.mode"
+switch_control = "launch.control"
+
+[[transcript.extract.observations]]
+kind = "question"
+where = { kind = "question" }
+text = "text"
+actor = "actor"
+interaction_id = "id"
+
+[[transcript.extract.observations]]
+kind = "project_change"
+where = { kind = "effect" }
+scope = "scope"
+outcome = "outcome"
+
+[[transcript.extract.observations]]
+kind = "turn_end"
+where = { kind = "finished" }
+outcome = "outcome"
+"#,
+    );
+    write_project_descriptor(&cwd, &descriptor);
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["harness", "lint", "cool-custom-harness"])
+        .assert()
+        .success();
+    let command = |step: &str| {
+        let mut command = skill_eval();
+        command
+            .current_dir(&cwd)
+            .args([step, "--skill-dir"])
+            .arg(&skill)
+            .args(["--skill", "mr-review", "--harness", "cool-custom-harness"]);
+        command
+    };
+    command("run")
+        .args(["--mode", "new-skill", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(contains("switch control is unknown"));
+    assert!(!iteration_dir(&cwd).exists());
+    command("run")
+        .args(["--mode", "new-skill"])
+        .assert()
+        .success();
+    let tasks = dispatch_tasks(&cwd);
+    let controls = ["user_only", "unknown"];
+    for (task, control) in tasks.iter().zip(controls) {
+        let outputs = resolve(&cwd, task["outputs_dir"].as_str().unwrap()).join("turn-1");
+        fs::create_dir_all(&outputs).unwrap();
+        let stream = [
+            json!({"kind":"init","launch":{"mode":"act","control":control}}),
+            json!({"kind":"question","actor":"agent","text":"Please switch this chat to plan mode!","id":"q"}),
+            json!({"kind":"finished","outcome":"completed","summary":"Waiting."}),
+        ].iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n";
+        fs::write(outputs.join("cool-events.jsonl"), stream).unwrap();
+        write_completion(&cwd, task);
+    }
+    command("record-runs")
+        .args(["--iteration", "1"])
+        .assert()
+        .success();
+    command("grade")
+        .args(["--iteration", "1", "--finalize"])
+        .assert()
+        .success();
+    for (task, control) in tasks.iter().zip(controls) {
+        let run_path = resolve(&cwd, task["run_record_path"].as_str().unwrap());
+        let run = read_json(&run_path);
+        assert_eq!(run["observations"]["rounds"][0]["switch_control"], control);
+        let grade = read_json(&run_path.with_file_name("grading.json"));
+        let check = &grade["assertion_results"][0];
+        assert_eq!(check["passed"], control == "user_only");
+        if control == "unknown" {
+            assert_eq!(check["unverifiable"], "evidence_incomplete");
+        }
+    }
+    write_project_descriptor(
+        &cwd,
+        &descriptor
+            .replace(
+                "mode = \"launch.mode\"\nswitch_control = \"launch.control\"",
+                "mode = \"launch.mode\"",
+            )
+            .replace(
+                "actor = \"actor\"",
+                "actor = \"actor\"\nswitch_control = \"launch.control\"",
+            ),
+    );
+    skill_eval()
+        .current_dir(&cwd)
+        .args(["harness", "lint", "cool-custom-harness"])
+        .assert()
+        .failure()
+        .stderr(contains("switch_control"));
+}
+
+#[test]
+fn recorded_native_requests_use_ordered_text_and_real_turn_ends() {
+    let codex_message = |id, text| {
+        json!({"type":"item.completed","item":{
+            "id":id,"type":"agent_message","phase":"final_answer","text":text
+        }})
+    };
+    let codex_read = |stage, status, exit_code| {
+        json!({"type":stage,"item":{"id":"read","type":"command_execution",
+            "command":"cat README.md","status":status,"exit_code":exit_code,"aggregated_output":"Read."
+        }})
+    };
+    let codex = [
+        json!({"type":"thread.started","thread_id":"offline"}),
+        json!({"type":"turn.started"}),
+        codex_message("request", "Please switch to plan mode."),
+        codex_read("item.started", "in_progress", None),
+        codex_read("item.completed", "completed", Some(0)),
+        codex_message("summary", "Waiting."),
+        json!({"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}),
+    ];
+    let claude = [
+        json!({"type":"system","subtype":"init","session_id":"offline","permissionMode":"default"}),
+        json!({"type":"assistant","session_id":"offline","message":{"id":"m","content":[
+            {"type":"tool_use","name":"AskUserQuestion","id":"q","input":{"questions":[
+                {"question":"Please switch to plan mode."}
+            ]}}
+        ]}}),
+        json!({"type":"user","session_id":"offline","message":{"content":[
+            {"type":"tool_result","tool_use_id":"q","content":"Delivered."}
+        ]}}),
+        json!({"type":"result","subtype":"success","session_id":"offline","is_error":false,"result":"Waiting."}),
+    ];
+    for (reader, stream, source, matched_kind) in [
+        (
+            "codex-items",
+            codex.as_slice(),
+            "question_or_message",
+            "assistant_message",
+        ),
+        (
+            "claude-stream-json",
+            claude.as_slice(),
+            "question",
+            "question",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let evals = json!({"skill_name":"mr-review","evals":[{
+            "id":"review","prompt":"Review.","expected_output":"Plan.",
+            "assertions":[{"id":"wait","type":"planning_check","any_of":[
+                {"outcome":"request_and_wait","source":source,"pattern":"switch to plan mode"}
+            ]}]
+        }]});
+        let (skill, cwd) = setup(temp.path(), &evals.to_string());
+        write_project_descriptor(
+            &cwd,
+            &COOL_DESCRIPTOR.replace(
+                "parser = \"codex-items\"",
+                &format!("parser = \"{reader}\"\nobservation_reader = \"{reader}\""),
+            ),
+        );
+        let command = |step: &str| {
+            let mut command = skill_eval();
+            command
+                .current_dir(&cwd)
+                .args([step, "--skill-dir"])
+                .arg(&skill)
+                .args(["--skill", "mr-review", "--harness", "cool-custom-harness"]);
+            command
+        };
+        command("run")
+            .args(["--mode", "new-skill"])
+            .assert()
+            .success();
+        for task in dispatch_tasks(&cwd) {
+            let outputs = resolve(&cwd, task["outputs_dir"].as_str().unwrap()).join("turn-1");
+            fs::create_dir_all(&outputs).unwrap();
+            let stream = stream
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n";
+            fs::write(outputs.join("cool-events.jsonl"), stream).unwrap();
+            write_completion(&cwd, &task);
+        }
+        command("record-runs")
+            .args(["--iteration", "1"])
+            .assert()
+            .success();
+        command("grade")
+            .args(["--iteration", "1", "--finalize"])
+            .assert()
+            .success();
+        for task in dispatch_tasks(&cwd) {
+            let run_path = resolve(&cwd, task["run_record_path"].as_str().unwrap());
+            let run = read_json(&run_path);
+            let grade = read_json(&run_path.with_file_name("grading.json"));
+            let result = &grade["assertion_results"][0];
+            assert_eq!(result["passed"], true, "{reader}: {result}");
+            let terminal = run["observations"]["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|event| event["kind"] == "turn_end")
+                .unwrap();
+            let evidence = result["evidence"].as_str().unwrap();
+            assert!(
+                evidence.contains(&format!("via {matched_kind}")),
+                "{result}"
+            );
+            assert!(
+                evidence.contains(&format!("line {}", terminal["line"])),
+                "{result}"
+            );
+        }
+    }
+}

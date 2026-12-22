@@ -17,7 +17,9 @@ mod planning_check;
 pub use super::grading::*;
 pub use super::timing::{TimingRecord, TimingSource};
 pub use command_check::{AssertionCommandCheck, ResultTree};
-pub use planning_check::{AssertionPlanningCheck, PlanningRoute, RouteRequirements};
+pub use planning_check::{
+    AssertionPlanningCheck, PlanningRoute, RequestSource, RequestWhen, RouteRequirements,
+};
 use serde_json::Value;
 
 use crate::core::context::Harness;

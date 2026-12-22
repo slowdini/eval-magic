@@ -149,7 +149,8 @@
                   "turn_id": { "type": "string", "minLength": 1 },
                   "call_id": { "type": "string", "minLength": 1 },
                   "interaction_id": { "type": "string", "minLength": 1 },
-                  "plan_id": { "type": "string", "minLength": 1 }
+                  "plan_id": { "type": "string", "minLength": 1 },
+                  "switch_control": { "type": "string", "minLength": 1 }
                 }
               }
             },

@@ -11,8 +11,8 @@ use crate::adapters::observations::{
 };
 use crate::core::capture_attempt::CaptureTask;
 use crate::core::{
-    CoverageGapReason, ObservationActor, ObservationEvent, ObservationKind, ObservationOutcome,
-    ObservationRound, ObservationSource, Observations, SignalCoverageStatus, SwitchControl,
+    CoverageGapReason, ObservationEvent, ObservationKind, ObservationOutcome, ObservationRound,
+    ObservationSource, Observations, SignalCoverageStatus, SwitchControl,
 };
 
 use super::observations::ObservationCapture;
@@ -24,12 +24,8 @@ pub(super) fn annotate(
     active: &ObservationSupport,
     task: &CaptureTask,
 ) -> Vec<String> {
-    let Some(expected) = expected else {
-        return Vec::new();
-    };
     let mut abort_warnings = Vec::new();
     for round in &mut observed.rounds {
-        let expected = expected.for_phase(round.round > 1);
         let facts = observed
             .launch_facts
             .iter()
@@ -39,6 +35,25 @@ pub(super) fn annotate(
                 .events
                 .iter()
                 .filter(|event| event.round == round.round)
+        };
+        let observed_agent_switch = events().any(|event| {
+            event.kind == ObservationKind::ModeChange
+                && matches!(
+                    event.outcome,
+                    None | Some(ObservationOutcome::Succeeded | ObservationOutcome::Completed)
+                )
+                && matches!(event.mode.as_deref(), Some("plan" | "act"))
+                && crate::core::observations::agent_mode_change(event, &observed.events)
+                    == Some(true)
+        });
+        let runtime = match (round.switch_control, observed_agent_switch) {
+            (Some(SwitchControl::UserOnly), true) => Some(SwitchControl::Unknown),
+            (_, true) => Some(SwitchControl::Agent),
+            (control, false) => control,
+        };
+        let Some(expected) = expected.map(|expected| expected.for_phase(round.round > 1)) else {
+            round.switch_control = runtime;
+            continue;
         };
         let mut differences = BTreeSet::new();
         let abort = facts.and_then(|facts| facts.host_permission_abort);
@@ -50,17 +65,15 @@ pub(super) fn annotate(
         let conflicting_roster = compare_roster(expected, facts, &mut differences);
         compare_mode(events(), &mut differences);
         compare_coverage(expected, round, active, &mut differences);
-        let observed_agent_switch = events().any(|event| {
-            event.source == ObservationSource::Transcript
-                && event.kind == ObservationKind::ModeChange
-                && event.outcome == Some(ObservationOutcome::Succeeded)
-                && event.initiator == Some(ObservationActor::Agent)
-        });
-        round.switch_control = Some(match expected.subject_switch {
-            SwitchControl::UserOnly if observed_agent_switch => SwitchControl::Unknown,
-            _ if observed_agent_switch => SwitchControl::Agent,
-            _ if conflicting_roster || abort.is_some() => SwitchControl::Unknown,
-            expected => expected,
+        round.switch_control = Some(match (runtime, expected.subject_switch) {
+            (Some(actual), expected)
+                if expected != SwitchControl::Unknown && actual != expected =>
+            {
+                SwitchControl::Unknown
+            }
+            (Some(actual), _) => actual,
+            (None, _) if conflicting_roster || abort.is_some() => SwitchControl::Unknown,
+            (None, expected) => expected,
         });
         round.capability_differences = differences.into_iter().collect();
     }
