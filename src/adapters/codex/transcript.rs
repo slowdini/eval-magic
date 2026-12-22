@@ -267,6 +267,8 @@ pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
     };
 
     Ok(TranscriptSummary {
+        tool_outcomes: Default::default(),
+        tool_result_boundaries: Default::default(),
         tool_invocations: extract_invocations(&records),
         events: extract_events(&records),
         session_id,

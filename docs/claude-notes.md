@@ -140,14 +140,15 @@ scratch repository with one bug:
   `Error: No such tool available: ExitPlanMode. ExitPlanMode is disabled for this session, in
   subagents as well as here.` `AskUserQuestion` is absent the same way, so questions arrive as
   text — which is what the responder answers.
-- The agent presents its plan the way plan mode instructs it to: it writes the plan file (`Write`
-  to `~/.claude/plans/<slug>.md`, which plan mode permits) and closes the turn with the plan in its
-  final message. That write is the `[plan_mode.plan_file]` signal (`root = "~/.claude/plans"`,
-  `content_field = "content"`), and its `content` is the plan artifact. An agent that revises the
-  plan in place (`Edit`/`MultiEdit` carry no `content`) has its edits replayed onto the last
-  `Write`, with Claude's matching rules (one occurrence unless `replace_all`); an edit the tool
-  rejected (`<tool_use_error>`) is skipped. When the replay cannot reproduce the file, the final
-  message is the plan and `plan.signal` is `final_message`, not `plan_file`.
+- Claude Code presents plans by writing to `~/.claude/plans/<slug>.md` and closing the turn with
+  the plan. The reader matches `tool_result` to the invocation by native ID. An unambiguous
+  result with `is_error: false` or an omitted flag verifies success. A true flag or
+  `<tool_use_error>` marks failure. Missing, malformed, and ambiguous results leave the
+  outcome uncertain. Successful `Edit` and `MultiEdit` calls replay onto verified bytes
+  using Claude's matching rules. A rejected revision leaves the existing bytes intact.
+  An unconfirmed revision leaves the latest contents uncertain until a verified full
+  replacement. When no verified file is available, the runner consults the configured
+  responder or uses the closing message.
 - An agent that tries to edit while planning is refused with `Cannot write to <path> while in plan
   mode.`, and the refusal reaches the terminal `result` event's `permission_denials` like any
   other. That is the mode working, so `record-runs` attributes a write refused in a planning round
@@ -156,19 +157,17 @@ scratch repository with one bug:
   `permissionMode: bypassPermissions` in `init`, keeps the same `session_id`, and edits succeed:
   the session leaves plan mode. The Claude Code documentation states the converse — a `-p --resume`
   stays in plan mode only when `--permission-prompt-tool` is passed and no `--permission-mode` is.
-- The plan file lands in the operator's `~/.claude/plans`, as in any session — one directory
-  shared by every concurrent task, and by the operator's own sessions. That is not a collision:
-  the plan text is read from the write's `content` argument in the round's own transcript, not
-  from the file, so tasks cannot read each other's plans. The write guard and the stray-write
-  audit allow that root. The runner keeps the plan as `outputs/plan.md`, and `grade` copies it into
-  the cell as `plan.md`, the copy the judge reads. When a task ends, `dispatch` removes the files
-  that task's own write calls created under the root and nothing else — never a file that existed
-  before the task, since concurrent tasks and the operator share the directory.
+- The operator and all concurrent tasks share `~/.claude/plans`. The write guard and stray-write
+  audit allow that root. `outputs/plan.md` comes from the task's transcript, and `grade` copies it
+  into the cell for the judge. Cleanup requires a full task write to a path known to be absent
+  before launch. A resumed round can establish ownership only when it identifies the expected
+  session. At deletion, the file must still have the same identity and verified bytes. Linked,
+  replaced, pre-existing, and uncertain paths stay in place.
 - **Plan mode refuses writes into the task environment**, which is why the plan artifact cannot be
   a file eval-magic asks the agent to write there. The harness-neutral half of the contract is the
   agent's final message: `src/cli/run/plan_prompt.rs` asks every planning round to close with its
   complete plan, and that is the `final_message` signal a harness without a plan file falls back
-  to. On Claude Code the plan file wins, so the fallback is a safety net rather than the path.
+  to. A verified Claude Code plan file takes priority over the fallback.
 - **`--append-system-prompt` is deliberately not used** to steer where the plan is written. No
   command-line flag relocates `~/.claude/plans`; Claude Code's `plansDirectory` setting does, and
   eval-magic does not set it. A harness-specific instruction would give Claude Code a contract

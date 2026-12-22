@@ -9,6 +9,8 @@ use crate::core::ToolInvocation;
 /// cline's `read_files` puts it under `files[].path` — with `result` attached.
 fn nested_read(prompt_path: &str, result: &str) -> TranscriptSummary {
     TranscriptSummary {
+        tool_outcomes: Default::default(),
+        tool_result_boundaries: Default::default(),
         tool_invocations: vec![ToolInvocation {
             name: "read_files".to_string(),
             args: Some(json!({"files": [{"path": prompt_path}]})),

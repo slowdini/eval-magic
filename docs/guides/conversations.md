@@ -298,17 +298,22 @@ Three signals, tried in this order:
 
 | Signal | When it applies |
 | --- | --- |
-| `plan_file` | The harness writes the plan it presents to a file, and its descriptor declares where (`[plan_mode.plan_file]`). A planning round that wrote one has presented its plan, and the file's content is the plan: the runner rebuilds it by replaying the round's writes and in-place edits to that file. If an edit cannot be reproduced, the final message is used instead and the signal records `final_message`. Claude Code writes to `~/.claude/plans`. When the task ends, however it ends, `dispatch` deletes the plan files under that root that the task's own tool calls created, and keeps every file that was there before the task started; `outputs/plan.md` keeps the plan. Antigravity and OpenCode write no plan file and rely on `responder` or `final_message`. |
+| `plan_file` | The harness declares a plan directory (`[plan_mode.plan_file]`). The runner reconstructs the latest confirmed plan target from successful writes and in-place edits in the round's transcript. A rejected call has no effect on the plan. An unconfirmed revision or an edit that cannot be replayed leaves the contents uncertain until a verified full replacement. If the runner cannot verify a plan file, it tries the next signal. |
 | `responder` | The eval declares a `responder`, which is told the agent is planning. Its `done` verdict means the plan is ready, and the agent's last message is the plan. |
 | `final_message` | Neither of the above was available. The planning round's final message is the plan, which is what the dispatch prompt asked the agent to close with. |
 
-The last signal always fires, so a plan-mode eval needs no responder on any
-harness and every planning phase produces a `plan.md`. What the responder buys
-is a planning phase that can run for more than one round: without one, the
-agent's first closing message ends the phase, so an agent that spent its turn
-asking a question has that question recorded as its plan. `conversation.json`'s
-`plan.signal` says which signal fired, so a run resting on `final_message` is
-distinguishable from one that wrote a real plan file.
+A planning round can finish without a responder. With no verified plan file,
+the agent's closing message ends the phase, even if it is a question.
+A responder allows planning to continue over multiple rounds.
+`conversation.json` records the source in `plan.signal`.
+
+Claude Code writes plans under `~/.claude/plans`. When the task ends,
+`dispatch` removes a plan file only if it was absent before the first round,
+a verified task write established ownership, and the file still has the
+verified identity and contents. Existing files, links, and files with
+uncertain ownership stay in place. If a targeted file remains because the
+runner cannot verify ownership or contents, `dispatch` reports a warning.
+Antigravity and OpenCode use `responder` or `final_message`.
 
 `eval-magic harness list` shows `plan-mode` for every harness that can start a
 session in plan mode. `run` rejects a plan-mode eval on one that cannot, before

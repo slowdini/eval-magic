@@ -281,6 +281,8 @@ pub fn parse_antigravity_events_full(jsonl_path: &Path) -> io::Result<Transcript
     }
 
     Ok(TranscriptSummary {
+        tool_outcomes: Default::default(),
+        tool_result_boundaries: Default::default(),
         tool_invocations,
         events,
         session_id,

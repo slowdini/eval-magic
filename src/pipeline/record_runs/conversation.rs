@@ -170,6 +170,8 @@ pub(super) fn evidence_for_task(
             .rev()
             .find_map(|summary| summary.final_text.clone());
         TranscriptSummary {
+            tool_outcomes: Default::default(),
+            tool_result_boundaries: Default::default(),
             tool_invocations: tool_invocations(&conversation),
             events: transcript_events,
             session_id: None,

@@ -5,17 +5,17 @@
 //! (approve it and switch to act mode), asked something (answer and stay in
 //! plan mode), or neither (stop).
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::adapters::TranscriptSummary;
 use crate::adapters::descriptor::PlanFileSection;
+use crate::adapters::{ToolResultOutcome, TranscriptSummary};
 use crate::core::{
-    ConversationStopReason, PlanSignal, ResponderOutcome, ResponderPolicy, ToolInvocation,
-    TurnOrigin,
+    ConversationStopReason, PlanSignal, ResponderOutcome, ResponderPolicy, TurnOrigin,
 };
-use crate::sandbox::{is_under, is_write_tool, path_arg};
+use crate::sandbox::{is_write_tool, path_arg, resolve_path};
 
 use super::responder::{Consultation, ResponderRuntime};
 use super::turn_plan::{NextTurn, next_from_verdict};
@@ -44,82 +44,120 @@ pub(super) enum PlanDecision {
     },
 }
 
-/// The plan file the round wrote, when the harness declares one and a write
-/// tool targeted it. The last-touched plan file is the plan. An agent may
-/// revise it within a round, often with in-place edits that carry no
-/// `content_field`, so its content is rebuilt by replaying every write to that
-/// path in order. When the replay cannot reproduce the file, the round's final
-/// message stands in and the signal says so rather than claiming the file.
+/// The last confirmed plan target, provided the round establishes its bytes.
 pub(super) fn plan_file_written(
     summary: &TranscriptSummary,
     plan_file: &PlanFileSection,
     home: &Path,
     eval_root: &Path,
 ) -> Option<PresentedPlan> {
-    let root = plan_file.expanded_root(home).to_string_lossy().into_owned();
-    let path = summary
-        .tool_invocations
-        .iter()
-        .rev()
-        .find_map(|invocation| plan_target(invocation, &root, eval_root))?;
-    let writes: Vec<&ToolInvocation> = summary
-        .tool_invocations
-        .iter()
-        .filter(|invocation| plan_target(invocation, &root, eval_root) == Some(path))
-        .collect();
-    match replay(&writes, &plan_file.content_field) {
-        Some(text) => Some(PresentedPlan {
-            text,
-            signal: PlanSignal::PlanFile,
-        }),
-        None => summary.final_text.clone().map(|text| PresentedPlan {
-            text,
-            signal: PlanSignal::FinalMessage,
-        }),
-    }
+    let root = resolve_path(&plan_file.expanded_root(home).to_string_lossy(), eval_root);
+    let text = replay(summary, &root, eval_root, &plan_file.content_field, |_| {
+        None
+    })
+    .into_values()
+    .filter(|revision| revision.last_confirmed.is_some())
+    .max_by_key(|revision| revision.last_confirmed)?
+    .text?;
+    Some(PresentedPlan {
+        text,
+        signal: PlanSignal::PlanFile,
+    })
 }
 
-/// The path a write-tool call targeted, when it lies under the plan root.
-pub(super) fn plan_target<'a>(
-    invocation: &'a ToolInvocation,
-    root: &str,
+/// A path with at least one attempted effect that the harness did not reject.
+pub(super) struct PlanRevision {
+    /// Verified latest bytes, or uncertainty about the current contents.
+    pub(super) text: Option<String>,
+    pub(super) starts_with_full_write: bool,
+    pub(super) plain_path: bool,
+    last_confirmed: Option<u32>,
+    result_boundary: u32,
+    first_result_boundary: u32,
+}
+
+/// Replay verified effects on normalized plan targets. A full replacement
+/// replaces an uncertain base once its execution is ordered after the earlier
+/// effects. Cleanup can supply bytes from a previously verified round.
+pub(super) fn replay(
+    summary: &TranscriptSummary,
+    root: &Path,
     eval_root: &Path,
-) -> Option<&'a str> {
-    if !is_write_tool(&invocation.name) {
-        return None;
-    }
-    invocation
-        .args
-        .as_ref()
-        .and_then(path_arg)
-        .filter(|path| is_under(path, root, eval_root))
-}
-
-/// Rebuild a file from the writes that targeted it: a write carrying
-/// `content_field` replaces the content, and an edit (`old_string` /
-/// `new_string` / `replace_all`, or a list of them under `edits`) applies with
-/// the harness's own matching rules. A write the harness rejected changed
-/// nothing and is skipped. `None` when there is no base content or an edit the
-/// harness accepted cannot be reproduced, so the rebuilt text would be a guess.
-fn replay(writes: &[&ToolInvocation], content_field: &str) -> Option<String> {
-    let mut content: Option<String> = None;
-    for invocation in writes.iter().filter(|invocation| !rejected(invocation)) {
-        let args = invocation.args.as_ref()?;
-        if let Some(text) = args.get(content_field).and_then(Value::as_str) {
-            content = Some(text.to_string());
+    content_field: &str,
+    base_text: impl Fn(&Path) -> Option<String>,
+) -> BTreeMap<PathBuf, PlanRevision> {
+    let mut revisions = BTreeMap::new();
+    for invocation in &summary.tool_invocations {
+        let outcome = summary.tool_outcome(invocation.ordinal);
+        if outcome == ToolResultOutcome::Failed || !is_write_tool(&invocation.name) {
             continue;
         }
-        let current = content.as_mut()?;
-        match args.get("edits").and_then(Value::as_array) {
-            Some(edits) => {
-                for edit in edits {
-                    apply_edit(current, edit)?;
-                }
-            }
-            None => apply_edit(current, args)?,
+        let Some(args) = invocation.args.as_ref() else {
+            continue;
+        };
+        let Some(raw_path) = path_arg(args) else {
+            continue;
+        };
+        let path = resolve_path(raw_path, eval_root);
+        if path == root || !path.starts_with(root) {
+            continue;
         }
+        let confirmed = outcome == ToolResultOutcome::Succeeded;
+        let replacement = (!matches!(
+            invocation.name.as_str(),
+            "Edit" | "MultiEdit" | "NotebookEdit"
+        ))
+        .then(|| args.get(content_field).and_then(Value::as_str))
+        .flatten();
+        let plain_path = !Path::new(raw_path)
+            .components()
+            .any(|part| part == Component::ParentDir);
+        let boundary = summary
+            .tool_result_boundaries
+            .get(&invocation.ordinal)
+            .copied()
+            .unwrap_or(0);
+        let revision = revisions
+            .entry(path.clone())
+            .or_insert_with(|| PlanRevision {
+                text: base_text(&path),
+                starts_with_full_write: confirmed && replacement.is_some(),
+                plain_path: true,
+                last_confirmed: None,
+                result_boundary: 0,
+                first_result_boundary: boundary,
+            });
+        revision.plain_path &= plain_path;
+        if confirmed {
+            revision.last_confirmed = Some(invocation.ordinal);
+        }
+        let overlaps = invocation.ordinal < revision.result_boundary;
+        revision.result_boundary = revision.result_boundary.max(boundary);
+        if invocation.ordinal < revision.first_result_boundary && overlaps {
+            revision.starts_with_full_write = false;
+        }
+        revision.text = match (confirmed && !overlaps, replacement) {
+            (true, Some(text)) => Some(text.to_string()),
+            (true, None) => revision
+                .text
+                .take()
+                .and_then(|text| apply_edits(text, args)),
+            (false, _) => None,
+        };
     }
-    content
+    revisions
+}
+
+fn apply_edits(mut content: String, args: &Value) -> Option<String> {
+    match args.get("edits") {
+        Some(edits) => {
+            for edit in edits.as_array()? {
+                apply_edit(&mut content, edit)?;
+            }
+        }
+        None => apply_edit(&mut content, args)?,
+    }
+    Some(content)
 }
 
 /// Apply one string replacement in place. As in the harness, the target must
@@ -127,10 +165,10 @@ fn replay(writes: &[&ToolInvocation], content_field: &str) -> Option<String> {
 fn apply_edit(content: &mut String, edit: &Value) -> Option<()> {
     let old = edit.get("old_string").and_then(Value::as_str)?;
     let new = edit.get("new_string").and_then(Value::as_str)?;
-    let replace_all = edit
-        .get("replace_all")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let replace_all = match edit.get("replace_all") {
+        Some(flag) => flag.as_bool()?,
+        None => false,
+    };
     let occurrences = if old.is_empty() {
         0
     } else {
@@ -145,15 +183,6 @@ fn apply_edit(content: &mut String, edit: &Value) -> Option<()> {
         content.replacen(old, new, 1)
     };
     Some(())
-}
-
-/// Whether the harness reported the tool call as failed, so it changed nothing.
-pub(super) fn rejected(invocation: &ToolInvocation) -> bool {
-    invocation
-        .result
-        .as_ref()
-        .and_then(Value::as_str)
-        .is_some_and(|result| result.contains("<tool_use_error>"))
 }
 
 /// Decide what follows a plan-mode round. A presented plan is approved without
@@ -265,14 +294,16 @@ mod tests {
     const PLAN: &str = "/Users/someone/.claude/plans/fix.md";
 
     fn presented(tool_invocations: Vec<ToolInvocation>) -> PresentedPlan {
-        let summary = summary(tool_invocations, "Summary of the plan.");
+        verify_plan(&summary(tool_invocations, "Summary of the plan.")).unwrap()
+    }
+
+    fn verify_plan(summary: &TranscriptSummary) -> Option<PresentedPlan> {
         plan_file_written(
-            &summary,
+            summary,
             &plan_file(),
             Path::new("/Users/someone"),
             Path::new("/env"),
         )
-        .expect("a plan file write presents a plan")
     }
 
     #[test]
@@ -321,30 +352,74 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_that_cannot_be_replayed_falls_back_to_the_final_message() {
-        let plan = presented(vec![
-            write(PLAN, Some("1. Fix it\n"), 0),
-            edit(PLAN, "text the plan never contained", "new", false, 1),
-        ]);
-        assert_eq!(plan.text, "Summary of the plan.");
-        assert_eq!(plan.signal, PlanSignal::FinalMessage);
+    fn an_edit_that_cannot_be_replayed_leaves_no_verified_plan() {
+        let summary = summary(
+            vec![
+                write(PLAN, Some("1. Fix it\n"), 0),
+                edit(PLAN, "text the plan never contained", "new", false, 1),
+            ],
+            "Closing reply",
+        );
+        assert!(verify_plan(&summary).is_none());
     }
 
     #[test]
     fn an_ambiguous_single_edit_cannot_be_replayed() {
-        let plan = presented(vec![
-            write(PLAN, Some("a and a\n"), 0),
-            edit(PLAN, "a", "b", false, 1),
-        ]);
-        assert_eq!(plan.text, "Summary of the plan.");
-        assert_eq!(plan.signal, PlanSignal::FinalMessage);
+        let summary = summary(
+            vec![
+                write(PLAN, Some("a and a\n"), 0),
+                edit(PLAN, "a", "b", false, 1),
+            ],
+            "Closing reply",
+        );
+        assert!(verify_plan(&summary).is_none());
     }
 
     #[test]
-    fn an_edit_without_an_earlier_write_falls_back_to_the_final_message() {
-        let plan = presented(vec![edit(PLAN, "old", "new", false, 0)]);
-        assert_eq!(plan.text, "Summary of the plan.");
-        assert_eq!(plan.signal, PlanSignal::FinalMessage);
+    fn an_edit_without_an_earlier_write_leaves_no_verified_plan() {
+        let summary = summary(vec![edit(PLAN, "old", "new", false, 0)], "Closing reply");
+        assert!(verify_plan(&summary).is_none());
+    }
+
+    #[test]
+    fn rejected_second_path_keeps_verified_first_plan() {
+        let plan = presented(vec![
+            write(PLAN, Some("first"), 0),
+            rejected(write(
+                "/Users/someone/.claude/plans/other.md",
+                Some("second"),
+                1,
+            )),
+        ]);
+        assert_eq!(plan.text, "first");
+    }
+
+    #[test]
+    fn unconfirmed_revision_requires_confirmed_replacement() {
+        let mut summary = summary(
+            vec![
+                write(PLAN, Some("first"), 0),
+                edit(
+                    "/Users/someone/.claude/plans/./fix.md",
+                    "first",
+                    "second",
+                    false,
+                    1,
+                ),
+                edit(PLAN, "second", "third", false, 2),
+            ],
+            "Closing reply",
+        );
+        summary.tool_outcomes.remove(&1);
+        assert!(verify_plan(&summary).is_none());
+
+        summary
+            .tool_invocations
+            .push(write(PLAN, Some("replacement"), 3));
+        summary
+            .tool_outcomes
+            .insert(3, ToolResultOutcome::Succeeded);
+        assert_eq!(verify_plan(&summary).unwrap().text, "replacement");
     }
 
     #[test]
@@ -361,7 +436,22 @@ mod tests {
     }
 
     fn summary(tool_invocations: Vec<ToolInvocation>, final_text: &str) -> TranscriptSummary {
+        let tool_outcomes = tool_invocations
+            .iter()
+            .map(|call| {
+                (
+                    call.ordinal,
+                    if call.result.is_some() {
+                        ToolResultOutcome::Failed
+                    } else {
+                        ToolResultOutcome::Succeeded
+                    },
+                )
+            })
+            .collect();
         TranscriptSummary {
+            tool_outcomes,
+            tool_result_boundaries: Default::default(),
             tool_invocations,
             events: Vec::new(),
             session_id: Some("s".into()),
@@ -428,15 +518,13 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_file_write_without_content_falls_back_to_the_final_text() {
+    fn a_plan_file_write_without_content_leaves_no_verified_plan() {
         let home = Path::new("/Users/someone");
         let summary = summary(
             vec![write("/Users/someone/.claude/plans/fix.md", None, 0)],
             "The plan: fix it.",
         );
-        let presented = plan_file_written(&summary, &plan_file(), home, Path::new("/env")).unwrap();
-        assert_eq!(presented.text, "The plan: fix it.");
-        assert_eq!(presented.signal, PlanSignal::FinalMessage);
+        assert!(plan_file_written(&summary, &plan_file(), home, Path::new("/env")).is_none());
     }
 
     /// The last rung of the ladder. With no plan file to read and no responder

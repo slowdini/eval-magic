@@ -162,6 +162,8 @@ pub(crate) fn parse(spec: &ExtractSpec, path: &Path) -> io::Result<Vec<ToolInvoc
 pub(crate) fn parse_full(spec: &ExtractSpec, path: &Path) -> io::Result<TranscriptSummary> {
     let records = read_jsonl::<Value>(path)?;
     Ok(TranscriptSummary {
+        tool_outcomes: Default::default(),
+        tool_result_boundaries: Default::default(),
         tool_invocations: extract_tools(spec, &records),
         events: extract_events(spec, &records),
         session_id: spec
