@@ -5,8 +5,7 @@
 //! `outputs/claude-events.jsonl`). The `assistant`/`user` events wrap a full
 //! Anthropic Messages object under `message`, so tool-call extraction is shared
 //! with the [`transcript`](super::transcript) record
-//! types. The differences are all in the envelope: there are no per-line
-//! timestamps, and a terminal `result` event carries the authoritative final
+//! types. A terminal `result` event carries the authoritative final
 //! text, wall-clock duration, token usage, per-invocation cost, and the tool
 //! calls the CLI refused to run. `system`, `rate_limit_event`, and any other non-message events are
 //! ignored (they don't deserialize into an assistant/user record, so the shared
@@ -34,13 +33,13 @@ use super::transcript::{
 
 /// The terminal `{"type":"result", …}` event of a `-p` stream-json run.
 #[derive(Debug, serde::Deserialize)]
-struct ResultEvent {
+pub(super) struct ResultEvent {
     #[serde(default)]
-    result: Option<String>,
+    pub(super) result: Option<String>,
     #[serde(default)]
     duration_ms: Option<i64>,
     #[serde(default)]
-    is_error: Option<bool>,
+    pub(super) is_error: Option<bool>,
     #[serde(default)]
     usage: Option<UsageRecord>,
     /// Spend by model for this invocation only. `total_cost_usd` and `modelUsage` are cumulative on a

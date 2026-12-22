@@ -134,7 +134,15 @@ impl ObservedRound {
             capture.events.push(approved);
         }
 
-        let mut anchored = BTreeSet::new();
+        let mut anchored: BTreeSet<_> = self
+            .native
+            .covered_result_indices
+            .iter()
+            .filter_map(|&index| {
+                linked_ordinal(summary_events.get(index)?, ObservationKind::ToolResult)
+            })
+            .map(|ordinal| (ObservationKind::ToolResult, ordinal))
+            .collect();
         for native in self.native.events.drain(..) {
             let mut event = native.event;
             event.round = self.round;

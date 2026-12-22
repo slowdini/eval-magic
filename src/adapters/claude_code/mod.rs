@@ -7,6 +7,7 @@
 //! parsing ([`stream_json`] + [`transcript`]) and plugin-shadow detection
 //! ([`plugin_shadow`]).
 
+pub(crate) mod observations;
 pub mod plugin_shadow;
 pub mod stream_json;
 pub mod transcript;

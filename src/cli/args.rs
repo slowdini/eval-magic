@@ -480,8 +480,10 @@ pub(crate) enum Commands {
     /// when available. Regenerate records and timing after accounting changes
     /// with `--overwrite`, here or on `ingest`, which runs this step first.
     /// New records carry ordered `observations`, per-round signal coverage, and
-    /// the reader provenance from this invocation. An existing run record keeps
-    /// its provenance until regenerated. See `eval-magic docs conversations`.
+    /// the reader provenance from this invocation. Claude stream-json observations
+    /// can locate messages, tool calls, and results at separate transcript positions.
+    /// Existing records keep their provenance until regenerated.
+    /// See `eval-magic docs conversations`.
     ///
     /// When the harness's transcript reports a breakdown beneath the token
     /// total, `timing.json` also records a `usage` object beside `total_tokens`:

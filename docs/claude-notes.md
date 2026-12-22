@@ -202,13 +202,21 @@ affected task; see [progressive-enhancements.md](progressive-enhancements.md).
 
 `outputs/claude-events.jsonl` is the `-p` stream-json stream. `assistant`/`user` events wrap full
 Anthropic Messages objects (tool-call extraction matches `tool_result` blocks back to their
-`tool_use` by id); a terminal `result` event carries the authoritative final text, native duration,
-and token usage — there are no per-line timestamps. Runner-driven eval duration comes from the
-runner's monotonic subprocess measurement; this native duration remains the fallback for historical
-completion artifacts. `system`, `rate_limit_event`, and other non-message events are skipped. The
+`tool_use` by ID). A terminal `result` event carries final text, native duration, and token usage.
+Runner-driven eval duration comes from the runner's monotonic subprocess measurement. Claude's
+reported duration is the fallback for historical completion artifacts. The legacy summary skips
+`system`, `rate_limit_event`, and other non-message events. The
 transcript exposes Skill-tool invocations, so the `__skill_invoked` meta-check is deterministic
 here. A `Bash` `cat` or `Read` of the staged `SKILL.md` is credited too (`via: staged_read`), though
-the `tool_result` string carries no error flag, so a failed read cannot be told from a good one.
+the legacy tool result string alone gives no structured outcome.
+
+The passive position reader runs for the `claude-stream-json` primary format. It records
+physical lines and content block offsets, including offsets past ignored blocks. It preserves
+native IDs, timestamps, and phase when available. A unique in-order result can link to its
+call within the same native session and round. It uses the same structured outcome classifier
+as plan-file evidence. Ambiguous results stay visible with unknown outcomes and a coverage gap.
+A successful terminal result can bound capture coverage. The legacy conversation and its final
+text fallback use the primary parser as before.
 
 The `result` event's usage becomes the `usage` breakdown in `timing.json`: `usage.input_tokens`,
 `usage.cache_creation_input_tokens` (cache write), `usage.cache_read_input_tokens` and

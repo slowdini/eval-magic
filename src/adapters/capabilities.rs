@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::ToolInvocation;
 
 use super::codex::skill_shadow::CodexInventory;
+use super::observations::{ObservationSupport, PositionedInput, RoundObservations};
 use super::skill_shadow::{PluginShadowReport, ShadowPreflightState, ShadowSource};
 use super::{PermissionDenial, TranscriptSummary};
 
@@ -74,6 +75,26 @@ impl TranscriptParser {
             TranscriptParser::OpencodeEvents => {
                 super::opencode::transcript::parse_opencode_events_full(path)
             }
+        }
+    }
+
+    pub(crate) fn observation_support(self) -> ObservationSupport {
+        match self {
+            Self::ClaudeStreamJson => super::claude_code::observations::support(),
+            _ => ObservationSupport::default(),
+        }
+    }
+
+    pub(crate) fn read_observations(
+        self,
+        input: &PositionedInput,
+        round: u32,
+    ) -> RoundObservations {
+        match self {
+            Self::ClaudeStreamJson => {
+                super::claude_code::observations::primary_positions(input, round)
+            }
+            _ => RoundObservations::default(),
         }
     }
 

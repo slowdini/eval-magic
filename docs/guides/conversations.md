@@ -141,13 +141,20 @@ An observed mode change and the actor who initiated it require native evidence.
 An acknowledgment records delivery alone. An event with no outcome leaves the outcome unknown.
 
 Each event has a one-based round, a source (`runner`, `transcript`, or `supplement`), a kind,
-and an actor. An event can carry a one-based source line and a zero-based block. A call on
-line 2 and its result on line 5 can share conversation ordinal 1, even with a message between
-them. Ordinals refer to the existing conversation events. When the source positions are
-unavailable, legacy assistant messages, calls, and retained results have `order: "unknown"`.
+and an actor. The `claude-stream-json` primary reader records one-based physical lines and
+zero-based content blocks for assistant messages, tool calls, and tool results. A call on line 2,
+a message on line 3, and a failed result on line 5 appear in that order in `observations`. The
+call and its result can share conversation ordinal 1 because `conversation` folds the result
+into the call. When physical positions are unavailable, legacy references have `order: "unknown"`.
 Ordering within a round requires comparable positions. Array indices and conversation
 ordinals alone cannot establish precedence. `final_message_round` identifies the actual round
 that supplied `final_message`, including a recovered answer from an earlier round.
+
+Claude tool results need an unambiguous call within the same session and round. Ambiguous
+results keep their physical positions with unknown outcomes. Missing results leave a coverage
+gap. A successful terminal result can bound coverage, and an interrupted or errored stream
+can still supply useful positions. An assistant message or a terminal reply alone cannot
+establish waiting or approval.
 
 The `reader` object records provenance from the descriptor resolved by `ingest` or
 `record-runs`. It includes the harness, eval-magic version, effective descriptor digest,
