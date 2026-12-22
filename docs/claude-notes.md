@@ -160,9 +160,12 @@ scratch repository with one bug:
 - The operator and all concurrent tasks share `~/.claude/plans`. The write guard and stray-write
   audit allow that root. `outputs/plan.md` comes from the task's transcript, and `grade` copies it
   into the cell for the judge. Cleanup requires a full task write to a path known to be absent
-  before launch. A resumed round can establish ownership only when it identifies the expected
-  session. At deletion, the file must still have the same identity and verified bytes. Linked,
-  replaced, pre-existing, and uncertain paths stay in place.
+  before launch. Tracking starts before round 1 even on act-start tasks. A resumed round can
+  establish ownership only when it identifies the expected session. At deletion, the file
+  must still have the same identity and verified bytes. Linked, replaced, pre-existing, and
+  uncertain paths stay in place. Draft replay can preserve verified task-written bytes from a
+  pre-existing file while leaving that host file untouched. An uncertain later revision
+  withholds the current draft and retains verified historical observations.
 - **Plan mode refuses writes into the task environment**, which is why the plan artifact cannot be
   a file eval-magic asks the agent to write there. The harness-neutral half of the contract is the
   agent's final message: `src/cli/run/plan_prompt.rs` asks every planning round to close with its

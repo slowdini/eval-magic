@@ -27,6 +27,7 @@
 //! task's ordered rounds, and [`prompt_read`] decides whether a
 //! dispatch ever received its instructions.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -94,6 +95,27 @@ struct DispatchTask {
     #[serde(default)]
     codebase: Option<CodebaseRecord>,
     skill_source: Option<SkillSource>,
+}
+
+/// Subject output roots from the prepared dispatch, keyed by the exact run record path.
+pub(crate) fn draft_output_roots(iteration_dir: &Path) -> BTreeMap<PathBuf, (PathBuf, PathBuf)> {
+    let read = || -> Option<DispatchFile> {
+        serde_json::from_slice(&fs::read(iteration_dir.join("dispatch.json")).ok()?).ok()
+    };
+    read()
+        .and_then(|dispatch| dispatch.tasks)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|task| {
+            Some((
+                PathBuf::from(task.run_record_path),
+                (
+                    PathBuf::from(task.eval_root?),
+                    PathBuf::from(task.outputs_dir),
+                ),
+            ))
+        })
+        .collect()
 }
 
 /// Tally of what record-runs did across the dispatch's tasks.

@@ -271,6 +271,8 @@ A `system/status` can confirm a change from a previously observed mode. A succes
 result reports its own outcome, and attribution of a confirmed change requires a unique
 compatible call and result. The reader records structured `AskUserQuestion` requests and
 explicit terminal results. See `eval-magic docs conversations` for coverage and ordering.
+With a declared plan directory and attributable runner replay metadata, this reader also owns
+`plan_draft` and `plan_revision`. See `eval-magic docs conversations` for draft artifacts.
 The passive reader can run without `[conversation]` or `[plan_mode]`.
 
 `eval-magic harness lint` rejects unknown reader names and conflicts between named and flat

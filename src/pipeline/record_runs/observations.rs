@@ -147,6 +147,81 @@ impl ObservedRound {
         }
     }
 
+    pub(super) fn attach_draft(
+        &mut self,
+        capture: Option<(
+            &crate::core::capture_attempt::PlanRound,
+            Option<(usize, &str)>,
+        )>,
+    ) {
+        use ObservationKind::{PlanDraft, PlanRevision, ToolCall, ToolResult};
+        let kinds = [PlanDraft, PlanRevision];
+        if !kinds.iter().all(|kind| {
+            self.support
+                .owners
+                .get(kind)
+                .is_some_and(|owner| owner == "claude-stream-json")
+        }) {
+            return;
+        }
+        let Some((capture, artifact)) = capture else {
+            for kind in kinds {
+                self.support.kinds.remove(&kind);
+            }
+            return;
+        };
+        if let Some(index) = capture.gap {
+            let call = self
+                .native
+                .events
+                .iter()
+                .find(|item| item.event.kind == ToolCall && item.summary_index == Some(index));
+            let gap = ObservationGap {
+                reason: CoverageGapReason::Uncorrelated,
+                line: call.and_then(|item| item.event.line),
+                block: call.and_then(|item| item.event.block),
+            };
+            for kind in kinds {
+                self.native.add_gap(kind, gap);
+            }
+        }
+        let mut effects = Vec::new();
+        for (index, fact) in capture.effects.iter().enumerate() {
+            let mut matches = self.native.events.iter().filter(|item| {
+                item.event.kind == ToolResult
+                    && item.summary_index == Some(fact.summary_index)
+                    && item.event.outcome == Some(ObservationOutcome::Succeeded)
+            });
+            let Some(anchor) = matches.next().filter(|_| matches.next().is_none()) else {
+                self.native.add_gap(
+                    fact.kind,
+                    ObservationGap {
+                        reason: CoverageGapReason::Uncorrelated,
+                        line: None,
+                        block: None,
+                    },
+                );
+                continue;
+            };
+            let mut event = anchor.event.clone();
+            event.kind = fact.kind;
+            event.initiator = Some(ObservationActor::Agent);
+            event.scope = Some(ObservationScope::Plan);
+            event.plan_id = Some(format!("plan-{}", fact.plan_id));
+            event.artifact_path = artifact
+                .filter(|(selected, _)| *selected == index)
+                .map(|(_, path)| path.to_owned());
+            effects.push(crate::adapters::observations::LocatedObservation {
+                event,
+                summary_index: anchor.summary_index,
+            });
+        }
+        self.native.events.extend(effects);
+        self.native
+            .events
+            .sort_by_key(|item| (item.event.line, item.event.block));
+    }
+
     /// Keep native event order. Summary fallbacks carry no physical position, and therefore
     /// cannot be inserted between native events based on apparent text or ordinal matches.
     pub(super) fn append(

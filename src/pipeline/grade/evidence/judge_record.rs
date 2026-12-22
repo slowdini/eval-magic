@@ -20,7 +20,7 @@ use crate::pipeline::error::PipelineError;
 use crate::pipeline::grade::judge_files::JUDGE_PLAN_FILE;
 use crate::validation::{SchemaName, validate_against_schema};
 
-use super::plan_source;
+use super::{VerifiedDraft, plan_source};
 
 mod observations;
 use observations::JudgeObservations;
@@ -82,12 +82,26 @@ pub(crate) fn write_judge_run_record(
     record: &RunRecord,
     cell_dir: &Path,
 ) -> Result<PathBuf, PipelineError> {
+    write_judge_run_record_with_draft(record, cell_dir, None)
+}
+
+pub(crate) fn write_judge_run_record_with_draft(
+    record: &RunRecord,
+    cell_dir: &Path,
+    draft: Option<&VerifiedDraft<'_>>,
+) -> Result<PathBuf, PipelineError> {
     let path = cell_dir.join(JUDGE_RUN_RECORD_FILE);
     let rewritten = record
         .conversation
         .as_ref()
         .and_then(conversation_naming_the_plan_file);
     let mut view = JudgeRunRecord::from(record);
+    if let Some(draft) = draft {
+        view.observations = record
+            .observations
+            .as_ref()
+            .map(|observations| JudgeObservations::new(observations, Some(draft.event)));
+    }
     if let Some(conversation) = &rewritten {
         view.conversation = Some(conversation);
     }
@@ -106,9 +120,15 @@ pub(crate) fn write_judge_run_record(
 /// The text is read from [`plan_source`]. A run without a plan, or a plan that cannot be read,
 /// leaves the cell without the file and removes the copy an earlier `grade` wrote, so the cell
 /// never carries a plan the record no longer backs. Failing to write the copy is an error.
-pub(crate) fn write_judge_plan(record: &RunRecord, cell_dir: &Path) -> Result<bool, PipelineError> {
+pub(crate) fn write_judge_plan(
+    record: &RunRecord,
+    cell_dir: &Path,
+    draft: Option<&VerifiedDraft<'_>>,
+) -> Result<bool, PipelineError> {
     let copy = cell_dir.join(JUDGE_PLAN_FILE);
-    let text = plan_source(record, cell_dir).and_then(|source| fs::read_to_string(source).ok());
+    let text = plan_source(record, cell_dir)
+        .and_then(|source| fs::read_to_string(source).ok())
+        .or_else(|| draft.map(|draft| draft.text.clone()));
     match text {
         Some(text) => {
             fs::write(&copy, text)?;

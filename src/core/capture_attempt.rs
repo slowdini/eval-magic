@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 use super::fs::{checked_path, fnv1a_hex, write_json_atomic};
 use super::{ConversationEvent, RunRecord};
 
+mod plan;
+
+pub(crate) use plan::{PlanArtifact, PlanCapture, PlanEffect, PlanRound};
+
 pub(crate) const CAPTURE_ATTEMPT_FILE: &str = "capture-attempt.json";
 pub(crate) const PARTIAL_OBSERVATIONS_FILE: &str = "partial-observations.json";
 
@@ -43,6 +47,8 @@ pub(crate) struct CaptureAttempt {
     completion: Option<Fingerprint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     plan: Option<Fingerprint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    draft: Option<plan::DraftReceipt>,
 }
 
 impl CaptureAttempt {
@@ -60,6 +66,7 @@ impl CaptureAttempt {
             rounds: Vec::new(),
             completion: None,
             plan: None,
+            draft: None,
         };
         attempt.save()?;
         Ok(attempt)
@@ -268,7 +275,7 @@ enum Baseline {
     Uncertain,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 struct Fingerprint {
     device: u64,
     inode: u64,

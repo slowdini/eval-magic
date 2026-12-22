@@ -4,7 +4,8 @@ use std::io::Write;
 
 use crate::adapters::transcript::TranscriptEvent;
 use crate::adapters::{HarnessAdapter, TokenUsageAggregation};
-use crate::core::capture_attempt::{CaptureAttempt, CaptureRound};
+use crate::core::capture_attempt::{CaptureAttempt, CaptureRound, PlanCapture};
+use crate::core::fs::{artifact_path, fnv1a_hex};
 use crate::core::{
     ConversationEvent, ConversationRecord, CoverageGapReason, PlanRecord, ToolInvocation,
     UsageTotals,
@@ -85,7 +86,14 @@ pub(super) fn evidence_for_task(
             stderr: stderr.and_then(|source| captured_stderr(task, entered?, source.filename)),
         }
     });
-    let evidence = assemble(adapter, rounds, completion.plan.as_ref(), false);
+    let draft = read_draft(adapter, task, attempt);
+    let evidence = assemble(
+        adapter,
+        rounds,
+        completion.plan.as_ref(),
+        false,
+        draft.as_ref(),
+    );
     let mut conversation = completion.clone();
     conversation.duration_ms = None;
     conversation.events = evidence.events;
@@ -113,7 +121,32 @@ pub(super) fn evidence_for_partial(
             stderr: stderr.and_then(|source| captured_stderr(task, entered, source.filename)),
         })
     });
-    assemble(adapter, rounds, None, true)
+    let draft = read_draft(adapter, task, Some(attempt));
+    assemble(adapter, rounds, None, true, draft.as_ref())
+}
+
+struct CapturedDraft {
+    metadata: PlanCapture,
+    artifact: Option<String>,
+}
+
+fn read_draft(
+    adapter: &dyn HarnessAdapter,
+    task: &DispatchTask,
+    attempt: Option<&CaptureAttempt>,
+) -> Option<CapturedDraft> {
+    adapter.plan_file()?;
+    let attempt = attempt?;
+    let metadata = attempt.read_draft(
+        Path::new(task.eval_root.as_deref()?),
+        Path::new(&task.outputs_dir),
+    )?;
+    let artifact = metadata
+        .selected
+        .as_ref()
+        .and_then(|selected| attempt.verified_draft_path(selected))
+        .map(|path| artifact_path(&path));
+    Some(CapturedDraft { metadata, artifact })
 }
 
 fn events_path(task: &DispatchTask, round: u32, filename: &str) -> PathBuf {
@@ -209,6 +242,7 @@ fn assemble<'a>(
     rounds: impl Iterator<Item = RoundInput<'a>>,
     plan: Option<&PlanRecord>,
     partial: bool,
+    draft: Option<&CapturedDraft>,
 ) -> RoundEvidence {
     let mut events = Vec::new();
     let mut transcript_events = Vec::new();
@@ -234,7 +268,28 @@ fn assemble<'a>(
                 mode: *mode,
             });
         }
-        let (observed, summary) = input.read(adapter, partial);
+        let (mut observed, summary) = input.read(adapter, partial);
+        let captured = draft.and_then(|draft| {
+            let RoundSource::Captured(bytes) = &input.source else {
+                return None;
+            };
+            let record = draft
+                .metadata
+                .rounds
+                .iter()
+                .find(|entry| entry.round == round)?;
+            if record.transcript_digest != fnv1a_hex(bytes) {
+                return None;
+            }
+            let artifact = draft
+                .metadata
+                .selected
+                .as_ref()
+                .filter(|selected| selected.round == round)
+                .and_then(|selected| Some((selected.effect_index, draft.artifact.as_deref()?)));
+            Some((record, artifact))
+        });
+        observed.attach_draft(captured);
         let Some(summary) = summary else {
             complete = false;
             observed.append(&mut observations, &events[round_start..], &[], plan);

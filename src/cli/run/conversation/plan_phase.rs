@@ -72,6 +72,8 @@ pub(super) struct PlanRevision {
     pub(super) starts_with_full_write: bool,
     pub(super) plain_path: bool,
     last_confirmed: Option<u32>,
+    pub(super) verified: Vec<u32>,
+    pub(super) gap: Option<u32>,
     result_boundary: u32,
     first_result_boundary: u32,
 }
@@ -124,6 +126,8 @@ pub(super) fn replay(
                 starts_with_full_write: confirmed && replacement.is_some(),
                 plain_path: true,
                 last_confirmed: None,
+                verified: Vec::new(),
+                gap: None,
                 result_boundary: 0,
                 first_result_boundary: boundary,
             });
@@ -144,6 +148,11 @@ pub(super) fn replay(
                 .and_then(|text| apply_edits(text, args)),
             (false, _) => None,
         };
+        if revision.text.is_some() && plain_path {
+            revision.verified.push(invocation.ordinal);
+        } else {
+            revision.gap.get_or_insert(invocation.ordinal);
+        }
     }
     revisions
 }

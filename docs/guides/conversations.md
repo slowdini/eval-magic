@@ -407,9 +407,28 @@ any environment is built.
   and marked `plan_mode_attributed`, but it raises no validity warning: the
   mode refusing a write is the mode working.
 
-Where the harness writes its plan file, the write guard and the stray-write
-audit allow that root beside the task environment. The plan file lands where
-the harness puts it in any session; `plan.md` is the copy the judge reads.
+### Drafts from a subject that starts in act mode
+
+When the harness declares a plan directory, dispatch tracks writes there from
+the first launched round. Claude's reader reports `plan_draft` for the first
+verified full write to a plan and `plan_revision` for subsequent verified
+changes. The events use the matching tool result's position and share a
+run-local plan ID. A verified edit can build on bytes established in an earlier
+round of the same session.
+
+Dispatch saves the latest verified draft as `outputs/plan.md`. The selected
+observation carries its artifact path when ingest can verify the copy against
+the current attempt. Unknown later effects can leave the current bytes
+uncertain while earlier draft events remain available. A partial capture can
+retain these facts and the draft artifact for inspection. Judge copies require
+an eligible full run, and the evidence names the file `plan.md` and labels it
+`Verified draft in round N`. Presentation, approval, and follow-ups depend on
+the conversation's own rules.
+
+The write guard and stray-write audit allow the declared plan root. Dispatch
+cleans up host files only when it can verify task ownership, file identity, and
+current bytes. It preserves pre-existing, linked, replaced, and uncertain
+files. The saved copy comes from replayed transcript evidence.
 
 ## Starting from a plan someone already wrote
 

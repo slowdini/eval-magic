@@ -207,7 +207,7 @@ fn writes_the_plan_text_into_the_cell() {
     .unwrap();
     let record = record_with_plan(Some(&outputs.join("plan.md").to_string_lossy()));
 
-    let written = write_judge_plan(&record, &cell).unwrap();
+    let written = write_judge_plan(&record, &cell, None).unwrap();
 
     assert!(written);
     assert_eq!(
@@ -225,7 +225,7 @@ fn reports_false_and_removes_a_stale_copy_when_the_plan_is_unreadable() {
     let missing = temp.path().join("env/.eval-magic-outputs/plan.md");
     let record = record_with_plan(Some(&missing.to_string_lossy()));
 
-    let written = write_judge_plan(&record, &cell).unwrap();
+    let written = write_judge_plan(&record, &cell, None).unwrap();
 
     assert!(!written);
     assert!(
@@ -241,7 +241,7 @@ fn reports_false_for_a_run_without_a_plan() {
     fs::create_dir_all(cell.join("outputs")).unwrap();
     fs::write(cell.join("outputs/plan.md"), "not this run's plan\n").unwrap();
 
-    let written = write_judge_plan(&realistic_record(), &cell).unwrap();
+    let written = write_judge_plan(&realistic_record(), &cell, None).unwrap();
 
     assert!(!written);
     assert!(!cell.join(JUDGE_PLAN_FILE).exists());

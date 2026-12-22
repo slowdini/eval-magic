@@ -17,7 +17,9 @@ use crate::pipeline::diff_scope::{
 use crate::pipeline::error::PipelineError;
 
 pub use judge_record::JUDGE_RUN_RECORD_FILE;
-pub(crate) use judge_record::{write_judge_plan, write_judge_run_record};
+pub(crate) use judge_record::{
+    write_judge_plan, write_judge_run_record, write_judge_run_record_with_draft,
+};
 
 use super::judge_files::{
     DIFF_SCOPE_FILE, JUDGE_PLAN_FILE, PATCH_FILE, judge_files, load_diff_scope,
@@ -90,6 +92,15 @@ pub fn build_evidence_bundle(
     run_record: &RunRecord,
     run_record_path: &Path,
     bundle_path: &Path,
+) -> Result<EvidenceBundle, PipelineError> {
+    build_evidence_bundle_with_draft(run_record, run_record_path, bundle_path, None)
+}
+
+pub(super) fn build_evidence_bundle_with_draft(
+    run_record: &RunRecord,
+    run_record_path: &Path,
+    bundle_path: &Path,
+    draft: Option<&VerifiedDraft<'_>>,
 ) -> Result<EvidenceBundle, PipelineError> {
     let run_dir = run_record_path.parent().ok_or_else(|| {
         PipelineError::Message(format!(
@@ -170,7 +181,18 @@ pub fn build_evidence_bundle(
         JUDGE_RUN_RECORD_FILE,
     );
     let diff = render_diff(captured_diff.as_ref(), &patch_paths)?;
-    let plan = render_plan(run_record, run_dir);
+    let plan = render_plan(run_record, run_dir).or_else(|| {
+        draft.map(|draft| {
+            let text = bounded_fenced("markdown", &draft.text, PLAN_BYTE_LIMIT, JUDGE_PLAN_FILE);
+            Rendered {
+                content: format!(
+                    "Verified draft in round {}.\n\n{}",
+                    draft.event.round, text.content
+                ),
+                truncated: text.truncated,
+            }
+        })
+    });
     let conversation = render_conversation(run_record);
     let tool_log = ToolLog::new(&run_record.tool_invocations);
 
@@ -454,6 +476,50 @@ fn final_files(record: &DiffScopeRecord) -> (Vec<FinalFile>, bool) {
         }
     }
     (files, capped)
+}
+
+pub(crate) struct VerifiedDraft<'a> {
+    event: &'a crate::core::ObservationEvent,
+    text: String,
+}
+
+pub(super) fn verified_draft<'a>(
+    run: &'a RunRecord,
+    cell: &Path,
+    root: &Path,
+    outputs: &Path,
+) -> Option<VerifiedDraft<'a>> {
+    if run
+        .conversation
+        .as_ref()
+        .is_some_and(|conversation| conversation.plan.is_some())
+    {
+        return None;
+    }
+    let attempt = crate::core::capture_attempt::CaptureAttempt::read(cell).ok()??;
+    if !attempt.matches_run(run) {
+        return None;
+    }
+    let capture = attempt.read_draft(root, outputs)?;
+    let selected = capture.selected.as_ref()?;
+    let round = capture
+        .rounds
+        .iter()
+        .find(|round| round.round == selected.round)?;
+    let effect = round.effects.get(selected.effect_index)?;
+    let path = crate::core::fs::artifact_path(&attempt.verified_draft_path(selected)?);
+    let plan_id = format!("plan-{}", effect.plan_id);
+    let mut events = run.observations.as_ref()?.events.iter().filter(|event| {
+        event.round == selected.round
+            && event.kind == effect.kind
+            && event.plan_id.as_deref() == Some(plan_id.as_str())
+            && event.artifact_path.as_deref() == Some(path.as_str())
+    });
+    let event = events.next().filter(|_| events.next().is_none())?;
+    Some(VerifiedDraft {
+        event,
+        text: capture.selected?.text,
+    })
 }
 
 /// Locate the presented plan, if the run has one.

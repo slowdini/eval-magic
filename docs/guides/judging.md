@@ -177,7 +177,13 @@ what it changed:
 - the plan, when the agent presented one in plan mode. `grade` copies the plan the runner saved
   in the task environment into the cell as `plan.md`. If the plan is too long for the bundle,
   a truncation marker points the judge to the complete `plan.md`. If `grade` cannot read the
-  plan, the cell has no `plan.md` and the bundle says the plan artifact is unavailable
+  plan, the cell has no `plan.md` and the bundle says the plan artifact is unavailable.
+
+  An act-start run can supply a verified draft. Its selected draft observation
+  names `plan.md` in the judge view when the current attempt's copy is available.
+  The evidence bundle labels it `Verified draft in round N`. Assertions about
+  plan content can use that file. Approval requires separate evidence. Partial
+  records and drafts with uncertain current bytes supply no judge copy.
 - changed-file metrics, a changed-file list, and the captured patch for each diff: the environment's
   and those of any worktree or branch the agent moved (see `eval-magic docs codebase`). When the run
   has more than one diff, each is named under its own heading above its changed files and above its
@@ -220,7 +226,7 @@ it with copies of the files the manifest names and a copy of the judge prompt:
 - `prompt.txt`, the prompt `grade` wrote
 - `judge-evidence.md` and `judge-run.json`
 - `diff-scope.json` and each captured patch, when the cell has them
-- `plan.md`, the plan from a plan-mode run, when the cell has one
+- `plan.md`, the presented plan or verified draft, when the cell has one
 
 Nothing else from the cell is copied: not `run.json`, `grading.json`, any verdict, or the other
 judges' prompts. Nothing outside the cell is copied either, so the directory holds no

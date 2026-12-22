@@ -33,6 +33,8 @@ pub(crate) const AUXILIARY_KINDS: &[ObservationKind] = &[
     ModeChange,
     Question,
     TurnEnd,
+    ObservationKind::PlanDraft,
+    ObservationKind::PlanRevision,
     ObservationKind::TransitionAttempt,
     ObservationKind::TransitionOutcome,
 ];

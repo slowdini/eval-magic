@@ -63,6 +63,8 @@ pub struct ObservationEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<ObservationTimestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phase: Option<String>,
@@ -101,6 +103,7 @@ impl ObservationEvent {
             call_id: None,
             interaction_id: None,
             plan_id: None,
+            artifact_path: None,
             timestamp: None,
             phase: None,
             mode: None,
