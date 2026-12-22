@@ -16,6 +16,47 @@ pub struct ObservationSupport {
     /// Whether a reader must observe a terminal record to report complete coverage.
     pub requires_terminal: bool,
     pub host_abort_stderr: Option<HostAbortStderr>,
+    /// Native tool record layout with physical calls, inputs, and outcomes.
+    pub action_reader: Option<super::capabilities::ObservationReader>,
+}
+
+impl ObservationSupport {
+    pub(crate) fn with_project_actions(mut self, vocabulary: &super::ToolVocabulary) -> Self {
+        use ObservationKind::ProjectChange;
+        if !self.owners.contains_key(&ProjectChange) {
+            if self.project_action_reader(vocabulary).is_some() {
+                self.kinds.insert(ProjectChange);
+            } else {
+                self.kinds.remove(&ProjectChange);
+            }
+        }
+        self
+    }
+
+    pub(crate) fn project_action_reader(
+        &self,
+        vocabulary: &super::ToolVocabulary,
+    ) -> Option<super::capabilities::ObservationReader> {
+        use super::{ToolRole, capabilities::ObservationReader::*};
+        match self.action_reader? {
+            CodexItems
+                if matches!(
+                    vocabulary.role_of("file_change"),
+                    Some(ToolRole::Write | ToolRole::Patch)
+                ) || vocabulary.role_of("command_execution") == Some(ToolRole::Shell) =>
+            {
+                Some(CodexItems)
+            }
+            ClaudeStreamJson
+                if [ToolRole::Write, ToolRole::Patch, ToolRole::Shell]
+                    .iter()
+                    .any(|&role| !vocabulary.names_in(role).is_empty()) =>
+            {
+                Some(ClaudeStreamJson)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// The stderr file and exact diagnostic marker a named reader can recognize.

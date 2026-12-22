@@ -1,7 +1,9 @@
 use super::observations::{ObservationCapture, ObservedRound};
+use super::project_effects::EffectContext;
 use super::*;
 use std::io::Write;
 
+use crate::adapters::capture_capabilities::codex_patch_uses_task_root;
 use crate::adapters::transcript::TranscriptEvent;
 use crate::adapters::{HarnessAdapter, TokenUsageAggregation};
 use crate::core::capture_attempt::{CaptureAttempt, CaptureRound, PlanCapture};
@@ -63,6 +65,7 @@ pub(super) fn evidence_for_task(
     task: &DispatchTask,
     completion: &ConversationRecord,
     attempt: Option<&CaptureAttempt>,
+    frozen: Option<&HarnessDescriptor>,
 ) -> TaskEvidence {
     let filename = adapter.cli_events_filename();
     let stderr = adapter.observation_support().host_abort_stderr;
@@ -93,6 +96,8 @@ pub(super) fn evidence_for_task(
         completion.plan.as_ref(),
         false,
         draft.as_ref(),
+        task,
+        frozen,
     );
     let mut conversation = completion.clone();
     conversation.duration_ms = None;
@@ -109,6 +114,7 @@ pub(super) fn evidence_for_partial(
     adapter: &dyn HarnessAdapter,
     task: &DispatchTask,
     attempt: &CaptureAttempt,
+    frozen: Option<&HarnessDescriptor>,
 ) -> RoundEvidence {
     let stderr = adapter.observation_support().host_abort_stderr;
     let rounds = attempt.rounds.iter().filter_map(|entered| {
@@ -122,7 +128,7 @@ pub(super) fn evidence_for_partial(
         })
     });
     let draft = read_draft(adapter, task, Some(attempt));
-    assemble(adapter, rounds, None, true, draft.as_ref())
+    assemble(adapter, rounds, None, true, draft.as_ref(), task, frozen)
 }
 
 struct CapturedDraft {
@@ -178,8 +184,10 @@ impl RoundInput<'_> {
         &self,
         adapter: &dyn HarnessAdapter,
         recover: bool,
+        effects: &EffectContext<'_>,
+        plan_round: Option<&crate::core::capture_attempt::PlanRound>,
     ) -> (ObservedRound, Option<TranscriptSummary>) {
-        let missing = |reason| ObservedRound::missing(adapter, self.number, reason);
+        let missing = |reason| ObservedRound::missing(adapter, self.number, reason, effects);
         let attach_stderr = |mut observed: ObservedRound| {
             if let Some(stderr) = &self.stderr {
                 observed.inspect_stderr(stderr);
@@ -200,7 +208,14 @@ impl RoundInput<'_> {
                 return (attach_stderr(missing(CoverageGapReason::Missing)), None);
             }
         };
-        let observed = ObservedRound::read(adapter, path, self.number, self.bounded);
+        let observed = ObservedRound::read(
+            adapter,
+            path,
+            self.number,
+            self.bounded,
+            effects,
+            plan_round,
+        );
         let summary = adapter
             .parse_cli_events_full(path)
             .ok()
@@ -243,12 +258,20 @@ fn assemble<'a>(
     plan: Option<&PlanRecord>,
     partial: bool,
     draft: Option<&CapturedDraft>,
+    task: &DispatchTask,
+    frozen: Option<&HarnessDescriptor>,
 ) -> RoundEvidence {
     let mut events = Vec::new();
     let mut transcript_events = Vec::new();
     let mut summaries = Vec::new();
     let mut complete = true;
     let mut observations = ObservationCapture::default();
+    let frozen = frozen.filter(|descriptor| descriptor.label == adapter.label());
+    let roles = frozen.map_or_else(
+        || adapter.tool_vocabulary(),
+        |descriptor| descriptor.tools.vocabulary(),
+    );
+    let root = task.eval_root.as_deref().map(Path::new);
 
     for input in rounds {
         let round = input.number;
@@ -268,7 +291,6 @@ fn assemble<'a>(
                 mode: *mode,
             });
         }
-        let (mut observed, summary) = input.read(adapter, partial);
         let captured = draft.and_then(|draft| {
             let RoundSource::Captured(bytes) = &input.source else {
                 return None;
@@ -289,6 +311,15 @@ fn assemble<'a>(
                 .and_then(|selected| Some((selected.effect_index, draft.artifact.as_deref()?)));
             Some((record, artifact))
         });
+        let effects = EffectContext {
+            root,
+            roles: &roles,
+            codex_patch_cwd: root.filter(|_| {
+                frozen.is_some_and(|descriptor| codex_patch_uses_task_root(descriptor, round > 1))
+            }),
+        };
+        let (mut observed, summary) =
+            input.read(adapter, partial, &effects, captured.map(|(round, _)| round));
         observed.attach_draft(captured);
         let Some(summary) = summary else {
             complete = false;

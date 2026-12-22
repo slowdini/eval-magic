@@ -118,6 +118,9 @@ impl TranscriptSection {
                 .observation_reader
                 .and_then(ObservationReader::host_abort_stderr)
                 .filter(|source| source.filename != self.events_filename);
+            if self.observation_reader == Some(ObservationReader::CodexItems) {
+                support.action_reader = self.observation_reader;
+            }
             support.kinds.extend(owners.keys().copied());
             support.owners = owners;
             if let (None, Some(extract)) = (self.parser, &self.extract) {

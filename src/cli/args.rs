@@ -383,7 +383,9 @@ pub(crate) enum Commands {
     ///
     /// New records include ordered observations, per-round coverage, and the
     /// effective reader's provenance. Attributable interrupted attempts may
-    /// retain partial observations. See `eval-magic docs conversations`.
+    /// retain partial observations. Supported readers record project effects
+    /// and their action intervals beside tool attempts. See
+    /// `eval-magic docs conversations`.
     /// Ingest warns when the observed launch or capture coverage differs from
     /// the capabilities frozen at preparation. See `eval-magic docs byoh`.
     ///
@@ -486,7 +488,8 @@ pub(crate) enum Commands {
     /// New records carry ordered `observations`, per-round signal coverage, and
     /// the reader provenance from this invocation. Claude stream-json and Codex JSONL
     /// can locate tool calls and results separately. Codex JSONL preserves assistant
-    /// message phases and native turn ends.
+    /// message phases and native turn ends. Supported readers record project
+    /// effects with action intervals and gaps where outcomes are uncertain.
     /// Existing records keep their provenance until regenerated. Attributable
     /// interrupted attempts may write `partial-observations.json` without a full
     /// record or timing. See `eval-magic docs conversations`.

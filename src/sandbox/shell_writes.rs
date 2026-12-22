@@ -10,7 +10,7 @@ use std::path::Path;
 use super::command_policy::literal_shell_scripts;
 use super::mutation_targets::classify_write_segments;
 use super::policy::BashClassification;
-use super::shell_targets::classify_output_targets;
+use super::shell_targets::{ShellToken, classify_output_targets, lex_shell};
 
 /// Relative targets resolve against the filesystem root: a run record carries no
 /// task-environment root, so `src/lib.rs` is reported as `/src/lib.rs`.
@@ -36,13 +36,17 @@ impl From<BashClassification> for ShellWrite {
 
 /// Every recognized write in `command`, including inside `sh -c` scripts.
 pub fn shell_writes(command: &str) -> Vec<ShellWrite> {
+    shell_writes_at(command, Path::new(RELATIVE_BASE))
+}
+
+/// Recognized writes with relative targets resolved from the action's working directory.
+pub fn shell_writes_at(command: &str, cwd: &Path) -> Vec<ShellWrite> {
     let mut writes = Vec::new();
-    collect(command, &mut writes);
+    collect(command, cwd, &mut writes);
     writes
 }
 
-fn collect(command: &str, writes: &mut Vec<ShellWrite>) {
-    let cwd = Path::new(RELATIVE_BASE);
+fn collect(command: &str, cwd: &Path, writes: &mut Vec<ShellWrite>) {
     writes.extend(
         classify_output_targets(command, &[], cwd)
             .into_iter()
@@ -50,8 +54,90 @@ fn collect(command: &str, writes: &mut Vec<ShellWrite>) {
             .map(ShellWrite::from),
     );
     for script in literal_shell_scripts(command) {
-        collect(&script, writes);
+        collect(&script, cwd, writes);
     }
+}
+
+/// Targets of a single literal command whose successful execution confirms its writes.
+/// Complex syntax or an executable with other possible side effects leaves the effect unknown.
+pub(crate) fn scalar_shell_targets(command: &str) -> Option<Vec<String>> {
+    scalar_targets(command, true)
+}
+
+fn scalar_targets(command: &str, allow_wrapper: bool) -> Option<Vec<String>> {
+    let lexed = lex_shell(command.trim());
+    if lexed.malformed
+        || lexed.tokens.iter().any(|token| match token {
+            ShellToken::Word(word) => word.dynamic,
+            ShellToken::Separator | ShellToken::Pipe => true,
+            _ => false,
+        })
+    {
+        return None;
+    }
+    if allow_wrapper
+        && let [
+            ShellToken::Word(shell),
+            ShellToken::Word(flag),
+            ShellToken::Word(script),
+        ] = lexed.tokens.as_slice()
+        && matches!(flag.value.as_str(), "-c" | "-lc" | "-cl")
+        && matches!(
+            shell.value.as_str(),
+            "sh" | "bash"
+                | "zsh"
+                | "/bin/sh"
+                | "/bin/bash"
+                | "/bin/zsh"
+                | "/usr/bin/sh"
+                | "/usr/bin/bash"
+                | "/usr/bin/zsh"
+        )
+    {
+        return scalar_targets(&script.value, false);
+    }
+    let words = lexed.command_segments().next()?;
+    let executable = words.first()?.value.as_str();
+    let read_or_wait = matches!(
+        executable,
+        "cat"
+            | "head"
+            | "tail"
+            | "ls"
+            | "pwd"
+            | "sleep"
+            | "echo"
+            | "printf"
+            | ":"
+            | "true"
+            | "false"
+    );
+    if !read_or_wait
+        && !matches!(words.as_slice(), [_, target] if
+            matches!(executable, "touch" | "mkdir" | "rm" | "tee") && !target.value.starts_with('-')
+        )
+    {
+        return None;
+    }
+    // Keep the lexical target spellings so relative paths still require an action cwd.
+    let mut targets = Vec::new();
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        if *token == ShellToken::OutputRedirect {
+            let Some(ShellToken::Word(word)) = lexed.tokens.get(index + 1) else {
+                return None;
+            };
+            if !matches!(
+                word.value.as_str(),
+                "/dev/null" | "/dev/stdout" | "/dev/stderr"
+            ) {
+                targets.push(word.value.clone());
+            }
+        }
+    }
+    if !read_or_wait {
+        targets.push(words[1].value.clone());
+    }
+    Some(targets)
 }
 
 #[cfg(test)]
@@ -64,6 +150,25 @@ mod tests {
             .into_iter()
             .map(|write| write.targets)
             .collect()
+    }
+
+    #[test]
+    fn shell_writes_use_action_cwd_without_changing_legacy_targets() {
+        let command = "bash -c 'echo x > file; touch ../sibling; touch /outside'";
+        let targets_at = |writes: Vec<ShellWrite>| {
+            writes
+                .into_iter()
+                .flat_map(|write| write.targets)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            targets_at(shell_writes_at(command, Path::new("/task/sub"))),
+            ["/task/sub/file", "/task/sibling", "/outside"]
+        );
+        assert_eq!(
+            targets_at(shell_writes(command)),
+            ["/file", "/sibling", "/outside"]
+        );
     }
 
     #[test]

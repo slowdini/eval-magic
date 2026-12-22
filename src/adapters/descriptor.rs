@@ -116,7 +116,7 @@ impl HarnessDescriptor {
                 }
             }
         }
-        support
+        support.with_project_actions(&self.tools.vocabulary())
     }
 }
 
@@ -163,6 +163,15 @@ pub struct ToolsSection {
 }
 
 impl ToolsSection {
+    pub(crate) fn vocabulary(&self) -> super::ToolVocabulary {
+        super::ToolVocabulary {
+            write_tools: self.write.clone(),
+            patch_tools: self.patch.clone(),
+            shell_tools: self.shell.clone(),
+            read_tools: self.read.clone(),
+        }
+    }
+
     /// True when no role declares any tool names.
     pub fn is_empty(&self) -> bool {
         self.write.is_empty()

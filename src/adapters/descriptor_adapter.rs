@@ -240,12 +240,7 @@ impl HarnessAdapter for DescriptorAdapter {
     }
 
     fn tool_vocabulary(&self) -> ToolVocabulary {
-        ToolVocabulary {
-            write_tools: self.descriptor.tools.write.clone(),
-            patch_tools: self.descriptor.tools.patch.clone(),
-            shell_tools: self.descriptor.tools.shell.clone(),
-            read_tools: self.descriptor.tools.read.clone(),
-        }
+        self.descriptor.tools.vocabulary()
     }
 
     fn guard_native_tools(&self) -> GuardNativeTools {

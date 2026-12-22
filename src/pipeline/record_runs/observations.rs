@@ -1,5 +1,7 @@
 //! Assemble optional native observations beside existing conversation evidence.
 
+use super::project_effects::{self, EffectContext};
+
 use std::collections::BTreeSet;
 use std::{fs, path::Path};
 
@@ -76,10 +78,14 @@ impl ObservedRound {
         adapter: &dyn HarnessAdapter,
         round: u32,
         reason: CoverageGapReason,
+        effects: &EffectContext<'_>,
     ) -> Self {
+        let support = adapter
+            .observation_support()
+            .with_project_actions(effects.roles);
         Self {
             round,
-            support: adapter.observation_support(),
+            support,
             stream_gap: Some(ObservationGap {
                 reason,
                 line: None,
@@ -109,8 +115,12 @@ impl ObservedRound {
         path: &Path,
         round: u32,
         bounded: bool,
+        effects: &EffectContext<'_>,
+        plan_round: Option<&crate::core::capture_attempt::PlanRound>,
     ) -> Self {
-        let support = adapter.observation_support();
+        let support = adapter
+            .observation_support()
+            .with_project_actions(effects.roles);
         let mut read = Self {
             round,
             support,
@@ -122,6 +132,9 @@ impl ObservedRound {
         }
         let input = read_positioned_jsonl(path);
         read.native = adapter.read_observations(&input, round);
+        if let Some(reader) = read.support.project_action_reader(effects.roles) {
+            project_effects::append(&mut read.native, &input, reader, effects, plan_round);
+        }
         read.stream_gap = input.gap;
         if !bounded || (read.support.requires_terminal && !read.native.terminal_seen) {
             let interruption = ObservationGap {
