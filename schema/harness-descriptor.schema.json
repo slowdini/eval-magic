@@ -97,7 +97,7 @@
         "events_filename": { "type": "string", "minLength": 1 },
         "parser": { "enum": ["antigravity-stream-json", "claude-stream-json", "cline-json", "codex-items", "opencode-events"] },
         "observation_reader": {
-          "enum": ["claude-stream-json"],
+          "enum": ["claude-stream-json", "codex-items"],
           "description": "Optional passive reader for correlated observations, independent of the primary summary and launch controls. Named claims and flat mappings must own distinct kinds after layer merging."
         },
         "permission_denials_parser": {

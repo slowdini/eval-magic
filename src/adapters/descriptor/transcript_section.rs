@@ -116,7 +116,7 @@ impl TranscriptSection {
                 || owners.contains_key(&TurnEnd);
             support.host_abort_stderr = self
                 .observation_reader
-                .map(ObservationReader::host_abort_stderr)
+                .and_then(ObservationReader::host_abort_stderr)
                 .filter(|source| source.filename != self.events_filename);
             support.kinds.extend(owners.keys().copied());
             support.owners = owners;
@@ -153,20 +153,6 @@ impl TranscriptSection {
         let mut native_requires_terminal = self
             .parser
             .is_some_and(|parser| parser.observation_support().requires_terminal);
-        if let Some(reader) = self.observation_reader {
-            let observed = reader.read(input, round, self.parser.map(|parser| (parser, &output)));
-            if reader.requires_terminal() {
-                output.terminal_seen =
-                    (!native_requires_terminal || output.terminal_seen) && observed.terminal_seen;
-                native_requires_terminal = true;
-            }
-            output.events.extend(observed.events);
-            output.launch_facts = observed.launch_facts;
-            output.session_ids.extend(observed.session_ids);
-            for (kind, gap) in observed.gaps {
-                output.add_gap(kind, gap);
-            }
-        }
         let mappings = self.observation_mappings();
         let declarative_primary = self.extract.as_ref().filter(|_| self.parser.is_none());
 
@@ -212,6 +198,26 @@ impl TranscriptSection {
                         output.add_gap(mapping.kind, gap);
                     }
                 }
+            }
+        }
+        if let Some(reader) = self.observation_reader {
+            let observed = reader.read(input, round, self.parser, declarative_primary, &output);
+            if reader.requires_terminal() {
+                output.terminal_seen =
+                    (!native_requires_terminal || output.terminal_seen) && observed.terminal_seen;
+                native_requires_terminal = true;
+            }
+            // A named owner can use generic primary anchors, then replace that positional
+            // evidence and its gaps. Unowned primary and flat signals keep their evidence.
+            output
+                .events
+                .retain(|item| !reader.kinds().contains(&item.event.kind));
+            output.gaps.retain(|kind, _| !reader.kinds().contains(kind));
+            output.events.extend(observed.events);
+            output.launch_facts = observed.launch_facts;
+            output.session_ids.extend(observed.session_ids);
+            for (kind, gap) in observed.gaps {
+                output.add_gap(kind, gap);
             }
         }
         if self.parser.is_some() || self.observation_reader.is_some() {

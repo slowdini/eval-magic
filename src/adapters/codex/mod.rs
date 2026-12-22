@@ -7,6 +7,7 @@
 //! paired-stderr denial parsing ([`transcript`]), plus live-skill shadow
 //! detection ([`skill_shadow`]).
 
+pub(crate) mod observations;
 pub mod skill_shadow;
 pub mod transcript;
 

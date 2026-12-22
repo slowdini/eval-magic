@@ -729,3 +729,61 @@ fn named_observer_enriches_flat_wait_with_transition_result() {
         );
     }
 }
+
+#[test]
+fn codex_named_observer_rejects_overlapping_flat_mapping_and_keeps_primary_parity() {
+    use crate::adapters::observations::read_positioned_jsonl;
+    use crate::core::ObservationKind::{AssistantMessage, ToolCall, TurnEnd};
+
+    let primary = "parser = \"codex-items\"\n";
+    let observer = "observation_reader = \"codex-items\"\n";
+    let transcript = flat_transcript(&format!("{primary}{observer}"));
+    let unmapped = flat_transcript(primary);
+    let (_dir, path) = write_events(&[
+        r#"{"type":"thread.started","thread_id":"t"}"#,
+        r#"{"type":"turn.started"}"#,
+        r#"{"type":"item.completed","item":{"type":"agent_message","text":"Done."}}"#,
+        r#"{"type":"turn.completed"}"#,
+    ]);
+    assert_eq!(
+        transcript.parse_full(&path).unwrap(),
+        unmapped.parse_full(&path).unwrap()
+    );
+    let support = transcript.observation_support();
+    assert_eq!(support.owners[&ToolCall], "codex-items");
+    assert!(support.host_abort_stderr.is_none());
+    let read = transcript.read_observations(&read_positioned_jsonl(&path), 2);
+    assert_eq!(read.events[0].event.kind, AssistantMessage);
+    assert_eq!(read.events[0].summary_index, None);
+    assert_eq!(read.events[1].event.kind, TurnEnd);
+    assert!(
+        unmapped
+            .read_observations(&read_positioned_jsonl(&path), 2)
+            .events
+            .is_empty()
+    );
+
+    // The same text and line do not make a foreign primary field the native message.
+    let alternate = flat_transcript(&format!(
+        "{observer}[transcript.extract.assistant_messages]\nfield = \"display\"\n"
+    ));
+    let (_dir, alternate_path) = write_events(&[
+        r#"{"type":"item.completed","item":{"type":"agent_message","text":"Done."},"display":"Done."}"#,
+    ]);
+    let read = alternate.read_observations(&read_positioned_jsonl(&alternate_path), 1);
+    assert_eq!(read.events[0].summary_index, None);
+
+    let mut overlapping = transcript;
+    overlapping.extract = flat_transcript(
+        "parser = \"codex-items\"\n\
+         [[transcript.extract.observations]]\nkind = \"turn_end\"\n\
+         where = {type = \"end\"}\noutcome = \"outcome\"\n",
+    )
+    .extract;
+    assert!(
+        overlapping
+            .observation_owners()
+            .unwrap_err()
+            .contains("turn_end already owned by codex-items")
+    );
+}

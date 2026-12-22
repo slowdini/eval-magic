@@ -149,6 +149,10 @@ An operating-system refusal can appear only in the Codex session, and the CLI ev
 can omit the attempted command. Without that evidence, the reason for a missing commit
 is unknown. Avoid scoring it as a deliberate choice to skip the commit.
 
+The Codex CLI observation reader records tool positions independently of denial attribution.
+A paired command start and result bound the execution interval. A completion-only item locates
+the result and leaves the start unknown. See `eval-magic docs conversations` for coverage.
+
 ### Diagnose nested sandbox failures
 
 If the same generated task command succeeds in an ordinary terminal with

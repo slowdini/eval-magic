@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::ToolInvocation;
 
 use super::codex::skill_shadow::CodexInventory;
+use super::extract::ExtractSpec;
 use super::observations::{ObservationSupport, PositionedInput, RoundObservations};
 use super::skill_shadow::{PluginShadowReport, ShadowPreflightState, ShadowSource};
 use super::{PermissionDenial, TranscriptSummary};
@@ -30,30 +31,34 @@ use super::{PermissionDenial, TranscriptSummary};
 #[serde(rename_all = "kebab-case")]
 pub enum ObservationReader {
     ClaudeStreamJson,
+    CodexItems,
 }
 
 impl ObservationReader {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::ClaudeStreamJson => "claude-stream-json",
+            Self::CodexItems => "codex-items",
         }
     }
 
     pub(crate) fn kinds(self) -> &'static [crate::core::ObservationKind] {
         match self {
             Self::ClaudeStreamJson => super::claude_code::observations::AUXILIARY_KINDS,
+            Self::CodexItems => super::codex::observations::KINDS,
         }
     }
 
-    pub(crate) fn host_abort_stderr(self) -> super::observations::HostAbortStderr {
+    pub(crate) fn host_abort_stderr(self) -> Option<super::observations::HostAbortStderr> {
         match self {
-            Self::ClaudeStreamJson => super::claude_code::observations::HOST_ABORT_STDERR,
+            Self::ClaudeStreamJson => Some(super::claude_code::observations::HOST_ABORT_STDERR),
+            Self::CodexItems => None,
         }
     }
 
     pub(crate) fn requires_terminal(self) -> bool {
         match self {
-            Self::ClaudeStreamJson => true,
+            Self::ClaudeStreamJson | Self::CodexItems => true,
         }
     }
 
@@ -61,13 +66,15 @@ impl ObservationReader {
         self,
         input: &PositionedInput,
         round: u32,
-        primary: Option<(TranscriptParser, &RoundObservations)>,
+        parser: Option<TranscriptParser>,
+        declarative: Option<&ExtractSpec>,
+        primary: &RoundObservations,
     ) -> RoundObservations {
         use super::claude_code::observations::{auxiliary_observations, primary_positions};
         match self {
             Self::ClaudeStreamJson => {
-                if let Some((TranscriptParser::ClaudeStreamJson, positions)) = primary {
-                    auxiliary_observations(input, round, positions)
+                if parser == Some(TranscriptParser::ClaudeStreamJson) {
+                    auxiliary_observations(input, round, primary)
                 } else {
                     let mut output =
                         auxiliary_observations(input, round, &primary_positions(input, round));
@@ -76,6 +83,9 @@ impl ObservationReader {
                     }
                     output
                 }
+            }
+            Self::CodexItems => {
+                super::codex::observations::read(input, round, declarative, primary)
             }
         }
     }

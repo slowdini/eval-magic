@@ -130,6 +130,16 @@ these parsed items, and because the `[tools]` vocabulary declares `command_execu
 `file_change` beside their Claude-style spellings, a pattern authored against another harness's
 tool names grades here through role aliasing.
 
+The built-in descriptor selects `observation_reader = "codex-items"` for the per-round CLI
+stream. The reader keeps optional message phases and correlates tool starts with completions
+using their item IDs within the attributable round. It records native `turn.completed` and
+`turn.failed` outcomes and reports gaps for missing or ambiguous evidence.
+
+A recorded Codex CLI 0.177.4 stream included an early `final_answer` message asking the user
+to switch modes, followed by file reads and a closing message. The stream supplied the wording
+and ordered actions. Typed interaction and wait evidence were unavailable. See
+`eval-magic docs conversations` for the supported signals.
+
 The JSONL exposes no dedicated skill-tool event. A bounded Codex CLI 0.152.1 probe instead emitted
 a successful `item.completed` `command_execution` whose `command` contained the exact staged
 `SKILL.md` path as a literal argument to `sed`; the small synthetic event shape is preserved in

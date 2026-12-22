@@ -152,8 +152,8 @@ that supplied `final_message`, including a recovered answer from an earlier roun
 
 When a descriptor opts in to an observation reader or flat mappings, its declarative summary
 reader locates assistant messages and tool items at their physical lines. The tool item
-locates a coalesced result when present. The call's start order remains unknown. For descriptor-defined
-mode, interaction, and turn observations, see `eval-magic docs byoh`.
+locates a coalesced result when present. Without a separate call record, the start order is
+unknown. For descriptor-defined observations, see `eval-magic docs byoh`.
 
 Claude tool results need an unambiguous call within the same session and round. Ambiguous
 results keep their physical positions with unknown outcomes. Missing results leave a coverage
@@ -175,7 +175,6 @@ text. A question alone gives no evidence of delivery, a reply, or waiting. A rec
 an errored or interrupted stream can still supply useful positions. EOF, the process exit code,
 and assistant text provide no native turn-end evidence or permission to resume.
 
-
 The `reader` object records provenance from the descriptor resolved by `ingest` or
 `record-runs`. It includes the harness, eval-magic version, effective descriptor digest,
 events filename, and primary parser. It also carries the named observation reader, extraction
@@ -190,6 +189,22 @@ be present. `gap` records incomplete evidence with a reason (`missing`, `malform
 `interrupted`, or `uncorrelated`) and the earliest affected source position when available.
 Usable events from that round can survive a gap. An absent kind, round, or observations
 block leaves coverage unknown, including in historical records.
+
+### Codex CLI evidence
+
+The built-in `codex-items` observation reader preserves each completed agent message and its
+optional phase. A request to switch modes can have phase `final_answer`, followed by two file
+reads and a later closing message. The native `turn.completed` marks the normal turn end.
+A native `turn.failed` records failure. A missing or damaged boundary leaves a coverage gap
+and valid observations remain available.
+
+A tool item's start and completion have distinct positions when its ID pairs them
+unambiguously within the round. A completion without a matching start gives the result's
+location and leaves the start unknown. A shell command's success reports its execution outcome.
+
+On the observed `codex exec --json` path, request wording is available as assistant text for
+suites that explicitly accept text. Typed questions, acknowledgments, user replies, waits,
+and native mode transitions have unsupported coverage. A `plan_update` item is a checklist.
 
 ## Interrupted attempts
 

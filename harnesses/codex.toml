@@ -45,6 +45,7 @@ item = "\n- {name}: {description} (file: {path})"
 events_filename = "codex-events.jsonl"
 surfaces_skill_invocation = true
 permission_denials_parser = "codex-items"
+observation_reader = "codex-items"
 
 [transcript.skill_access]
 tool = "command_execution"

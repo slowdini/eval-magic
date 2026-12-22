@@ -1,6 +1,8 @@
 use super::*;
 use crate::core::ConversationStatus;
 
+mod codex;
+
 #[test]
 fn assembles_multi_turn_run_using_codex_tokens_and_runner_duration() {
     let root = TempDir::new().unwrap();
@@ -625,6 +627,18 @@ fn plan_mode_rounds_keep_their_mode_through_ingest() {
 
 #[test]
 fn runner_shapes_keep_legacy_order_and_controls() {
+    use crate::adapters::descriptor::load_descriptor;
+    use crate::adapters::descriptor_adapter::DescriptorAdapter;
+    use crate::pipeline::record_runs::conversation::{evidence_for_task, for_task};
+
+    let mut descriptor = load_descriptor(
+        include_str!("../../../../harnesses/codex.toml"),
+        "codex.toml",
+    )
+    .unwrap();
+    descriptor.transcript.as_mut().unwrap().observation_reader = None;
+    let unmapped = DescriptorAdapter::from_descriptor(descriptor);
+
     let root = TempDir::new().unwrap();
     let iter = dirs(&root);
     let tasks = ["one-shot", "scripted", "responder", "plan-first"].map(|eval_id| FixtureTask {
@@ -667,9 +681,16 @@ fn runner_shapes_keep_legacy_order_and_controls() {
     }
 
     record_runs(&iter, 1, Harness::resolve("codex").unwrap(), false).unwrap();
-    for task in &tasks {
+    let dispatch: DispatchFile =
+        serde_json::from_slice(&fs::read(iter.join("dispatch.json")).unwrap()).unwrap();
+    for (task, dispatch_task) in tasks.iter().zip(dispatch.tasks.unwrap()) {
         let run = read_run(&iter, task.eval_id, task.condition);
         let round_count = if task.eval_id == "one-shot" { 1 } else { 2 };
+        let completion = for_task(&dispatch_task).unwrap().unwrap();
+        let fallback = evidence_for_task(&unmapped, &dispatch_task, &completion, None);
+        let fallback_events = serde_json::to_value(&fallback.observations.events).unwrap();
+        let fallback_coverage = serde_json::to_value(&fallback.observations.rounds).unwrap();
+        assert_eq!(run.conversation.as_ref().unwrap(), &fallback.conversation);
         let conversation = serde_json::to_value(run.conversation.unwrap()).unwrap();
         let observed = serde_json::to_value(run.observations.expect(task.eval_id)).unwrap();
         let events = observed["events"].as_array().unwrap();
@@ -687,11 +708,13 @@ fn runner_shapes_keep_legacy_order_and_controls() {
             "unsupported"
         );
         assert_eq!(
-            observed["rounds"][0]["coverage"]["tool_call"]["status"],
+            fallback_coverage[0]["coverage"]["tool_call"]["status"],
             "unsupported"
         );
         assert!(
-            events
+            fallback_events
+                .as_array()
+                .unwrap()
                 .iter()
                 .all(|event| event["kind"] != "initial_mode" && event["kind"] != "turn_end")
         );
@@ -707,7 +730,12 @@ fn runner_shapes_keep_legacy_order_and_controls() {
             assert_eq!(run.tool_invocations[index].ordinal as usize, index * 3 + 1);
         }
         for kind in ["tool_call", "tool_result", "assistant_message"] {
-            let fallback = events.iter().find(|event| event["kind"] == kind).unwrap();
+            let fallback = fallback_events
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|event| event["kind"] == kind)
+                .unwrap();
             assert_eq!(fallback["order"], "unknown");
             assert_eq!(fallback["source"], "transcript");
             assert_eq!(
@@ -716,6 +744,19 @@ fn runner_shapes_keep_legacy_order_and_controls() {
             );
             assert!(fallback.get("line").is_none());
             assert!(fallback.get("outcome").is_none());
+            let enriched = events.iter().find(|event| event["kind"] == kind).unwrap();
+            assert_eq!(
+                enriched["conversation_ordinal"],
+                fallback["conversation_ordinal"]
+            );
+            assert_eq!(
+                enriched["order"],
+                if kind == "tool_call" {
+                    "unknown"
+                } else {
+                    "known"
+                }
+            );
         }
         if round_count == 2 {
             let actor = match task.eval_id {
