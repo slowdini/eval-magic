@@ -101,9 +101,109 @@
     "skill_source": {
       "$ref": "#/definitions/skillSource",
       "description": "The skill under test this run staged, as the run resolved and copied it. Absent for a record written before skills were sourced."
-    }
+    },
+    "observations": { "$ref": "#/definitions/observations" }
   },
   "definitions": {
+    "observations": {
+      "type": "object",
+      "required": ["reader", "events", "rounds"],
+      "additionalProperties": false,
+      "properties": {
+        "reader": { "$ref": "#/definitions/observationReader" },
+        "events": { "type": "array", "items": { "$ref": "#/definitions/observationEvent" } },
+        "rounds": { "type": "array", "items": { "$ref": "#/definitions/observationRound" } },
+        "final_message_round": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "observationEvent": {
+      "type": "object",
+      "required": ["round", "source", "order", "kind", "actor"],
+      "additionalProperties": false,
+      "properties": {
+        "round": { "type": "integer", "minimum": 1 },
+        "source": { "$ref": "#/definitions/observationSource" },
+        "order": { "enum": ["known", "unknown"] },
+        "kind": { "$ref": "#/definitions/observationKind" },
+        "actor": { "$ref": "#/definitions/observationActor" },
+        "initiator": { "$ref": "#/definitions/observationActor" },
+        "line": { "type": "integer", "minimum": 1 },
+        "block": { "type": "integer", "minimum": 0 },
+        "conversation_ordinal": { "type": "integer", "minimum": 0 },
+        "source_id": { "type": "string" },
+        "session_id": { "type": "string" },
+        "turn_id": { "type": "string" },
+        "call_id": { "type": "string" },
+        "interaction_id": { "type": "string" },
+        "plan_id": { "type": "string" },
+        "timestamp": { "type": ["number", "string"] },
+        "phase": { "type": "string" },
+        "mode": { "type": "string" },
+        "name": { "type": "string" },
+        "text": { "type": "string" },
+        "scope": { "enum": ["project", "plan", "other", "unknown"] },
+        "outcome": {
+          "enum": ["succeeded", "failed", "denied", "unknown", "approved", "rejected", "completed", "interrupted"]
+        }
+      }
+    },
+    "observationReader": {
+      "type": "object",
+      "required": ["harness", "version", "effective_digest", "events_filename", "primary"],
+      "additionalProperties": false,
+      "properties": {
+        "harness": { "type": "string" },
+        "version": { "type": "string" },
+        "effective_digest": { "type": "string" },
+        "events_filename": { "type": "string" },
+        "primary": { "type": "string" },
+        "prepared_digest": { "type": "string" },
+        "observation_reader": { "type": "string" },
+        "mapping_digest": { "type": "string" }
+      }
+    },
+    "observationSource": {
+      "enum": ["runner", "transcript", "supplement"]
+    },
+    "observationActor": {
+      "enum": ["agent", "harness", "user", "runner", "responder", "unknown"]
+    },
+    "observationKind": {
+      "enum": [
+        "user_message", "assistant_message", "tool_call", "tool_result", "initial_mode",
+        "transition_attempt", "transition_outcome", "mode_change", "question", "acknowledgment",
+        "reply", "wait", "plan_draft", "plan_revision", "plan_presented", "plan_approved",
+        "project_change", "turn_end"
+      ]
+    },
+    "observationRound": {
+      "type": "object",
+      "required": ["round", "coverage"],
+      "additionalProperties": false,
+      "properties": {
+        "round": { "type": "integer", "minimum": 1 },
+        "coverage": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/definitions/observationKind" },
+          "additionalProperties": { "$ref": "#/definitions/signalCoverage" }
+        }
+      }
+    },
+    "signalCoverage": {
+      "type": "object",
+      "required": ["status"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["complete", "unsupported", "gap"] },
+        "reason": { "enum": ["missing", "malformed", "interrupted", "uncorrelated"] },
+        "source": { "$ref": "#/definitions/observationSource" },
+        "from_line": { "type": "integer", "minimum": 1 },
+        "from_block": { "type": "integer", "minimum": 0 }
+      },
+      "if": { "properties": { "status": { "const": "gap" } } },
+      "then": { "required": ["reason"] },
+      "else": { "not": { "required": ["reason"] } }
+    },
     "conditionSkill": {
       "type": "object",
       "required": ["name", "skill_path", "staged_skill_slug"],

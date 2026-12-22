@@ -24,11 +24,117 @@ fn judge_run_record_leaves_out_the_condition_and_skill_fields() {
         "skill_source",
         "total_tokens",
         "duration_ms",
+        "observations",
     ] {
         assert!(!object.contains_key(key), "{key} leaked: {written}");
     }
     for key in ["eval_id", "prompt", "tool_invocations"] {
         assert!(object.contains_key(key), "{key} missing: {written}");
+    }
+}
+
+#[test]
+fn observations_keep_references_without_reader_secrets() {
+    use crate::validation::{SchemaName, validate_against_schema};
+
+    let mut raw = serde_json::to_value(realistic_record()).unwrap();
+    raw["observations"] = json!({
+        "reader": {
+            "harness": "test-harness",
+            "version": "0.1.0",
+            "effective_digest": "effective",
+            "events_filename": "/private/configuration/reader.jsonl",
+            "primary": "extract"
+        },
+        "events": [
+            {"round": 1, "source": "transcript", "line": 2, "block": 0, "order": "known",
+             "kind": "tool_call", "actor": "agent", "initiator": "agent",
+             "session_id": "native-session", "turn_id": "native-turn",
+             "source_id": "native-id", "call_id": "native-id", "conversation_ordinal": 1,
+             "interaction_id": "native-interaction",
+             "timestamp": "native-time", "phase": "commentary", "mode": "act",
+             "name": "Read", "scope": "project"},
+            {"round": 1, "source": "transcript", "order": "unknown", "kind": "plan_draft",
+             "actor": "agent", "text": "Add a bounded cache.", "plan_id": "/private/plan.md"},
+            {"round": 1, "source": "transcript", "line": 5, "order": "known",
+             "kind": "tool_result", "actor": "harness", "turn_id": "native-turn",
+             "call_id": "native-id", "conversation_ordinal": 1, "outcome": "denied",
+             "interaction_id": "native-interaction"},
+            {"round": 2, "source": "supplement", "order": "known",
+             "kind": "tool_call", "actor": "agent", "call_id": "native-second"}
+        ],
+        "rounds": [{"round": 1, "coverage": {"tool_call": {"status": "complete"}}}],
+        "final_message_round": 2
+    });
+    let record = serde_json::from_value(raw.clone()).unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    let path = write_judge_run_record(&record, run_dir.path()).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    let written: Value = serde_json::from_str(&text).unwrap();
+
+    for secret in ["/private/", "native-", "reader", "session_id", "timestamp"] {
+        assert!(!text.contains(secret), "{secret} leaked: {text}");
+    }
+    let observed = &written["observations"];
+    let events = &observed["events"];
+    assert_eq!(events[0]["call_id"], events[2]["call_id"]);
+    assert_eq!(events[0]["turn_id"], events[2]["turn_id"]);
+    assert!(events[0]["interaction_id"].is_string());
+    assert_eq!(events[0]["interaction_id"], events[2]["interaction_id"]);
+    assert_ne!(events[0]["call_id"], events[3]["call_id"]);
+    assert_ne!(events[0]["call_id"], events[0]["source_id"]);
+    assert!(events[1]["plan_id"].is_string());
+    assert_eq!(observed["rounds"], raw["observations"]["rounds"]);
+    assert_eq!(observed["final_message_round"], 2);
+
+    // All retained content and event indices survive the projection.
+    let mut observed_events = events.clone();
+    let mut source_events = raw["observations"]["events"].clone();
+    for event_array in [&mut observed_events, &mut source_events] {
+        for event in event_array.as_array_mut().unwrap() {
+            let object = event.as_object_mut().unwrap();
+            for key in [
+                "source_id",
+                "session_id",
+                "turn_id",
+                "call_id",
+                "interaction_id",
+                "plan_id",
+                "timestamp",
+            ] {
+                object.remove(key);
+            }
+        }
+    }
+    assert_eq!(observed_events, source_events);
+    let repeat = write_judge_run_record(&record, run_dir.path()).unwrap();
+    assert_eq!(fs::read_to_string(repeat).unwrap(), text);
+
+    for (pointer, field, injected) in [
+        (
+            "/observations",
+            "reader",
+            raw["observations"]["reader"].clone(),
+        ),
+        (
+            "/observations/events/0",
+            "session_id",
+            json!("native-session"),
+        ),
+        ("/observations/events/1", "path", json!("/private/plan.md")),
+        ("/observations/events/0", "call_id", json!("native-id")),
+    ] {
+        let mut tampered = written.clone();
+        tampered.pointer_mut(pointer).unwrap()[field] = injected;
+        assert!(
+            validate_against_schema::<Value>(
+                SchemaName::JudgeRunRecord,
+                &tampered,
+                "judge-run.json"
+            )
+            .is_err(),
+            "judge schema accepted {field} at {pointer}"
+        );
     }
 }
 

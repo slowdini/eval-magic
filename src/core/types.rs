@@ -19,6 +19,7 @@ pub use command_check::{AssertionCommandCheck, ResultTree};
 use serde_json::Value;
 
 use crate::core::context::Harness;
+use crate::core::observations::Observations;
 
 /// Meta-assertion id reserved for the skill-invocation check.
 pub const SKILL_INVOKED_META_ID: &str = "__skill_invoked";
@@ -1044,6 +1045,9 @@ pub struct RunRecord {
     /// one. Appended last, and omitted when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_source: Option<SkillSource>,
+    /// Ordered evidence independent of runner controls. Absence leaves coverage unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observations: Option<Observations>,
 }
 
 /// Which of a harness's two session modes a round runs in: the read-only

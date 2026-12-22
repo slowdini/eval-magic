@@ -202,6 +202,7 @@ mod tests {
     mod identifiers;
     mod mutation_check;
     mod non_invocation;
+    mod observations;
     mod unverifiable;
 
     /// The canonical valid run-record the cases below mutate.

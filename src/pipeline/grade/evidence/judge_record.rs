@@ -22,6 +22,9 @@ use crate::validation::{SchemaName, validate_against_schema};
 
 use super::plan_source;
 
+mod observations;
+use observations::JudgeObservations;
+
 /// The judge-facing record's file name, in the same cell directory as `run.json`.
 pub const JUDGE_RUN_RECORD_FILE: &str = "judge-run.json";
 
@@ -40,6 +43,8 @@ pub(crate) struct JudgeRunRecord<'a> {
     conversation: Option<&'a ConversationRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     codebase: Option<&'a CodebaseRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observations: Option<JudgeObservations<'a>>,
 }
 
 impl<'a> From<&'a RunRecord> for JudgeRunRecord<'a> {
@@ -53,6 +58,7 @@ impl<'a> From<&'a RunRecord> for JudgeRunRecord<'a> {
             run_index: record.run_index,
             conversation: record.conversation.as_ref(),
             codebase: record.codebase.as_ref(),
+            observations: record.observations.as_ref().map(JudgeObservations::from),
         }
     }
 }
@@ -71,7 +77,7 @@ fn conversation_naming_the_plan_file(
 /// Write the judge-facing copy of `record` into `cell_dir`, validated against its schema, and
 /// return its path.
 ///
-/// A plan's `artifact_path` is written as [`JUDGE_PLAN_FILE`]; nothing else of the record changes.
+/// A plan's `artifact_path` is written as [`JUDGE_PLAN_FILE`].
 pub(crate) fn write_judge_run_record(
     record: &RunRecord,
     cell_dir: &Path,

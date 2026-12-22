@@ -154,9 +154,16 @@ what it changed:
 - an artifact manifest naming `judge-evidence.md`, `judge-run.json`, `diff-scope.json`, and each
   captured patch (`diff.patch` is the environment's), plus `plan.md` when `grade` copied a plan
   into the cell. Each entry is a bare file name in the judge's working directory (see "What a
-  judge can read"). `judge-run.json` is a copy of the cell's `run.json` without the condition,
-  skill fields, token counts or timing. If the plan has an `artifact_path`, the copy sets it
-  to `plan.md`
+  judge can read"). `judge-run.json` includes the eval ID, prompt, files, final message, tool
+  invocations, and any run index, conversation, codebase provenance, and observation evidence.
+  It omits the condition, skill fields, token counts, and timing. If the conversation plan has
+  an `artifact_path`, the copy sets it to `plan.md`
+- any optional `observations` in `judge-run.json` carry the original array indices, round and
+  source positions, conversation ordinals, signal coverage, final message round, and event
+  details such as kind, actor, initiator, outcome, and plan text. The copy uses record-local
+  aliases for source, turn, call, interaction, and plan identifiers so related events can be
+  joined. It omits reader configuration, session identifiers, and native timestamps. See
+  `eval-magic docs conversations`
 - the original task `prompt` and the agent's `final_message`
 - the plan, when the agent presented one in plan mode. `grade` copies the plan the runner saved
   in the task environment into the cell as `plan.md`. If the plan is too long for the bundle,

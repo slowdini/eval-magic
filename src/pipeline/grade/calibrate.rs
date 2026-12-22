@@ -440,6 +440,7 @@ fn write_cell(
         )),
         codebase,
         skill_source: None,
+        observations: None,
     };
     let run_json = cell_dir.join("run.json");
     validate_against_schema::<Value>(
