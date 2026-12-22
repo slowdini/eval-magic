@@ -15,11 +15,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::core::Assertion;
+use crate::core::capture_attempt::CaptureTask;
 use crate::core::fs::write_json;
 use crate::core::runtime::{CapturedRun, run_captured_in_posix_shell};
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::grade::instrument::GradingInstrument;
 use crate::pipeline::grade::judge_files::DIFF_SCOPE_FILE;
+use crate::pipeline::record_runs::partial::{current_run_file, has_partial_planning_capture};
 use crate::validation::{SchemaName, validate_against_schema};
 
 /// Environment variable carrying the absolute path of the cell's outputs
@@ -235,10 +237,17 @@ where
             ))
         })?;
         let results_dir = run_dir.join(C::KIND.results_dir);
-        if !run_record_path.exists()
-            || !crate::pipeline::record_runs::partial::current_run_file(run_dir, run_record_path)?
-        {
+        if !run_record_path.exists() || !current_run_file(run_dir, run_record_path)? {
             summary.skipped_incomplete += 1;
+            if super::has_planning_check(eval.assertions.as_deref().unwrap_or_default())
+                && has_partial_planning_capture(
+                    run_dir,
+                    run_record_path,
+                    &CaptureTask::new(&task.eval_id, &task.condition, task.run_index),
+                )?
+            {
+                continue;
+            }
             if has_cached_results(&results_dir)? {
                 summary
                     .warnings

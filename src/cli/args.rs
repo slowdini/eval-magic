@@ -442,8 +442,9 @@ pub(crate) enum Commands {
     /// `outputs/<harness>-events.jsonl` when the harness exposes transcripts,
     /// under `outputs/turn-<n>/`. Dispatch the judge tasks it lists with
     /// `eval-magic dispatch --judges`.
-    /// The captured observations also supply `planning_check` evidence to
-    /// `grade --finalize`.
+    /// Attributable observations from an interrupted attempt can supply
+    /// `planning_check` evidence to `grade --finalize`. A partial-only attempt
+    /// supplies no command, mutation, diff, timing, or judge results.
     /// Re-running after a fix is safe — every sub-step skips work already done.
     Ingest(IngestArgs),
     #[command(about = super::compare_args::ABOUT, long_about = super::compare_args::LONG_ABOUT)]
@@ -455,9 +456,12 @@ pub(crate) enum Commands {
     /// Fixed-order chain: grade `--finalize` → aggregate. Merges judge verdicts,
     /// runner-owned `command_check` and `mutation_check` results, and deterministic
     /// `diff_scope` files/lines thresholds, and grades `planning_check` from
-    /// each run's captured observations before writing `grading.json` and
+    /// current full or attributable partial observations before writing `grading.json` and
     /// `benchmark.json` with per-assertion rollups from observed assertion
-    /// results. Binary assertions keep their `passed`/`n` rollup; sampled LLM
+    /// results. Planning cells also report `verified` and `unverifiable`.
+    /// When the selected slot has only partial planning evidence, its command,
+    /// mutation, and diff assertions are unverifiable and prior responses are
+    /// ignored. Binary assertions keep their `passed`/`n` rollup; sampled LLM
     /// assertions retain every verdict, pooled vote counts, vote proportion, and
     /// pass^k; `rubric_judge` assertions report per-run score means, their
     /// unverifiable counts, and the distribution of chosen levels. Raw per-run
@@ -580,8 +584,10 @@ pub(crate) enum Commands {
     /// presentations, approvals, and requests. A bounded check requires clean
     /// recorded project history through its outcome. A request-and-wait check
     /// also requires a linked user decision or a normal turn end.
-    /// `grade --finalize` grades the alternatives from the recorded run and
-    /// counts unavailable evidence as a failed result by weight.
+    /// `grade --finalize` grades the alternatives from the current full or
+    /// attributable partial record and counts unavailable evidence as failed by
+    /// weight. A partial planning slot starts no checks and reuses no previous
+    /// responses. Full-run judge bundles include bounded planning facts.
     /// Grade captures scope before it injects held-out `command_check.setup_files`
     /// (removed again after the check). Commands run in the task environment by
     /// default. Set `command_check.result` to `working` to try changed
@@ -719,7 +725,10 @@ pub(crate) enum Commands {
     /// scored pass/fail assertion, whether its assertions are all rubrics or all
     /// weight 0, adds no `pass_rate` sample. `benchmark.json` also reports each
     /// case's own `pass_rate` per condition under `cases`, from the same
-    /// per-run samples. A result with an `unverifiable` marker (a timed-out or
+    /// per-run samples. A planning cell's `verified` count includes proven
+    /// failures and its `unverifiable` count includes weight-zero results.
+    /// A partial planning slot contributes its grade without earlier timing,
+    /// diffs, or usage. A result with an `unverifiable` marker (a timed-out or
     /// could-not-run `command_check`, an unverifiable `mutation_check`, or incomplete evidence for an
     /// absence `transcript_check` or a `planning_check`) still counts as failed; its per-assertion cell gains an
     /// `unverifiable` count, and each condition that lost a counted check gets a validity

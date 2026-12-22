@@ -242,12 +242,20 @@
           "minimum": 1,
           "description": "Number of observed assertion results in this cell."
         },
+        "verified": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Planning results that established a pass or a failure."
+        },
         "unverifiable": {
           "type": "integer",
-          "minimum": 1,
-          "description": "How many of the n results were unverifiable; omitted when none."
+          "minimum": 0,
+          "description": "How many of the n results were unverifiable; omitted for non-planning cells when none."
         }
-      }
+      },
+      "if": { "required": ["verified"] },
+      "then": { "required": ["unverifiable"] },
+      "else": { "properties": { "unverifiable": { "minimum": 1 } } }
     },
     "sampledAssertionCount": {
       "type": "object",

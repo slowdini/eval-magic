@@ -48,12 +48,21 @@ The runner evaluates `planning_check` during `grade --finalize` from the selecte
 observations. The check creates no judge task. Its result cites the observation or coverage gap
 in `grading.json`. Adding the assertion after dispatch uses the same captured facts. A historical
 record without those observations yields an unverifiable result and counts as failed by weight.
+An attributable partial capture can supply planning evidence when there is no current full
+record. That slot emits no judge tasks. Earlier response bytes are ignored, and existing
+missing-response rules apply to the other verdicts.
 Bounded outcomes cite the matched observation or the earlier project edit. A
 `request_and_wait` match cites both its typed question or assistant message and the stop that
 establishes the clean wait. Its history spans earlier rounds. A definite violation in a
 covered prefix can survive a later interruption. A gap that could hide a valid alternative
 keeps the verdict unverifiable. See `eval-magic docs assertions` for the supported outcomes
 and alternative rules.
+
+For an eligible full run with observations, `judge-evidence.md` includes a bounded planning
+section. It identifies recorded events by their `judge-run.json` indices, uses the same local
+aliases for links, and includes source locations, outcomes, scope, and capture gaps. A verified
+spontaneous draft is labeled as a draft in the plan section. The planning section carries
+observed facts and leaves out the expected routes, suite regex, and grading verdicts.
 
 ## Portable tool patterns
 
@@ -156,7 +165,8 @@ A command check or mutation check is eligible only after its task has a runner-o
 Partial ingest leaves an incomplete task environment untouched: no held-out setup, file swap,
 command execution, or result write. If an incomplete task already carries a cached command-check or
 mutation-check result, `grade` warns that an older grader may have contaminated the environment.
-That task must not be resumed; build a fresh iteration.
+That task must not be resumed; build a fresh iteration. A slot with attributable partial planning
+evidence uses the planning-only finalization rules described in `eval-magic docs assertions`.
 
 ## Judge evidence after a retry
 
@@ -165,7 +175,10 @@ command checks, and mutation checks require a full run. If a new attempt starts 
 `run.json` is retained, ingest withholds the old run from current evidence selection. After a
 completed retry, run `eval-magic ingest --overwrite` to regenerate the full record and judge
 tasks. The runner checks the subject attempt in the private judge task manifest before dispatch.
-Use `dispatch --judges --overwrite` when replacing verdicts from earlier evidence.
+Use `eval-magic dispatch --judges --overwrite` to replace verdicts from earlier evidence.
+After a retry, rerun ingest and `eval-magic grade --finalize` before aggregating. Aggregate reads
+saved grading files. A partial planning grade contributes no timing, diff, or usage from an
+earlier completion.
 
 ## What the bundle contains
 
@@ -507,7 +520,7 @@ from every score and recorded as unverifiable, with the reason:
 | `off_rubric` | `points` is a number that is not one of the authored levels. |
 | `judge_unverifiable` | The judge wrote `points: null`: the evidence cannot answer the question. |
 
-`command_check`, `mutation_check`, `transcript_check` and `planning_check` results carry
+`command_check`, `mutation_check`, `diff_scope`, `transcript_check`, and `planning_check` results carry
 `unverifiable` when their evidence cannot settle the check. Each binary result counts as failed
 by its weight. See `eval-magic docs assertions`.
 
@@ -642,8 +655,8 @@ The bundle header reports two separate flags, and `judge-tasks.json` records the
 bundle, plus the actual and maximum judge-prompt sizes:
 
 - `Fields truncated` is true when a capped part was shortened to its own limit: the prompt, final
-  message, plan, changed-file list, a conversation event, or the conversation. It also covers a
-  captured patch that carries its own capture-time truncation marker, and a modified file whose
+  message, plan, changed-file list, a conversation event, the conversation, or the planning
+  observations. It also covers a captured patch that carries its own capture-time truncation marker, and a modified file whose
   final text was left out at capture for exceeding the per-file or per-run limit. A modified file
   that is not text does not set it, and neither do shortened tool arguments and results.
 - `Bundle cap reached` is true when a part that shares the bundle's remaining space (the patches,

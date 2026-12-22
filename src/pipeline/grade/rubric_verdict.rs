@@ -26,13 +26,14 @@ pub(super) fn grade_rubric_judge(
     rubric: &AssertionRubricJudge,
     sample_count: u32,
     judge_responses_dir: &Path,
+    read_responses: bool,
     warnings: &mut Vec<String>,
 ) -> Result<ScoredAssertionResult, PipelineError> {
     let mut samples = Vec::with_capacity(sample_count as usize);
     for index in 1..=sample_count {
         let stem = judge_response_stem(&rubric.id, (sample_count > 1).then_some(index));
         let path = judge_responses_dir.join(format!("{stem}.json"));
-        let sample = if path.exists() {
+        let sample = if read_responses && path.exists() {
             parse_rubric_verdict(rubric, index, &fs::read_to_string(&path)?)
         } else {
             RubricSampleResult {
@@ -246,7 +247,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         fs::write(tmp.path().join("tested__sample-1.json"), r#"{"points": 2}"#).unwrap();
         let mut warnings = Vec::new();
-        let result = grade_rubric_judge(&rubric(), 2, tmp.path(), &mut warnings).unwrap();
+        let result = grade_rubric_judge(&rubric(), 2, tmp.path(), true, &mut warnings).unwrap();
         assert_eq!(result.score.verified, 1);
         assert_eq!(result.score.unverifiable, 1);
         assert_eq!(result.score.points, Some(2.0));
@@ -266,7 +267,7 @@ mod tests {
     fn no_verified_verdict_leaves_the_score_empty_not_zero() {
         let tmp = tempfile::TempDir::new().unwrap();
         let mut warnings = Vec::new();
-        let result = grade_rubric_judge(&rubric(), 1, tmp.path(), &mut warnings).unwrap();
+        let result = grade_rubric_judge(&rubric(), 1, tmp.path(), true, &mut warnings).unwrap();
         assert_eq!(result.score.points, None);
         assert_eq!(result.score.normalized, None);
         assert_eq!(result.score.unverifiable, 1);
@@ -281,7 +282,7 @@ mod tests {
         )
         .unwrap();
         let mut warnings = Vec::new();
-        let result = grade_rubric_judge(&rubric(), 1, tmp.path(), &mut warnings).unwrap();
+        let result = grade_rubric_judge(&rubric(), 1, tmp.path(), true, &mut warnings).unwrap();
         assert_eq!(
             result.judge_samples[0].unverifiable,
             Some(UnverifiableReason::JudgeUnverifiable)
@@ -295,7 +296,7 @@ mod tests {
         fs::write(tmp.path().join("tested__sample-1.json"), "not json").unwrap();
         fs::write(tmp.path().join("tested__sample-2.json"), r#"{"points": 7}"#).unwrap();
         let mut warnings = Vec::new();
-        grade_rubric_judge(&rubric(), 3, tmp.path(), &mut warnings).unwrap();
+        grade_rubric_judge(&rubric(), 3, tmp.path(), true, &mut warnings).unwrap();
         let expected = [
             ("malformed rubric judge response: ", "tested__sample-1.json"),
             (

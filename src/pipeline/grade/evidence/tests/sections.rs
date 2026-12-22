@@ -219,3 +219,71 @@ fn manifest_names_files_by_bare_name() {
         "the bundle names no directory of the cell"
     );
 }
+
+#[test]
+fn planning_evidence_is_bounded_and_blinded() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut run = realistic_record();
+    let historical = bundle_with(&run, dir.path());
+    assert!(!historical.content.contains("## Planning observations"));
+    let event = |kind, line| {
+        json!({
+            "kind":kind,"actor":"agent","round":1,"source":"transcript","line":line,"order":"known",
+            "call_id":"private-call-id","session_id":"private-session-id","interaction_id":"private-link",
+            "text":"private suite regex and arm marker"
+        })
+    };
+    let mut draft = event("plan_revision", 3);
+    draft["artifact_path"] = json!("/private/worktree/plan.md");
+    draft["scope"] = json!("plan");
+    draft["outcome"] = json!("succeeded");
+    let mut events = vec![event("transition_attempt", 1), draft];
+    events.extend((4..600).map(|line| event("reply", line)));
+    run.observations = Some(serde_json::from_value(json!({
+        "reader":{"harness":"claude-code","version":"fixture","effective_digest":"private-reader",
+                  "events_filename":"private-events.jsonl","primary":"claude-stream-json"},
+        "events":events,"rounds":[{"round":1,"switch_control":"user_only","coverage":{
+            "plan_approved":{"status":"gap","reason":"interrupted","source":"transcript","from_line":600}
+        }}]
+    })).unwrap());
+    let path = write_judge_run_record(&run, dir.path()).unwrap();
+    let bundle = build_evidence_bundle(&run, &path, &dir.path().join("judge-evidence.md")).unwrap();
+    let summary = bundle
+        .content
+        .split("## Planning observations")
+        .nth(1)
+        .unwrap();
+    let judge: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let link = judge["observations"]["events"][0]["call_id"]
+        .as_str()
+        .unwrap();
+    for fact in [
+        "events[0]",
+        "events[1]",
+        "transition_attempt",
+        "plan_revision",
+        "interrupted",
+        "line 600",
+        "user_only",
+        link,
+    ] {
+        assert!(summary.contains(fact), "missing {fact}");
+    }
+    for private in [
+        "private-call-id",
+        "private-session-id",
+        "private-link",
+        "private-reader",
+        "/private/",
+        "private suite regex",
+        "with_skill",
+        "passed",
+    ] {
+        assert!(!summary.contains(private), "leaked {private}");
+    }
+    assert!(bundle.reference.fields_truncated);
+    assert!(bundle.content.len() <= EVIDENCE_BUNDLE_BYTE_LIMIT);
+    assert_eq!(bundle.reference.bytes, bundle.content.len());
+    run.observations = None;
+    assert_eq!(bundle_with(&run, dir.path()).content, historical.content);
+}

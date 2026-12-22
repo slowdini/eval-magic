@@ -176,8 +176,23 @@ launch phases before staging. Presence requires at least one potentially observa
 Absence requires coverage for every applicable route with known support. For a bounded route
 preflight also checks ordered project-effect coverage. A request needs an allowed text source
 and a potentially observable linked decision or turn end. Preflight reports excluded routes and
-unknown support, including when eligibility depends on switch control reported at runtime. `grade --finalize` reads the observations already
-captured for the run, including when the assertion was authored later.
+unknown support, including when eligibility depends on switch control reported at runtime.
+`grade --finalize` reads the observations already captured for the run, including when the
+assertion was authored later.
+
+When an interrupted attempt has attributable observations and no current full run, finalization
+can grade its planning checks. In that slot, any `command_check`, `mutation_check`, or
+`diff_scope` assertion records `evidence_incomplete` and keeps its authored weight. Judge and
+skill-invocation results follow their missing-response rules. Finalization uses the current
+attempt's planning observations and ignores results and response bytes from earlier attempts.
+The slot supplies no completed-run diff, timing, or judge evidence. A matching full run takes
+precedence. Ordinary slots still require their runner results.
+
+In `benchmark.json`, a planning assertion with two passes, one proven failure, and one
+unverifiable result has `{"passed":2,"n":4,"verified":3,"unverifiable":1}`. In a four-run
+condition with just that equally weighted check, the pass rate is 50%. Verified coverage
+includes failures the evidence establishes. Weight-zero assertions contribute evidence counts
+only. A weighted unverifiable result contributes to the condition's validity warning.
 
 ## `transcript_check`
 

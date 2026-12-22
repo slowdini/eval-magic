@@ -209,6 +209,7 @@ pub fn report_calibration(
             &fixture.rubric,
             fixture.sample_count,
             &fixture.cell_dir.join("judge-responses"),
+            true,
             &mut warnings,
         )?
         .judge_samples;

@@ -70,6 +70,19 @@ pub fn select_observations<'a>(
     }
 }
 
+pub(crate) fn has_partial_planning_capture(
+    cell: &Path,
+    run_path: &Path,
+    task: &CaptureTask,
+) -> Result<bool, PipelineError> {
+    if !cell.join(PARTIAL_OBSERVATIONS_FILE).is_file() {
+        return Ok(false);
+    }
+    let run = run_path.exists().then(|| read_run(run_path)).transpose()?;
+    Ok(matches!(select_observations(cell, run.as_ref())?,
+        SelectedObservations::Partial(record) if record.task == *task))
+}
+
 pub(crate) fn run_attempt(run: &RunRecord) -> Option<&str> {
     run.observations.as_ref()?.attempt_id.as_deref()
 }
@@ -165,7 +178,7 @@ pub(crate) fn current_run_file(cell: &Path, path: &Path) -> Result<bool, Pipelin
 
 pub(crate) fn stale_run_warning(eval_id: &str, condition: &str) -> String {
     format!(
-        "{eval_id}/{condition}: retained run.json belongs to another dispatch attempt. Planning evidence withheld. Re-ingest with --overwrite after a completed dispatch."
+        "{eval_id}/{condition}: retained run.json belongs to another dispatch attempt. Its planning evidence was withheld. Re-ingest with --overwrite after a completed dispatch."
     )
 }
 

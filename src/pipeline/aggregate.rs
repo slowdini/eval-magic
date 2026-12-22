@@ -37,12 +37,14 @@ use self::rubric::{RubricRollup, RubricTest, RubricUnverifiable};
 use self::unverifiable::UnverifiableRollup;
 use crate::adapters::adapter_for;
 use crate::adapters::skill_shadow::PluginShadowArtifact;
+use crate::core::capture_attempt::CaptureTask;
 use crate::core::fs::write_json;
 use crate::core::layout;
 use crate::core::{
-    CodebaseUse, ConditionsRecord, ConversationEvent, ConversationRecord, GradingResult, Mode,
-    ResponderEnding, ResponderStopCause, SKILL_INVOCATION_OBSERVED_META_ID, SessionMode,
-    SkillSource, SkillUseVia, TimingRecord, TimingSource,
+    CodebaseUse, ConditionsRecord, ConversationEvent, ConversationRecord, GradedAssertionResult,
+    Grader, GradingResult, Mode, ResponderEnding, ResponderStopCause,
+    SKILL_INVOCATION_OBSERVED_META_ID, SessionMode, SkillSource, SkillUseVia, TimingRecord,
+    TimingSource,
 };
 use crate::pipeline::DiffScopeMetrics;
 use crate::pipeline::error::PipelineError;
@@ -50,6 +52,7 @@ use crate::pipeline::git_isolation;
 use crate::pipeline::guard_denials::GuardDenialsReport;
 use crate::pipeline::io::now_iso8601;
 use crate::pipeline::permission_denials;
+use crate::pipeline::record_runs::partial::has_partial_planning_capture;
 use crate::pipeline::slots::run_slots;
 use crate::pipeline::usage::{ConditionUsage, RunUsage, collect_run_usage};
 use crate::validation::{SchemaName, validate_against_schema};
@@ -331,56 +334,64 @@ pub fn aggregate(
         for cond in &condition_names {
             let cond_dir = layout::cell_dir(iteration_dir, eval_id, cond);
             for slot in run_slots(&cond_dir) {
+                let identity = CaptureTask::new(eval_id, cond, slot.run_index);
                 if capture_expectations {
-                    let identity = crate::core::capture_attempt::CaptureTask::new(
-                        eval_id,
-                        cond,
-                        slot.run_index,
-                    );
                     validity_warnings.extend(super::record_runs::capabilities::slot_warnings(
                         &slot.dir, &identity,
                     ));
                 }
                 let grading_path = slot.dir.join("grading.json");
-                let timing_path = slot.dir.join("timing.json");
-                let diff_scope_path = slot.dir.join("diff-scope.json");
-                if diff_scope_path.exists() {
-                    let metrics = validate_against_schema(
-                        SchemaName::DiffScope,
-                        &serde_json::from_str(&fs::read_to_string(&diff_scope_path)?)?,
-                        &diff_scope_path.to_string_lossy(),
-                    )?;
-                    diff_scope_by_condition
+                let grading: Option<GradingResult> = grading_path
+                    .exists()
+                    .then(|| -> Result<_, PipelineError> {
+                        Ok(serde_json::from_str(&fs::read_to_string(&grading_path)?)?)
+                    })
+                    .transpose()?;
+                let partial_only = grading.as_ref().is_some_and(|grading| {
+                    grading.assertion_results.iter().any(|result| {
+                        matches!(result, GradedAssertionResult::Binary(result) if result.grader == Some(Grader::PlanningCheck))
+                    })
+                }) && has_partial_planning_capture(&slot.dir, &slot.dir.join("run.json"), &identity)?;
+                if !partial_only {
+                    let diff_scope_path = slot.dir.join("diff-scope.json");
+                    if diff_scope_path.exists() {
+                        let metrics = validate_against_schema(
+                            SchemaName::DiffScope,
+                            &serde_json::from_str(&fs::read_to_string(&diff_scope_path)?)?,
+                            &diff_scope_path.to_string_lossy(),
+                        )?;
+                        diff_scope_by_condition
+                            .get_mut(cond)
+                            .expect("condition diff-scope bucket")
+                            .push(DiffScopeRun {
+                                eval_id: eval_id.to_string(),
+                                run_index: slot.run_index,
+                                metrics,
+                            });
+                    } else {
+                        let run = slot
+                            .run_index
+                            .map(|index| format!("/run-{index}"))
+                            .unwrap_or_default();
+                        missing_diff_scopes.push(format!("{eval_dir}/{cond}{run}"));
+                    }
+
+                    if let Some(cause) = responder_stop_cause(&slot.dir) {
+                        responder_stops.entry(cond.clone()).or_default().push(cause);
+                    }
+                    if plan_never_implemented(&slot.dir) {
+                        *plans_never_implemented.entry(cond.clone()).or_default() += 1;
+                    }
+                    // Before the missing-grading `continue`: judges and responders cost money
+                    // whether or not the run was graded.
+                    by_condition
                         .get_mut(cond)
-                        .expect("condition diff-scope bucket")
-                        .push(DiffScopeRun {
-                            eval_id: eval_id.to_string(),
-                            run_index: slot.run_index,
-                            metrics,
-                        });
-                } else {
-                    let run = slot
-                        .run_index
-                        .map(|index| format!("/run-{index}"))
-                        .unwrap_or_default();
-                    missing_diff_scopes.push(format!("{eval_dir}/{cond}{run}"));
+                        .expect("condition bucket")
+                        .usage
+                        .merge(&collect_run_usage(&slot.dir, adapter));
                 }
 
-                if let Some(cause) = responder_stop_cause(&slot.dir) {
-                    responder_stops.entry(cond.clone()).or_default().push(cause);
-                }
-                if plan_never_implemented(&slot.dir) {
-                    *plans_never_implemented.entry(cond.clone()).or_default() += 1;
-                }
-                // Before the missing-grading `continue`: judges and responders cost money
-                // whether or not the run was graded.
-                by_condition
-                    .get_mut(cond)
-                    .expect("condition bucket")
-                    .usage
-                    .merge(&collect_run_usage(&slot.dir, adapter));
-
-                if !grading_path.exists() {
+                let Some(mut grading) = grading else {
                     let run = slot
                         .run_index
                         .map(|k| format!("/run-{k}"))
@@ -388,9 +399,7 @@ pub fn aggregate(
                     warnings.push(format!("missing grading for {eval_dir}/{cond}{run}"));
                     missing_gradings += 1;
                     continue;
-                }
-                let mut grading: GradingResult =
-                    serde_json::from_str(&fs::read_to_string(&grading_path)?)?;
+                };
                 // A `skill_should_trigger: false` run is measured on its own. Its meta results
                 // are taken out here so the invocation rollups below never see them.
                 let negative_run = grading
@@ -467,7 +476,8 @@ pub fn aggregate(
                     }
                 }
 
-                if timing_path.exists() {
+                let timing_path = slot.dir.join("timing.json");
+                if !partial_only && timing_path.exists() {
                     let timing: TimingRecord =
                         serde_json::from_str(&fs::read_to_string(&timing_path)?)?;
                     let has_tokens = matches!(timing.total_tokens, Some(Some(_)));

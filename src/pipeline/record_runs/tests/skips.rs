@@ -372,7 +372,7 @@ fn unread_new_prompt_keeps_old_run_but_reports_stale_evidence() {
         rejected
             .warnings
             .iter()
-            .any(|warning| warning.contains("Planning evidence withheld."))
+            .any(|warning| warning.contains("Its planning evidence was withheld."))
     );
     assert_eq!(fs::read(&task.run_record_path).unwrap(), old);
 

@@ -352,10 +352,18 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
             "\nFinalized: {} substantive assertion(s) graded, {} skill-invocation meta-check(s) graded, {} transcript_check unverifiable (no tool calls recorded, or an absence check on an incomplete transcript).",
             s.total_graded, s.total_meta_graded, s.total_unverifiable
         );
-        if s.planning_unverifiable > 0 {
+        if s.planning_verified + s.planning_unverifiable > 0 {
             println!(
-                "{} planning_check unverifiable, counted by weight.",
+                "Planning checks: {} verified of {}. {} planning_check unverifiable, counted by weight.",
+                s.planning_verified,
+                s.planning_verified + s.planning_unverifiable,
                 s.planning_unverifiable
+            );
+        }
+        if s.incomplete_runner_unverifiable > 0 {
+            println!(
+                "{} runner check(s) unverifiable on planning-only attempts, counted by weight.",
+                s.incomplete_runner_unverifiable
             );
         }
         if s.rubric_unverifiable > 0 {
@@ -397,7 +405,7 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
         let target_args = command_target_args(&ctx);
         println!("\nNext: eval-magic aggregate{target_args} --iteration {iteration}");
     } else {
-        let diffs = pipeline::measure_iteration_diff_scopes(&dir)?;
+        let diffs = pipeline::diff_scope::measure_grade_diff_scopes(&dir, &instrument.evals)?;
         for w in &diffs.warnings {
             eprintln!("⚠ {w}");
         }

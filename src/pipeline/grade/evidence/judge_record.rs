@@ -25,6 +25,10 @@ use super::{VerifiedDraft, plan_source};
 mod observations;
 use observations::JudgeObservations;
 
+pub(super) fn planning_facts(observations: &crate::core::Observations) -> String {
+    JudgeObservations::from(observations).planning_facts()
+}
+
 /// The judge-facing record's file name, in the same cell directory as `run.json`.
 pub const JUDGE_RUN_RECORD_FILE: &str = "judge-run.json";
 

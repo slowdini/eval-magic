@@ -319,6 +319,25 @@ pub struct DiffScopeSummary {
 pub fn measure_iteration_diff_scopes(
     iteration_dir: &Path,
 ) -> Result<DiffScopeSummary, PipelineError> {
+    measure_diff_scopes(iteration_dir, |_| false)
+}
+
+pub(crate) fn measure_grade_diff_scopes(
+    iteration_dir: &Path,
+    evals: &crate::core::EvalsConfig,
+) -> Result<DiffScopeSummary, PipelineError> {
+    measure_diff_scopes(iteration_dir, |eval_id| {
+        evals.evals.iter().any(|eval| {
+            eval.id == eval_id
+                && super::grade::has_planning_check(eval.assertions.as_deref().unwrap_or_default())
+        })
+    })
+}
+
+fn measure_diff_scopes(
+    iteration_dir: &Path,
+    planning_eval: impl Fn(&str) -> bool,
+) -> Result<DiffScopeSummary, PipelineError> {
     let dispatch_path = iteration_dir.join("dispatch.json");
     // Legacy and hand-authored iterations may contain run records without a
     // dispatch manifest. They remain gradeable; only an explicit diff_scope
@@ -346,6 +365,19 @@ pub fn measure_iteration_diff_scopes(
             ))
         })?;
         if !run_record_path.exists() {
+            continue;
+        }
+        if planning_eval(&task.eval_id)
+            && super::record_runs::partial::has_partial_planning_capture(
+                run_dir,
+                run_record_path,
+                &crate::core::capture_attempt::CaptureTask::new(
+                    &task.eval_id,
+                    &task.condition,
+                    task.run_index,
+                ),
+            )?
+        {
             continue;
         }
         let result_path = run_dir.join(RESULT_FILE);

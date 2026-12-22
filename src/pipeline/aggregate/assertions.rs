@@ -4,12 +4,13 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Map, Value, json};
 
-use crate::core::{GradedAssertionResult, SampledAssertionResult, ScoredAssertionResult};
+use crate::core::{GradedAssertionResult, Grader, SampledAssertionResult, ScoredAssertionResult};
 use crate::pipeline::error::PipelineError;
 
 #[derive(Debug)]
 enum AssertionCount {
     Binary {
+        planning: bool,
         passed: u32,
         n: u32,
         /// How many of the `n` results carry an `unverifiable` marker, whatever their weight.
@@ -60,12 +61,15 @@ impl AssertionRollup {
                 .entry(condition.to_string());
             match result {
                 GradedAssertionResult::Binary(result) => {
+                    let planning_result = result.grader == Some(Grader::PlanningCheck);
                     let count = condition_counts.or_insert(AssertionCount::Binary {
+                        planning: planning_result,
                         passed: 0,
                         n: 0,
                         unverifiable: 0,
                     });
                     let AssertionCount::Binary {
+                        planning,
                         passed,
                         n,
                         unverifiable,
@@ -73,6 +77,9 @@ impl AssertionRollup {
                     else {
                         return Err(inconsistent_shape(eval_id, result.id.as_str(), condition));
                     };
+                    if *planning != planning_result {
+                        return Err(inconsistent_shape(eval_id, &result.id, condition));
+                    }
                     *n += 1;
                     if result.passed {
                         *passed += 1;
@@ -219,12 +226,16 @@ impl AssertionCount {
         match self {
             Self::Scored(cell) => cell.to_value(),
             Self::Binary {
+                planning,
                 passed,
                 n,
                 unverifiable,
             } => {
                 let mut cell = json!({ "passed": passed, "n": n });
-                if *unverifiable > 0 {
+                if *planning {
+                    cell["verified"] = json!(n - unverifiable);
+                }
+                if *planning || *unverifiable > 0 {
                     cell["unverifiable"] = json!(unverifiable);
                 }
                 cell
@@ -254,7 +265,7 @@ impl AssertionCount {
 
 fn inconsistent_shape(eval_id: &str, assertion_id: &str, condition: &str) -> PipelineError {
     PipelineError::Message(format!(
-        "inconsistent grading shapes for {eval_id}/{assertion_id}/{condition}: cannot combine binary, sampled, and rubric-scored assertion results"
+        "inconsistent grading shapes for {eval_id}/{assertion_id}/{condition}: cannot combine planning, ordinary binary, sampled, and rubric-scored assertion results"
     ))
 }
 
