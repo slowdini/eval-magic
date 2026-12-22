@@ -126,6 +126,8 @@ pub struct LocatedObservation {
 pub struct RoundLaunchFacts {
     pub tool_inventory: Option<ToolInventory>,
     pub host_permission_abort: Option<HostPermissionAbort>,
+    /// An explicit launch-control report and its transcript line.
+    pub reported_switch_control: Option<(crate::core::SwitchControl, u32)>,
 }
 
 #[derive(Debug)]

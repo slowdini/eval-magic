@@ -8,7 +8,7 @@ use crate::adapters::observations::{
     LocatedObservation, ObservationSupport, PositionedInput, RoundObservations,
 };
 use crate::adapters::{PermissionDenial, SessionSurface, TranscriptSummary};
-use crate::core::{ObservationKind, ObservationOutcome, ToolInvocation};
+use crate::core::{ObservationKind, ObservationOutcome, SwitchControl, ToolInvocation};
 use serde::{Deserialize, Serialize};
 
 use super::{default_true, is_true};
@@ -85,6 +85,12 @@ impl TranscriptSection {
             .iter()
             .filter(|mapping| !mapping.captures_planning_attribution(mappings))
             .map(|mapping| mapping.kind)
+    }
+
+    pub(crate) fn reports_switch_control(&self) -> bool {
+        self.observation_mappings()
+            .iter()
+            .any(ObservationMapping::reports_switch_control)
     }
 
     pub(crate) fn observation_owners(&self) -> Result<BTreeMap<ObservationKind, String>, String> {
@@ -175,6 +181,7 @@ impl TranscriptSection {
         };
         let mut summary_index = 0;
         let mut mapped_terminal = None;
+        let mut reported_switch_control = None;
         for record in records {
             let value = serde_json::Value::Object(record.object.clone());
             if let Some(extract) = declarative_primary {
@@ -189,7 +196,15 @@ impl TranscriptSection {
             for mapping in mappings {
                 let is_terminal = mapping.kind == ObservationKind::TurnEnd;
                 match mapping.read(&value, round, record.line) {
-                    Ok(Some(event)) => {
+                    Ok(Some((event, control))) => {
+                        if let Some(control) = control {
+                            let control = if reported_switch_control.is_some() {
+                                SwitchControl::Unknown
+                            } else {
+                                control
+                            };
+                            reported_switch_control = Some((control, record.line));
+                        }
                         if is_terminal {
                             mapped_terminal = matches!(
                                 event.outcome,
@@ -204,6 +219,9 @@ impl TranscriptSection {
                     }
                     Ok(None) => {}
                     Err(gap) => {
+                        if mapping.reports_switch_control() {
+                            reported_switch_control = Some((SwitchControl::Unknown, record.line));
+                        }
                         if is_terminal {
                             mapped_terminal = None;
                         }
@@ -232,6 +250,7 @@ impl TranscriptSection {
                 output.add_gap(kind, gap);
             }
         }
+        output.launch_facts.reported_switch_control = reported_switch_control;
         if self.parser.is_some() || self.observation_reader.is_some() {
             output
                 .events

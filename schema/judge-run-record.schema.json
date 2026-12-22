@@ -150,6 +150,7 @@
       "additionalProperties": false,
       "properties": {
         "round": { "type": "integer", "minimum": 1 },
+        "switch_control": { "enum": ["agent", "user_only", "unknown"] },
         "coverage": {
           "type": "object",
           "propertyNames": { "$ref": "#/definitions/observationKind" },

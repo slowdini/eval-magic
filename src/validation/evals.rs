@@ -141,6 +141,26 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                     }
                 }
             }
+            if let Assertion::PlanningCheck(check) = assertion {
+                for route in &check.any_of {
+                    if let crate::core::PlanningRoute::RequestAndWait { pattern, .. } = route {
+                        let invalid = if pattern.trim().is_empty() {
+                            Some("must contain non-whitespace text".to_owned())
+                        } else {
+                            Regex::new(pattern).err().map(|error| error.to_string())
+                        };
+                        if let Some(reason) = invalid {
+                            return Err(ValidationError::InvalidConfig {
+                                path: source.to_string(),
+                                message: format!(
+                                    "eval '{}', planning_check '{}': invalid request_and_wait pattern: {reason}",
+                                    ev.id, check.id
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
             if let Assertion::TranscriptCheck(check) = assertion {
                 if check.expect == Some(TranscriptExpectation::Absent)
                     && (check.must_precede.is_some()

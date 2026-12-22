@@ -48,7 +48,12 @@ The runner evaluates `planning_check` during `grade --finalize` from the selecte
 observations. The check creates no judge task. Its result cites the observation or coverage gap
 in `grading.json`. Adding the assertion after dispatch uses the same captured facts. A historical
 record without those observations yields an unverifiable result and counts as failed by weight.
-See `eval-magic docs assertions` for the supported outcomes and alternative rules.
+Bounded outcomes cite the matched observation or the earlier project edit. A
+`request_and_wait` match cites both its typed question or assistant message and the stop that
+establishes the clean wait. Its history spans earlier rounds. A definite violation in a
+covered prefix can survive a later interruption. A gap that could hide a valid alternative
+keeps the verdict unverifiable. See `eval-magic docs assertions` for the supported outcomes
+and alternative rules.
 
 ## Portable tool patterns
 

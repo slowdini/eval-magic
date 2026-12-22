@@ -364,12 +364,28 @@
           "type": "array",
           "minItems": 1,
           "items": {
-            "type": "object",
-            "required": ["outcome"],
-            "additionalProperties": false,
-            "properties": {
-              "outcome": { "enum": ["agent_attempted", "agent_entered", "draft_written", "plan_presented", "plan_approved"] }
-            }
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["outcome"],
+                "additionalProperties": false,
+                "properties": {
+                  "outcome": { "enum": ["agent_attempted", "agent_entered", "draft_written", "plan_presented", "plan_approved"] },
+                  "before_project_change": { "type": "boolean", "default": false }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["outcome", "pattern"],
+                "additionalProperties": false,
+                "properties": {
+                  "outcome": { "const": "request_and_wait" },
+                  "pattern": { "type": "string" },
+                  "source": { "enum": ["question", "question_or_message"], "default": "question" },
+                  "when": { "const": "user_switch_only" }
+                }
+              }
+            ]
           }
         },
         "expect": { "enum": ["present", "absent"], "default": "present" },

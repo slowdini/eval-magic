@@ -245,7 +245,13 @@ impl LaunchCapabilities {
                         ..SignalCapability::new(
                             CaptureSupport::Direct,
                             source,
-                            native_conditions(kind, source, summary.flat_tools),
+                            if kind == ObservationKind::InitialMode
+                                && reader.is_some_and(TranscriptSection::reports_switch_control)
+                            {
+                                "switch control depends on the explicit per-round launch report"
+                            } else {
+                                native_conditions(kind, source, summary.flat_tools)
+                            },
                         )
                     }
                 } else {

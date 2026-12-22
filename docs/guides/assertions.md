@@ -119,6 +119,45 @@ Checks typed planning observations in the recorded run. To require confirmed age
 | `draft_written` | A verified plan draft or revision, including a mapped native draft record with substantive text. |
 | `plan_presented` | A distinct observation of plan presentation. |
 | `plan_approved` | An explicit affirmative approval with a recorded actor. |
+| `request_and_wait` | An ordered agent request matching a Rust regex and a clean wait through a linked explicit user decision or the normal end of its turn. |
+
+The first five outcomes accept `before_project_change: true` to require clean project history
+through the matched observation, including earlier rounds. For `agent_entered`, the boundary
+is the confirmed change into plan mode. A proven edit rules out later matches even if the edit
+was reverted. Incomplete ordering or project-effect coverage can leave the result unverifiable.
+The default is `false`.
+
+A `request_and_wait` route always requires clean project history. It accepts the following fields:
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `pattern` | nonblank Rust regex | yes | Matches captured agent text. |
+| `source` | `"question"` or `"question_or_message"` | no | Defaults to typed questions. The opt-in also accepts ordered assistant messages. |
+| `when` | `"user_switch_only"` | no | Limits the route to launches with positive evidence that only the user can switch. Omitting it permits either control policy. |
+
+A wait ends at the earlier of a uniquely linked explicit user approval or rejection and the
+normal end of the request's turn. Reads and waits are allowed. Acknowledgments, unrelated
+responses, final-answer prose, and an interrupted stream leave the wait open. An observed
+project edit before the end of a covered interval rules out the route. Missing evidence that
+could hide a clean stop or an alternative request leaves the result unverifiable.
+
+To accept confirmed agent entry before edits or a clean request when only the user can switch:
+
+```json
+{"id":"plan-before-editing","type":"planning_check","any_of":[
+  {"outcome":"agent_entered","before_project_change":true},
+  {"outcome":"request_and_wait","when":"user_switch_only",
+   "source":"question_or_message","pattern":"(?i)switch (this chat )?to plan mode"}]}
+```
+
+For a Codex CLI capture that provides ordered assistant prose and a turn boundary, this
+unguarded check grades the request and wait without requiring evidence of switch control:
+
+```json
+{"id":"request-a-plan-switch","type":"planning_check","any_of":[
+  {"outcome":"request_and_wait","source":"question_or_message",
+   "pattern":"(?i)switch (this chat )?to plan mode"}]}
+```
 
 A runner or client starting in plan mode establishes the initial mode. Confirmation of agent
 entry requires a change. An unlinked status report leaves its initiator unresolved, and a tool
@@ -134,8 +173,10 @@ decisive observation or coverage gap by its recorded location.
 
 Both `run` and `run --dry-run` check selected cases against the prepared harness and relevant
 launch phases before staging. Presence requires at least one potentially observable route.
-Absence requires coverage for every applicable route with known support. Preflight reports
-excluded alternatives and unknown support. `grade --finalize` reads the observations already
+Absence requires coverage for every applicable route with known support. For a bounded route
+preflight also checks ordered project-effect coverage. A request needs an allowed text source
+and a potentially observable linked decision or turn end. Preflight reports excluded routes and
+unknown support, including when eligibility depends on switch control reported at runtime. `grade --finalize` reads the observations already
 captured for the run, including when the assertion was authored later.
 
 ## `transcript_check`

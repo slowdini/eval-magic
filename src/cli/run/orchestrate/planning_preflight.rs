@@ -67,48 +67,64 @@ pub(super) fn planning_preflight(
                 let launch = capture.capabilities.for_phase(resumed);
                 for route in &check.any_of {
                     let required = route.requirements();
-                    let signals: Vec<_> = required
-                        .signals
-                        .iter()
-                        .map(|kind| {
-                            let signal = launch.signals.get(kind);
-                            let support = if capture.selector_gaps.contains(kind)
-                                || signal.is_some_and(|signal| {
-                                    signal.source == "runner plan record"
-                                        && match kind {
-                                            ObservationKind::PlanApproved => {
-                                                !eval.plan_mode.implements_the_plan()
-                                            }
-                                            _ => !eval.plan_mode.starts_in_plan_mode(),
+                    use ObservationKind::{ProjectChange, Reply, TurnEnd};
+                    let support = |kind: ObservationKind| {
+                        let signal = launch.signals.get(&kind);
+                        if capture.selector_gaps.contains(&kind)
+                            || signal.is_some_and(|signal| {
+                                signal.source == "runner plan record"
+                                    && match kind {
+                                        ObservationKind::PlanApproved => {
+                                            !eval.plan_mode.implements_the_plan()
                                         }
-                                }) {
-                                CaptureSupport::Unavailable
-                            } else {
-                                signal.map_or(CaptureSupport::Unknown, |signal| signal.support)
-                            };
-                            (*kind, support)
-                        })
-                        .collect();
-                    let unavailable = |(_, support): &(ObservationKind, CaptureSupport)| {
+                                        _ => !eval.plan_mode.starts_in_plan_mode(),
+                                    }
+                            })
+                        {
+                            CaptureSupport::Unavailable
+                        } else {
+                            signal.map_or(CaptureSupport::Unknown, |signal| signal.support)
+                        }
+                    };
+                    let unavailable = |kind| {
                         matches!(
-                            support,
+                            support(kind),
                             CaptureSupport::Unavailable | CaptureSupport::TextOnly
                         )
                     };
-                    let lacks_coverage = if absence {
-                        signals.iter().any(unavailable)
+                    let lacks_source = if absence {
+                        required.signals.iter().copied().any(unavailable)
                     } else {
-                        signals.iter().all(unavailable)
+                        required.signals.iter().copied().all(unavailable)
                     };
+                    let lacks_prefix =
+                        required.requires_clean_history && unavailable(ProjectChange);
+                    let lacks_stop =
+                        required.requires_stop && [Reply, TurnEnd].into_iter().all(unavailable);
+                    let signals: Vec<_> = required
+                        .signals
+                        .iter()
+                        .copied()
+                        .chain(required.requires_clean_history.then_some(ProjectChange))
+                        .chain(
+                            [Reply, TurnEnd]
+                                .into_iter()
+                                .filter(|_| required.requires_stop),
+                        )
+                        .collect();
                     let reason = if required.requires_agent_switch
                         && launch.subject_switch == SwitchControl::UserOnly
                     {
                         "is excluded because the user controls switching"
-                    } else if lacks_coverage {
+                    } else if required.requires_user_switch
+                        && launch.subject_switch == SwitchControl::Agent
+                    {
+                        "is excluded because the agent controls switching"
+                    } else if lacks_source || lacks_prefix || lacks_stop {
                         missing = true;
                         if signals
                             .iter()
-                            .any(|(kind, _)| capture.selector_gaps.contains(kind))
+                            .any(|kind| capture.selector_gaps.contains(kind))
                         {
                             "is unavailable because the flat mapping lacks planning attribution selectors"
                         } else {
@@ -118,10 +134,10 @@ pub(super) fn planning_preflight(
                         possible = true;
                         if signals
                             .iter()
-                            .any(|(_, support)| *support == CaptureSupport::Unknown)
+                            .any(|&kind| support(kind) == CaptureSupport::Unknown)
                         {
                             "has unknown capture support"
-                        } else if required.requires_agent_switch
+                        } else if (required.requires_agent_switch || required.requires_user_switch)
                             && launch.subject_switch == SwitchControl::Unknown
                         {
                             "has unknown eligibility because switch control is unknown"
@@ -131,7 +147,7 @@ pub(super) fn planning_preflight(
                     };
                     let kinds = signals
                         .iter()
-                        .map(|(kind, _)| serialized_name(*kind))
+                        .map(|&kind| serialized_name(kind))
                         .collect::<Vec<_>>()
                         .join(", ");
                     issues.push(format!(

@@ -353,6 +353,7 @@ impl ObservedRound {
             capture.events.push(presented);
         }
         let facts = std::mem::take(&mut self.native.launch_facts);
+        let reported_switch_control = facts.reported_switch_control;
         if facts.tool_inventory.is_some() || facts.host_permission_abort.is_some() {
             capture.launch_facts.push((self.round, facts));
         }
@@ -362,7 +363,21 @@ impl ObservedRound {
                 .iter()
                 .map(|&kind| (kind, self.coverage(kind)))
                 .collect(),
-            switch_control: None,
+            switch_control: reported_switch_control.map(|(control, line)| {
+                let mode_gap = self
+                    .native
+                    .gaps
+                    .get(&ObservationKind::InitialMode)
+                    .copied()
+                    .into_iter()
+                    .chain(self.stream_gap)
+                    .reduce(ObservationGap::earliest);
+                if mode_gap.is_some_and(|gap| gap.line <= Some(line)) {
+                    crate::core::SwitchControl::Unknown
+                } else {
+                    control
+                }
+            }),
             capability_differences: Vec::new(),
         });
     }

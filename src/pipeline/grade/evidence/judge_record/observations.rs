@@ -20,6 +20,8 @@ pub(super) struct JudgeObservations<'a> {
 #[derive(Serialize)]
 struct JudgeObservationRound<'a> {
     round: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    switch_control: Option<crate::core::SwitchControl>,
     coverage: &'a BTreeMap<ObservationKind, SignalCoverage>,
 }
 
@@ -117,6 +119,7 @@ impl<'a> JudgeObservations<'a> {
                 .iter()
                 .map(|round| JudgeObservationRound {
                     round: round.round,
+                    switch_control: round.switch_control,
                     coverage: &round.coverage,
                 })
                 .collect(),
