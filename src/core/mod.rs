@@ -14,6 +14,7 @@
 //! `crate::core::Eval` rather than `crate::core::types::Eval`.
 
 pub mod capabilities;
+pub(crate) mod capture_attempt;
 pub mod context;
 pub mod fs;
 pub mod git;
@@ -29,6 +30,7 @@ pub mod usage;
 pub(crate) mod verdict;
 
 pub use capabilities::HarnessRunCapabilities;
+pub use capture_attempt::CaptureTask;
 pub use context::{ContextError, DetectInput, Harness, RunContext, detect_run_context};
 pub use git::BASELINE_REF;
 pub(crate) use git::IsolatedGit;

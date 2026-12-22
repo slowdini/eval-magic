@@ -8,6 +8,10 @@ If you validate files outside eval-magic, use the schemas from the
 the source archive's `schema/` directory. Register each schema under its `$id`, which has the
 form `https://eval-magic.dev/schema/<name>.schema.json`. The CLI never fetches these URLs.
 
+`partial-observations` validates evidence retained for an attributable interrupted attempt.
+It shares the observation and conversation event definitions with `run-record`. The
+`capture-attempt.json` file beside it is private runner metadata.
+
 ## Update references from v0.13.0
 
 In external `$ref` values, registry keys, and editor settings, replace

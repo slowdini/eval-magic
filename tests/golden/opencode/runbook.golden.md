@@ -19,8 +19,8 @@ eval-magic dispatch --skill-dir /tmp/skills --skill widget-skill --iteration 2 -
 `dispatch` runs every task in its own private environment, `--jobs` of them at a time, and writes
 each task's `conversation.json`. A task that already has one is skipped, so rerunning the same
 command retries only what did not finish. A task that exceeds `--timeout` is recorded as timed out
-rather than left to stall the campaign, and a task that fails is recorded and named while the rest
-of the batch continues. A conversation that stops at a scripted gate is valid eval data, not a
+rather than left to stall the campaign. Dispatch names failed tasks while the rest of the batch
+continues. A conversation that stops at a scripted gate is valid eval data, not a
 failure. A conversation the responder stopped — because it produced no usable reply, or because it
 hit `max_turns` — is recorded too, but it ended with the task unfinished; `dispatch` warns about
 each one by name and cause, and `aggregate` counts them per condition in `benchmark.json`'s
@@ -30,8 +30,10 @@ each one by name and cause, and `aggregate` counts them per condition in `benchm
 eval-magic ingest --skill-dir /tmp/skills --skill widget-skill --iteration 2 --harness opencode
 ```
 
-`ingest` records each run, backfills transcripts, scans for stray writes, collects guarded-task
-blocks into `guard-denials.json`, and grades every mechanical assertion. Inspect any denial warning
+`ingest` records eligible runs, scans for stray writes, collects guarded-task blocks into
+`guard-denials.json`, and grades eligible mechanical assertions. It can retain attributable
+`partial-observations.json` for an interrupted task. A partial record does not start grading.
+See `eval-magic docs conversations` for retry and overwrite behavior. Inspect any denial warning
 before trusting the affected task. It then prints any `llm_judge` or `rubric_judge` tasks it could
 not grade itself. Each run's bounded `judge-evidence.md` combines the task, final message, diff,
 conversation, tool summary, and source paths; those exact bytes are the primary input shared by

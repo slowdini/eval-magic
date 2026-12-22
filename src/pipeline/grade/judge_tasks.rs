@@ -38,6 +38,7 @@ use super::evidence::{
 use super::judge_files::JUDGE_EVIDENCE_FILE;
 use super::judge_sample_count;
 use super::stale_verdicts;
+use crate::pipeline::record_runs::partial::{current_run, run_attempt, stale_run_warning};
 
 mod non_invocation;
 mod skill_evidence;
@@ -75,6 +76,9 @@ pub struct JudgeTask {
     pub model: Option<String>,
     pub is_meta: bool,
     pub run_record_path: String,
+    /// Runner-private binding for dispatching a cached manifest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject_attempt_id: Option<String>,
     pub response_path: String,
     pub dispatch_prompt_path: String,
     pub evidence_bundle: EvidenceBundleRef,
@@ -328,13 +332,18 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                     continue;
                 }
 
-                fs::create_dir_all(&judge_responses_dir)?;
-                fs::create_dir_all(&judge_prompts_dir)?;
                 let run_record: RunRecord = validate_against_schema(
                     SchemaName::RunRecord,
                     &serde_json::from_str(&fs::read_to_string(&run_record_path)?)?,
                     &run_record_path.to_string_lossy(),
                 )?;
+                if !current_run(&slot.dir, &run_record)? {
+                    summary.warnings.push(stale_run_warning(&ev.id, cond));
+                    summary.skipped_missing += assertions.len();
+                    continue;
+                }
+                fs::create_dir_all(&judge_responses_dir)?;
+                fs::create_dir_all(&judge_prompts_dir)?;
                 let evidence_path = slot.dir.join(JUDGE_EVIDENCE_FILE);
                 let judge_record_path = write_judge_run_record(&run_record, &slot.dir)?;
                 write_judge_plan(&run_record, &slot.dir)?;
@@ -396,6 +405,7 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                             model: model.clone().or_else(|| default_judge_model.clone()),
                             is_meta: false,
                             run_record_path: artifact_path(&run_record_path),
+                            subject_attempt_id: run_attempt(&run_record).map(str::to_owned),
                             response_path: artifact_path(&response_path),
                             dispatch_prompt_path: artifact_path(&prompt_path),
                             evidence_bundle: evidence.reference.clone(),
@@ -610,6 +620,7 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                                 model: default_judge_model.clone(),
                                 is_meta: true,
                                 run_record_path: artifact_path(&run_record_path),
+                                subject_attempt_id: run_attempt(&run_record).map(str::to_owned),
                                 response_path: artifact_path(&response_path),
                                 dispatch_prompt_path: artifact_path(&prompt_path),
                                 evidence_bundle: evidence.reference.clone(),

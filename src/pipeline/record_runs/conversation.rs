@@ -1,8 +1,14 @@
 use super::observations::{ObservationCapture, ObservedRound};
 use super::*;
+use std::io::Write;
+
 use crate::adapters::transcript::TranscriptEvent;
 use crate::adapters::{HarnessAdapter, TokenUsageAggregation};
-use crate::core::{ConversationEvent, ConversationRecord, ToolInvocation, UsageTotals};
+use crate::core::capture_attempt::{CaptureAttempt, CaptureRound};
+use crate::core::{
+    ConversationEvent, ConversationRecord, CoverageGapReason, PlanRecord, ToolInvocation,
+    UsageTotals,
+};
 
 pub(super) struct TaskEvidence {
     pub summary: Option<TranscriptSummary>,
@@ -27,101 +33,210 @@ pub(super) fn for_task(task: &DispatchTask) -> Result<Option<ConversationRecord>
     )?))
 }
 
-/// Combine runner-owned user-turn metadata with transcript-owned assistant and
-/// tool events. Historical assistant/tool events in the completion artifact are
-/// deliberately ignored so one source owns their bytes and ordering.
+pub(super) struct RoundEvidence {
+    pub summary: Option<TranscriptSummary>,
+    pub events: Vec<ConversationEvent>,
+    pub transcripts_complete: bool,
+    pub observations: ObservationCapture,
+}
+
+struct RoundInput<'a> {
+    number: u32,
+    user_turns: Vec<&'a ConversationEvent>,
+    source: RoundSource,
+    bounded: bool,
+    expected_session: Option<&'a str>,
+}
+
+enum RoundSource {
+    Legacy(PathBuf),
+    Captured(Vec<u8>),
+    Missing,
+}
+
+/// Combine runner user turns with ordered transcript evidence. The completion
+/// remains the authority for delivery and timing, independently of observations.
 pub(super) fn evidence_for_task(
     adapter: &dyn HarnessAdapter,
     task: &DispatchTask,
     completion: &ConversationRecord,
+    attempt: Option<&CaptureAttempt>,
 ) -> TaskEvidence {
-    let rounds = completion.delivered_followups.saturating_add(1);
-    let Some(filename) = adapter.cli_events_filename() else {
-        let mut conversation = completion.clone();
-        conversation.duration_ms = None;
-        conversation
-            .events
-            .retain(|event| matches!(event, ConversationEvent::UserMessage { .. }));
-        renumber(&mut conversation.events);
-        return TaskEvidence {
-            summary: None,
-            conversation,
-            transcripts_complete: false,
-            observations: ObservationCapture::default(),
+    let filename = adapter.cli_events_filename();
+    let rounds = (1..=completion.delivered_followups.saturating_add(1)).map(|number| {
+        let entered = attempt.and_then(|attempt| attempt.rounds.get(number as usize - 1));
+        let source = match (attempt, filename.as_deref()) {
+            (Some(attempt), Some(filename)) if attempt.events_filename == filename => {
+                captured_source(task, entered, filename, true)
+            }
+            (None, Some(filename)) => RoundSource::Legacy(events_path(task, number, filename)),
+            _ => RoundSource::Missing,
         };
-    };
-
+        RoundInput {
+            number,
+            user_turns: completion.events.iter().filter(|event| {
+                matches!(event, ConversationEvent::UserMessage { round, .. } if *round == number)
+            }).collect(),
+            source,
+            bounded: completion.timed_out_in_round != Some(number),
+            expected_session: entered.and_then(|round| round.expected_session.as_deref()),
+        }
+    });
+    let evidence = assemble(adapter, rounds, completion.plan.as_ref(), false);
     let mut conversation = completion.clone();
-    // `timing.json` is the canonical timing artifact. The runner measurement
-    // travels through the standalone completion artifact only until ingest.
     conversation.duration_ms = None;
-    conversation.events.clear();
+    conversation.events = evidence.events;
+    TaskEvidence {
+        summary: evidence.summary,
+        conversation,
+        transcripts_complete: evidence.transcripts_complete,
+        observations: evidence.observations,
+    }
+}
+
+pub(super) fn evidence_for_partial(
+    adapter: &dyn HarnessAdapter,
+    task: &DispatchTask,
+    attempt: &CaptureAttempt,
+) -> RoundEvidence {
+    let rounds = attempt.rounds.iter().filter_map(|entered| {
+        Some(RoundInput {
+            number: entered.number()?,
+            user_turns: vec![&entered.opening],
+            source: captured_source(task, Some(entered), &attempt.events_filename, false),
+            bounded: entered.completed,
+            expected_session: entered.expected_session.as_deref(),
+        })
+    });
+    assemble(adapter, rounds, None, true)
+}
+
+fn events_path(task: &DispatchTask, round: u32, filename: &str) -> PathBuf {
+    Path::new(&task.outputs_dir)
+        .join(format!("turn-{round}"))
+        .join(filename)
+}
+
+fn captured_source(
+    task: &DispatchTask,
+    entered: Option<&CaptureRound>,
+    filename: &str,
+    full: bool,
+) -> RoundSource {
+    let bytes = entered.and_then(|round| {
+        let path = events_path(task, round.number()?, filename);
+        round.attributable_bytes(Path::new(task.eval_root.as_deref()?), &path, full)
+    });
+    bytes.map_or(RoundSource::Missing, RoundSource::Captured)
+}
+
+impl RoundInput<'_> {
+    fn read(
+        &self,
+        adapter: &dyn HarnessAdapter,
+        recover: bool,
+    ) -> (ObservedRound, Option<TranscriptSummary>) {
+        let missing = |reason| ObservedRound::missing(adapter, self.number, reason);
+        let temp;
+        let path: &Path = match &self.source {
+            RoundSource::Legacy(path) if path.exists() => path,
+            RoundSource::Captured(bytes) => {
+                let Some(file) = snapshot(bytes).ok() else {
+                    return (missing(CoverageGapReason::Missing), None);
+                };
+                temp = file;
+                temp.path()
+            }
+            RoundSource::Legacy(_) | RoundSource::Missing => {
+                return (missing(CoverageGapReason::Missing), None);
+            }
+        };
+        let observed = ObservedRound::read(adapter, path, self.number, self.bounded);
+        let summary = adapter
+            .parse_cli_events_full(path)
+            .ok()
+            .or_else(|| recover.then(|| repaired_summary(adapter, path)).flatten());
+        if let Some(expected) = self.expected_session
+            && (!observed.matches_session(expected)
+                || summary
+                    .as_ref()
+                    .and_then(|summary| summary.session_id.as_deref())
+                    .is_some_and(|actual| actual != expected))
+        {
+            return (missing(CoverageGapReason::Uncorrelated), None);
+        }
+        (observed, summary)
+    }
+}
+
+fn snapshot(bytes: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
+    let mut file = tempfile::NamedTempFile::new()?;
+    file.write_all(bytes)?;
+    Ok(file)
+}
+
+/// Torn bytes can prevent the legacy parser from reading an entire file. For
+/// partial evidence only, reread its valid objects to recover tool args and any
+/// positive evidence that reading the dispatch prompt failed.
+fn repaired_summary(adapter: &dyn HarnessAdapter, path: &Path) -> Option<TranscriptSummary> {
+    let input = crate::adapters::observations::read_positioned_jsonl(path);
+    let mut file = tempfile::NamedTempFile::new().ok()?;
+    for record in input.records {
+        serde_json::to_writer(file.as_file_mut(), &record.object).ok()?;
+        file.write_all(b"\n").ok()?;
+    }
+    adapter.parse_cli_events_full(file.path()).ok()
+}
+
+fn assemble<'a>(
+    adapter: &dyn HarnessAdapter,
+    rounds: impl Iterator<Item = RoundInput<'a>>,
+    plan: Option<&PlanRecord>,
+    partial: bool,
+) -> RoundEvidence {
+    let mut events = Vec::new();
     let mut transcript_events = Vec::new();
     let mut summaries = Vec::new();
     let mut complete = true;
     let mut observations = ObservationCapture::default();
 
-    for round in 1..=rounds {
-        let round_start = conversation.events.len();
-        for event in completion.events.iter().filter(|event| {
-            matches!(event, ConversationEvent::UserMessage { round: event_round, .. } if *event_round == round)
-        }) {
+    for input in rounds {
+        let round = input.number;
+        let round_start = events.len();
+        for event in &input.user_turns {
             let ConversationEvent::UserMessage {
-                text,
-                origin,
-                mode,
-                ..
+                text, origin, mode, ..
             } = event
             else {
-                unreachable!("filter retains only user messages");
+                continue;
             };
-            conversation.events.push(ConversationEvent::UserMessage {
-                ordinal: conversation.events.len() as u32,
+            events.push(ConversationEvent::UserMessage {
+                ordinal: events.len() as u32,
                 round,
                 text: text.clone(),
                 origin: origin.clone(),
                 mode: *mode,
             });
         }
-
-        let path = Path::new(&task.outputs_dir)
-            .join(format!("turn-{round}"))
-            .join(&filename);
-        let observed = ObservedRound::read(
-            adapter,
-            &path,
-            round,
-            completion.timed_out_in_round != Some(round),
-        );
-        let summary = path
-            .exists()
-            .then(|| adapter.parse_cli_events_full(&path).ok())
-            .flatten();
+        let (observed, summary) = input.read(adapter, partial);
         let Some(summary) = summary else {
             complete = false;
-            observed.append(
-                &mut observations,
-                &conversation.events[round_start..],
-                &[],
-                completion.plan.as_ref(),
-            );
+            observed.append(&mut observations, &events[round_start..], &[], plan);
             continue;
         };
 
-        let summary_start = conversation.events.len();
+        let summary_start = events.len();
         let mut final_text_present = false;
         for event in &summary.events {
-            let ordinal = conversation.events.len() as u32;
+            let ordinal = events.len() as u32;
             match event {
                 TranscriptEvent::AssistantMessage { text, .. } => {
                     final_text_present |= summary.final_text.as_deref() == Some(text);
-                    conversation
-                        .events
-                        .push(ConversationEvent::AssistantMessage {
-                            ordinal,
-                            round,
-                            text: text.clone(),
-                        });
+                    events.push(ConversationEvent::AssistantMessage {
+                        ordinal,
+                        round,
+                        text: text.clone(),
+                    });
                     transcript_events.push(TranscriptEvent::AssistantMessage {
                         ordinal,
                         text: text.clone(),
@@ -130,7 +245,7 @@ pub(super) fn evidence_for_task(
                 TranscriptEvent::ToolInvocation {
                     name, args, result, ..
                 } => {
-                    conversation.events.push(ConversationEvent::ToolInvocation {
+                    events.push(ConversationEvent::ToolInvocation {
                         ordinal,
                         round,
                         name: name.clone(),
@@ -146,18 +261,16 @@ pub(super) fn evidence_for_task(
                 }
             }
         }
-        let summary_end = conversation.events.len();
+        let summary_end = events.len();
         if let Some(text) = &summary.final_text
             && !final_text_present
         {
-            let ordinal = conversation.events.len() as u32;
-            conversation
-                .events
-                .push(ConversationEvent::AssistantMessage {
-                    ordinal,
-                    round,
-                    text: text.clone(),
-                });
+            let ordinal = events.len() as u32;
+            events.push(ConversationEvent::AssistantMessage {
+                ordinal,
+                round,
+                text: text.clone(),
+            });
             transcript_events.push(TranscriptEvent::AssistantMessage {
                 ordinal,
                 text: text.clone(),
@@ -168,9 +281,9 @@ pub(super) fn evidence_for_task(
         }
         observed.append(
             &mut observations,
-            &conversation.events[round_start..],
-            &conversation.events[summary_start..summary_end],
-            completion.plan.as_ref(),
+            &events[round_start..],
+            &events[summary_start..summary_end],
+            plan,
         );
         summaries.push(summary);
     }
@@ -197,7 +310,7 @@ pub(super) fn evidence_for_task(
         TranscriptSummary {
             tool_outcomes: Default::default(),
             tool_result_boundaries: Default::default(),
-            tool_invocations: tool_invocations(&conversation),
+            tool_invocations: tool_invocations(&events),
             events: transcript_events,
             session_id: None,
             total_tokens,
@@ -207,21 +320,11 @@ pub(super) fn evidence_for_task(
         }
     });
 
-    TaskEvidence {
+    RoundEvidence {
         summary,
-        conversation,
+        events,
         transcripts_complete: complete,
         observations,
-    }
-}
-
-fn renumber(events: &mut [ConversationEvent]) {
-    for (ordinal, event) in events.iter_mut().enumerate() {
-        match event {
-            ConversationEvent::UserMessage { ordinal: value, .. }
-            | ConversationEvent::AssistantMessage { ordinal: value, .. }
-            | ConversationEvent::ToolInvocation { ordinal: value, .. } => *value = ordinal as u32,
-        }
     }
 }
 
@@ -243,9 +346,8 @@ fn sum_usage(values: impl Iterator<Item = Option<UsageTotals>>) -> Option<UsageT
     })
 }
 
-pub(super) fn tool_invocations(conversation: &ConversationRecord) -> Vec<ToolInvocation> {
-    conversation
-        .events
+fn tool_invocations(events: &[ConversationEvent]) -> Vec<ToolInvocation> {
+    events
         .iter()
         .filter_map(|event| match event {
             ConversationEvent::ToolInvocation {

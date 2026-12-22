@@ -171,6 +171,26 @@ be present. `gap` records incomplete evidence with a reason (`missing`, `malform
 Usable events from that round can survive a gap. An absent kind, round, or observations
 block leaves coverage unknown, including in historical records.
 
+## Interrupted attempts
+
+Dispatch records a private `capture-attempt.json` beside each cell's run record. It names the
+current attempt, the frozen transcript filename, and the rounds entered. Ingest can preserve
+observations from those rounds in `partial-observations.json` when completion is missing or
+there is no final response. It needs evidence attributable to that attempt. An unchanged
+transcript, a transcript with an old prefix appended to, and a failed initial prompt delivery
+cannot supply a partial record.
+
+The partial record holds observations and their local conversation anchors. It carries no
+completion, final answer, timing, or authority to launch a judge, command check, or mutation
+check. `record-runs` reports selected partials separately from recorded runs. A valid timed-out
+completion with a recoverable earlier answer still produces a full record.
+
+For one attempt, a matching full record takes precedence. Existing partial bytes are reused
+unless you pass `--overwrite`. A new dispatch attempt makes the earlier partial ineligible.
+If a warning says planning evidence was withheld, the retained `run.json` belongs to a different
+attempt. Its bytes remain available for inspection. Finish the dispatch and run
+`ingest --overwrite` to record the new run and emit judge tasks for that evidence.
+
 ## Dispatch timing
 
 Every task driven by `eval-magic dispatch` records `duration_ms` in its completed, stopped, or

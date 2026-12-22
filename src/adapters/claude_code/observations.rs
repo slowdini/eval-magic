@@ -315,6 +315,7 @@ fn associate_results(input: &PositionedInput, output: &mut RoundObservations) {
             }
         }
     }
+    output.session_ids = sessions;
 }
 
 fn malformed_record(output: &mut RoundObservations, kinds: &[ObservationKind], line: u32) {

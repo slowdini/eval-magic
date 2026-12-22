@@ -462,12 +462,17 @@ fn final_files(record: &DiffScopeRecord) -> (Vec<FinalFile>, bool) {
 /// `artifact_path` uses the fallback file at `<cell>/outputs/plan.md`.
 fn plan_source(run_record: &RunRecord, cell_dir: &Path) -> Option<PathBuf> {
     let plan = run_record.conversation.as_ref()?.plan.as_ref()?;
-    Some(
-        plan.artifact_path
-            .as_deref()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| cell_dir.join("outputs/plan.md")),
-    )
+    let path = plan
+        .artifact_path
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| cell_dir.join("outputs/plan.md"));
+    let attempt = crate::core::capture_attempt::CaptureAttempt::read(cell_dir).ok()?;
+    let current = attempt.as_ref().map_or_else(
+        || crate::pipeline::record_runs::partial::run_attempt(run_record).is_none(),
+        |attempt| attempt.matches_run(run_record) && attempt.matches_plan(&path),
+    );
+    current.then_some(path)
 }
 
 /// Render the presented plan and its approval status. A run without a plan has no section.

@@ -145,6 +145,15 @@ command execution, or result write. If an incomplete task already carries a cach
 mutation-check result, `grade` warns that an older grader may have contaminated the environment.
 That task must not be resumed; build a fresh iteration.
 
+## Judge evidence after a retry
+
+An interrupted attempt can produce `partial-observations.json` for inspection. Judge tasks,
+command checks, and mutation checks require a full run. If a new attempt starts while a previous
+`run.json` is retained, ingest withholds the old run from current evidence selection. After a
+completed retry, run `eval-magic ingest --overwrite` to regenerate the full record and judge
+tasks. The runner checks the subject attempt in the private judge task manifest before dispatch.
+Use `dispatch --judges --overwrite` when replacing verdicts from earlier evidence.
+
 ## What the bundle contains
 
 The bundle combines the evidence that establishes what the agent was asked to do, what it did, and

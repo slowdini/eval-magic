@@ -62,6 +62,8 @@ pub struct RoundObservations {
     /// Summary calls whose folded result is already represented by physical evidence,
     /// even when an ambiguous result cannot carry a verified summary link.
     pub covered_result_indices: BTreeSet<usize>,
+    /// Session IDs explicitly reported even by envelopes without an observation.
+    pub session_ids: BTreeSet<String>,
     pub terminal_seen: bool,
 }
 

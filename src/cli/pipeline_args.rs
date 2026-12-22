@@ -13,7 +13,8 @@ pub struct RecordRunsArgs {
     ///
     /// Without it, an existing `run.json` is kept and `timing.json` is only backfilled
     /// where missing. Regenerating refreshes observation evidence and the effective
-    /// reader digest. Use this to reingest old records after parser changes.
+    /// reader digest. Use this to reingest old records after parser changes or
+    /// a completed new dispatch attempt. A partial is reused only for its attempt.
     #[arg(long)]
     pub overwrite: bool,
 }

@@ -21,7 +21,8 @@ use crate::adapters::descriptor::{InitialSubjectStdin, PlanFileSection, subst};
 use crate::adapters::descriptor_adapter::DescriptorAdapter;
 use crate::adapters::harness::HarnessAdapter;
 use crate::adapters::transcript::TranscriptSummary;
-use crate::core::fs::artifact_path;
+use crate::core::capture_attempt::{CaptureAttempt, CaptureTask};
+use crate::core::fs::{artifact_path, write_json_atomic};
 use crate::core::runtime::run_in_posix_shell_with_stdin;
 use crate::core::{
     ConversationEvent, ConversationRecord, ConversationStatus, ConversationStopReason, PlanRecord,
@@ -249,13 +250,22 @@ fn run_rounds(
     if conversation_path.exists() && !overwrite {
         return Ok(TaskOutcome::SkippedExisting);
     }
+    let events_filename = adapter
+        .cli_events_filename()
+        .ok_or_else(|| anyhow!("harness declares no transcript events filename"))?;
+    let cell = Path::new(&task.run_record_path)
+        .parent()
+        .ok_or_else(|| anyhow!("task run record has no parent directory"))?;
+    let mut attempt = CaptureAttempt::start(
+        cell,
+        CaptureTask::new(&task.eval_id, &task.condition, task.run_index),
+        super::util::make_run_nonce(),
+        events_filename.clone(),
+    )?;
     let eval_root = task
         .eval_root
         .as_deref()
         .ok_or_else(|| anyhow!("multi-turn task is missing eval_root"))?;
-    let events_filename = adapter
-        .cli_events_filename()
-        .ok_or_else(|| anyhow!("harness declares no transcript events filename"))?;
     // Plan mode starts the session read-only and the approval resumes it, so
     // a plan-mode task needs the resume template even when it is otherwise
     // one-shot. Other one-shot tasks never resume, and a harness may support
@@ -308,6 +318,7 @@ fn run_rounds(
         ));
     }
     if overwrite && conversation_path.exists() {
+        attempt.ensure_current()?;
         fs::remove_file(&conversation_path).with_context(|| {
             format!(
                 "failed to remove stale conversation artifact {}",
@@ -363,6 +374,7 @@ fn run_rounds(
     );
     let (initial_command, turn_deadline) =
         super::codex_git::launch(iteration_dir, task, initial_command, deadline)?;
+    attempt.enter(Path::new(eval_root), &first_outputs, &events[0], None)?;
     let first_execution = execute_round(
         &initial_command,
         Path::new(eval_root),
@@ -394,8 +406,11 @@ fn run_rounds(
                 plan: None,
             },
             plan.source(),
+            &mut attempt,
+            Path::new(eval_root),
         );
     }
+    attempt.finish_round()?;
     let first_summary = parse_round(adapter, &first_outputs, &events_filename, 1)?;
     record_plan_writes(plan_files, &first_summary, true);
     let session_id = if needs_resume {
@@ -562,6 +577,12 @@ fn run_rounds(
         );
         let (command, turn_deadline) =
             super::codex_git::launch(iteration_dir, task, command, deadline)?;
+        attempt.enter(
+            Path::new(eval_root),
+            &round_outputs,
+            events.last().expect("the follow-up was appended"),
+            session_id.as_deref(),
+        )?;
         let execution = execute_round(
             &command,
             Path::new(eval_root),
@@ -581,6 +602,7 @@ fn run_rounds(
             timed_out_in_round = Some(round);
             break;
         }
+        attempt.finish_round()?;
         let summary = parsed?;
         if let Some(observed) = summary.session_id.as_deref()
             && Some(observed) != session_id.as_deref()
@@ -627,6 +649,8 @@ fn run_rounds(
             plan: plan_record,
         },
         plan.source(),
+        &mut attempt,
+        Path::new(eval_root),
     )
 }
 
@@ -682,13 +706,21 @@ fn write_conversation(
     conversation_path: &Path,
     conversation: ConversationRecord,
     source: TurnSource,
+    attempt: &mut CaptureAttempt,
+    eval_root: &Path,
 ) -> anyhow::Result<TaskOutcome> {
     let _: ConversationRecord = validate_against_schema(
         SchemaName::Conversation,
         &serde_json::to_value(&conversation)?,
         &conversation_path.to_string_lossy(),
     )?;
+    attempt.ensure_current()?;
     write_json_atomic(conversation_path, &conversation)?;
+    let plan = conversation
+        .plan
+        .as_ref()
+        .and_then(|plan| plan.artifact_path.as_deref());
+    attempt.bind_completion(conversation_path, eval_root, plan.map(Path::new))?;
 
     Ok(match conversation.status {
         ConversationStatus::Completed => TaskOutcome::Completed {
@@ -861,12 +893,6 @@ enum RoundOutcome {
 
 fn duration_millis(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
-}
-
-fn write_json_atomic(path: &Path, value: &impl serde::Serialize) -> anyhow::Result<()> {
-    let mut body = serde_json::to_string_pretty(value)?;
-    body.push('\n');
-    write_atomic(path, body)
 }
 
 /// Write `body` to `path` through a sibling temp file, so a reader never sees a
