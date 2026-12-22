@@ -140,9 +140,10 @@ label = "{label}"
 ## it works with either primary reader. Parser-only descriptors retain their bundled
 ## denial reader for compatibility.
 ## observation_reader is an optional named reader for passive evidence.
-##   observation_reader = "claude-stream-json"
-## Claude stream-json supports transition_attempt and transition_outcome. Flat mappings
-## can supply other kinds alongside it. Keep one owner per kind after layer merging.
+##   observation_reader = "claude-stream-json"   Claude stream-json mode and interaction evidence
+##   observation_reader = "codex-items"         Codex CLI message phases, tool intervals and turn ends
+## Flat mappings can supply other kinds alongside a named reader.
+## Keep one owner per kind after layer merging.
 ## extract is the DECLARATIVE tier for flat event streams (each tool event self-contained):
 ##   [transcript.extract.tools]       where / item / name_field / skip_names / args_omit /
 ##                                    result_coalesce — each matching item becomes an invocation

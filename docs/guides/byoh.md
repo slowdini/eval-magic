@@ -241,6 +241,11 @@ Use one mapping per kind. An overlay that supplies the array replaces the inheri
 as a whole. Run `eval-magic harness lint` to validate the effective descriptor. A descriptor layer
 that declares `[transcript]` must include `events_filename`.
 
+For a compatible Codex CLI JSONL stream, select `observation_reader = "codex-items"` in
+`[transcript]`. This reader owns `assistant_message`, `tool_call`, `tool_result`, and
+`turn_end`. The built-in Codex descriptor selects it explicitly. See
+`eval-magic docs conversations` for the evidence it can capture.
+
 ## Observe correlated Claude events
 
 A descriptor with a Claude stream-json capture can select the passive reader alongside either

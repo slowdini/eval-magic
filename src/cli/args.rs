@@ -481,8 +481,9 @@ pub(crate) enum Commands {
     /// when available. Regenerate records and timing after accounting changes
     /// with `--overwrite`, here or on `ingest`, which runs this step first.
     /// New records carry ordered `observations`, per-round signal coverage, and
-    /// the reader provenance from this invocation. Claude stream-json observations
-    /// can locate messages, tool calls, and results at separate transcript positions.
+    /// the reader provenance from this invocation. Claude stream-json and Codex JSONL
+    /// can locate tool calls and results separately. Codex JSONL preserves assistant
+    /// message phases and native turn ends.
     /// Existing records keep their provenance until regenerated. Attributable
     /// interrupted attempts may write `partial-observations.json` without a full
     /// record or timing. See `eval-magic docs conversations`.

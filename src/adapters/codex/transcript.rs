@@ -21,6 +21,10 @@ const NON_TOOL_ITEMS: &[&str] = &[
     "error",
     "warning",
 ];
+pub(super) fn is_tool_item(item_type: &str) -> bool {
+    !NON_TOOL_ITEMS.contains(&item_type)
+}
+
 const ARG_OMIT_KEYS: [&str; 7] = [
     "id",
     "type",
@@ -117,7 +121,7 @@ fn extract_invocations(records: &[Value]) -> Vec<ToolInvocation> {
         let Some(item_type) = item.get("type").and_then(Value::as_str) else {
             continue;
         };
-        if NON_TOOL_ITEMS.contains(&item_type) {
+        if !is_tool_item(item_type) {
             continue;
         }
         let ordinal = invocations.len() as u32;
@@ -151,7 +155,7 @@ fn extract_events(records: &[Value]) -> Vec<TranscriptEvent> {
                     text: text.to_string(),
                 });
             }
-        } else if !NON_TOOL_ITEMS.contains(&item_type) {
+        } else if is_tool_item(item_type) {
             events.push(TranscriptEvent::ToolInvocation {
                 ordinal,
                 name: item_type.to_string(),
