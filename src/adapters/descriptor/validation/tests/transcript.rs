@@ -329,3 +329,40 @@ fn rejects_skill_read_with_invalid_wiring() {
         assert!(err.contains(expected), "expected {expected} in: {err}");
     }
 }
+
+#[test]
+fn mapping_requires_primary_and_unique_valid_selectors() {
+    let base = format!("{TOOLED}\n[transcript]\nevents_filename = \"demo.jsonl\"\n");
+    let with_primary = format!("{base}parser = \"codex-items\"\n");
+    let mode = "\n[[transcript.extract.observations]]\nkind = \"initial_mode\"\n";
+    let complete = format!("{mode}mode = \"session.mode\"\n");
+    for (descriptor, expected) in [
+        (format!("{base}{complete}"), "requires a primary summary"),
+        (
+            format!("{with_primary}{mode}"),
+            "transcript.extract.observations[0]: initial_mode requires mode",
+        ),
+        (
+            format!("{with_primary}{mode}mode = \"a..b\"\n"),
+            "empty path segment",
+        ),
+        (
+            format!("{with_primary}{complete}{complete}"),
+            "transcript.extract.observations[1]: initial_mode already owned by transcript.extract.observations[0]",
+        ),
+        (
+            format!("{with_primary}{complete}initiator = \"who\"\n"),
+            "initiator",
+        ),
+        (
+            format!(
+                "{with_primary}{}",
+                mode.replace("initial_mode", "assistant_message")
+            ),
+            "assistant_message",
+        ),
+    ] {
+        let err = err_of(&descriptor);
+        assert!(err.contains(expected), "expected {expected:?} in {err}");
+    }
+}

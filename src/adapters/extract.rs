@@ -23,7 +23,10 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
+mod observations;
 mod session_surface;
+
+pub use observations::ObservationMapping;
 
 pub use session_surface::SessionSurfaceExtract;
 pub(crate) use session_surface::parse as parse_session_surface;
@@ -37,6 +40,8 @@ type Where = BTreeMap<String, String>;
 pub struct ExtractSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_surface: Option<SessionSurfaceExtract>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observations: Option<Vec<ObservationMapping>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<ToolsExtract>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -55,7 +60,7 @@ pub struct ExtractSpec {
 
 impl ExtractSpec {
     /// Whether this spec declares any of the outputs that make up the primary
-    /// transcript summary. Session-surface extraction is auxiliary and may be
+    /// transcript summary. Session-surface and observation extraction are auxiliary and may be
     /// paired with a named summary parser.
     pub(crate) fn has_summary_outputs(&self) -> bool {
         self.tools.is_some()
@@ -224,53 +229,76 @@ fn extract_tools(spec: &ExtractSpec, records: &[Value]) -> Vec<ToolInvocation> {
     invocations
 }
 
+struct ToolItem<'a> {
+    name: &'a str,
+    item: &'a serde_json::Map<String, Value>,
+    result: Option<&'a Value>,
+}
+
+fn select_tool<'a>(tools: &ToolsExtract, record: &'a Value) -> Result<Option<ToolItem<'a>>, ()> {
+    if !matches(record, &tools.r#where) {
+        return Ok(None);
+    }
+    let item_value = match &tools.item {
+        Some(path) => resolve(record, path).ok_or(())?,
+        None => record,
+    };
+    let item = item_value.as_object().ok_or(())?;
+    let name = item
+        .get(&tools.name_field)
+        .and_then(Value::as_str)
+        .ok_or(())?;
+    if tools.skip_names.iter().any(|skip| skip == name) {
+        return Ok(None);
+    }
+    let result = tools.result_coalesce.iter().find_map(|key| item.get(key));
+    Ok(Some(ToolItem { item, name, result }))
+}
+
 fn extract_tool(
     tools: Option<&ToolsExtract>,
     record: &Value,
     ordinal: u32,
 ) -> Option<ToolInvocation> {
     let tools = tools?;
-    if !matches(record, &tools.r#where) {
-        return None;
-    }
-    let item_value = match &tools.item {
-        Some(path) => resolve(record, path)?,
-        None => record,
-    };
-    let item = item_value.as_object()?;
-    let name = item.get(&tools.name_field).and_then(Value::as_str)?;
-    if tools.skip_names.iter().any(|skip| skip == name) {
-        return None;
-    }
+    let selected = select_tool(tools, record).ok()??;
     let mut args = serde_json::Map::new();
-    for (key, value) in item {
+    for (key, value) in selected.item {
         if tools.args_omit.iter().any(|omit| omit == key) {
             continue;
         }
         args.insert(key.clone(), value.clone());
     }
-    let result = tools
-        .result_coalesce
-        .iter()
-        .find_map(|key| item.get(key).map(stringify_value));
     Some(ToolInvocation {
-        name: name.to_string(),
+        name: selected.name.to_owned(),
         args: (!args.is_empty()).then_some(Value::Object(args)),
-        result: result.map(Value::String),
+        result: selected
+            .result
+            .map(|value| Value::String(stringify_value(value))),
         ordinal,
     })
+}
+
+fn select_assistant<'a>(spec: &ExtractSpec, record: &'a Value) -> Result<Option<&'a str>, ()> {
+    let Some(pick) = &spec.assistant_messages else {
+        return Ok(None);
+    };
+    if !matches(record, &pick.r#where) {
+        return Ok(None);
+    }
+    resolve(record, &pick.field)
+        .and_then(Value::as_str)
+        .map(Some)
+        .ok_or(())
 }
 
 fn extract_events(spec: &ExtractSpec, records: &[Value]) -> Vec<TranscriptEvent> {
     let mut events = Vec::new();
     for record in records {
-        if let Some(pick) = &spec.assistant_messages
-            && matches(record, &pick.r#where)
-            && let Some(text) = resolve(record, &pick.field).and_then(Value::as_str)
-        {
+        if let Ok(Some(text)) = select_assistant(spec, record) {
             events.push(TranscriptEvent::AssistantMessage {
                 ordinal: events.len() as u32,
-                text: text.to_string(),
+                text: text.to_owned(),
             });
         }
         if let Some(invocation) = extract_tool(spec.tools.as_ref(), record, events.len() as u32) {

@@ -312,3 +312,301 @@ fn builtins_declare_composed_transcript_capabilities() {
         Some(TranscriptParser::OpencodeEvents)
     );
 }
+
+#[test]
+fn auxiliary_observations_compose_with_both_primary_tiers() {
+    use crate::adapters::observations::read_positioned_jsonl;
+    use crate::core::ObservationKind::{AssistantMessage, InitialMode, TurnEnd};
+
+    let base = r#"
+label = "demo"
+[tools]
+write = ["write"]
+shell = ["shell"]
+[transcript]
+events_filename = "demo-events.jsonl"
+"#;
+    let mapping = r#"
+[[transcript.extract.observations]]
+kind = "initial_mode"
+where = { type = "init" }
+mode = "session.mode"
+"#;
+    let (_dir, path) = write_events(&[
+        r#"{"type":"init","session":{"mode":"act"}}"#,
+        r#"{"type":"item.completed","item":{"type":"agent_message","text":"done"}}"#,
+    ]);
+    let input = read_positioned_jsonl(&path);
+    for primary in [
+        "parser = \"codex-items\"\n",
+        "[transcript.extract.assistant_messages]\nfield = \"item.text\"\n",
+    ] {
+        let plain = format!("{base}{primary}");
+        let with_mapping = format!("{plain}{mapping}");
+        let original = load(&plain).unwrap().transcript.unwrap();
+        let composed = load(&with_mapping).unwrap().transcript.unwrap();
+        assert_eq!(
+            original.parse_full(&path).unwrap(),
+            composed.parse_full(&path).unwrap()
+        );
+        let support = composed.observation_support();
+        assert!(original.observation_support().kinds.is_empty());
+        assert!(support.kinds.contains(&InitialMode));
+        assert_eq!(
+            support.kinds.contains(&AssistantMessage),
+            composed.parser.is_none()
+        );
+        assert!(!support.requires_terminal);
+        let observations = composed.read_observations(&input, 1);
+        assert!(
+            observations
+                .events
+                .iter()
+                .any(|item| item.event.kind == InitialMode)
+        );
+
+        let mut value = parse_descriptor_value(&with_mapping, "base.toml").unwrap();
+        let overlay = parse_descriptor_value(
+            &format!("{base}\n[[transcript.extract.observations]]\nkind = \"turn_end\"\noutcome = \"status\"\n"),
+            "overlay.toml",
+        )
+        .unwrap();
+        merge_descriptor_value(&mut value, overlay);
+        let merged = finalize_descriptor(&value, "base.toml + overlay.toml")
+            .unwrap()
+            .transcript
+            .unwrap();
+        let support = merged.observation_support();
+        assert!(!support.kinds.contains(&InitialMode));
+        assert!(support.kinds.contains(&TurnEnd));
+        assert!(support.requires_terminal);
+
+        let clear = parse_descriptor_value(
+            &format!("{base}\n[transcript.extract]\nobservations = []\n"),
+            "clear.toml",
+        )
+        .unwrap();
+        merge_descriptor_value(&mut value, clear);
+        let cleared = finalize_descriptor(&value, "base.toml + overlay.toml + clear.toml")
+            .unwrap()
+            .transcript
+            .unwrap();
+        assert!(cleared.observation_support().kinds.is_empty());
+        assert!(cleared.read_observations(&input, 1).events.is_empty());
+    }
+}
+
+#[test]
+fn flat_observations_keep_good_events_around_bad_values() {
+    use crate::adapters::observations::read_positioned_jsonl;
+    use crate::core::{
+        CoverageGapReason, ObservationActor, ObservationKind::*, ObservationOrder,
+        ObservationOutcome, ObservationTimestamp,
+    };
+    use std::cmp::Ordering;
+
+    let transcript = load(
+        r#"
+label = "demo"
+[tools]
+write = ["write"]
+shell = ["shell"]
+[transcript]
+events_filename = "demo-events.jsonl"
+[transcript.extract.assistant_messages]
+where = { type = "item" }
+field = "item.text"
+[transcript.extract.tools]
+where = { type = "item" }
+item = "item"
+name_field = "type"
+skip_names = ["message"]
+result_coalesce = ["output", "error"]
+[[transcript.extract.observations]]
+kind = "initial_mode"
+where = { type = "init" }
+mode = "session.mode"
+[[transcript.extract.observations]]
+kind = "plan_draft"
+where = { type = "item", "item.type" = "message" }
+text = "item.text"
+phase = "item.phase"
+plan_id = "item.id"
+timestamp = "at"
+[[transcript.extract.observations]]
+kind = "plan_approved"
+where = { type = "approval" }
+actor = "actor"
+outcome = "status"
+[[transcript.extract.observations]]
+kind = "turn_end"
+where = { type = "turn.done" }
+turn_id = "turn.id"
+outcome = "turn.status"
+"#,
+    )
+    .unwrap()
+    .transcript
+    .unwrap();
+    let (_dir, path) = write_events(&[
+        r#"{"type":"init","session":{"mode":"plan"}}"#,
+        r#"{"type":"init","session":{"mode":null}}"#,
+        r#"{"type":"init","session":{"mode":"act"}}"#,
+        "",
+        r#"{"type":"item","at":0.5,"item":{"type":"message","text":"Plan","phase":"commentary","id":17}}"#,
+        r#"{"type":"item","item":{"type":"message","text":"done","phase":"final","id":4}}"#,
+        r#"{"type":"item","item":{"type":"shell","output":null,"error":"ignored"}}"#,
+        r#"{"type":"approval","actor":"user","status":"succeeded"}"#,
+        r#"{"type":"turn.done","turn":{"id":42,"status":"unknown"}}"#,
+        r#"{"type":"turn.done","turn":{"id":1.5,"status":"completed"}}"#,
+    ]);
+    let observed = transcript.read_observations(&read_positioned_jsonl(&path), 2);
+    let events: Vec<_> = observed.events.iter().map(|item| &item.event).collect();
+    assert_eq!(
+        events.iter().map(|event| event.line).collect::<Vec<_>>(),
+        [
+            Some(1),
+            Some(3),
+            Some(5),
+            Some(5),
+            Some(6),
+            Some(7),
+            Some(7),
+            Some(9)
+        ]
+    );
+    assert_eq!(events[0].actor, ObservationActor::Harness);
+    assert_eq!(events[0].initiator, None);
+    assert_eq!(events[0].mode.as_deref(), Some("plan"));
+    assert_eq!(events[0].relative_order(events[1]), Some(Ordering::Less));
+    let draft = events.iter().find(|event| event.kind == PlanDraft).unwrap();
+    let message = events
+        .iter()
+        .find(|event| event.kind == AssistantMessage)
+        .unwrap();
+    assert_eq!(draft.relative_order(message), None);
+    assert_eq!(draft.text.as_deref(), Some("Plan"));
+    assert_eq!(draft.phase.as_deref(), Some("commentary"));
+    assert_eq!(draft.plan_id.as_deref(), Some("17"));
+    assert!(matches!(
+        draft.timestamp,
+        Some(ObservationTimestamp::Number(_))
+    ));
+    assert!(!transcript.observation_support().kinds.contains(&Reply));
+    assert_eq!(observed.gaps[&InitialMode].line, Some(2));
+    assert_eq!(observed.gaps[&PlanDraft].line, Some(6));
+    assert_eq!(
+        observed.gaps[&PlanApproved].reason,
+        CoverageGapReason::Malformed
+    );
+    assert_eq!(observed.gaps[&TurnEnd].line, Some(10));
+    assert!(!observed.terminal_seen);
+    assert_eq!(
+        observed
+            .events
+            .iter()
+            .find(|item| item.event.kind == ToolResult)
+            .unwrap()
+            .summary_index,
+        Some(2)
+    );
+    assert_eq!(
+        events
+            .iter()
+            .find(|event| event.kind == ToolCall)
+            .unwrap()
+            .order,
+        ObservationOrder::Unknown
+    );
+    assert_eq!(events.last().unwrap().turn_id.as_deref(), Some("42"));
+    assert_eq!(
+        events.last().unwrap().outcome,
+        Some(ObservationOutcome::Unknown)
+    );
+}
+
+fn flat_transcript(body: &str) -> TranscriptSection {
+    load(&format!(
+        "label = \"demo\"\n[tools]\nwrite = [\"write\"]\nshell = [\"shell\"]\n\
+         [transcript]\nevents_filename = \"demo.jsonl\"\n{body}"
+    ))
+    .unwrap()
+    .transcript
+    .unwrap()
+}
+
+#[test]
+fn flat_primary_gaps_on_malformed_anchor_selectors() {
+    use crate::adapters::observations::read_positioned_jsonl;
+    use crate::core::ObservationKind::{AssistantMessage, ToolCall, ToolResult};
+    let transcript = flat_transcript(
+        "[transcript.extract.assistant_messages]\nwhere = {type = \"message\"}\nfield = \"text\"\n\
+         [transcript.extract.tools]\nwhere = {type = \"tool\"}\nname_field = \"name\"\n\
+         [[transcript.extract.observations]]\nkind = \"wait\"\nwhere = {type = \"wait\"}\n",
+    );
+    let (_dir, path) = write_events(&[
+        r#"{"type":"message","text":"done"}"#,
+        r#"{"type":"message","text":false}"#,
+        r#"{"type":"tool","wrong_name":"shell"}"#,
+    ]);
+    let read = transcript.read_observations(&read_positioned_jsonl(&path), 1);
+    assert_eq!(
+        (
+            read.gaps.get(&AssistantMessage).and_then(|gap| gap.line),
+            read.gaps.get(&ToolCall).and_then(|gap| gap.line),
+            transcript.observation_support().kinds.contains(&ToolResult),
+        ),
+        (Some(2), Some(3), false)
+    );
+    assert_eq!(
+        transcript.parse_full(&path).unwrap().final_text.as_deref(),
+        Some("done")
+    );
+}
+
+#[test]
+fn flat_turn_boundary_requires_normal_outcome_after_work() {
+    use crate::adapters::observations::read_positioned_jsonl;
+    let transcript = flat_transcript(
+        "[transcript.extract.assistant_messages]\nwhere = {type = \"message\"}\nfield = \"text\"\n\
+         [[transcript.extract.observations]]\nkind = \"turn_end\"\nwhere = {type = \"end\"}\noutcome = \"status\"\n",
+    );
+    let message = r#"{"type":"message","text":"done"}"#;
+    let end = r#"{"type":"end","status":"completed"}"#;
+    for (records, expected) in [([message, end], true), ([end, message], false)] {
+        let (_dir, path) = write_events(&records);
+        assert_eq!(
+            transcript
+                .read_observations(&read_positioned_jsonl(&path), 1)
+                .terminal_seen,
+            expected
+        );
+    }
+}
+
+#[test]
+fn flat_typed_fields_require_json_strings() {
+    use crate::adapters::observations::read_positioned_jsonl;
+    use crate::core::ObservationKind::PlanApproved;
+    let transcript = flat_transcript(
+        "parser = \"codex-items\"\n\
+         [[transcript.extract.observations]]\nkind = \"plan_approved\"\n\
+         actor = \"actor\"\noutcome = \"status\"\n",
+    );
+    let (_dir, path) = write_events(&[
+        r#"{"actor":"user","status":{"approved":null}}"#,
+        r#"{"actor":"user","status":"approved"}"#,
+    ]);
+    let read = transcript.read_observations(&read_positioned_jsonl(&path), 1);
+    assert_eq!(
+        read.gaps.get(&PlanApproved).and_then(|gap| gap.line),
+        Some(1)
+    );
+    assert_eq!(
+        read.events
+            .iter()
+            .map(|item| item.event.line)
+            .collect::<Vec<_>>(),
+        [Some(2)]
+    );
+}

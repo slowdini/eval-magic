@@ -54,8 +54,9 @@ generates re-emits `--harness-file`. Follow the printed next steps or the comman
 New run records from `ingest` and `record-runs` include the effective descriptor digest,
 transcript filename, primary parser, and any extraction mapping digest. The prepared digest
 comes from the original `conditions.json` field and survives acknowledgment of descriptor
-drift. To recapture observations and reader provenance from the current descriptor, use
-`ingest --overwrite` or `record-runs --overwrite`. See `eval-magic docs conversations`.
+drift. To apply a reader repair to a tracked capture with its original transcript filename, use
+`ingest --overwrite` or `record-runs --overwrite`. A changed filename requires a fresh dispatch
+prepared with that filename. See `eval-magic docs conversations`.
 
 `dispatch` and `ingest` warn when the resolved descriptor digest differs from the preparation
 digest. After a deliberate edit, pass `--accept-harness-drift` once to record the resolved digest
@@ -154,6 +155,59 @@ The probe renders the real command, asks for confirmation, invokes the harness C
 directory, parses the configured event capture, and checks that the normalized final response is
 nonempty. It can spend tokens and use network services. Static lint runs first, and non-interactive
 use defaults to no; `--yes` explicitly accepts the dispatch and `--probe-timeout SECONDS` bounds it.
+
+## Map mode, interaction, and turn observations
+
+Append these tables to a descriptor that already declares `transcript.events_filename` and a
+primary summary reader. They work with either `transcript.parser` or declarative summary outputs,
+including one-shot harnesses with no `[conversation]` or `[plan_mode]` table.
+
+```toml
+[[transcript.extract.observations]]
+kind = "initial_mode"
+where = { type = "init" }
+mode = "session.mode"
+
+[[transcript.extract.observations]]
+kind = "turn_end"
+where = { type = "turn.done" }
+turn_id = "turn.id"
+outcome = "turn.status"
+```
+
+Each mapping emits one observation per matching record. Every entry in `where` must match a
+string value exactly. Omitting `where` matches every record. Filters and selectors use dotted
+paths through JSON objects, with no empty segments. To filter a nested field, quote its dotted
+path in TOML, as in `where = { "session.source" = "native" }`.
+
+| Observation kind | Required selectors |
+| --- | --- |
+| `initial_mode`, `mode_change` | `mode` |
+| `transition_attempt` | `name` |
+| `transition_outcome`, `turn_end` | `outcome` |
+| `question`, `reply`, `plan_draft`, `plan_revision` | `text` |
+| `plan_approved` | `actor` and `outcome`, which must select `approved` |
+| `project_change` | `scope` and `outcome` |
+| `acknowledgment`, `wait`, `plan_presented` | None |
+
+Optional selectors can supply `mode`, `actor`, `phase`, `outcome`, `name`, `text`, `scope`,
+`timestamp`, `source_id`, `session_id`, `turn_id`, `call_id`, `interaction_id`, and `plan_id`.
+Selectors read values from the record. IDs accept nonempty strings or integers. Timestamps
+accept nonempty strings or numbers. Other fields require nonempty strings. `actor` accepts
+`agent`, `harness`, `user`, `runner`, `responder`, or `unknown`. `scope` accepts `project`,
+`plan`, `other`, or `unknown`. `outcome` accepts `succeeded`, `failed`, `denied`, `unknown`,
+`approved`, `rejected`, `completed`, or `interrupted`.
+
+A matching record with a missing or invalid selector value leaves a coverage gap for that kind
+from that transcript line. Other valid observations remain available. With `turn_end` configured,
+stream coverage needs a terminal outcome of `completed` or `succeeded` at or after the last
+observed event. Mode reports default to actor `harness` and leave the initiator unknown. Other omitted actors default to `unknown`.
+A tool name can identify a transition attempt. Acknowledgments record delivery. Plan text carries
+no verified local path or cleanup authority.
+
+Use one mapping per kind. An overlay that supplies the array replaces the inherited mappings
+as a whole. Run `eval-magic harness lint` to validate the effective descriptor. A descriptor layer
+that declares `[transcript]` must include `events_filename`.
 
 ## Deliver the first subject prompt on stdin
 

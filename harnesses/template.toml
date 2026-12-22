@@ -129,7 +129,7 @@ label = "{label}"
 ## grading, token and cost capture, historical duration fallback, and the deterministic skill-invocation
 ## meta-check. The runner measures eval-agent subprocess duration for every runner-ready descriptor,
 ## independently of this transcript surface. The primary reader is either parser OR the summary
-## outputs under extract; auxiliary denial/surface readers can compose with it.
+## outputs under extract. Auxiliary denial, session-surface, and observation readers can compose with it.
 ## parser is a NAMED SUMMARY CAPABILITY — real parsing code reused from configuration alone:
 ##   parser = "antigravity-stream-json" Antigravity `agy -p --output-format stream-json` NDJSON
 ##   parser = "claude-stream-json"   Claude Code `-p --output-format stream-json` events
@@ -199,6 +199,19 @@ label = "{label}"
 # plugin_name_field = "name"
 # plugin_id_field = "source"
 # plugin_version_field = "version"
+
+## Optional flat observations alongside either primary reader. Each mapping uses a unique kind
+## and dotted selectors. See eval-magic docs byoh for the required selectors and coverage rules.
+# [[transcript.extract.observations]]
+# kind = "initial_mode"
+# where = { type = "init" }
+# mode = "session.mode"
+#
+# [[transcript.extract.observations]]
+# kind = "turn_end"
+# where = { type = "turn.done" }
+# turn_id = "turn.id"
+# outcome = "turn.status"
 
 ## -------------------------------------------------------------------------------------------
 ## [conversation] — native same-session continuation for multi-turn evals, both scripted `turns`
