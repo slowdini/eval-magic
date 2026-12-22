@@ -114,6 +114,10 @@ impl TranscriptSection {
                 .observation_reader
                 .is_some_and(ObservationReader::requires_terminal)
                 || owners.contains_key(&TurnEnd);
+            support.host_abort_stderr = self
+                .observation_reader
+                .map(ObservationReader::host_abort_stderr)
+                .filter(|source| source.filename != self.events_filename);
             support.kinds.extend(owners.keys().copied());
             support.owners = owners;
             if let (None, Some(extract)) = (self.parser, &self.extract) {
@@ -157,6 +161,7 @@ impl TranscriptSection {
                 native_requires_terminal = true;
             }
             output.events.extend(observed.events);
+            output.launch_facts = observed.launch_facts;
             output.session_ids.extend(observed.session_ids);
             for (kind, gap) in observed.gaps {
                 output.add_gap(kind, gap);

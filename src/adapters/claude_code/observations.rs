@@ -1,4 +1,8 @@
-//! Physical positions of the message and tool events in Claude stream-json.
+//! Physical positions and observations in Claude stream-json.
+
+mod auxiliary;
+
+pub(crate) use auxiliary::{AUXILIARY_KINDS, HOST_ABORT_STDERR, auxiliary_observations};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,7 +24,7 @@ use super::stream_json::ResultEvent;
 use super::transcript::{AssistantBlock, TranscriptRecord, assistant_block, classify_tool_result};
 
 use CoverageGapReason::{Malformed, Missing, Uncorrelated};
-use ObservationKind::{AssistantMessage, ToolCall, ToolResult};
+use ObservationKind::{AssistantMessage, InitialMode, ModeChange, ToolCall, ToolResult, TurnEnd};
 
 const POSITIONABLE: [ObservationKind; 3] = [AssistantMessage, ToolCall, ToolResult];
 
@@ -192,12 +196,7 @@ pub(crate) fn primary_positions(input: &PositionedInput, round: u32) -> RoundObs
     output
 }
 
-pub(crate) const TRANSITION_KINDS: &[ObservationKind] = &[
-    ObservationKind::TransitionAttempt,
-    ObservationKind::TransitionOutcome,
-];
-
-pub(crate) fn transition_observations(primary: &RoundObservations) -> RoundObservations {
+fn transition_observations(primary: &RoundObservations) -> RoundObservations {
     use ObservationKind::{TransitionAttempt, TransitionOutcome};
 
     let mut output = RoundObservations {
@@ -205,7 +204,7 @@ pub(crate) fn transition_observations(primary: &RoundObservations) -> RoundObser
         session_ids: primary.session_ids.clone(),
         ..RoundObservations::default()
     };
-    for &kind in TRANSITION_KINDS {
+    for kind in [TransitionAttempt, TransitionOutcome] {
         if let Some(&gap) = primary.gaps.get(&ToolCall) {
             output.add_gap(kind, gap);
         }
@@ -297,7 +296,7 @@ fn positioned_event(
     kind: ObservationKind,
     block: Option<(usize, &Value)>,
 ) -> ObservationEvent {
-    let actor = if kind == ToolResult {
+    let actor = if matches!(kind, ToolResult | InitialMode | ModeChange | TurnEnd) {
         ObservationActor::Harness
     } else {
         ObservationActor::Agent

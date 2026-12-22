@@ -362,6 +362,10 @@ fn run_rounds(
                 task.dispatch_prompt_path
             )
         })?;
+    let stderr_evidence = adapter
+        .observation_support()
+        .host_abort_stderr
+        .map(|source| (source.filename, source.marker));
     let first_outputs = base_outputs.join("turn-1");
     let initial_command = render_command(
         &initial_template,
@@ -374,7 +378,13 @@ fn run_rounds(
     );
     let (initial_command, turn_deadline) =
         super::codex_git::launch(iteration_dir, task, initial_command, deadline)?;
-    attempt.enter(Path::new(eval_root), &first_outputs, &events[0], None)?;
+    attempt.enter(
+        Path::new(eval_root),
+        &first_outputs,
+        &events[0],
+        None,
+        stderr_evidence,
+    )?;
     let first_execution = execute_round(
         &initial_command,
         Path::new(eval_root),
@@ -582,6 +592,7 @@ fn run_rounds(
             &round_outputs,
             events.last().expect("the follow-up was appended"),
             session_id.as_deref(),
+            stderr_evidence,
         )?;
         let execution = execute_round(
             &command,

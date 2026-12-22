@@ -228,12 +228,14 @@ where = { type = "waiting_for_input" }
 ```
 
 The example's flat mapping assumes the stream also emits a `waiting_for_input` record.
-The named reader owns `transition_attempt` and `transition_outcome`. It records
-`EnterPlanMode` or `ExitPlanMode` attempts from native tool calls and correlates outcomes
-with results in the same round and session. Missing or ambiguous results leave a coverage
-gap. Even a successful result reports the tool's outcome. Confirming the actual mode,
-presentation, or approval requires its own evidence. The reader only inspects the capture
-and can run without `[conversation]` or `[plan_mode]`.
+The named reader owns `initial_mode`, `mode_change`, `transition_attempt`,
+`transition_outcome`, `question`, and `turn_end`. It correlates native calls and results in
+the same round and session. A recognized `system/init` reports the starting permission mode.
+A `system/status` can confirm a change from a previously observed mode. A successful tool
+result reports its own outcome, and attribution of a confirmed change requires a unique
+compatible call and result. The reader records structured `AskUserQuestion` requests and
+explicit terminal results. See `eval-magic docs conversations` for coverage and ordering.
+The passive reader can run without `[conversation]` or `[plan_mode]`.
 
 `eval-magic harness lint` rejects unknown reader names and conflicts between named and flat
 owners. This includes a mapping that conflicts with an inherited reader. Supplying a new flat
@@ -275,6 +277,37 @@ Claude envelope. The overlay selects prompt transport and inherits the built-in 
 The base command remains required for role fallback and the probe. Judges and responders use their
 role commands or the base fallback. Follow-up and plan-approval turns use the native resume command.
 `--codex-git-writes` requires stock launch settings, including file-reference delivery.
+
+### Let Claude Code request plan mode
+
+Use the stdio permission protocol to make `EnterPlanMode` available on Claude Code
+versions that support this launch. This overlay sends one user message and closes stdin.
+It disallows the listed tools that would ask the host to answer on stdin.
+
+```toml
+label = "claude-code"
+
+[dispatch.initial_subject]
+stdin = "claude-stream-json"
+exec_template = '''
+cd <eval-root> && exec claude -p --setting-sources project,local --input-format stream-json --output-format stream-json --verbose \
+  --permission-prompt-tool stdio --disallowed-tools ExitPlanMode AskUserQuestion SendToProject SendToProjectContext{mode_args}{model_arg} \
+  > <outputs_dir>/claude-events.jsonl \
+  2> <outputs_dir>/claude-stderr.log'''
+```
+
+Claude reports the offered tools in `system/init` when the roster is available. Check the
+roster on the version you run. A tool that still makes a host request can fail with
+`Tool permission request failed: AbortError: Stream closed`. The raw diagnostic is retained
+in its capture. This single-message launch cannot answer permission requests.
+
+The `--setting-sources project,local` flag changes which settings Claude loads compared
+with the transport-only example. Hold settings constant across conditions to measure the
+effect of prompt delivery or tool exposure.
+
+This overlay applies to the initial subject only. Judges and responders use their role templates.
+Subsequent subject turns use the base descriptor's native resume command. Run
+`eval-magic harness lint <overlay.toml>` to validate the overlay without launching Claude.
 
 ## Give judges and responders their own command
 

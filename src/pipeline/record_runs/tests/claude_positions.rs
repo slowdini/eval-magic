@@ -123,7 +123,13 @@ fn interleaved_results_keep_call_and_message_positions() {
                 Some(1),
                 Some(ObservationOutcome::Failed)
             ),
-            (ObservationKind::AssistantMessage, Some(6), Some(3), None)
+            (ObservationKind::AssistantMessage, Some(6), Some(3), None),
+            (
+                ObservationKind::TurnEnd,
+                Some(6),
+                None,
+                Some(ObservationOutcome::Completed)
+            ),
         ]
     );
     let result = observed

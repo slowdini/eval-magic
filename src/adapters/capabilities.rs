@@ -41,7 +41,13 @@ impl ObservationReader {
 
     pub(crate) fn kinds(self) -> &'static [crate::core::ObservationKind] {
         match self {
-            Self::ClaudeStreamJson => super::claude_code::observations::TRANSITION_KINDS,
+            Self::ClaudeStreamJson => super::claude_code::observations::AUXILIARY_KINDS,
+        }
+    }
+
+    pub(crate) fn host_abort_stderr(self) -> super::observations::HostAbortStderr {
+        match self {
+            Self::ClaudeStreamJson => super::claude_code::observations::HOST_ABORT_STDERR,
         }
     }
 
@@ -57,13 +63,14 @@ impl ObservationReader {
         round: u32,
         primary: Option<(TranscriptParser, &RoundObservations)>,
     ) -> RoundObservations {
-        use super::claude_code::observations::{primary_positions, transition_observations};
+        use super::claude_code::observations::{auxiliary_observations, primary_positions};
         match self {
             Self::ClaudeStreamJson => {
                 if let Some((TranscriptParser::ClaudeStreamJson, positions)) = primary {
-                    transition_observations(positions)
+                    auxiliary_observations(input, round, positions)
                 } else {
-                    let mut output = transition_observations(&primary_positions(input, round));
+                    let mut output =
+                        auxiliary_observations(input, round, &primary_positions(input, round));
                     for item in &mut output.events {
                         item.summary_index = None;
                     }

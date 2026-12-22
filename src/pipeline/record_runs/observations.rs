@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 
 use crate::adapters::HarnessAdapter;
 use crate::adapters::observations::{
-    ObservationGap, ObservationSupport, RoundObservations, read_positioned_jsonl,
+    ObservationGap, ObservationSupport, RoundLaunchFacts, RoundObservations, read_positioned_jsonl,
 };
 use crate::adapters::registry::{descriptor_digest, descriptor_value_for};
 use crate::core::fs::fnv1a_hex;
@@ -49,6 +49,7 @@ pub(super) struct ObservationCapture {
     pub(super) events: Vec<ObservationEvent>,
     pub(super) rounds: Vec<ObservationRound>,
     pub(super) final_message_round: Option<u32>,
+    pub(super) launch_facts: Vec<(u32, RoundLaunchFacts)>,
 }
 
 impl ObservationCapture {
@@ -136,6 +137,16 @@ impl ObservedRound {
         read
     }
 
+    pub(super) fn inspect_stderr(&mut self, bytes: &[u8]) {
+        let facts = &mut self.native.launch_facts;
+        if facts.host_permission_abort.is_none() {
+            facts.host_permission_abort = self
+                .support
+                .host_abort_stderr
+                .and_then(|source| source.find_in(bytes));
+        }
+    }
+
     /// Keep native event order. Summary fallbacks carry no physical position, and therefore
     /// cannot be inserted between native events based on apparent text or ordinal matches.
     pub(super) fn append(
@@ -214,6 +225,10 @@ impl ObservedRound {
             };
             presented.name = Some(signal.to_owned());
             capture.events.push(presented);
+        }
+        let facts = std::mem::take(&mut self.native.launch_facts);
+        if facts.tool_inventory.is_some() || facts.host_permission_abort.is_some() {
+            capture.launch_facts.push((self.round, facts));
         }
         capture.rounds.push(ObservationRound {
             round: self.round,

@@ -173,6 +173,19 @@ scratch repository with one bug:
   eval-magic does not set it. A harness-specific instruction would give Claude Code a contract
   no other harness could honor.
 
+The default headless launch of Claude Code **2.1.346** did not offer `EnterPlanMode`.
+The stdio permission protocol offered it for the one-message stream-JSON launch described in
+`eval-magic docs byoh`. The overlay closes stdin and disallows `ExitPlanMode`,
+`AskUserQuestion`, `SendToProject` and `SendToProjectContext`. An unexpected host request
+can fail with `Tool permission request failed: AbortError: Stream closed`. Tool availability
+depends on the actual launch and CLI release. Judge, responder, and resume behavior follow
+their existing templates.
+
+The native reader keeps init permission mode, tool attempt, tool outcome, status and native
+terminal result as separate evidence. A successful `EnterPlanMode` outcome can be linked
+to a compatible `permissionMode: plan` status even when the status arrives first. An offered
+tool or a successful result alone supplies no confirmed change.
+
 Relaxing the default closes the common case, not the class — a deny rule, a managed setting, or an
 operator-overridden mode still refuses calls — so refusals are detected and reported rather than
 assumed away (see "Permission denials" below).

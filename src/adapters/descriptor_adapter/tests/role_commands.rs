@@ -227,3 +227,98 @@ act_args = " --act"
     );
     assert!(resume.contains("{session_arg} {prompt_arg}"), "{resume}");
 }
+
+#[test]
+fn claude_opt_in_overlay_stays_on_initial_launch() {
+    use crate::adapters::descriptor::{
+        InitialSubjectStdin, finalize_descriptor, merge_descriptor_value, parse_descriptor_value,
+    };
+    use crate::adapters::registry::descriptor_value_for;
+    use crate::core::{ObservationKind, SessionMode};
+
+    let guide = include_str!("../../../../docs/guides/byoh.md");
+    let stdin = guide
+        .split_once("## Deliver the first subject prompt on stdin")
+        .unwrap()
+        .1;
+    let overlays: Vec<_> = stdin
+        .split("## Give judges and responders")
+        .next()
+        .unwrap()
+        .split("```toml\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .collect();
+    let [transport, opt_in] = overlays.as_slice() else {
+        panic!("expected separate transport and self-entry overlays");
+    };
+    let harness = Harness::resolve("claude-code").unwrap();
+    let base = adapter_for(harness);
+    let layered = |overlay: &str| {
+        let mut value = descriptor_value_for(harness).clone();
+        merge_descriptor_value(
+            &mut value,
+            parse_descriptor_value(overlay, "byoh.md").unwrap(),
+        );
+        super::super::DescriptorAdapter::from_descriptor(
+            finalize_descriptor(&value, "byoh.md").unwrap(),
+        )
+    };
+    let transport = layered(transport);
+    let opt_in = layered(opt_in);
+    assert_eq!(base.initial_subject_stdin(), None);
+    let env = empty_env();
+    for (adapter, expected) in [(&transport, false), (&opt_in, true)] {
+        assert_eq!(
+            adapter.initial_subject_stdin(),
+            Some(InitialSubjectStdin::ClaudeStreamJson)
+        );
+        assert!(
+            adapter
+                .observation_support()
+                .kinds
+                .contains(&ObservationKind::ModeChange)
+        );
+        for mode in [SessionMode::Act, SessionMode::Plan] {
+            let command = adapter
+                .initial_subject_command(mode, false, Some("opus"), env)
+                .unwrap();
+            assert_eq!(command.contains("--permission-prompt-tool stdio"), expected);
+            assert_eq!(
+                command.contains("--setting-sources project,local"),
+                expected
+            );
+            for part in [
+                "--input-format stream-json",
+                "--permission-mode",
+                "--model opus",
+                "> <outputs_dir>/claude-events.jsonl",
+                "2> <outputs_dir>/claude-stderr.log",
+            ] {
+                assert!(command.contains(part), "{command}");
+            }
+            assert_eq!(
+                adapter.cli_resume_command_in_mode(mode, false, Some("opus"), env),
+                base.cli_resume_command_in_mode(mode, false, Some("opus"), env),
+            );
+        }
+        for role in [
+            DispatchRole::Agent,
+            DispatchRole::Judge,
+            DispatchRole::Responder,
+        ] {
+            assert_eq!(
+                adapter.cli_exec_command_for_role(role, None, env),
+                base.cli_exec_command_for_role(role, None, env)
+            );
+        }
+    }
+    assert!(
+        opt_in
+            .initial_subject_command(SessionMode::Act, false, None, env)
+            .unwrap()
+            .contains(
+                "--disallowed-tools ExitPlanMode AskUserQuestion SendToProject SendToProjectContext"
+            )
+    );
+}
