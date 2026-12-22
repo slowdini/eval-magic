@@ -61,8 +61,7 @@ available information cannot establish support. A launch in plan mode establishe
 selection. A transition tool call establishes an attempt. Confirmation requires separate mode
 evidence. Tool inventory can report what a session offered.
 
-The Claude tool inventory notes apply to observed initial launches on Claude Code 2.1.346.
-The recognized opt-in configuration uses stdio permission prompts and
+The recognized Claude Code opt-in configuration uses stdio permission prompts and
 `--setting-sources project,local` along with stream-JSON input. A transport-only overlay leaves
 tool availability unknown. Hold setting sources constant when
 comparing launches. An `unverified launch override` leaves those launch expectations unknown.
