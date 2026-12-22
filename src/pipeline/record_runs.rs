@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::adapters::capture_capabilities::CaptureCapabilities;
 use crate::adapters::{TranscriptSummary, adapter_for};
 use crate::core::capture_attempt::{CaptureAttempt, CaptureTask};
 use crate::core::fs::{write_json, write_json_atomic};
@@ -47,6 +48,7 @@ use crate::pipeline::shadow_verification;
 use crate::validation::{SchemaName, validate_against_schema};
 use prompt_read::{prompt_read_failed, prompt_sentinel};
 
+pub(crate) mod capabilities;
 mod conversation;
 mod observations;
 pub(crate) mod partial;
@@ -59,6 +61,7 @@ pub use partial::{PartialObservations, PartialReason, SelectedObservations, sele
 #[derive(Debug, Deserialize)]
 struct DispatchFile {
     tasks: Option<Vec<DispatchTask>>,
+    capture_capabilities: Option<CaptureCapabilities>,
 }
 
 /// The subset of a dispatch task record-runs consumes. `dispatch.json` carries
@@ -292,6 +295,7 @@ pub fn record_runs(
     let detects_denials = adapter.surfaces_permission_denials();
     let reports_surface = adapter.surfaces_session_surface();
     let observation_reader = observations::reader_info(iteration_dir, harness);
+    let support = adapter.observation_support();
     let mut denial_tasks: Vec<TaskPermissionDenials> = Vec::new();
     let mut surface_tasks: Vec<TaskSessionSurface> = Vec::new();
     for task in &tasks {
@@ -316,6 +320,7 @@ pub fn record_runs(
             attempt: attempt.as_ref(),
             reader: observation_reader.as_ref(),
             overwrite,
+            expected: dispatch.capture_capabilities.as_ref(),
         };
         let completion = conversation::for_task(task)?;
         let bound = attempt.as_ref().is_none_or(|attempt| {
@@ -329,7 +334,7 @@ pub fn record_runs(
             partial.record(adapter, task, PartialReason::MissingCompletion, &mut result)?;
             continue;
         };
-        let evidence =
+        let mut evidence =
             conversation::evidence_for_task(adapter, task, &completion, attempt.as_ref());
         let summary = evidence.summary.as_ref();
         if summary.is_none() || !evidence.transcripts_complete {
@@ -404,6 +409,13 @@ pub fn record_runs(
                 continue;
             };
 
+            let identity = CaptureTask::new(&task.eval_id, &task.condition, task.run_index);
+            capabilities::annotate(
+                dispatch.capture_capabilities.as_ref(),
+                &mut evidence.observations,
+                &support,
+                &identity,
+            );
             let record = RunRecord {
                 eval_id: task.eval_id.clone(),
                 condition: task.condition.clone(),
@@ -442,6 +454,11 @@ pub fn record_runs(
                 continue;
             }
             write_json_atomic(run_record_path, &record)?;
+            if let Some(observed) = &record.observations {
+                result
+                    .warnings
+                    .extend(capabilities::warnings(&identity, observed));
+            }
             result.recorded += 1;
         }
 

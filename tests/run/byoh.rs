@@ -15,6 +15,89 @@ mod drift;
 mod extract;
 mod guard_provenance;
 
+#[test]
+fn prepared_capabilities_survive_reader_drift() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (skill_dir, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let descriptor = COOL_DESCRIPTOR.replace(
+        "parser = \"codex-items\"",
+        "[transcript.extract.final_text]\nfield = \"item.text\"",
+    );
+    write_project_descriptor(
+        &cwd,
+        &format!(
+            "{descriptor}\n[[transcript.extract.observations]]\nkind = \"initial_mode\"\nmode = \"mode\"\n"
+        ),
+    );
+    let command = |step: &str| {
+        let mut cmd = skill_eval();
+        cmd.current_dir(&cwd)
+            .args([step, "--skill-dir"])
+            .arg(&skill_dir)
+            .args(["--skill", "mr-review", "--harness", "cool-custom-harness"]);
+        cmd
+    };
+    command("run")
+        .args(["--mode", "new-skill"])
+        .assert()
+        .success();
+    let iteration = iteration_dir(&cwd);
+    let dispatch = iteration.join("dispatch.json");
+    let mut prepared = read_json(&dispatch);
+    let frozen = prepared["capture_capabilities"].clone();
+    assert_eq!(
+        frozen["initial"]["signals"]["initial_mode"]["support"],
+        "direct"
+    );
+    for task in prepared["tasks"].as_array().unwrap() {
+        write_completed_task(&cwd, task, "A usable answer");
+    }
+
+    write_project_descriptor(&cwd, &descriptor);
+    let difference = "initial_mode expected direct, observed unsupported (current reader)";
+    let warning = format!("round 1 initial: {difference}");
+    command("ingest")
+        .args(["--iteration", "1", "--overwrite"])
+        .assert()
+        .success()
+        .stderr(contains(warning.clone()));
+    assert_eq!(read_json(&dispatch)["capture_capabilities"], frozen);
+    let task = &prepared["tasks"][0];
+    let run_path = resolve(&cwd, task["run_record_path"].as_str().unwrap());
+    let run = read_json(&run_path);
+    assert_eq!(
+        run["observations"]["rounds"][0]["capability_differences"],
+        serde_json::json!([difference])
+    );
+    command("aggregate")
+        .args(["--iteration", "1"])
+        .assert()
+        .success();
+    assert!(
+        read_json(&iteration.join("benchmark.json"))["validity_warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|difference| difference.as_str().unwrap().ends_with(&warning))
+    );
+
+    prepared
+        .as_object_mut()
+        .unwrap()
+        .remove("capture_capabilities");
+    fs::write(&dispatch, prepared.to_string()).unwrap();
+    command("ingest")
+        .args(["--iteration", "1", "--overwrite"])
+        .assert()
+        .success()
+        .stderr(contains(warning).not());
+    assert!(
+        read_json(&run_path)["observations"]["rounds"][0]
+            .get("capability_differences")
+            .is_none()
+    );
+}
+
 /// A runner-ready BYOH descriptor using the named Codex transcript capability.
 const COOL_DESCRIPTOR: &str = r#"label = "cool-custom-harness"
 

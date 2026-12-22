@@ -351,10 +351,7 @@ impl HarnessAdapter for DescriptorAdapter {
     }
 
     fn observation_support(&self) -> ObservationSupport {
-        self.descriptor.transcript.as_ref().map_or_else(
-            ObservationSupport::default,
-            TranscriptSection::observation_support,
-        )
+        self.descriptor.observation_support()
     }
 
     fn read_observations(&self, input: &PositionedInput, round: u32) -> RoundObservations {

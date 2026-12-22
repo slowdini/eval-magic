@@ -381,6 +381,17 @@ pub(super) fn write_dispatch(
             envelope.insert("codex_git_writes".into(), Value::Bool(true));
             codex_git::configure_agents(&mut frozen);
         }
+        let info = crate::adapters::registry::harness_info()
+            .find(|info| info.label == ctx.harness.name())
+            .expect("the selected harness is registered");
+        let mut effective: crate::adapters::descriptor::HarnessDescriptor =
+            serde_json::from_value(frozen.clone())?;
+        effective.dispatch.env.clone_from(&conditions.agent_env);
+        let capabilities =
+            crate::adapters::capture_capabilities::CaptureCapabilities::resolve_effective(
+                &info, &effective,
+            );
+        envelope.insert("capture_capabilities".into(), json!(capabilities));
         envelope.insert("harness_descriptor".to_string(), frozen);
     }
     // The isolation-batch plan the executing session/human follows: which evals

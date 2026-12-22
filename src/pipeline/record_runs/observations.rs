@@ -311,6 +311,8 @@ impl ObservedRound {
                 .iter()
                 .map(|&kind| (kind, self.coverage(kind)))
                 .collect(),
+            switch_control: None,
+            capability_differences: Vec::new(),
         });
     }
 

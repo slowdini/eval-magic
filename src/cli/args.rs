@@ -384,6 +384,8 @@ pub(crate) enum Commands {
     /// New records include ordered observations, per-round coverage, and the
     /// effective reader's provenance. Attributable interrupted attempts may
     /// retain partial observations. See `eval-magic docs conversations`.
+    /// Ingest warns when the observed launch or capture coverage differs from
+    /// the capabilities frozen at preparation. See `eval-magic docs byoh`.
     ///
     /// Fixed-order chain: record-runs → detect-stray-writes → grade. Assembles
     /// each task's `run.json` + `timing.json`, scans for stray
@@ -488,6 +490,8 @@ pub(crate) enum Commands {
     /// Existing records keep their provenance until regenerated. Attributable
     /// interrupted attempts may write `partial-observations.json` without a full
     /// record or timing. See `eval-magic docs conversations`.
+    /// Prepared capabilities are compared with observed launch facts and current
+    /// reader coverage. Warnings identify the task, round, and evidence source.
     ///
     /// When the harness's transcript reports a breakdown beneath the token
     /// total, `timing.json` also records a `usage` object beside `total_tokens`:

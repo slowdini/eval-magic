@@ -74,7 +74,8 @@ base template. Use `harness show NAME` to get the resolved descriptor as TOML.
 ## Descriptor changes after preparation
 
 - `run` resolves the descriptor layers, freezes the descriptor and launch inputs in
-  `dispatch.json`, and records the preparation digest in `conditions.json`.
+  `dispatch.json` alongside the expected capture capabilities, and records the preparation digest
+  in `conditions.json`.
 - `dispatch` uses the frozen initial, resume, and responder templates. It also uses the
   preparation-time prompt delivery, launch arguments, environment, and transcript parser.
 - `ingest` resolves the current parser and tool declarations for transcript parsing and grading.
@@ -88,6 +89,14 @@ comes from the original `conditions.json` field and survives acknowledgment of d
 drift. To apply a reader repair to a tracked capture with its original transcript filename, use
 `ingest --overwrite` or `record-runs --overwrite`. A changed filename requires a fresh dispatch
 prepared with that filename. See `eval-magic docs conversations`.
+
+With prepared capabilities present, `ingest` and `record-runs` compare the expected launch
+with attributable facts from each round. A warning identifies the task, round, launch phase, and
+source. Examples include a missing tool from a complete roster, an unexpected offered tool, an
+aborted permission request, a different initial mode, or a gap in expected reader coverage.
+An absent roster or an omitted tool in an incomplete roster leaves its availability unknown.
+Silence about optional behavior leaves the expectation unchanged. The same recorded differences
+appear in the benchmark's validity warnings for the selected run or partial attempt.
 
 `dispatch` and `ingest` warn when the resolved descriptor digest differs from the preparation
 digest. After a deliberate edit, pass `--accept-harness-drift` once to record the resolved digest

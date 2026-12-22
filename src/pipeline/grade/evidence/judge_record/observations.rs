@@ -1,20 +1,26 @@
 //! Allowlisted observation evidence and record-local aliases for joins.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
 use crate::core::{
     ObservationActor, ObservationEvent, ObservationKind, ObservationOrder, ObservationOutcome,
-    ObservationRound, ObservationScope, ObservationSource, Observations,
+    ObservationScope, ObservationSource, Observations, SignalCoverage,
 };
 
 #[derive(Serialize)]
 pub(super) struct JudgeObservations<'a> {
     events: Vec<JudgeObservationEvent<'a>>,
-    rounds: &'a [ObservationRound],
+    rounds: Vec<JudgeObservationRound<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     final_message_round: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct JudgeObservationRound<'a> {
+    round: u32,
+    coverage: &'a BTreeMap<ObservationKind, SignalCoverage>,
 }
 
 #[derive(Serialize)]
@@ -106,7 +112,14 @@ impl<'a> JudgeObservations<'a> {
             .collect();
         Self {
             events,
-            rounds: &observations.rounds,
+            rounds: observations
+                .rounds
+                .iter()
+                .map(|round| JudgeObservationRound {
+                    round: round.round,
+                    coverage: &round.coverage,
+                })
+                .collect(),
             final_message_round: observations.final_message_round,
         }
     }
