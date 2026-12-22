@@ -117,6 +117,13 @@ pub(super) fn check_tiers(d: &HarnessDescriptor) -> Result<(), String> {
             );
         }
         (None, None) => {
+            if transcript.observation_reader.is_some() {
+                return Err(
+                    "transcript.observation_reader requires a primary summary reader; \
+                    declare transcript.parser or summary outputs under [transcript.extract]"
+                        .into(),
+                );
+            }
             return Err(
                 "[transcript] declares neither a parser nor an extract block; declare \
                  exactly one — name a parser capability or add [transcript.extract] — \
@@ -126,6 +133,7 @@ pub(super) fn check_tiers(d: &HarnessDescriptor) -> Result<(), String> {
         }
         _ => {}
     }
+    transcript.observation_owners()?;
     if let Some(extract) = &transcript.extract {
         if !extract.has_summary_outputs()
             && extract.session_surface.is_none()
@@ -136,7 +144,6 @@ pub(super) fn check_tiers(d: &HarnessDescriptor) -> Result<(), String> {
                     .into(),
             );
         }
-        transcript.observation_owners()?;
         if let Some(duration) = &extract.duration
             && duration.field.is_some() == duration.timestamp_spread.is_some()
         {
@@ -209,8 +216,10 @@ pub(super) fn check_tiers(d: &HarnessDescriptor) -> Result<(), String> {
         if transcript.parser.is_none() && !extract.has_summary_outputs() {
             let auxiliary = if extract.observations.is_some() {
                 "transcript.extract.observations"
-            } else {
+            } else if extract.session_surface.is_some() {
                 "transcript.extract.session_surface"
+            } else {
+                "transcript.observation_reader"
             };
             return Err(format!(
                 "{auxiliary} is auxiliary and requires a primary summary reader; \

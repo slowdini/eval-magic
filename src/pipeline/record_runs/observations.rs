@@ -40,7 +40,7 @@ pub(super) fn reader_info(iteration_dir: &Path, harness: Harness) -> Option<Obse
         mapping_digest: transcript.get("extract").map(|mapping| {
             fnv1a_hex(&serde_json::to_vec(mapping).expect("a descriptor value serializes"))
         }),
-        observation_reader: None,
+        observation_reader: transcript["observation_reader"].as_str().map(str::to_owned),
     })
 }
 

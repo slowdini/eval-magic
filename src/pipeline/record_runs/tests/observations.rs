@@ -38,6 +38,7 @@ impl HarnessAdapter for FixtureReader {
         ObservationSupport {
             kinds: [ToolCall, ToolResult, Question, Wait, TurnEnd].into(),
             requires_terminal: true,
+            ..ObservationSupport::default()
         }
     }
 

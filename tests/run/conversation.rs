@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 mod dispatch;
+mod observer;
 mod partial;
 mod responder;
 mod responder_guards;

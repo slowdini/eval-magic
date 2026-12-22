@@ -150,22 +150,23 @@ Ordering within a round requires comparable positions. Array indices and convers
 ordinals alone cannot establish precedence. `final_message_round` identifies the actual round
 that supplied `final_message`, including a recovered answer from an earlier round.
 
-When a descriptor opts in to flat observation mappings, its declarative summary reader locates
-assistant messages and tool items at their physical lines. The tool item locates a coalesced
-result when present. The tool call's order remains
-unknown because the item alone does not identify when the call began. For descriptor-defined
+When a descriptor opts in to an observation reader or flat mappings, its declarative summary
+reader locates assistant messages and tool items at their physical lines. The tool item
+locates a coalesced result when present. The call's start order remains unknown. For descriptor-defined
 mode, interaction, and turn observations, see `eval-magic docs byoh`.
 
 Claude tool results need an unambiguous call within the same session and round. Ambiguous
 results keep their physical positions with unknown outcomes. Missing results leave a coverage
-gap. A successful terminal result can bound coverage, and an interrupted or errored stream
-can still supply useful positions. An assistant message or a terminal reply alone cannot
+gap. Claude Code's passive observation reader uses these joins to record `EnterPlanMode` and
+`ExitPlanMode` attempts and their outcomes. A successful outcome confirms the tool result.
+Actual mode, presentation, and approval each need separate evidence. A successful terminal
+result can bound coverage, and an interrupted or errored stream can still supply useful positions. An assistant message or a terminal reply alone cannot
 establish waiting or approval.
 
 The `reader` object records provenance from the descriptor resolved by `ingest` or
 `record-runs`. It includes the harness, eval-magic version, effective descriptor digest,
-events filename, and primary parser. It also carries the extraction mapping digest when
-present and the original preparation digest when known. Dispatch uses its frozen descriptor.
+events filename, and primary parser. It also carries the named observation reader, extraction
+mapping digest, and original preparation digest when available. Dispatch uses its frozen descriptor.
 An existing record retains its provenance until you re-ingest with `--overwrite`. See
 `eval-magic docs byoh`.
 

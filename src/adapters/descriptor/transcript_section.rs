@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use crate::adapters::capabilities::TranscriptParser;
+use crate::adapters::capabilities::{ObservationReader, TranscriptParser};
 use crate::adapters::extract::{ExtractSpec, ObservationMapping};
 use crate::adapters::observations::{
     LocatedObservation, ObservationSupport, PositionedInput, RoundObservations,
@@ -38,6 +38,9 @@ pub struct TranscriptSection {
     /// but may coexist with auxiliary session-surface and observation mappings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parser: Option<TranscriptParser>,
+    /// Passive reader for auxiliary transcript observations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observation_reader: Option<ObservationReader>,
     /// Optional named parser for permission-denial evidence. When absent, a
     /// primary named parser retains its historical bundled behavior.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -77,6 +80,14 @@ impl TranscriptSection {
 
     pub(crate) fn observation_owners(&self) -> Result<BTreeMap<ObservationKind, String>, String> {
         let mut owners = BTreeMap::new();
+        if let Some(reader) = self.observation_reader {
+            owners.extend(
+                reader
+                    .kinds()
+                    .iter()
+                    .map(|&kind| (kind, reader.name().to_owned())),
+            );
+        }
         for (index, mapping) in self.observation_mappings().iter().enumerate() {
             let path = format!("transcript.extract.observations[{index}]");
             mapping.validate().map_err(|err| format!("{path}: {err}"))?;
@@ -99,8 +110,12 @@ impl TranscriptSection {
         if let Ok(owners) = self.observation_owners()
             && !owners.is_empty()
         {
-            support.requires_terminal |= owners.contains_key(&TurnEnd);
-            support.kinds.extend(owners.into_keys());
+            support.requires_terminal |= self
+                .observation_reader
+                .is_some_and(ObservationReader::requires_terminal)
+                || owners.contains_key(&TurnEnd);
+            support.kinds.extend(owners.keys().copied());
+            support.owners = owners;
             if let (None, Some(extract)) = (self.parser, &self.extract) {
                 if extract.assistant_messages.is_some() {
                     support.kinds.insert(AssistantMessage);
@@ -125,15 +140,39 @@ impl TranscriptSection {
             .parser
             .map(|parser| parser.read_observations(input, round))
             .unwrap_or_default();
-        let mappings = self.observation_mappings();
-        if mappings.is_empty() {
+        let Ok(owners) = self.observation_owners() else {
+            return output;
+        };
+        if owners.is_empty() {
             return output;
         }
+        let mut native_requires_terminal = self
+            .parser
+            .is_some_and(|parser| parser.observation_support().requires_terminal);
+        if let Some(reader) = self.observation_reader {
+            let observed = reader.read(input, round, self.parser.map(|parser| (parser, &output)));
+            if reader.requires_terminal() {
+                output.terminal_seen =
+                    (!native_requires_terminal || output.terminal_seen) && observed.terminal_seen;
+                native_requires_terminal = true;
+            }
+            output.events.extend(observed.events);
+            output.session_ids.extend(observed.session_ids);
+            for (kind, gap) in observed.gaps {
+                output.add_gap(kind, gap);
+            }
+        }
+        let mappings = self.observation_mappings();
         let declarative_primary = self.extract.as_ref().filter(|_| self.parser.is_none());
 
+        let records = if mappings.is_empty() && declarative_primary.is_none() {
+            &[]
+        } else {
+            input.records.as_slice()
+        };
         let mut summary_index = 0;
         let mut mapped_terminal = None;
-        for record in &input.records {
+        for record in records {
             let value = serde_json::Value::Object(record.object.clone());
             if let Some(extract) = declarative_primary {
                 extract.primary_positions(
@@ -170,17 +209,16 @@ impl TranscriptSection {
                 }
             }
         }
-        if self.parser.is_some() {
-            output.events.sort_by_key(|item| item.event.line);
+        if self.parser.is_some() || self.observation_reader.is_some() {
+            output
+                .events
+                .sort_by_key(|item| (item.event.line, item.event.block));
         }
         if mappings
             .iter()
             .any(|mapping| mapping.kind == ObservationKind::TurnEnd)
         {
-            let primary_complete = self.parser.is_none_or(|parser| {
-                !parser.observation_support().requires_terminal || output.terminal_seen
-            });
-            output.terminal_seen = primary_complete
+            output.terminal_seen = (!native_requires_terminal || output.terminal_seen)
                 && mapped_terminal.is_some_and(|line| {
                     output
                         .events

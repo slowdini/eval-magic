@@ -34,6 +34,7 @@ item = "\n- {name}: {description}"
 [transcript]
 events_filename = "claude-events.jsonl"
 parser = "claude-stream-json"
+observation_reader = "claude-stream-json"
 permission_denials_parser = "claude-stream-json"
 surfaces_skill_invocation = true
 

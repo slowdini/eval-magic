@@ -11,6 +11,8 @@ use crate::core::{CoverageGapReason, ObservationEvent, ObservationKind};
 #[derive(Debug, Default, Clone)]
 pub struct ObservationSupport {
     pub kinds: BTreeSet<ObservationKind>,
+    /// Auxiliary readers that directly own the listed signals.
+    pub owners: BTreeMap<ObservationKind, String>,
     /// Whether a reader must observe a terminal record to report complete coverage.
     pub requires_terminal: bool,
 }
