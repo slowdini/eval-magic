@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 
 mod assembly;
+mod capabilities;
 mod claude_positions;
 mod conversation;
 mod mcp_servers;

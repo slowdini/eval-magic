@@ -221,6 +221,29 @@ fn capabilities_resolve_builtin_and_byoh_without_launch() {
             );
     }
     assert!(tmp.path().read_dir().unwrap().next().is_none());
+    skill_eval()
+        .current_dir(tmp.path())
+        .args(["harness", "capabilities", "codex"])
+        .assert()
+        .success()
+        .stdout(
+            contains("tool_call  direct  codex-items  requires a matched native item start and completion")
+                .and(contains("question  text-only"))
+                .and(contains("acknowledgment  unavailable"))
+                .and(contains("turn_end  direct  codex-items")),
+        );
+    skill_eval()
+        .current_dir(tmp.path())
+        .args(["harness", "capabilities", "claude-code"])
+        .assert()
+        .success()
+        .stdout(
+            contains("initial_mode  direct  claude-stream-json")
+                .and(contains(
+                    "plan_revision  direct  claude-stream-json  requires a verified write",
+                ))
+                .and(contains("an attributable verified draft")),
+        );
 
     let file = tmp.path().join("flat.toml");
     let binary = env!("CARGO_BIN_EXE_eval-magic");

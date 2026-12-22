@@ -92,6 +92,34 @@ pub struct HarnessDescriptor {
     pub plan_mode: Option<PlanModeSection>,
 }
 
+impl HarnessDescriptor {
+    pub(crate) fn observation_support(&self) -> super::observations::ObservationSupport {
+        let mut support = self
+            .transcript
+            .as_ref()
+            .map(TranscriptSection::observation_support)
+            .unwrap_or_default();
+        if self
+            .plan_mode
+            .as_ref()
+            .and_then(|plan| plan.plan_file.as_ref())
+            .is_none()
+        {
+            use crate::core::ObservationKind::{PlanDraft, PlanRevision};
+            for kind in [PlanDraft, PlanRevision] {
+                if support
+                    .owners
+                    .get(&kind)
+                    .is_some_and(|owner| owner == "claude-stream-json")
+                {
+                    support.kinds.remove(&kind);
+                }
+            }
+        }
+        support
+    }
+}
+
 /// Run-option capabilities. The `Default` mirrors the baseline every harness
 /// gets without opting in: no guard, bootstrap/stage-name allowed unstaged.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

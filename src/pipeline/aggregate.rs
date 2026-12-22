@@ -300,6 +300,11 @@ pub fn aggregate(
     let adapter = conditions.harness.map(adapter_for);
     let mut missing_gradings = 0usize;
     let mut warnings: Vec<String> = Vec::new();
+    let mut validity_warnings = Vec::new();
+    let capture_expectations = fs::read(iteration_dir.join("dispatch.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|dispatch| dispatch["capture_capabilities"].is_object());
     let mut token_sources: HashSet<String> = HashSet::new();
     let mut duration_sources: HashSet<String> = HashSet::new();
     let mut assertion_counts = AssertionRollup::default();
@@ -326,6 +331,16 @@ pub fn aggregate(
         for cond in &condition_names {
             let cond_dir = layout::cell_dir(iteration_dir, eval_id, cond);
             for slot in run_slots(&cond_dir) {
+                if capture_expectations {
+                    let identity = crate::core::capture_attempt::CaptureTask::new(
+                        eval_id,
+                        cond,
+                        slot.run_index,
+                    );
+                    validity_warnings.extend(super::record_runs::capabilities::slot_warnings(
+                        &slot.dir, &identity,
+                    ));
+                }
                 let grading_path = slot.dir.join("grading.json");
                 let timing_path = slot.dir.join("timing.json");
                 let diff_scope_path = slot.dir.join("diff-scope.json");
@@ -561,7 +576,6 @@ pub fn aggregate(
         total_tokens: round(sa.total_tokens.mean - sb.total_tokens.mean, 0),
     };
 
-    let mut validity_warnings: Vec<String> = Vec::new();
     warn_for_mixed_metric_sources("total_tokens", &token_sources, &mut validity_warnings);
     warn_for_mixed_metric_sources("duration_ms", &duration_sources, &mut validity_warnings);
     let (n_a, n_b) = (by_condition[a].graded_runs, by_condition[b].graded_runs);

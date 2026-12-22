@@ -262,6 +262,18 @@ pub struct ObservationRound {
     pub round: u32,
     /// A missing kind has unknown coverage.
     pub coverage: BTreeMap<ObservationKind, SignalCoverage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch_control: Option<SwitchControl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capability_differences: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchControl {
+    Agent,
+    UserOnly,
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -186,6 +186,8 @@
       "additionalProperties": false,
       "properties": {
         "round": { "type": "integer", "minimum": 1 },
+        "switch_control": { "enum": ["agent", "user_only", "unknown"] },
+        "capability_differences": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
         "coverage": {
           "type": "object",
           "propertyNames": { "$ref": "#/definitions/observationKind" },

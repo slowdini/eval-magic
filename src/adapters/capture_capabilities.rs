@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+pub use crate::core::SwitchControl as SubjectSwitch;
 use crate::core::{ObservationKind, SessionMode};
 
 use super::descriptor::layers::Layer;
@@ -38,13 +39,13 @@ static BUILT_INS: LazyLock<BTreeMap<String, HarnessDescriptor>> = LazyLock::new(
         .collect()
 });
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CaptureCapabilities {
     initial: LaunchCapabilities,
     resume: LaunchCapabilities,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchCapabilities {
     pub runner_modes: Vec<SessionMode>,
     pub delivery: PromptDelivery,
@@ -55,7 +56,7 @@ pub struct LaunchCapabilities {
     pub plan_artifact: SignalCapability,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PromptDelivery {
     File,
@@ -64,15 +65,7 @@ pub enum PromptDelivery {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SubjectSwitch {
-    Agent,
-    UserOnly,
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LaunchProfile {
     BuiltIn,
@@ -84,14 +77,14 @@ pub enum LaunchProfile {
 
 /// Version-scoped expectations for a fresh Claude session. Compare only with
 /// inventory local to the inspected launch and round.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaudeRosterExpectation {
-    pub observed_version: &'static str,
+    pub observed_version: String,
     pub enter_plan_mode_offered: bool,
-    pub excluded_tools: &'static [&'static str],
+    pub excluded_tools: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CaptureSupport {
     Direct,
@@ -100,11 +93,13 @@ pub enum CaptureSupport {
     Unknown,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignalCapability {
     pub support: CaptureSupport,
     pub source: String,
-    pub conditions: &'static str,
+    pub conditions: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub transcript: bool,
 }
 
 impl SignalCapability {
@@ -112,13 +107,18 @@ impl SignalCapability {
         Self {
             support,
             source: source.into(),
-            conditions,
+            conditions: conditions.into(),
+            transcript: false,
         }
     }
 }
 
 impl CaptureCapabilities {
     pub fn resolve(info: &HarnessInfo) -> Self {
+        Self::resolve_effective(info, info.descriptor)
+    }
+
+    pub(crate) fn resolve_effective(info: &HarnessInfo, descriptor: &HarnessDescriptor) -> Self {
         let baseline = info
             .sources
             .iter()
@@ -126,8 +126,8 @@ impl CaptureCapabilities {
             .then(|| BUILT_INS.get(info.label))
             .flatten();
         Self {
-            initial: LaunchCapabilities::resolve(info.descriptor, baseline, false),
-            resume: LaunchCapabilities::resolve(info.descriptor, baseline, true),
+            initial: LaunchCapabilities::resolve(descriptor, baseline, false),
+            resume: LaunchCapabilities::resolve(descriptor, baseline, true),
         }
     }
 
@@ -173,9 +173,9 @@ impl LaunchCapabilities {
                 _ => None,
             };
             excluded_tools.map(|excluded_tools| ClaudeRosterExpectation {
-                observed_version: "2.1.346",
+                observed_version: "2.1.346".into(),
                 enter_plan_mode_offered: profile == LaunchProfile::ClaudeStdioPermission,
-                excluded_tools,
+                excluded_tools: excluded_tools.iter().map(|&name| name.to_owned()).collect(),
             })
         } else {
             None
@@ -189,15 +189,21 @@ impl LaunchCapabilities {
         } else {
             Vec::new()
         };
-        let subject_switch = if claude_roster.is_some_and(|roster| roster.enter_plan_mode_offered) {
+        let subject_switch = if claude_roster
+            .as_ref()
+            .is_some_and(|roster| roster.enter_plan_mode_offered)
+        {
             SubjectSwitch::Agent
         } else {
             SubjectSwitch::Unknown
         };
         let reader = descriptor.transcript.as_ref();
-        let support = reader
-            .map(TranscriptSection::observation_support)
-            .unwrap_or_default();
+        let support = descriptor.observation_support();
+        let claude_drafts = support.kinds.contains(&ObservationKind::PlanDraft)
+            && support
+                .owners
+                .get(&ObservationKind::PlanDraft)
+                .is_some_and(|owner| owner == "claude-stream-json");
         let summary = SummaryEvidence::resolve(reader);
         let signals = ObservationKind::ALL
             .iter()
@@ -208,24 +214,47 @@ impl LaunchCapabilities {
                         "descriptor",
                         "no launch for this phase",
                     )
+                } else if matches!(
+                    kind,
+                    ObservationKind::PlanDraft | ObservationKind::PlanRevision
+                ) && !support.kinds.contains(&kind)
+                    && support
+                        .owners
+                        .get(&kind)
+                        .is_some_and(|owner| owner == "claude-stream-json")
+                {
+                    SignalCapability::new(
+                        CaptureSupport::Unavailable,
+                        "claude-stream-json",
+                        "requires a declared plan-file root",
+                    )
                 } else if support.kinds.contains(&kind) {
                     let source = support
                         .owners
                         .get(&kind)
                         .map(String::as_str)
                         .unwrap_or_else(|| summary.source(kind).unwrap_or("transcript"));
-                    SignalCapability::new(
-                        CaptureSupport::Direct,
-                        source,
-                        native_conditions(kind, summary.flat_tools),
-                    )
+                    SignalCapability {
+                        transcript: true,
+                        ..SignalCapability::new(
+                            CaptureSupport::Direct,
+                            source,
+                            native_conditions(kind, source, summary.flat_tools),
+                        )
+                    }
                 } else {
                     fallback_signal(kind, &summary, plan_mode, resumed)
                 };
                 (kind, row)
             })
             .collect();
-        let plan_artifact = if plan_mode {
+        let plan_artifact = if available && claude_drafts {
+            SignalCapability::new(
+                CaptureSupport::Direct,
+                "runner plan record",
+                "outputs/plan.md for an accepted plan or an attributable verified draft",
+            )
+        } else if plan_mode {
             SignalCapability::new(
                 CaptureSupport::Direct,
                 "runner plan record",
@@ -347,9 +376,12 @@ pub(crate) fn serialized_name(value: impl Serialize) -> String {
     }
 }
 
-fn native_conditions(kind: ObservationKind, flat_tools: bool) -> &'static str {
+fn native_conditions(kind: ObservationKind, source: &str, flat_tools: bool) -> &'static str {
     use ObservationKind::*;
     match kind {
+        ToolCall | ToolResult if source == "codex-items" => {
+            "requires a matched native item start and completion for a known interval"
+        }
         ToolCall if flat_tools => {
             "locates the combined tool item where call start order is unknown"
         }
@@ -360,6 +392,9 @@ fn native_conditions(kind: ObservationKind, flat_tools: bool) -> &'static str {
         TransitionOutcome => "requires an explicit outcome linked to the attempt",
         ModeChange => "requires an observed mode change and correlation to attribute it",
         Question => "requires a structured question record",
+        PlanDraft | PlanRevision if source == "claude-stream-json" => {
+            "requires a verified write or revision under the declared plan-file root"
+        }
         ProjectChange => "requires a matching edit record with outcome and source position",
         TurnEnd => "requires a recognized terminal record",
         _ => "requires matching structured records",
@@ -454,7 +489,13 @@ cd <eval-root> && exec claude -p --setting-sources project,local --input-format 
         let initial = stock.for_phase(false);
         let resume = stock.for_phase(true);
         assert_eq!(initial.subject_switch, SubjectSwitch::Unknown);
-        assert!(!initial.claude_roster.unwrap().enter_plan_mode_offered);
+        assert!(
+            !initial
+                .claude_roster
+                .as_ref()
+                .unwrap()
+                .enter_plan_mode_offered
+        );
         assert!(resume.claude_roster.is_none());
         assert_eq!(
             initial.signals[&TransitionAttempt].support,
@@ -478,7 +519,7 @@ cd <eval-root> && exec claude -p --setting-sources project,local --input-format 
         let opted_in = verified.for_phase(false);
         assert_eq!(opted_in.delivery, PromptDelivery::ClaudeStreamJson);
         assert_eq!(opted_in.subject_switch, SubjectSwitch::Agent);
-        let roster = opted_in.claude_roster.unwrap();
+        let roster = opted_in.claude_roster.as_ref().unwrap();
         assert!(roster.enter_plan_mode_offered);
         assert_eq!(
             roster.excluded_tools,

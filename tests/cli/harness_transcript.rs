@@ -162,7 +162,14 @@ outcome = "turn.status"
     assert_eq!(events[3]["turn_id"], "7");
 
     let judge = read(&path.with_file_name("judge-run.json"));
-    assert_eq!(judge["observations"]["rounds"], observations["rounds"]);
+    assert_eq!(
+        observations["rounds"][0]["capability_differences"],
+        serde_json::json!(["initial_mode expected act, observed plan (transcript line 1)"])
+    );
+    assert_eq!(
+        judge["observations"]["rounds"],
+        serde_json::json!([{ "round": 1, "coverage": observations["rounds"][0]["coverage"] }])
+    );
     assert_eq!(judge["observations"]["events"][1]["mode"], "plan");
 }
 

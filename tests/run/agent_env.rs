@@ -116,6 +116,11 @@ fn agent_env_flag_overrides_the_claude_code_claudeai_default() {
     assert_eq!(fs::read_to_string(&record).unwrap(), "true");
     let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
     assert_eq!(dispatch["agent_env"]["ENABLE_CLAUDEAI_MCP_SERVERS"], "true");
+    assert_eq!(
+        dispatch["capture_capabilities"]["initial"]["profile"],
+        "unverified-override"
+    );
+    assert!(dispatch["capture_capabilities"]["initial"]["claude_roster"].is_null());
 }
 
 #[test]

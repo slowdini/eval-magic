@@ -208,7 +208,7 @@ fn run_capabilities(name: &str) -> anyhow::Result<()> {
                 .join(", ")
         };
         let delivery = serialized_name(launch.delivery);
-        let control = serialized_name(launch.subject_switch);
+        let control = serialized_name(launch.subject_switch).replace('_', "-");
         let override_note = if launch.profile == LaunchProfile::UnverifiedOverride {
             "  unverified launch override"
         } else {
@@ -217,7 +217,7 @@ fn run_capabilities(name: &str) -> anyhow::Result<()> {
         println!(
             "\n{phase}  runner={modes}  delivery={delivery}  subject switch={control}{override_note}"
         );
-        if let Some(roster) = launch.claude_roster {
+        if let Some(roster) = &launch.claude_roster {
             let presence = if roster.enter_plan_mode_offered {
                 "offered"
             } else {

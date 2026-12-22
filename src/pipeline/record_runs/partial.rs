@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::adapters::HarnessAdapter;
+use crate::adapters::capture_capabilities::CaptureCapabilities;
 use crate::core::capture_attempt::{CaptureAttempt, CaptureTask, PARTIAL_OBSERVATIONS_FILE};
 use crate::core::fs::{checked_path, write_json_atomic};
 use crate::core::{
@@ -15,7 +16,7 @@ use crate::validation::{SchemaName, validate_against_schema};
 
 use super::conversation::evidence_for_partial;
 use super::prompt_read::{prompt_read_failed, prompt_sentinel};
-use super::{DispatchTask, RecordRunsResult, fs};
+use super::{DispatchTask, RecordRunsResult, capabilities, fs};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -191,6 +192,7 @@ pub(super) struct PartialCapture<'a> {
     pub attempt: Option<&'a CaptureAttempt>,
     pub reader: Option<&'a ObservationReaderInfo>,
     pub overwrite: bool,
+    pub expected: Option<&'a CaptureCapabilities>,
 }
 
 impl PartialCapture<'_> {
@@ -219,7 +221,7 @@ impl PartialCapture<'_> {
             return Ok(());
         }
         let path = self.cell.join(PARTIAL_OBSERVATIONS_FILE);
-        let evidence = evidence_for_partial(adapter, task, attempt);
+        let mut evidence = evidence_for_partial(adapter, task, attempt);
         if evidence.summary.as_ref().is_some_and(|summary| {
             prompt_read_failed(
                 summary,
@@ -234,6 +236,12 @@ impl PartialCapture<'_> {
             tally.partial_observations += 1;
             return Ok(());
         }
+        let abort_warnings = capabilities::annotate(
+            self.expected,
+            &mut evidence.observations,
+            &adapter.observation_support(),
+            &attempt.task,
+        );
         let mut observed = evidence.observations.with_reader(reader.clone());
         observed.attempt_id = Some(attempt.attempt_id.clone());
         observed.final_message_round = None;
@@ -248,6 +256,11 @@ impl PartialCapture<'_> {
             if self.overwrite {
                 remove_current_partial(self.cell, attempt)?;
             }
+            if CaptureAttempt::read(self.cell)?
+                .is_some_and(|current| current.attempt_id == attempt.attempt_id)
+            {
+                tally.warnings.extend(abort_warnings);
+            }
             return Ok(());
         }
         validate_against_schema::<PartialObservations>(
@@ -259,6 +272,9 @@ impl PartialCapture<'_> {
             .is_some_and(|current| current.attempt_id == attempt.attempt_id)
         {
             write_json_atomic(&path, &partial)?;
+            tally
+                .warnings
+                .extend(capabilities::warnings(&partial.task, &partial.observations));
             tally.partial_observations += 1;
         }
         Ok(())
