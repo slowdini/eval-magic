@@ -31,6 +31,7 @@ const POSITIONABLE: [ObservationKind; 3] = [AssistantMessage, ToolCall, ToolResu
 pub(crate) fn support() -> ObservationSupport {
     ObservationSupport {
         kinds: POSITIONABLE.into(),
+        action_reader: Some(crate::adapters::capabilities::ObservationReader::ClaudeStreamJson),
         requires_terminal: true,
         ..ObservationSupport::default()
     }

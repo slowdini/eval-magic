@@ -177,16 +177,16 @@ Any other `check` value passes validation but fails at grading as an unsupported
 - `completion_claim`: a match must come before the final assistant message. A message match in a
   one-shot run therefore has to be an earlier message, not the final one. With no conversation
   record, this limit does not apply.
-- `first_write`: a match must come before the first write. A write is a call to a write or patch
-  tool, or a shell call whose command writes a file (see "Writes:"). It passes when the run makes
-  no recognized write. Write, patch, and shell tools are classified with the running harness's own
-  tool vocabulary.
+- `first_write`: a match must come before the first recognized write attempt. The anchor is a
+  call to a write or patch tool, or a shell call with recognized write syntax (see "Writes:").
+  A refused call can anchor this bound. It passes when the run has no recognized write attempt.
+  The run's own tool vocabulary determines the roles. See `eval-magic docs conversations` for
+  the separate record of observed effects.
 
 `must_follow` values:
 
-- `last_write`: a match must come at or after the last write, so a check can require that tests were
-  rerun once the code stopped changing. A write is the same call to a write or patch tool, or shell
-  call that writes a file, as for `first_write` (see "Writes:"). The comparison is inclusive: a
+- `last_write`: a match must come at or after the last recognized write attempt. It uses the
+  same kinds of calls as `first_write` (see "Writes:"). The comparison is inclusive: a
   single shell call that both writes and matches counts as following its own write, as in
   `sed -i s/a/b/ f.rs && cargo test` or `cargo test 2>&1 | tee run.log`. The `first_write` bound is
   strict, so the same call is not before its own write. A run with no recognized write has no last

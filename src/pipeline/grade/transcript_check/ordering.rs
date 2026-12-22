@@ -11,8 +11,8 @@ use crate::core::{
     AssertionResult, AssertionTranscriptCheck, ConversationEvent, ConversationRecord, MustFollow,
     MustPrecede, ToolInvocation,
 };
-use crate::sandbox::policy::apply_patch_paths;
-use crate::sandbox::{command_arg, path_arg, shell_writes};
+use crate::sandbox::policy::tool_write_paths;
+use crate::sandbox::{command_arg, shell_writes};
 
 /// What a tool call writes, as the transcript spells it; `None` when it is not a write.
 ///
@@ -23,15 +23,12 @@ pub(super) fn write_targets(
     args: Option<&Value>,
     naming: &ToolNaming<'_>,
 ) -> Option<Vec<String>> {
-    match naming.role_of(name)? {
-        ToolRole::Write => {
-            let direct = args.and_then(path_arg).map(str::to_string);
-            Some(match direct {
-                Some(path) => vec![path],
-                None => args.map(apply_patch_paths).unwrap_or_default(),
-            })
-        }
-        ToolRole::Patch => Some(args.map(apply_patch_paths).unwrap_or_default()),
+    let role = naming.role_of(name)?;
+    match role {
+        ToolRole::Write | ToolRole::Patch => Some(
+            args.map(|args| tool_write_paths(role, args))
+                .unwrap_or_default(),
+        ),
         ToolRole::Shell => {
             let writes = shell_writes(args.and_then(command_arg)?);
             (!writes.is_empty())

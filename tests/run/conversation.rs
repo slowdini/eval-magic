@@ -10,6 +10,7 @@ use std::path::Path;
 mod dispatch;
 mod observer;
 mod partial;
+mod project_effects;
 mod responder;
 mod responder_guards;
 mod timing;

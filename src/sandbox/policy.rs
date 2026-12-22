@@ -126,6 +126,16 @@ pub fn apply_patch_paths(args: &Value) -> Vec<String> {
     out
 }
 
+/// Argument targets shared by transcript ordering and project-effect classification.
+pub(crate) fn tool_write_paths(role: crate::adapters::ToolRole, args: &Value) -> Vec<String> {
+    if role == crate::adapters::ToolRole::Write
+        && let Some(path) = path_arg(args)
+    {
+        return vec![path.to_owned()];
+    }
+    apply_patch_paths(args)
+}
+
 fn collect_file_values(value: &Value, out: &mut Vec<String>) {
     match value {
         Value::String(path) => out.push(path.to_string()),

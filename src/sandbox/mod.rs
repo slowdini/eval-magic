@@ -47,7 +47,8 @@ pub(crate) use policy::{lexically_absolute, resolve_path};
 pub(crate) use shell_targets::{
     command_reads_literal_path, command_reads_staged_path, literal_words,
 };
-pub use shell_writes::{ShellWrite, shell_writes};
+pub(crate) use shell_writes::scalar_shell_targets;
+pub use shell_writes::{ShellWrite, shell_writes, shell_writes_at};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

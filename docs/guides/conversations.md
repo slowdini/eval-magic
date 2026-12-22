@@ -206,6 +206,29 @@ On the observed `codex exec --json` path, request wording is available as assist
 suites that explicitly accept text. Typed questions, acknowledgments, user replies, waits,
 and native mode transitions have unsupported coverage. A `plan_update` item is a checklist.
 
+### Project effects
+
+The Claude and Codex action readers can record `project_change` observations from native write
+outcomes and resolved targets. The tool call still records the attempt. A successful edit and a
+later revert are separate effects, even when the final diff is empty. A verified plan-file edit
+has `plan` scope. A write with a resolved destination outside the task root has `other` scope.
+Path scope follows the recorded path spelling and working directory.
+
+For an effect inferred from a tool result, the event's position is the result location. Look up
+its `call_id` in the same round and transcript to find the unique tool call that starts the
+interval. For example, a call at line 4 and its result at line 8 bound the effect to those lines.
+A decision at line 6 can fall on either side of the edit. A completion without a matching call
+leaves the start unknown, and observations tied to the same position have no strict ordering.
+Directly mapped effects can report their own position.
+
+A recognized, unconditional shell write such as `printf x > src/a.txt` can confirm a project
+effect when the action ran successfully and its working directory resolves the target. A zero exit
+from `if test -f flag; then printf x > src/a.txt; fi` leaves the write uncertain. Opaque commands,
+unresolved paths, and failures that may have changed files leave gaps in project-change coverage.
+An explicit denial before execution establishes that action had no effect. Read-only actions and
+waits may occur within a fully covered interval. Check the round's coverage before inferring
+anything from an empty list of effects.
+
 ## Interrupted attempts
 
 Dispatch records a private `capture-attempt.json` beside each cell's run record. It names the

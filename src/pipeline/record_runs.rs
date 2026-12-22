@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::adapters::capture_capabilities::CaptureCapabilities;
-use crate::adapters::{TranscriptSummary, adapter_for};
+use crate::adapters::{TranscriptSummary, adapter_for, descriptor::HarnessDescriptor};
 use crate::core::capture_attempt::{CaptureAttempt, CaptureTask};
 use crate::core::fs::{write_json, write_json_atomic};
 use crate::core::{
@@ -52,6 +52,7 @@ pub(crate) mod capabilities;
 mod conversation;
 mod observations;
 pub(crate) mod partial;
+mod project_effects;
 mod prompt_read;
 
 use partial::{PartialCapture, retained_run};
@@ -62,6 +63,7 @@ pub use partial::{PartialObservations, PartialReason, SelectedObservations, sele
 struct DispatchFile {
     tasks: Option<Vec<DispatchTask>>,
     capture_capabilities: Option<CaptureCapabilities>,
+    harness_descriptor: Option<serde_json::Value>,
 }
 
 /// The subset of a dispatch task record-runs consumes. `dispatch.json` carries
@@ -289,6 +291,9 @@ pub fn record_runs(
     }
     let dispatch: DispatchFile = serde_json::from_str(&fs::read_to_string(&dispatch_path)?)?;
     let tasks = dispatch.tasks.unwrap_or_default();
+    let frozen = dispatch
+        .harness_descriptor
+        .and_then(|value| serde_json::from_value::<HarnessDescriptor>(value).ok());
 
     let mut result = RecordRunsResult::default();
     let adapter = adapter_for(harness);
@@ -321,6 +326,7 @@ pub fn record_runs(
             reader: observation_reader.as_ref(),
             overwrite,
             expected: dispatch.capture_capabilities.as_ref(),
+            frozen: frozen.as_ref(),
         };
         let completion = conversation::for_task(task)?;
         let bound = attempt.as_ref().is_none_or(|attempt| {
@@ -334,8 +340,13 @@ pub fn record_runs(
             partial.record(adapter, task, PartialReason::MissingCompletion, &mut result)?;
             continue;
         };
-        let mut evidence =
-            conversation::evidence_for_task(adapter, task, &completion, attempt.as_ref());
+        let mut evidence = conversation::evidence_for_task(
+            adapter,
+            task,
+            &completion,
+            attempt.as_ref(),
+            partial.frozen,
+        );
         let summary = evidence.summary.as_ref();
         if summary.is_none() || !evidence.transcripts_complete {
             result.missing_transcript += 1;

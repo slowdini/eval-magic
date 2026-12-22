@@ -687,7 +687,7 @@ fn runner_shapes_keep_legacy_order_and_controls() {
         let run = read_run(&iter, task.eval_id, task.condition);
         let round_count = if task.eval_id == "one-shot" { 1 } else { 2 };
         let completion = for_task(&dispatch_task).unwrap().unwrap();
-        let fallback = evidence_for_task(&unmapped, &dispatch_task, &completion, None);
+        let fallback = evidence_for_task(&unmapped, &dispatch_task, &completion, None, None);
         let fallback_events = serde_json::to_value(&fallback.observations.events).unwrap();
         let fallback_coverage = serde_json::to_value(&fallback.observations.rounds).unwrap();
         assert_eq!(run.conversation.as_ref().unwrap(), &fallback.conversation);

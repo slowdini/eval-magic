@@ -205,6 +205,7 @@ impl LaunchCapabilities {
                 .get(&ObservationKind::PlanDraft)
                 .is_some_and(|owner| owner == "claude-stream-json");
         let summary = SummaryEvidence::resolve(reader);
+        let effect_reader = support.project_action_reader(&descriptor.tools.vocabulary());
         let signals = ObservationKind::ALL
             .iter()
             .map(|&kind| {
@@ -233,6 +234,11 @@ impl LaunchCapabilities {
                         .owners
                         .get(&kind)
                         .map(String::as_str)
+                        .or_else(|| {
+                            effect_reader
+                                .filter(|_| kind == ObservationKind::ProjectChange)
+                                .map(|reader| reader.name())
+                        })
                         .unwrap_or_else(|| summary.source(kind).unwrap_or("transcript"));
                     SignalCapability {
                         transcript: true,
@@ -277,6 +283,16 @@ impl LaunchCapabilities {
             plan_artifact,
         }
     }
+}
+
+/// A frozen stock Codex launch sets the native patch tool's working directory.
+pub(crate) fn codex_patch_uses_task_root(descriptor: &HarnessDescriptor, resumed: bool) -> bool {
+    let baseline = &BUILT_INS["codex"];
+    let phase = phase_template(descriptor, resumed);
+    descriptor.label == baseline.label
+        && phase.0.is_some()
+        && phase == phase_template(baseline, resumed)
+        && descriptor.dispatch.env == baseline.dispatch.env
 }
 
 fn phase_template(descriptor: &HarnessDescriptor, resumed: bool) -> (Option<&str>, PromptDelivery) {
@@ -394,6 +410,9 @@ fn native_conditions(kind: ObservationKind, source: &str, flat_tools: bool) -> &
         Question => "requires a structured question record",
         PlanDraft | PlanRevision if source == "claude-stream-json" => {
             "requires a verified write or revision under the declared plan-file root"
+        }
+        ProjectChange if matches!(source, "codex-items" | "claude-stream-json") => {
+            "requires attributable actions, resolved targets and verified outcomes"
         }
         ProjectChange => "requires a matching edit record with outcome and source position",
         TurnEnd => "requires a recognized terminal record",

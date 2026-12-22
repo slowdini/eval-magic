@@ -16,7 +16,7 @@ use crate::validation::{SchemaName, validate_against_schema};
 
 use super::conversation::evidence_for_partial;
 use super::prompt_read::{prompt_read_failed, prompt_sentinel};
-use super::{DispatchTask, RecordRunsResult, capabilities, fs};
+use super::{DispatchTask, HarnessDescriptor, RecordRunsResult, capabilities, fs};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -193,6 +193,7 @@ pub(super) struct PartialCapture<'a> {
     pub reader: Option<&'a ObservationReaderInfo>,
     pub overwrite: bool,
     pub expected: Option<&'a CaptureCapabilities>,
+    pub frozen: Option<&'a HarnessDescriptor>,
 }
 
 impl PartialCapture<'_> {
@@ -221,7 +222,7 @@ impl PartialCapture<'_> {
             return Ok(());
         }
         let path = self.cell.join(PARTIAL_OBSERVATIONS_FILE);
-        let mut evidence = evidence_for_partial(adapter, task, attempt);
+        let mut evidence = evidence_for_partial(adapter, task, attempt, self.frozen);
         if evidence.summary.as_ref().is_some_and(|summary| {
             prompt_read_failed(
                 summary,
