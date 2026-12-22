@@ -1,10 +1,14 @@
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
 use crate::adapters::capabilities::TranscriptParser;
-use crate::adapters::extract::ExtractSpec;
+use crate::adapters::extract::{ExtractSpec, ObservationMapping};
+use crate::adapters::observations::{
+    LocatedObservation, ObservationSupport, PositionedInput, RoundObservations,
+};
 use crate::adapters::{PermissionDenial, SessionSurface, TranscriptSummary};
-use crate::core::ToolInvocation;
+use crate::core::{ObservationKind, ObservationOutcome, ToolInvocation};
 use serde::{Deserialize, Serialize};
 
 use super::{default_true, is_true};
@@ -31,7 +35,7 @@ pub struct TranscriptSection {
     pub events_filename: String,
     /// Named primary-summary parser — for streams that need stitching (keyed
     /// joins, content coercion). It cannot coexist with summary extract fields,
-    /// but may coexist with an auxiliary session-surface mapping.
+    /// but may coexist with auxiliary session-surface and observation mappings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parser: Option<TranscriptParser>,
     /// Optional named parser for permission-denial evidence. When absent, a
@@ -39,7 +43,7 @@ pub struct TranscriptSection {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permission_denials_parser: Option<TranscriptParser>,
     /// Declarative extractors by normalized output. Summary fields are the
-    /// alternative primary tier; session surface is auxiliary.
+    /// alternative primary tier; session surface and observations are auxiliary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extract: Option<ExtractSpec>,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
@@ -64,21 +68,127 @@ pub struct TranscriptSection {
 }
 
 impl TranscriptSection {
-    /// The selected primary format can contribute passive positions.
-    pub(crate) fn observation_support(&self) -> crate::adapters::observations::ObservationSupport {
-        self.parser
-            .map(TranscriptParser::observation_support)
+    fn observation_mappings(&self) -> &[ObservationMapping] {
+        self.extract
+            .as_ref()
+            .and_then(|extract| extract.observations.as_deref())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn observation_owners(&self) -> Result<BTreeMap<ObservationKind, String>, String> {
+        let mut owners = BTreeMap::new();
+        for (index, mapping) in self.observation_mappings().iter().enumerate() {
+            let path = format!("transcript.extract.observations[{index}]");
+            mapping.validate().map_err(|err| format!("{path}: {err}"))?;
+            if let Some(first) = owners.insert(mapping.kind, path.clone()) {
+                return Err(format!(
+                    "{path}: {} already owned by {first}",
+                    mapping.kind_name()
+                ));
+            }
+        }
+        Ok(owners)
+    }
+
+    pub(crate) fn observation_support(&self) -> ObservationSupport {
+        use ObservationKind::{AssistantMessage, ToolCall, ToolResult, TurnEnd};
+        let mut support = self
+            .parser
+            .map(TranscriptParser::observation_support)
+            .unwrap_or_default();
+        if let Ok(owners) = self.observation_owners()
+            && !owners.is_empty()
+        {
+            support.requires_terminal |= owners.contains_key(&TurnEnd);
+            support.kinds.extend(owners.into_keys());
+            if let (None, Some(extract)) = (self.parser, &self.extract) {
+                if extract.assistant_messages.is_some() {
+                    support.kinds.insert(AssistantMessage);
+                }
+                if let Some(tools) = &extract.tools {
+                    support.kinds.insert(ToolCall);
+                    if !tools.result_coalesce.is_empty() {
+                        support.kinds.insert(ToolResult);
+                    }
+                }
+            }
+        }
+        support
     }
 
     pub(crate) fn read_observations(
         &self,
-        input: &crate::adapters::observations::PositionedInput,
+        input: &PositionedInput,
         round: u32,
-    ) -> crate::adapters::observations::RoundObservations {
-        self.parser
+    ) -> RoundObservations {
+        let mut output = self
+            .parser
             .map(|parser| parser.read_observations(input, round))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let mappings = self.observation_mappings();
+        if mappings.is_empty() {
+            return output;
+        }
+        let declarative_primary = self.extract.as_ref().filter(|_| self.parser.is_none());
+
+        let mut summary_index = 0;
+        let mut mapped_terminal = None;
+        for record in &input.records {
+            let value = serde_json::Value::Object(record.object.clone());
+            if let Some(extract) = declarative_primary {
+                extract.primary_positions(
+                    &value,
+                    round,
+                    record.line,
+                    &mut summary_index,
+                    &mut output,
+                );
+            }
+            for mapping in mappings {
+                let is_terminal = mapping.kind == ObservationKind::TurnEnd;
+                match mapping.read(&value, round, record.line) {
+                    Ok(Some(event)) => {
+                        if is_terminal {
+                            mapped_terminal = matches!(
+                                event.outcome,
+                                Some(ObservationOutcome::Completed | ObservationOutcome::Succeeded)
+                            )
+                            .then_some(record.line);
+                        }
+                        output.events.push(LocatedObservation {
+                            event,
+                            summary_index: None,
+                        });
+                    }
+                    Ok(None) => {}
+                    Err(gap) => {
+                        if is_terminal {
+                            mapped_terminal = None;
+                        }
+                        output.add_gap(mapping.kind, gap);
+                    }
+                }
+            }
+        }
+        if self.parser.is_some() {
+            output.events.sort_by_key(|item| item.event.line);
+        }
+        if mappings
+            .iter()
+            .any(|mapping| mapping.kind == ObservationKind::TurnEnd)
+        {
+            let primary_complete = self.parser.is_none_or(|parser| {
+                !parser.observation_support().requires_terminal || output.terminal_seen
+            });
+            output.terminal_seen = primary_complete
+                && mapped_terminal.is_some_and(|line| {
+                    output
+                        .events
+                        .last()
+                        .is_none_or(|item| item.event.line <= Some(line))
+                });
+        }
+        output
     }
 
     /// Parse the events file into ordered tool invocations, through whichever

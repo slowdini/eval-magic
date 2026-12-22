@@ -150,6 +150,12 @@ Ordering within a round requires comparable positions. Array indices and convers
 ordinals alone cannot establish precedence. `final_message_round` identifies the actual round
 that supplied `final_message`, including a recovered answer from an earlier round.
 
+When a descriptor opts in to flat observation mappings, its declarative summary reader locates
+assistant messages and tool items at their physical lines. The tool item locates a coalesced
+result when present. The tool call's order remains
+unknown because the item alone does not identify when the call began. For descriptor-defined
+mode, interaction, and turn observations, see `eval-magic docs byoh`.
+
 Claude tool results need an unambiguous call within the same session and round. Ambiguous
 results keep their physical positions with unknown outcomes. Missing results leave a coverage
 gap. A successful terminal result can bound coverage, and an interrupted or errored stream

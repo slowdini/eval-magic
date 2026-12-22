@@ -19,7 +19,8 @@ pub(crate) enum HarnessCommands {
     /// and every optional table present as a commented-out, inline-explained
     /// example; and `.eval-magic/harnesses/<name>-notes.md`, the
     /// verification-record skeleton where each filled-in value's source is
-    /// recorded. The scaffold is lint-clean exactly as written — `harness
+    /// recorded. Transcript examples include optional flat observation mappings.
+    /// The scaffold is lint-clean exactly as written — `harness
     /// lint` passes before a single field is filled in, and the file registers
     /// `<name>` as a baseline harness immediately. Values must be verified
     /// against the harness's own documentation or observed output, never
@@ -79,7 +80,9 @@ pub(crate) enum HarnessCommands {
     /// runs fall back to the detect-stray-writes audit), and the cross-field
     /// invariants — merged onto the registered harness with the same `label`
     /// when one exists, so a partial override is checked against its real merge
-    /// target. A name target re-lints every discovered layer file strictly,
+    /// target. Observation mappings must accompany a primary transcript reader.
+    /// Lint checks required selectors, dotted paths, and unique kinds after
+    /// merging. A name target re-lints every discovered layer file strictly,
     /// preserving each source's actual layer and surfacing descriptors that
     /// registry initialization skipped with a warning. Exits non-zero when any
     /// check fails.

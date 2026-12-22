@@ -92,7 +92,7 @@
       "type": "object",
       "required": ["events_filename"],
       "additionalProperties": false,
-      "description": "Transcript ingest: the events file the CLI dispatch captures, one primary summary reader, and optional composable denial/session-surface readers. The primary summary is either `parser` (a named code capability for streams that need stitching) or summary outputs under `extract` (the declarative tier for flat event streams). A parser may coexist with an extract containing only `session_surface`; `permission_denials_parser` may accompany either tier. These composition rules are Rust loader invariants.",
+      "description": "Transcript ingest: the events file the CLI dispatch captures, one primary summary reader, and optional composable denial, session-surface, and observation readers. The primary summary is either `parser` (a named code capability for streams that need stitching) or summary outputs under `extract` (the declarative tier for flat event streams). A parser may coexist with an extract containing only auxiliary session-surface or observation mappings; `permission_denials_parser` may accompany either tier. These composition rules are Rust loader invariants.",
       "properties": {
         "events_filename": { "type": "string", "minLength": 1 },
         "parser": { "enum": ["antigravity-stream-json", "claude-stream-json", "cline-json", "codex-items", "opencode-events"] },
@@ -103,7 +103,7 @@
         "extract": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Declarative extraction by normalized output: an auxiliary session-surface roster, equality-filtered final/ordered assistant text picks, a native session-id pick, a flat tool-item mapping, a token reduction, and a duration rule. Streams needing keyed cross-event joins or content coercion for their summary are named `parser` capabilities instead. Declare at least one sub-table. A surface-only extract requires a named primary parser. Dotted paths descend nested objects only (keys containing literal dots are unaddressable).",
+          "description": "Declarative extraction by normalized output: an auxiliary session-surface roster and observation mappings, equality-filtered final/ordered assistant text picks, a native session-id pick, a flat tool-item mapping, a token reduction, and a duration rule. Streams needing keyed cross-event joins or content coercion for their summary are named `parser` capabilities instead. Declare at least one output. An auxiliary-only extract requires a named primary parser. Dotted paths descend nested objects only (keys containing literal dots are unaddressable).",
           "properties": {
             "session_surface": {
               "type": "object",
@@ -120,6 +120,33 @@
                 "plugin_name_field": { "type": "string", "minLength": 1, "description": "Dotted path within each plugin object to its namespace/name; required with plugins_field." },
                 "plugin_id_field": { "type": "string", "minLength": 1, "description": "Optional dotted path within each plugin object to its source/runtime identifier." },
                 "plugin_version_field": { "type": "string", "minLength": 1, "description": "Optional dotted path within each plugin object to its version." }
+              }
+            },
+            "observations": {
+              "type": "array",
+              "description": "Auxiliary flat record mappings by observation kind. Each kind may be mapped once after layer merging. Every configured selector must resolve on each matching record.",
+              "items": {
+                "type": "object",
+                "required": ["kind"],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": { "enum": ["initial_mode", "mode_change", "transition_attempt", "transition_outcome", "question", "acknowledgment", "reply", "wait", "plan_draft", "plan_revision", "plan_presented", "plan_approved", "project_change", "turn_end"] },
+                  "where": { "type": "object", "additionalProperties": { "type": "string" } },
+                  "mode": { "type": "string", "minLength": 1 },
+                  "actor": { "type": "string", "minLength": 1 },
+                  "phase": { "type": "string", "minLength": 1 },
+                  "outcome": { "type": "string", "minLength": 1 },
+                  "name": { "type": "string", "minLength": 1 },
+                  "text": { "type": "string", "minLength": 1 },
+                  "scope": { "type": "string", "minLength": 1 },
+                  "timestamp": { "type": "string", "minLength": 1 },
+                  "source_id": { "type": "string", "minLength": 1 },
+                  "session_id": { "type": "string", "minLength": 1 },
+                  "turn_id": { "type": "string", "minLength": 1 },
+                  "call_id": { "type": "string", "minLength": 1 },
+                  "interaction_id": { "type": "string", "minLength": 1 },
+                  "plan_id": { "type": "string", "minLength": 1 }
+                }
               }
             },
             "tools": {

@@ -67,6 +67,15 @@ pub struct RoundObservations {
     pub terminal_seen: bool,
 }
 
+impl RoundObservations {
+    pub(crate) fn add_gap(&mut self, kind: ObservationKind, gap: ObservationGap) {
+        self.gaps
+            .entry(kind)
+            .and_modify(|prior| *prior = prior.earliest(gap))
+            .or_insert(gap);
+    }
+}
+
 pub fn read_positioned_jsonl(path: &Path) -> PositionedInput {
     let missing = ObservationGap {
         reason: CoverageGapReason::Missing,
