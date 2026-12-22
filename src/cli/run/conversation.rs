@@ -366,7 +366,7 @@ fn run_rounds(
         // seeded user message is the whole record. What the transcript holds so
         // far still shows which plan files it wrote.
         if let Ok(summary) = parse_round(adapter, &first_outputs, &events_filename, 1) {
-            record_plan_writes(plan_files, &summary);
+            record_plan_writes(plan_files, &summary, true);
         }
         return write_conversation(
             &conversation_path,
@@ -385,7 +385,7 @@ fn run_rounds(
         );
     }
     let first_summary = parse_round(adapter, &first_outputs, &events_filename, 1)?;
-    record_plan_writes(plan_files, &first_summary);
+    record_plan_writes(plan_files, &first_summary, true);
     let session_id = if needs_resume {
         Some(
             first_summary
@@ -559,15 +559,16 @@ fn run_rounds(
             turn_deadline,
         )?;
         harness_duration = harness_duration.saturating_add(execution.duration);
+        let parsed = parse_round(adapter, &round_outputs, &events_filename, round);
+        if let Ok(summary) = &parsed {
+            let attributable = summary.session_id.is_some() && summary.session_id == session_id;
+            record_plan_writes(plan_files, summary, attributable);
+        }
         if execution.outcome == RoundOutcome::TimedOut {
             timed_out_in_round = Some(round);
-            if let Ok(summary) = parse_round(adapter, &round_outputs, &events_filename, round) {
-                record_plan_writes(plan_files, &summary);
-            }
             break;
         }
-        let summary = parse_round(adapter, &round_outputs, &events_filename, round)?;
-        record_plan_writes(plan_files, &summary);
+        let summary = parsed?;
         if let Some(observed) = summary.session_id.as_deref()
             && Some(observed) != session_id.as_deref()
         {
@@ -623,10 +624,15 @@ struct ResumeTemplates {
     plan: Option<String>,
 }
 
-/// Note the plan files a round's tool calls wrote, when the task tracks them.
-fn record_plan_writes(plan_files: &mut Option<CreatedPlanFiles>, summary: &TranscriptSummary) {
+/// Note the plan targets in a round. Only a round attributed to the task
+/// can support deletion, even when the runner accepts a missing resume ID.
+fn record_plan_writes(
+    plan_files: &mut Option<CreatedPlanFiles>,
+    summary: &TranscriptSummary,
+    attributable: bool,
+) {
     if let Some(plan_files) = plan_files {
-        plan_files.record(summary);
+        plan_files.record(summary, attributable);
     }
 }
 
@@ -937,6 +943,8 @@ mod tests {
     #[test]
     fn final_text_for_round_returns_the_parser_result() {
         let summary = TranscriptSummary {
+            tool_outcomes: Default::default(),
+            tool_result_boundaries: Default::default(),
             tool_invocations: Vec::new(),
             events: Vec::new(),
             session_id: Some("session-1".into()),

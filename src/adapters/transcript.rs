@@ -5,6 +5,7 @@
 //! harness's raw record types.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -153,10 +154,26 @@ pub struct SessionSurface {
     pub mcp_servers: Vec<McpServer>,
 }
 
+/// What the transcript establishes about a tool call's result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolResultOutcome {
+    Succeeded,
+    Failed,
+    Unknown,
+}
+
 /// A transcript boiled down to the artifacts the pipeline needs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptSummary {
     pub tool_invocations: Vec<ToolInvocation>,
+    /// Result evidence keyed by tool invocation ordinal.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tool_outcomes: BTreeMap<u32, ToolResultOutcome>,
+    /// Number of invocations observed when a matching result arrived. The
+    /// original round reader supplies this for detecting overlapping calls.
+    #[serde(skip)]
+    pub tool_result_boundaries: BTreeMap<u32, u32>,
     /// Ordered assistant-message and tool events, for multi-turn gating and
     /// cross-event grading.
     #[serde(default)]
@@ -176,6 +193,15 @@ pub struct TranscriptSummary {
     pub duration_ms: Option<i64>,
     /// Concatenated text blocks of the last assistant message.
     pub final_text: Option<String>,
+}
+
+impl TranscriptSummary {
+    pub fn tool_outcome(&self, ordinal: u32) -> ToolResultOutcome {
+        self.tool_outcomes
+            .get(&ordinal)
+            .copied()
+            .unwrap_or(ToolResultOutcome::Unknown)
+    }
 }
 
 #[cfg(test)]

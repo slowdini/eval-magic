@@ -307,11 +307,11 @@ pub(crate) enum Commands {
     /// and saves the presented plan as `outputs/plan.md`. It then approves the
     /// plan with one fixed message and continues the same session in act mode,
     /// unless the eval declared `plan_mode: "plan_only"`, which stops there
-    /// with the plan as its output. The plan is read from the harness's own
-    /// plan file, else a responder's verdict, else the planning round's final
-    /// message; `conversation.json` records which. When the task ends,
-    /// `dispatch` deletes the plan files the task itself created under the
-    /// harness's plan directory and keeps every file that was there before.
+    /// with the plan as its output. The runner uses a verified plan file, a
+    /// responder's verdict, or the planning round's final message, in that
+    /// order. `conversation.json` records which. At task end, `dispatch`
+    /// removes files under the plan directory when it can verify the task
+    /// created them and confirm their identity and contents.
     ///
     /// Nested Codex sandboxes: if the same generated task command succeeds in
     /// an ordinary terminal with equivalent inputs and configuration, but

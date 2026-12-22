@@ -112,7 +112,7 @@ fn usage_of(event: &ResultEvent) -> Option<UsageTotals> {
 /// Parse the event stream into ordered tool invocations. Reuses the shared
 /// extractor: non-message events deserialize into records the extractor skips.
 pub fn parse_claude_stream_json(path: &Path) -> io::Result<Vec<ToolInvocation>> {
-    Ok(extract_invocations(&read_jsonl::<TranscriptRecord>(path)?))
+    Ok(extract_invocations(&read_jsonl::<TranscriptRecord>(path)?).invocations)
 }
 
 /// Parse the event stream into a full [`TranscriptSummary`]. Final text,
@@ -144,7 +144,8 @@ pub fn parse_claude_stream_json_full(path: &Path) -> io::Result<TranscriptSummar
             .flatten()
             .map(str::to_string)
     });
-    let mut events = extract_events(&records);
+    let evidence = extract_invocations(&records);
+    let mut events = extract_events(&records, &evidence.invocations);
     if let Some(text) = &final_text {
         let last_matches = events.iter().rev().find_map(|event| match event {
             TranscriptEvent::AssistantMessage { text, .. } => Some(text),
@@ -159,7 +160,9 @@ pub fn parse_claude_stream_json_full(path: &Path) -> io::Result<TranscriptSummar
     }
 
     Ok(TranscriptSummary {
-        tool_invocations: extract_invocations(&records),
+        tool_invocations: evidence.invocations,
+        tool_outcomes: evidence.outcomes,
+        tool_result_boundaries: evidence.result_boundaries,
         events,
         session_id,
         total_tokens,

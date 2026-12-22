@@ -504,6 +504,137 @@ fn a_plan_only_eval_removes_the_plan_file_it_created_too() {
     assert_only_the_task_plan_file_is_removed(tmp.path(), &task, plan);
 }
 
+#[test]
+fn plan_only_uses_verified_tool_results_for_artifact_and_cleanup() {
+    let plan = "Plan from the tool call.\n";
+    let closing = "Plan from the closing message.";
+    let evals = ONE_PLAN_EVAL.replace("\"plan_mode\": true", "\"plan_mode\": \"plan_only\"");
+    for (case, tool_result, signal, artifact) in [
+        (
+            "structured denial",
+            Some(json!({"is_error": true, "content": "Permission denied"})),
+            "final_message",
+            closing,
+        ),
+        (
+            "marked denial",
+            Some(json!({"content": "<tool_use_error>Denied</tool_use_error>"})),
+            "final_message",
+            closing,
+        ),
+        ("missing result", None, "final_message", closing),
+        (
+            "omitted success flag",
+            Some(json!({"content": ""})),
+            "plan_file",
+            plan,
+        ),
+    ] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (skill_dir, cwd, rounds) = prepare(tmp.path(), &evals, "claude-code", &[]);
+        seed_operator_plan(tmp.path());
+        let mut events = plan_write_events(plan);
+        events.pop();
+        events.pop();
+        if let Some(mut block) = tool_result {
+            block["type"] = json!("tool_result");
+            block["tool_use_id"] = json!("toolu_1");
+            events.push(json!({"type": "user", "message": {"content": [block]}}));
+        }
+        events.push(result(closing));
+        round(&rounds, "initial", "plan", None, &events);
+        fs::write(rounds.join("initial.planfile"), plan).unwrap();
+
+        dispatch(&skill_dir, &cwd, "claude-code", tmp.path()).success();
+        let (task, conversation) = conversation_of(&cwd);
+        assert_eq!(conversation["status"], "completed", "{case}");
+        assert_eq!(conversation["plan"]["signal"], signal, "{case}");
+        let outputs = Path::new(task["outputs_dir"].as_str().unwrap());
+        assert_eq!(read_str(&outputs.join("plan.md")), artifact, "{case}");
+        let target = tmp.path().join(".claude/plans/pricing-cache.md");
+        if signal == "plan_file" {
+            assert!(!target.exists(), "{case}");
+        } else {
+            assert_eq!(read_str(&target), plan, "{case}");
+        }
+    }
+}
+
+#[test]
+fn overlapping_plan_writes_leave_the_latest_bytes_uncertain() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let evals = ONE_PLAN_EVAL.replace("\"plan_mode\": true", "\"plan_mode\": \"plan_only\"");
+    let (skill_dir, cwd, rounds) = prepare(tmp.path(), &evals, "claude-code", &[]);
+    let mut events = plan_write_events("first");
+    let mut other = events[1]["message"]["content"][0].clone();
+    other["id"] = json!("toolu_2");
+    other["input"]["content"] = json!("second");
+    events[1]["message"]["content"]
+        .as_array_mut()
+        .unwrap()
+        .push(other);
+    let mut other_result = events[2]["message"]["content"][0].clone();
+    other_result["tool_use_id"] = json!("toolu_2");
+    events[2]["message"]["content"]
+        .as_array_mut()
+        .unwrap()
+        .push(other_result);
+    round(&rounds, "initial", "plan", None, &events);
+    fs::write(rounds.join("initial.planfile"), "second").unwrap();
+    dispatch(&skill_dir, &cwd, "claude-code", tmp.path()).success();
+    let (_, conversation) = conversation_of(&cwd);
+    assert_eq!(conversation["plan"]["signal"], "final_message");
+    assert_eq!(
+        read_str(&tmp.path().join(".claude/plans/pricing-cache.md")),
+        "second"
+    );
+}
+
+#[test]
+fn a_resumed_plan_write_needs_the_tasks_session_id_for_cleanup() {
+    for session in [None, Some("different"), Some("session-1")] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (skill_dir, cwd, rounds) = prepare(tmp.path(), ONE_PLAN_EVAL, "claude-code", &[]);
+        round(
+            &rounds,
+            "initial",
+            "plan",
+            None,
+            &[init(), result("My plan.")],
+        );
+        let plan = "This plan appeared on resume.";
+        let mut events = plan_write_events(plan);
+        if let Some(id) = session {
+            events[0]["session_id"] = json!(id);
+        } else {
+            events.remove(0);
+        }
+        round(
+            &rounds,
+            "resume-2",
+            "bypassPermissions",
+            Some(APPROVAL),
+            &events,
+        );
+        fs::write(rounds.join("resume-2.planfile"), plan).unwrap();
+
+        let outcome = dispatch(&skill_dir, &cwd, "claude-code", tmp.path());
+        if session == Some("different") {
+            outcome
+                .failure()
+                .stderr(predicates::str::contains("resumed session"));
+        } else {
+            outcome.success();
+        }
+        let target = tmp.path().join(".claude/plans/pricing-cache.md");
+        if session == Some("session-1") {
+            assert!(!target.exists());
+        } else {
+            assert_eq!(read_str(&target), plan);
+        }
+    }
+}
+
 /// With no plan file written and no responder to ask, the planning round's
 /// final message is the plan. The run gets an inspectable `plan.md` and
 /// continues into act mode rather than stopping empty-handed.

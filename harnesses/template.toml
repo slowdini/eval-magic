@@ -221,13 +221,11 @@ label = "{label}"
 ## resumes the same session with act_args. Both [dispatch].exec_template and
 ## [conversation].resume_exec_template must carry {mode_args}; every other dispatch (judges,
 ## responder consultations, the lint probe) renders act_args. Requires [conversation].
-## [plan_mode.plan_file] names the file the harness writes its plan to: writes under root are
-## allowed by the write guard and the stray-write audit, a plan-phase round that wrote one has
-## presented its plan, and that file's content (content_field, with later edits replayed) is the
-## plan artifact. Omit plan_file when
-## the harness writes no plan file: the eval's responder then decides when the plan is ready, and
-## without one the planning round's final message is the plan — eval-magic's own prompt asks every
-## planning round to close with it, so a plan artifact is produced either way.
+## [plan_mode.plan_file] names the plan directory. The write guard and stray-write audit allow
+## writes under root. When the reader verifies tool results, the runner reconstructs the plan from
+## successful writes (content_field) and in-place edits. If no plan file can be verified, the
+## responder decides when the plan is ready. Without a responder, the planning round's final message
+## is the plan. Omit plan_file when the harness writes no plan file.
 ## VERIFY: run one headless turn in the planning mode and confirm edits are refused; resume it
 ## with the act arguments and confirm that same session edits. See `eval-magic harness show
 ## claude-code` for a plan_file example and `eval-magic docs conversations` for the eval side.

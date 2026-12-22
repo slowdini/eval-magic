@@ -319,6 +319,8 @@ pub fn parse_cline_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
     }
 
     Ok(TranscriptSummary {
+        tool_outcomes: Default::default(),
+        tool_result_boundaries: Default::default(),
         events: extract_events(&invocations, &items),
         tool_invocations: invocations,
         session_id: None,

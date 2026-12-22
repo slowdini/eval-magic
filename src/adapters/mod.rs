@@ -54,5 +54,6 @@ pub use skill_shadow::{
     ShadowSourceKind, ShadowSourceOrigin, format_shadow_banner, shadow_validity_warnings,
 };
 pub use transcript::{
-    LoadedPlugin, McpEvidence, McpServer, PermissionDenial, SessionSurface, TranscriptSummary,
+    LoadedPlugin, McpEvidence, McpServer, PermissionDenial, SessionSurface, ToolResultOutcome,
+    TranscriptSummary,
 };
