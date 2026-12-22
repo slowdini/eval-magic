@@ -157,11 +157,24 @@ mode, interaction, and turn observations, see `eval-magic docs byoh`.
 
 Claude tool results need an unambiguous call within the same session and round. Ambiguous
 results keep their physical positions with unknown outcomes. Missing results leave a coverage
-gap. Claude Code's passive observation reader uses these joins to record `EnterPlanMode` and
-`ExitPlanMode` attempts and their outcomes. A successful outcome confirms the tool result.
-Actual mode, presentation, and approval each need separate evidence. A successful terminal
-result can bound coverage, and an interrupted or errored stream can still supply useful positions. An assistant message or a terminal reply alone cannot
-establish waiting or approval.
+gap. Claude Code's passive reader reports the initial permission mode from `system/init`, and
+`EnterPlanMode` and `ExitPlanMode` calls and outcomes at their own positions. The initial mode
+has a harness actor and no agent initiator, including when the runner starts the session in plan
+mode.
+
+A recognized `system/status` reporting a different mode confirms a change from the preceding
+known mode. The reader attributes it to the agent if a single compatible call succeeded in that
+session and round and the correlation has no conflicting action or coverage gap. The result can
+follow the status. A first status without a known preceding mode reports the current mode with
+an unknown change outcome. Repeating the same mode supplies no new change. Plan presentation
+and approval still require their own evidence.
+
+A structured `AskUserQuestion` call supplies a question when its input contains explicit question
+text. A question alone gives no evidence of delivery, a reply, or waiting. A recognized native
+`result` reports the end and its explicit outcome. A successful result can bound coverage, and
+an errored or interrupted stream can still supply useful positions. EOF, the process exit code,
+and assistant text provide no native turn-end evidence or permission to resume.
+
 
 The `reader` object records provenance from the descriptor resolved by `ingest` or
 `record-runs`. It includes the harness, eval-magic version, effective descriptor digest,

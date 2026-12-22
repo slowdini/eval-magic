@@ -221,7 +221,7 @@ fn partial_selection_never_joins_attempts() {
         )
         .unwrap();
         marker
-            .enter(&task.outputs_dir, &turn, &opening, None)
+            .enter(&task.outputs_dir, &turn, &opening, None, None)
             .unwrap();
         marker
     };
@@ -353,7 +353,7 @@ fn unread_new_prompt_keeps_old_run_but_reports_stale_evidence() {
     }))
     .unwrap();
     marker
-        .enter(&task.outputs_dir, &turn, &opening, None)
+        .enter(&task.outputs_dir, &turn, &opening, None, None)
         .unwrap();
     write_claude_events_prompt_read(
         &turn,
@@ -384,7 +384,7 @@ fn unread_new_prompt_keeps_old_run_but_reports_stale_evidence() {
     )
     .unwrap();
     interrupted
-        .enter(&task.outputs_dir, &turn, &opening, None)
+        .enter(&task.outputs_dir, &turn, &opening, None, None)
         .unwrap();
     fs::remove_file(&completion).unwrap();
     write_claude_events_prompt_read(

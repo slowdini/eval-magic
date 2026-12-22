@@ -105,6 +105,7 @@ impl CaptureAttempt {
         round_outputs: &Path,
         opening: &ConversationEvent,
         expected_session: Option<&str>,
+        stderr: Option<(&str, &[u8])>,
     ) -> io::Result<()> {
         self.ensure_current()?;
         let before = match read_file(eval_root, &round_outputs.join(&self.events_filename)) {
@@ -117,6 +118,18 @@ impl CaptureAttempt {
             before,
             expected_session: expected_session.map(str::to_owned),
             completed: false,
+            stderr: stderr.map(|(filename, marker)| StderrBaseline {
+                filename: filename.into(),
+                before: match read_file(eval_root, &round_outputs.join(filename)) {
+                    Ok(Some((bytes, fingerprint)))
+                        if bytes.windows(marker.len()).any(|window| window == marker) =>
+                    {
+                        Baseline::Present(fingerprint)
+                    }
+                    Ok(_) => Baseline::Absent,
+                    Err(_) => Baseline::Uncertain,
+                },
+            }),
         });
         self.save()
     }
@@ -181,6 +194,8 @@ pub(crate) struct CaptureRound {
     before: Baseline,
     pub expected_session: Option<String>,
     pub completed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stderr: Option<StderrBaseline>,
 }
 
 impl CaptureRound {
@@ -189,6 +204,21 @@ impl CaptureRound {
             ConversationEvent::UserMessage { round, .. } => Some(round),
             _ => None,
         }
+    }
+
+    pub(crate) fn attributable_stderr(&self, root: &Path, path: &Path) -> Option<Vec<u8>> {
+        let receipt = self.stderr.as_ref()?;
+        if path.file_name()?.to_str()? != receipt.filename {
+            return None;
+        }
+        let (bytes, now) = read_file(root, path).ok()??;
+        let fresh = match &receipt.before {
+            Baseline::Absent => true,
+            Baseline::Uncertain => false,
+            // A marker in the prior capture can survive a same-file rewrite.
+            Baseline::Present(before) => (now.device, now.inode) != (before.device, before.inode),
+        };
+        fresh.then_some(bytes)
     }
 
     pub(crate) fn attributable_bytes(
@@ -222,6 +252,12 @@ impl CaptureRound {
         };
         fresh.then_some(bytes)
     }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct StderrBaseline {
+    filename: String,
+    before: Baseline,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -274,4 +310,58 @@ fn read_file(root: &Path, path: &Path) -> io::Result<Option<(Vec<u8>, Fingerprin
         digest: fnv1a_hex(&bytes),
     };
     Ok(Some((bytes, fingerprint)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prior_stderr_marker_cannot_be_attributed_to_a_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stderr.log");
+        let marker = b"Tool permission request failed: AbortError: Stream closed";
+        fs::write(&path, marker).unwrap();
+        let mut attempt = CaptureAttempt::start(
+            dir.path(),
+            CaptureTask::new("eval", "condition", None),
+            "retry".into(),
+            "events.jsonl".into(),
+        )
+        .unwrap();
+        let opening = ConversationEvent::UserMessage {
+            ordinal: 0,
+            round: 1,
+            text: "Try again.".into(),
+            origin: None,
+            mode: None,
+        };
+        attempt
+            .enter(
+                dir.path(),
+                dir.path(),
+                &opening,
+                None,
+                Some(("stderr.log", marker)),
+            )
+            .unwrap();
+        let read = || attempt.rounds[0].attributable_stderr(dir.path(), &path);
+        assert!(
+            read().is_none(),
+            "an unchanged capture belongs to the previous attempt"
+        );
+        fs::write(&path, [b"Unrelated change\n".as_slice(), marker].concat()).unwrap();
+        assert!(
+            read().is_none(),
+            "an old marker on the same file remains ambiguous"
+        );
+        let replacement = dir.path().join("replacement.log");
+        fs::write(&replacement, marker).unwrap();
+        fs::rename(replacement, &path).unwrap();
+        assert_eq!(
+            read().as_deref(),
+            Some(marker.as_slice()),
+            "new capture inode"
+        );
+    }
 }

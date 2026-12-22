@@ -46,6 +46,7 @@ struct RoundInput<'a> {
     source: RoundSource,
     bounded: bool,
     expected_session: Option<&'a str>,
+    stderr: Option<Vec<u8>>,
 }
 
 enum RoundSource {
@@ -63,6 +64,7 @@ pub(super) fn evidence_for_task(
     attempt: Option<&CaptureAttempt>,
 ) -> TaskEvidence {
     let filename = adapter.cli_events_filename();
+    let stderr = adapter.observation_support().host_abort_stderr;
     let rounds = (1..=completion.delivered_followups.saturating_add(1)).map(|number| {
         let entered = attempt.and_then(|attempt| attempt.rounds.get(number as usize - 1));
         let source = match (attempt, filename.as_deref()) {
@@ -80,6 +82,7 @@ pub(super) fn evidence_for_task(
             source,
             bounded: completion.timed_out_in_round != Some(number),
             expected_session: entered.and_then(|round| round.expected_session.as_deref()),
+            stderr: stderr.and_then(|source| captured_stderr(task, entered?, source.filename)),
         }
     });
     let evidence = assemble(adapter, rounds, completion.plan.as_ref(), false);
@@ -99,6 +102,7 @@ pub(super) fn evidence_for_partial(
     task: &DispatchTask,
     attempt: &CaptureAttempt,
 ) -> RoundEvidence {
+    let stderr = adapter.observation_support().host_abort_stderr;
     let rounds = attempt.rounds.iter().filter_map(|entered| {
         Some(RoundInput {
             number: entered.number()?,
@@ -106,6 +110,7 @@ pub(super) fn evidence_for_partial(
             source: captured_source(task, Some(entered), &attempt.events_filename, false),
             bounded: entered.completed,
             expected_session: entered.expected_session.as_deref(),
+            stderr: stderr.and_then(|source| captured_stderr(task, entered, source.filename)),
         })
     });
     assemble(adapter, rounds, None, true)
@@ -130,6 +135,11 @@ fn captured_source(
     bytes.map_or(RoundSource::Missing, RoundSource::Captured)
 }
 
+fn captured_stderr(task: &DispatchTask, round: &CaptureRound, filename: &str) -> Option<Vec<u8>> {
+    let path = events_path(task, round.number()?, filename);
+    round.attributable_stderr(Path::new(task.eval_root.as_deref()?), &path)
+}
+
 impl RoundInput<'_> {
     fn read(
         &self,
@@ -137,18 +147,24 @@ impl RoundInput<'_> {
         recover: bool,
     ) -> (ObservedRound, Option<TranscriptSummary>) {
         let missing = |reason| ObservedRound::missing(adapter, self.number, reason);
+        let attach_stderr = |mut observed: ObservedRound| {
+            if let Some(stderr) = &self.stderr {
+                observed.inspect_stderr(stderr);
+            }
+            observed
+        };
         let temp;
         let path: &Path = match &self.source {
             RoundSource::Legacy(path) if path.exists() => path,
             RoundSource::Captured(bytes) => {
                 let Some(file) = snapshot(bytes).ok() else {
-                    return (missing(CoverageGapReason::Missing), None);
+                    return (attach_stderr(missing(CoverageGapReason::Missing)), None);
                 };
                 temp = file;
                 temp.path()
             }
             RoundSource::Legacy(_) | RoundSource::Missing => {
-                return (missing(CoverageGapReason::Missing), None);
+                return (attach_stderr(missing(CoverageGapReason::Missing)), None);
             }
         };
         let observed = ObservedRound::read(adapter, path, self.number, self.bounded);
@@ -165,7 +181,7 @@ impl RoundInput<'_> {
         {
             return (missing(CoverageGapReason::Uncorrelated), None);
         }
-        (observed, summary)
+        (attach_stderr(observed), summary)
     }
 }
 

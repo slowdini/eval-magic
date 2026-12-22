@@ -15,6 +15,28 @@ pub struct ObservationSupport {
     pub owners: BTreeMap<ObservationKind, String>,
     /// Whether a reader must observe a terminal record to report complete coverage.
     pub requires_terminal: bool,
+    pub host_abort_stderr: Option<HostAbortStderr>,
+}
+
+/// The stderr file and exact diagnostic marker a named reader can recognize.
+#[derive(Debug, Clone, Copy)]
+pub struct HostAbortStderr {
+    pub filename: &'static str,
+    pub marker: &'static [u8],
+}
+
+impl HostAbortStderr {
+    pub(crate) fn find_in(self, bytes: &[u8]) -> Option<HostPermissionAbort> {
+        let line = bytes.split(|&byte| byte == b'\n').position(|line| {
+            line.windows(self.marker.len())
+                .any(|window| window == self.marker)
+        })?;
+        Some(HostPermissionAbort {
+            source: HostAbortSource::Stderr,
+            line: u32::try_from(line + 1).ok()?,
+            block: None,
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -57,6 +79,34 @@ pub struct LocatedObservation {
     pub summary_index: Option<usize>,
 }
 
+/// Positive launch evidence used during ingest. It is separate from the serialized
+/// observation events copied for judges.
+#[derive(Debug, Default)]
+pub struct RoundLaunchFacts {
+    pub tool_inventory: Option<ToolInventory>,
+    pub host_permission_abort: Option<HostPermissionAbort>,
+}
+
+#[derive(Debug)]
+pub struct ToolInventory {
+    pub tools: BTreeSet<String>,
+    pub complete: bool,
+    pub line: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostAbortSource {
+    Transcript,
+    Stderr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostPermissionAbort {
+    pub source: HostAbortSource,
+    pub line: u32,
+    pub block: Option<u32>,
+}
+
 #[derive(Debug, Default)]
 pub struct RoundObservations {
     pub events: Vec<LocatedObservation>,
@@ -67,6 +117,7 @@ pub struct RoundObservations {
     /// Session IDs explicitly reported even by envelopes without an observation.
     pub session_ids: BTreeSet<String>,
     pub terminal_seen: bool,
+    pub launch_facts: RoundLaunchFacts,
 }
 
 impl RoundObservations {
