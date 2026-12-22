@@ -19,17 +19,15 @@ use crate::adapters::PermissionDenial;
 use crate::core::fs::write_json;
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::io::now_iso8601;
-use crate::sandbox::{GUARD_REASON_PREFIX, is_patch_tool, is_write_tool};
+use crate::sandbox::GUARD_REASON_PREFIX;
 use crate::validation::{SchemaName, validate_against_schema};
 
-/// One refused tool call as captured from a task's transcripts, with the phase
-/// of the round it was refused in. The phase decides attribution: planning is
-/// read-only by definition, so a refused write there is the mode working.
+/// A round-local refusal and whether action evidence places a write in plan mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CapturedDenial {
     pub denial: PermissionDenial,
-    /// Whether the round this was refused in ran in the harness's plan mode.
-    pub plan_phase: bool,
+    pub round: Option<u32>,
+    pub planning_write: bool,
 }
 
 /// One refused tool call, plus where the refusal came from.
@@ -37,12 +35,12 @@ pub(crate) struct CapturedDenial {
 pub(crate) struct PermissionDenialRecord {
     #[serde(flatten)]
     pub denial: PermissionDenial,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<u32>,
     /// True when the reason identifies this as an eval write-guard block, which
     /// `guard-denials.json` already reports in full.
     pub guard_attributed: bool,
-    /// True when a plan-mode round refused a write. Plan mode exists to refuse
-    /// exactly that, so the refusal is recorded as behavioral evidence without
-    /// being counted against the run.
+    /// True when evidence places the refused write or patch in plan mode at invocation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan_mode_attributed: bool,
 }
@@ -87,16 +85,10 @@ impl TaskPermissionDenials {
                     .reason
                     .as_deref()
                     .is_some_and(|reason| reason.starts_with(GUARD_REASON_PREFIX));
-                // Only the write side: plan mode denies a write by definition,
-                // while a refused shell command may equally be the guard or an
-                // operator deny rule, and hiding those would bury a real
-                // problem.
-                let plan_mode_attributed = captured.plan_phase
-                    && !guard_attributed
-                    && (is_write_tool(&captured.denial.tool)
-                        || is_patch_tool(&captured.denial.tool));
+                let plan_mode_attributed = captured.planning_write && !guard_attributed;
                 PermissionDenialRecord {
                     denial: captured.denial,
+                    round: captured.round,
                     guard_attributed,
                     plan_mode_attributed,
                 }
@@ -167,9 +159,8 @@ pub(crate) fn write_report(
 /// so warning here as well would double-count one denial and bury the refusals
 /// only this report can see. A task with nothing but guard blocks therefore emits
 /// nothing, and the guard-denial warning covers it with better detail.
-/// Plan-mode-attributed denials are skipped for a different reason: a planning
-/// round refusing a write is the mode working as designed, and warning about it
-/// would flag every plan-mode run as suspect.
+/// A refusal attributed to plan mode is recorded as evidence of the mode's
+/// write restriction and excluded from the harness count.
 pub(super) fn collect_warnings(iteration_dir: &Path, warnings: &mut Vec<String>) {
     let Ok(raw) = fs::read_to_string(iteration_dir.join("permission-denials.json")) else {
         return;
@@ -204,6 +195,7 @@ mod tests {
 
     fn denial(tool: &str, reason: &str) -> PermissionDenial {
         PermissionDenial {
+            call_id: None,
             tool: tool.to_string(),
             reason: Some(reason.to_string()),
             input_keys: vec!["command".to_string()],
@@ -214,7 +206,9 @@ mod tests {
     fn captured(tool: &str, reason: &str, plan_phase: bool) -> CapturedDenial {
         CapturedDenial {
             denial: denial(tool, reason),
-            plan_phase,
+            round: None,
+            planning_write: plan_phase
+                && (crate::sandbox::is_write_tool(tool) || crate::sandbox::is_patch_tool(tool)),
         }
     }
 
@@ -316,12 +310,14 @@ mod tests {
             Some(2),
             vec![CapturedDenial {
                 denial: PermissionDenial {
+                    call_id: None,
                     tool: "Bash".to_string(),
                     reason: None,
                     input_keys: Vec::new(),
                     command: None,
                 },
-                plan_phase: false,
+                round: None,
+                planning_write: false,
             }],
         );
         assert_eq!(task.guard_attributed_count, 0);
@@ -353,12 +349,14 @@ mod tests {
             None,
             vec![CapturedDenial {
                 denial: PermissionDenial {
+                    call_id: None,
                     tool: "Write".to_string(),
                     reason: verdict.reason,
                     input_keys: vec!["file_path".to_string()],
                     command: None,
                 },
-                plan_phase: false,
+                round: None,
+                planning_write: false,
             }],
         );
         assert_eq!(task.guard_attributed_count, 1);

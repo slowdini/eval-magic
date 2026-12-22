@@ -3,6 +3,7 @@
 //! writers, the `dispatch.json` builder, and the artifact readers.
 
 use super::*;
+use crate::core::ConversationEvent;
 use crate::core::layout;
 use serde_json::{Value, json};
 use std::path::PathBuf;

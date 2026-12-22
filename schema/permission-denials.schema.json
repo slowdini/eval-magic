@@ -62,6 +62,8 @@
       "additionalProperties": false,
       "properties": {
         "tool": { "type": "string" },
+        "round": { "type": "integer", "minimum": 1, "description": "One-based dispatch round." },
+        "call_id": { "type": "string", "minLength": 1, "description": "Native call identifier within the round." },
         "reason": {
           "type": "string",
           "description": "The harness's refusal explanation, normalized to omit echoed command or patch payloads. Absent when the capture carries no explanation for the refused call."
@@ -82,7 +84,7 @@
         },
         "plan_mode_attributed": {
           "type": "boolean",
-          "description": "True when a plan-mode round refused a write. Plan mode exists to refuse exactly that, so the refusal is recorded as behavioral evidence without being counted against the run."
+          "description": "True when evidence places the refused write or patch in plan mode at invocation."
         }
       }
     }

@@ -4,6 +4,8 @@
 
 use super::*;
 
+mod actions;
+
 /// A `claude -p` events fixture whose terminal `result` event reports one
 /// refused tool call, with `reason` as the refusal text the agent saw.
 fn write_claude_events_with_denial(outputs_dir: &Path, reason: &str) {
@@ -582,8 +584,9 @@ fn opencode_permission_denials_accumulate_across_every_scripted_round() {
 
 /// A claude events fixture whose refused call is a write, the way plan mode
 /// refuses one: `Cannot write to <path> while in plan mode.`
-fn write_claude_events_with_write_denial(outputs_dir: &Path, reason: &str) {
+fn write_claude_events_with_write_denial(outputs_dir: &Path, reason: &str, mode: &str) {
     let lines = vec![
+        claude_mode(mode, "init"),
         json!({"type": "assistant", "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Edit", "input": {"file_path": "/env/pricing.py", "old_string": "a", "new_string": "b"}}]}}),
         json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": reason, "is_error": true}]}}),
         json!({"type": "result", "subtype": "success", "is_error": false, "result": "Here is the plan.", "duration_ms": 30_000, "usage": {"input_tokens": 100, "output_tokens": 20, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 5},
@@ -630,6 +633,7 @@ fn a_write_refused_in_a_planning_round_is_attributed_to_plan_mode() {
         write_claude_events_with_write_denial(
             &round_dir,
             "Cannot write to /env/pricing.py while in plan mode.",
+            if round == 1 { "plan" } else { "default" },
         );
     }
     let dispatch_path = iter.join("dispatch.json");
@@ -663,4 +667,11 @@ fn a_write_refused_in_a_planning_round_is_attributed_to_plan_mode() {
         .map(|denial| denial["plan_mode_attributed"].as_bool().unwrap_or(false))
         .collect();
     assert_eq!(attributed, vec![true, false]);
+    assert_eq!(task["denials"][0]["call_id"], task["denials"][1]["call_id"]);
+    assert_eq!(task["denials"][0]["round"], 1);
+    assert_eq!(task["denials"][1]["round"], 2);
+}
+
+fn claude_mode(mode: &str, subtype: &str) -> Value {
+    json!({"type":"system","subtype":subtype,"permissionMode":mode,"session_id":"s"})
 }

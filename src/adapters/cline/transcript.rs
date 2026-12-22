@@ -256,6 +256,7 @@ pub fn parse_cline_permission_denials(jsonl_path: &Path) -> io::Result<Vec<Permi
                     continue;
                 };
                 denials.push(PermissionDenial {
+                    call_id: (!id.trim().is_empty()).then(|| id.to_owned()),
                     tool: tool.clone(),
                     reason: Some(reason),
                     input_keys: input_keys.clone(),
@@ -577,6 +578,7 @@ mod tests {
             denials,
             vec![
                 PermissionDenial {
+                    call_id: Some("editor_0".into()),
                     tool: "editor".into(),
                     reason: Some(
                         "eval guard: editor to /etc/passwd is outside the eval sandbox (allowed: /work/.eval-magic)".into()
@@ -585,12 +587,14 @@ mod tests {
                     command: None,
                 },
                 PermissionDenial {
+                    call_id: Some("run_commands_1".into()),
                     tool: "run_commands".into(),
                     reason: Some("Tool \"run_commands\" is disabled by policy".into()),
                     input_keys: vec!["commands".into()],
                     command: Some("rm -rf /".into()),
                 },
                 PermissionDenial {
+                    call_id: Some("editor_2".into()),
                     tool: "editor".into(),
                     reason: Some("Tool \"editor\" was not approved".into()),
                     input_keys: vec!["path".into()],

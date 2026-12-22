@@ -388,6 +388,7 @@ pub(crate) enum Commands {
     /// `eval-magic docs conversations`.
     /// Ingest warns when the observed launch or capture coverage differs from
     /// the capabilities frozen at preparation. See `eval-magic docs byoh`.
+    /// Permission-denial warnings use the observed mode at the refused action.
     ///
     /// Fixed-order chain: record-runs → detect-stray-writes → grade. Assembles
     /// each task's `run.json` + `timing.json`, scans for stray
@@ -510,8 +511,11 @@ pub(crate) enum Commands {
     /// invisible. Each shell-tool denial in it carries the refused command,
     /// capped at 300 bytes (see `eval-magic docs guard`). `aggregate` lifts one
     /// validity warning per affected task from
-    /// that file. No file is written for a harness that cannot detect a refusal,
-    /// so its absence never reads as "nothing was refused".
+    /// that file. Entries carry the round and available native call ID. A
+    /// refusal attributed to the guard or a confirmed planning write or patch
+    /// stays in the report outside the harness warning count. Harness shell refusals
+    /// and refusals with unresolved mode attribution remain in that count.
+    /// Report availability depends on the harness's denial reader.
     ///
     /// For harnesses whose captures report the session's discoverable skills and
     /// plugins, it also writes `session-surface.json` — one

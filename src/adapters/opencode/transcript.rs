@@ -165,6 +165,11 @@ fn permission_denial_from_event(record: &Value) -> Option<PermissionDenial> {
         .unwrap_or_default();
     input_keys.sort();
     Some(PermissionDenial {
+        call_id: part
+            .get("callID")
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+            .map(str::to_owned),
         tool: tool.to_string(),
         reason: Some(reason),
         input_keys,

@@ -382,6 +382,11 @@ pub trait HarnessAdapter {
         false
     }
 
+    /// The named parser supplying permission-denial evidence, when configured.
+    fn permission_denials_parser(&self) -> Option<super::capabilities::TranscriptParser> {
+        None
+    }
+
     /// **Enhancement: transcript denial reader.** The refused tool calls in a
     /// captured events file. Unlike [`parse_cli_events`](Self::parse_cli_events)
     /// the default is an empty vec, not an `Unsupported` error: no detection is

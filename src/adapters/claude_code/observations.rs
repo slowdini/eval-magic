@@ -118,6 +118,12 @@ pub(crate) fn primary_positions(input: &PositionedInput, round: u32) -> RoundObs
                 if kind == ToolCall {
                     event.name = block.get("name").and_then(Value::as_str).map(str::to_owned);
                     event.call_id = native_id(block.get("id"));
+                    event.mode = record.object.get("permissionMode").map(|mode| {
+                        mode.as_str()
+                            .and_then(observed_mode)
+                            .unwrap_or("unknown")
+                            .to_owned()
+                    });
                     if event.call_id.is_none() || event.name.is_none() {
                         add_gap(&mut output, ToolCall, Malformed, event.line, event.block);
                     }
@@ -280,6 +286,14 @@ fn terminal_succeeded(record: &PositionedRecord, event: &ResultEvent) -> bool {
     match record.object.get("subtype") {
         Some(value) => value.as_str() == Some("success") && event.is_error != Some(true),
         None => event.is_error == Some(false),
+    }
+}
+
+fn observed_mode(mode: &str) -> Option<&'static str> {
+    match mode {
+        "plan" => Some("plan"),
+        "acceptEdits" | "auto" | "bypassPermissions" | "default" | "dontAsk" => Some("act"),
+        _ => None,
     }
 }
 

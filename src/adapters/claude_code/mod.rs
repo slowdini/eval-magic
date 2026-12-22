@@ -82,4 +82,27 @@ mod tests {
             Some("This command requires approval")
         );
     }
+    #[test]
+    fn claude_denial_preserves_call_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude-events.jsonl");
+        std::fs::write(
+            &path,
+            r#"{"type":"result","permission_denials":[
+          {"tool_name":"Edit","tool_use_id":"write-1","tool_input":{"new_string":"private body"}},
+          {"tool_name":"Edit","tool_use_id":" ","tool_input":{"new_string":"private body"}},
+          {"tool_name":"Edit","tool_use_id":17}
+        ]}"#
+            .replace('\n', "")
+                + "\n",
+        )
+        .unwrap();
+        let a = adapter_for(Harness::resolve("claude-code").unwrap());
+        let denials = serde_json::to_value(a.parse_permission_denials(&path).unwrap()).unwrap();
+        assert_eq!(denials[0]["call_id"], "write-1");
+        assert!(denials[1].get("call_id").is_none());
+        assert!(denials[2].get("call_id").is_none());
+        assert_eq!(denials[0]["input_keys"], serde_json::json!(["new_string"]));
+        assert!(!denials.to_string().contains("private body"));
+    }
 }

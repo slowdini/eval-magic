@@ -68,13 +68,7 @@ pub(crate) fn auxiliary_observations(
                     output.launch_facts.tool_inventory = read_tool_inventory(record);
                 }
                 let mut event = positioned_event(record, round, kind, None);
-                let current_mode = match field("permissionMode") {
-                    Some("plan") => Some("plan"),
-                    Some("acceptEdits" | "auto" | "bypassPermissions" | "default" | "dontAsk") => {
-                        Some("act")
-                    }
-                    _ => None,
-                };
+                let current_mode = field("permissionMode").and_then(super::observed_mode);
                 let session = event.session_id.as_ref().or(single_session);
                 let previous = if session.is_some() || primary.session_ids.len() < 2 {
                     modes.insert(session.cloned(), current_mode).flatten()

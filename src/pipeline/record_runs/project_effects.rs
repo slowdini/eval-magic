@@ -1,6 +1,9 @@
 //! Infer effects from the positioned native action and its attributable result.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use serde_json::{Map, Value};
 
@@ -145,6 +148,7 @@ pub(super) fn append(
     reader: ObservationReader,
     context: &EffectContext<'_>,
     plan: Option<&PlanRound>,
+    refused: &BTreeSet<String>,
 ) {
     let mut by_id = BTreeMap::<_, Vec<_>>::new();
     let mut unlinked = Vec::new();
@@ -181,7 +185,15 @@ pub(super) fn append(
             }
         };
         let anchor = end.or(start).expect("an action has an anchor");
-        let evidence = action_evidence(input, reader, context, plan, start, end);
+        let mut evidence = action_evidence(input, reader, context, plan, start, end);
+        if anchor
+            .event
+            .call_id
+            .as_deref()
+            .is_some_and(|id| refused.contains(id))
+        {
+            evidence.outcome = Denied;
+        }
         for (scope, outcome) in classify_effect(&evidence, context.root) {
             if outcome == ObservationOutcome::Unknown {
                 gaps.push(gap_at(&start.unwrap_or(anchor).event));
@@ -214,7 +226,12 @@ pub(super) fn append(
     }
     for kind in [ToolCall, ToolResult] {
         if let Some(&gap) = native.gaps.get(&kind) {
-            gaps.push(gap);
+            // Missing results are already represented by unresolved effects for
+            // mutators without a definite pre-execution refusal.
+            if kind != ToolResult || gap.reason != CoverageGapReason::Missing || refused.is_empty()
+            {
+                gaps.push(gap);
+            }
         }
     }
     for gap in gaps {

@@ -54,7 +54,7 @@ struct RoundInput<'a> {
 
 enum RoundSource {
     Legacy(PathBuf),
-    Captured(Vec<u8>),
+    Captured { bytes: Vec<u8>, original: PathBuf },
     Missing,
 }
 
@@ -167,11 +167,13 @@ fn captured_source(
     filename: &str,
     full: bool,
 ) -> RoundSource {
-    let bytes = entered.and_then(|round| {
-        let path = events_path(task, round.number()?, filename);
-        round.attributable_bytes(Path::new(task.eval_root.as_deref()?), &path, full)
+    let captured = entered.and_then(|round| {
+        let original = events_path(task, round.number()?, filename);
+        let bytes =
+            round.attributable_bytes(Path::new(task.eval_root.as_deref()?), &original, full)?;
+        Some(RoundSource::Captured { bytes, original })
     });
-    bytes.map_or(RoundSource::Missing, RoundSource::Captured)
+    captured.unwrap_or(RoundSource::Missing)
 }
 
 fn captured_stderr(task: &DispatchTask, round: &CaptureRound, filename: &str) -> Option<Vec<u8>> {
@@ -197,7 +199,7 @@ impl RoundInput<'_> {
         let temp;
         let path: &Path = match &self.source {
             RoundSource::Legacy(path) if path.exists() => path,
-            RoundSource::Captured(bytes) => {
+            RoundSource::Captured { bytes, .. } => {
                 let Some(file) = snapshot(bytes).ok() else {
                     return (attach_stderr(missing(CoverageGapReason::Missing)), None);
                 };
@@ -208,6 +210,42 @@ impl RoundInput<'_> {
                 return (attach_stderr(missing(CoverageGapReason::Missing)), None);
             }
         };
+        let sidecar = adapter.permission_denials_parser()
+            == Some(crate::adapters::capabilities::TranscriptParser::CodexItems);
+        let denial_path = match &self.source {
+            RoundSource::Captured { original, .. } if sidecar => {
+                // Legacy Codex stderr has no freshness receipt. Preserve its warnings
+                // from completed rounds without treating them as linked action evidence.
+                (!recover && self.bounded).then_some(original.as_path())
+            }
+            _ => Some(path),
+        };
+        let denials = denial_path
+            .map(|path| adapter.parse_permission_denials(path))
+            .transpose();
+        let summary = adapter.parse_cli_events_full(path);
+        let repaired = if (!sidecar && denials.is_err()) || (recover && summary.is_err()) {
+            repaired_snapshot(path)
+        } else {
+            None
+        };
+        let denials = denials
+            .ok()
+            .flatten()
+            .or_else(|| {
+                if sidecar {
+                    return None;
+                }
+                adapter
+                    .parse_permission_denials(repaired.as_ref()?.path())
+                    .ok()
+            })
+            .unwrap_or_default();
+        let summary = summary.ok().or_else(|| {
+            adapter
+                .parse_cli_events_full(repaired.as_ref().filter(|_| recover)?.path())
+                .ok()
+        });
         let observed = ObservedRound::read(
             adapter,
             path,
@@ -215,11 +253,8 @@ impl RoundInput<'_> {
             self.bounded,
             effects,
             plan_round,
+            denials,
         );
-        let summary = adapter
-            .parse_cli_events_full(path)
-            .ok()
-            .or_else(|| recover.then(|| repaired_summary(adapter, path)).flatten());
         if let Some(expected) = self.expected_session
             && (!observed.matches_session(expected)
                 || summary
@@ -239,17 +274,16 @@ fn snapshot(bytes: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
     Ok(file)
 }
 
-/// Torn bytes can prevent the legacy parser from reading an entire file. For
-/// partial evidence only, reread its valid objects to recover tool args and any
-/// positive evidence that reading the dispatch prompt failed.
-fn repaired_summary(adapter: &dyn HarnessAdapter, path: &Path) -> Option<TranscriptSummary> {
+/// Recover summary and refusal facts from the parseable part of a torn stream.
+/// Physical observation positions continue to come from the original bytes.
+fn repaired_snapshot(path: &Path) -> Option<tempfile::NamedTempFile> {
     let input = crate::adapters::observations::read_positioned_jsonl(path);
     let mut file = tempfile::NamedTempFile::new().ok()?;
     for record in input.records {
         serde_json::to_writer(file.as_file_mut(), &record.object).ok()?;
         file.write_all(b"\n").ok()?;
     }
-    adapter.parse_cli_events_full(file.path()).ok()
+    Some(file)
 }
 
 fn assemble<'a>(
@@ -292,7 +326,7 @@ fn assemble<'a>(
             });
         }
         let captured = draft.and_then(|draft| {
-            let RoundSource::Captured(bytes) = &input.source else {
+            let RoundSource::Captured { bytes, .. } = &input.source else {
                 return None;
             };
             let record = draft
