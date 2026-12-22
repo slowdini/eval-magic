@@ -28,6 +28,7 @@ pub(crate) fn support() -> ObservationSupport {
     ObservationSupport {
         kinds: POSITIONABLE.into(),
         requires_terminal: true,
+        ..ObservationSupport::default()
     }
 }
 
@@ -185,6 +186,82 @@ pub(crate) fn primary_positions(input: &PositionedInput, round: u32) -> RoundObs
                     event,
                     summary_index: Some(summary_index),
                 },
+            );
+        }
+    }
+    output
+}
+
+pub(crate) const TRANSITION_KINDS: &[ObservationKind] = &[
+    ObservationKind::TransitionAttempt,
+    ObservationKind::TransitionOutcome,
+];
+
+pub(crate) fn transition_observations(primary: &RoundObservations) -> RoundObservations {
+    use ObservationKind::{TransitionAttempt, TransitionOutcome};
+
+    let mut output = RoundObservations {
+        terminal_seen: primary.terminal_seen,
+        session_ids: primary.session_ids.clone(),
+        ..RoundObservations::default()
+    };
+    for &kind in TRANSITION_KINDS {
+        if let Some(&gap) = primary.gaps.get(&ToolCall) {
+            output.add_gap(kind, gap);
+        }
+    }
+    // Only the native join attaches an index to a result. It has already
+    // checked the session, uniqueness and physical precedence of the call.
+    let results: BTreeMap<_, _> = primary
+        .events
+        .iter()
+        .filter_map(|item| {
+            (item.event.kind == ToolResult).then_some((item.summary_index?, &item.event))
+        })
+        .collect();
+    for call in primary
+        .events
+        .iter()
+        .filter(|item| item.event.kind == ToolCall)
+    {
+        let mode = match call.event.name.as_deref() {
+            Some("EnterPlanMode") => "plan",
+            Some("ExitPlanMode") => "act",
+            _ => continue,
+        };
+        let mut attempt = call.event.clone();
+        attempt.kind = TransitionAttempt;
+        attempt.mode = Some(mode.to_owned());
+        attempt.initiator = Some(ObservationActor::Agent);
+        output.events.push(LocatedObservation {
+            event: attempt,
+            summary_index: call.summary_index,
+        });
+        if let Some(result) = call.summary_index.and_then(|index| results.get(&index)) {
+            let mut event = (*result).clone();
+            event.kind = TransitionOutcome;
+            event.mode = Some(mode.to_owned());
+            event.initiator = Some(ObservationActor::Agent);
+            if event.outcome == Some(ObservationOutcome::Unknown) {
+                add_gap(
+                    &mut output,
+                    TransitionOutcome,
+                    Malformed,
+                    event.line,
+                    event.block,
+                );
+            }
+            output.events.push(LocatedObservation {
+                event,
+                summary_index: call.summary_index,
+            });
+        } else {
+            add_gap(
+                &mut output,
+                TransitionOutcome,
+                Uncorrelated,
+                call.event.line,
+                call.event.block,
             );
         }
     }

@@ -25,6 +25,55 @@ use super::observations::{ObservationSupport, PositionedInput, RoundObservations
 use super::skill_shadow::{PluginShadowReport, ShadowPreflightState, ShadowSource};
 use super::{PermissionDenial, TranscriptSummary};
 
+/// An opt-in reader for auxiliary transcript observations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ObservationReader {
+    ClaudeStreamJson,
+}
+
+impl ObservationReader {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeStreamJson => "claude-stream-json",
+        }
+    }
+
+    pub(crate) fn kinds(self) -> &'static [crate::core::ObservationKind] {
+        match self {
+            Self::ClaudeStreamJson => super::claude_code::observations::TRANSITION_KINDS,
+        }
+    }
+
+    pub(crate) fn requires_terminal(self) -> bool {
+        match self {
+            Self::ClaudeStreamJson => true,
+        }
+    }
+
+    pub(crate) fn read(
+        self,
+        input: &PositionedInput,
+        round: u32,
+        primary: Option<(TranscriptParser, &RoundObservations)>,
+    ) -> RoundObservations {
+        use super::claude_code::observations::{primary_positions, transition_observations};
+        match self {
+            Self::ClaudeStreamJson => {
+                if let Some((TranscriptParser::ClaudeStreamJson, positions)) = primary {
+                    transition_observations(positions)
+                } else {
+                    let mut output = transition_observations(&primary_positions(input, round));
+                    for item in &mut output.events {
+                        item.summary_index = None;
+                    }
+                    output
+                }
+            }
+        }
+    }
+}
+
 /// Code-backed transcript readers. Every variant can produce a primary summary
 /// when selected as `parser`; descriptors may also select its independent
 /// denial reader or rely on its legacy session-surface support.

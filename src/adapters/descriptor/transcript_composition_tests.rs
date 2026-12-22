@@ -610,3 +610,122 @@ fn flat_typed_fields_require_json_strings() {
         [Some(2)]
     );
 }
+
+#[test]
+fn named_observer_enriches_flat_wait_with_transition_result() {
+    use crate::adapters::observations::read_positioned_jsonl;
+    use crate::core::{
+        CoverageGapReason, ObservationActor, ObservationKind::*, ObservationOutcome,
+    };
+
+    let (_dir, path) = write_events(&[
+        r#"{"type":"system","subtype":"init","session_id":"s"}"#,
+        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"EnterPlanMode","id":"enter"},{"type":"tool_use","name":"ExitPlanMode","id":"exit"}]}}"#,
+        r#"{"type":"wait"}"#,
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"exit","content":"ok"},{"type":"tool_result","tool_use_id":"enter","is_error":true,"content":"denied"}]}}"#,
+        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"ExitPlanMode","id":"missing"},{"type":"tool_use","name":"EnterPlanMode","id":"repeat"},{"type":"tool_use","name":"Bash","id":"repeat"},{"type":"tool_use","name":"EnterPlanMode","id":"two-results"}]}}"#,
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"repeat","content":"ok"},{"type":"tool_result","tool_use_id":"two-results","content":"ok"},{"type":"tool_result","tool_use_id":"two-results","content":"ok"}]}}"#,
+        r#"{"type":"message","text":"done"}"#,
+        r#"{"type":"result","subtype":"success","result":"done"}"#,
+    ]);
+    let input = read_positioned_jsonl(&path);
+    let flat =
+        "\n[[transcript.extract.observations]]\nkind = \"wait\"\nwhere = {type = \"wait\"}\n";
+    for primary in [
+        "parser = \"claude-stream-json\"\n",
+        "[transcript.extract.assistant_messages]\nwhere = {type = \"message\"}\nfield = \"text\"\n",
+    ] {
+        let transcript = flat_transcript(&format!(
+            "observation_reader = \"claude-stream-json\"\n{primary}{flat}"
+        ));
+        let disabled = flat_transcript(&format!("{primary}{flat}"));
+        assert_eq!(
+            transcript.parse_full(&path).unwrap(),
+            disabled.parse_full(&path).unwrap()
+        );
+        let support = transcript.observation_support();
+        assert!(support.kinds.contains(&TransitionAttempt) && support.kinds.contains(&Wait));
+        assert_eq!(support.owners[&TransitionAttempt], "claude-stream-json");
+        assert_eq!(support.owners[&TransitionOutcome], "claude-stream-json");
+        assert_eq!(support.owners[&Wait], "transcript.extract.observations[0]");
+        assert!(support.requires_terminal);
+        assert!(
+            !disabled
+                .observation_support()
+                .kinds
+                .contains(&TransitionOutcome)
+        );
+        let observed = transcript.read_observations(&input, 2);
+        assert!(observed.terminal_seen);
+        assert!(observed.session_ids.contains("s"));
+        let events = observed
+            .events
+            .iter()
+            .map(|located| &located.event)
+            .collect::<Vec<_>>();
+        assert!(
+            events
+                .windows(2)
+                .all(|pair| (pair[0].line, pair[0].block) <= (pair[1].line, pair[1].block))
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == Wait && event.line == Some(3))
+        );
+        let attempts: Vec<_> = events
+            .iter()
+            .filter(|event| event.kind == TransitionAttempt)
+            .collect();
+        assert_eq!(attempts.len(), 5);
+        assert_eq!(attempts[0].actor, ObservationActor::Agent);
+        assert_eq!(attempts[0].initiator, Some(ObservationActor::Agent));
+        assert_eq!(attempts[0].mode.as_deref(), Some("plan"));
+        let outcomes: Vec<_> = observed
+            .events
+            .iter()
+            .filter(|item| item.event.kind == TransitionOutcome)
+            .collect();
+        assert_eq!(
+            outcomes
+                .iter()
+                .map(|item| (item.event.block, item.event.outcome))
+                .collect::<Vec<_>>(),
+            [
+                (Some(0), Some(ObservationOutcome::Succeeded)),
+                (Some(1), Some(ObservationOutcome::Failed))
+            ]
+        );
+        let failed = outcomes[1];
+        assert_eq!(failed.event.actor, ObservationActor::Harness);
+        assert_eq!(failed.event.initiator, Some(ObservationActor::Agent));
+        assert_eq!(failed.event.call_id.as_deref(), Some("enter"));
+        assert_eq!(failed.summary_index, transcript.parser.map(|_| 0));
+        assert_eq!(
+            observed.gaps[&TransitionOutcome].reason,
+            CoverageGapReason::Uncorrelated
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| !matches!(event.kind, ModeChange | PlanApproved | PlanPresented))
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.kind == AssistantMessage)
+                .count(),
+            1,
+        );
+        let mut truncated = read_positioned_jsonl(&path);
+        truncated.records.pop();
+        assert!(!transcript.read_observations(&truncated, 2).terminal_seen);
+        assert!(
+            !disabled
+                .read_observations(&input, 2)
+                .events
+                .iter()
+                .any(|item| item.event.kind == TransitionAttempt)
+        );
+    }
+}

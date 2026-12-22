@@ -165,3 +165,99 @@ outcome = "turn.status"
     assert_eq!(judge["observations"]["rounds"], observations["rounds"]);
     assert_eq!(judge["observations"]["events"][1]["mode"], "plan");
 }
+
+#[test]
+fn merged_reader_conflicts_fail_before_probe() {
+    use predicates::prelude::PredicateBooleanExt;
+    use serde_json::Value;
+
+    let tmp = TempDir::new().unwrap();
+    let cwd = tmp.path();
+    let layers = cwd.join(".eval-magic/harnesses");
+    fs::create_dir_all(&layers).unwrap();
+    let overlay = layers.join("claude-code.toml");
+    let base = "label = \"claude-code\"\n[transcript]\nevents_filename = \"claude-events.jsonl\"\n";
+    let mapping =
+        "\n[[transcript.extract.observations]]\nkind = \"transition_attempt\"\nname = \"name\"\n";
+    fs::write(&overlay, format!("{base}{mapping}")).unwrap();
+    let message = "transcript.extract.observations[0]: transition_attempt already owned by claude-stream-json";
+    for target in [overlay.to_str().unwrap(), "claude-code"] {
+        skill_eval()
+            .current_dir(cwd)
+            .args(["harness", "lint", target, "--probe"])
+            .assert()
+            .failure()
+            .stderr(contains(message))
+            .stdout(contains("about to execute").not());
+    }
+
+    let wait = mapping.replace("transition_attempt", "wait");
+    fs::write(&overlay, format!("{base}{wait}")).unwrap();
+    let shown = skill_eval()
+        .current_dir(cwd)
+        .args(["harness", "show", "claude-code"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let descriptor: Value = toml::from_str(std::str::from_utf8(&shown).unwrap()).unwrap();
+    assert_eq!(
+        descriptor["transcript"]["observation_reader"],
+        "claude-stream-json"
+    );
+    assert_eq!(
+        descriptor["transcript"]["extract"]["observations"][0]["kind"],
+        "wait"
+    );
+
+    let replacement = cwd.join("replacement.toml");
+    fs::write(
+        &replacement,
+        format!("{base}[[transcript.extract.observations]]\nkind = \"acknowledgment\"\n"),
+    )
+    .unwrap();
+    let shown = skill_eval()
+        .current_dir(cwd)
+        .arg("--harness-file")
+        .arg(&replacement)
+        .args(["harness", "show", "claude-code"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let replaced: Value = toml::from_str(std::str::from_utf8(&shown).unwrap()).unwrap();
+    assert_eq!(
+        replaced["transcript"]["observation_reader"],
+        "claude-stream-json"
+    );
+    assert_eq!(
+        replaced["transcript"]["extract"]["observations"],
+        serde_json::json!([{"kind":"acknowledgment"}])
+    );
+
+    let file = cwd.join("unknown.toml");
+    fs::write(&file, format!("{base}observation_reader = \"unknown\"\n")).unwrap();
+    skill_eval()
+        .current_dir(cwd)
+        .args(["harness", "lint"])
+        .arg(&file)
+        .assert()
+        .failure()
+        .stderr(contains("observation_reader").and(contains("claude-stream-json")));
+    fs::write(&file, "label = \"custom\"\n[tools]\nwrite = [\"write\"]\nshell = [\"shell\"]\n[transcript]\nevents_filename = \"custom.jsonl\"\nobservation_reader = \"claude-stream-json\"\n").unwrap();
+    skill_eval()
+        .current_dir(cwd)
+        .args(["harness", "lint"])
+        .arg(&file)
+        .assert()
+        .failure()
+        .stderr(contains("primary summary"));
+    skill_eval()
+        .current_dir(cwd)
+        .args(["harness", "init", "demo", "--stdout"])
+        .assert()
+        .success()
+        .stdout(contains("observation_reader = \"claude-stream-json\""));
+}

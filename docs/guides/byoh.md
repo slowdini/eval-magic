@@ -52,7 +52,7 @@ generates re-emits `--harness-file`. Follow the printed next steps or the comman
   (`[dispatch].exec_template`).
 
 New run records from `ingest` and `record-runs` include the effective descriptor digest,
-transcript filename, primary parser, and any extraction mapping digest. The prepared digest
+transcript filename, primary parser, and any named observation reader or extraction mapping digest. The prepared digest
 comes from the original `conditions.json` field and survives acknowledgment of descriptor
 drift. To apply a reader repair to a tracked capture with its original transcript filename, use
 `ingest --overwrite` or `record-runs --overwrite`. A changed filename requires a fresh dispatch
@@ -201,13 +201,44 @@ accept nonempty strings or numbers. Other fields require nonempty strings. `acto
 A matching record with a missing or invalid selector value leaves a coverage gap for that kind
 from that transcript line. Other valid observations remain available. With `turn_end` configured,
 stream coverage needs a terminal outcome of `completed` or `succeeded` at or after the last
-observed event. Mode reports default to actor `harness` and leave the initiator unknown. Other omitted actors default to `unknown`.
+observed event. Mode reports default to actor `harness` and leave the initiator unknown.
+Other omitted actors default to `unknown`.
 A tool name can identify a transition attempt. Acknowledgments record delivery. Plan text carries
 no verified local path or cleanup authority.
 
 Use one mapping per kind. An overlay that supplies the array replaces the inherited mappings
 as a whole. Run `eval-magic harness lint` to validate the effective descriptor. A descriptor layer
 that declares `[transcript]` must include `events_filename`.
+
+## Observe correlated Claude events
+
+A descriptor with a Claude stream-json capture can select the passive reader alongside either
+primary summary tier, including for a one-shot harness. Add `observation_reader` in the existing
+`[transcript]` table. The built-in Claude Code descriptor enables it explicitly.
+
+```toml
+[transcript]
+events_filename = "claude-events.jsonl"
+parser = "claude-stream-json"
+observation_reader = "claude-stream-json"
+
+[[transcript.extract.observations]]
+kind = "wait"
+where = { type = "waiting_for_input" }
+```
+
+The example's flat mapping assumes the stream also emits a `waiting_for_input` record.
+The named reader owns `transition_attempt` and `transition_outcome`. It records
+`EnterPlanMode` or `ExitPlanMode` attempts from native tool calls and correlates outcomes
+with results in the same round and session. Missing or ambiguous results leave a coverage
+gap. Even a successful result reports the tool's outcome. Confirming the actual mode,
+presentation, or approval requires its own evidence. The reader only inspects the capture
+and can run without `[conversation]` or `[plan_mode]`.
+
+`eval-magic harness lint` rejects unknown reader names and conflicts between named and flat
+owners. This includes a mapping that conflicts with an inherited reader. Supplying a new flat
+mapping array replaces the inherited array as a whole. Inherited named reader selection remains
+in effect.
 
 ## Deliver the first subject prompt on stdin
 
