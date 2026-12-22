@@ -40,6 +40,7 @@ const FINAL_MESSAGE_BYTE_LIMIT: usize = 12 * 1024;
 /// The approved plan of a plan-mode run, read from the driver's `plan.md`.
 const PLAN_BYTE_LIMIT: usize = 8 * 1024;
 const CHANGED_FILES_BYTE_LIMIT: usize = 8 * 1024;
+const PLANNING_EVIDENCE_BYTE_LIMIT: usize = 8 * 1024;
 const CONVERSATION_BYTE_LIMIT: usize = 16 * 1024;
 const CONVERSATION_EVENT_BYTE_LIMIT: usize = 4 * 1024;
 
@@ -193,6 +194,7 @@ pub(super) fn build_evidence_bundle_with_draft(
             }
         })
     });
+    let planning = render_planning_evidence(run_record);
     let conversation = render_conversation(run_record);
     let tool_log = ToolLog::new(&run_record.tool_invocations);
 
@@ -212,6 +214,14 @@ pub(super) fn build_evidence_bundle_with_draft(
             "## Plan".to_string(),
             String::new(),
             plan.content.clone(),
+        ]);
+    }
+    if let Some(planning) = &planning {
+        sections.extend([
+            String::new(),
+            "## Planning observations".to_string(),
+            String::new(),
+            planning.content.clone(),
         ]);
     }
     sections.extend([
@@ -261,7 +271,8 @@ pub(super) fn build_evidence_bundle_with_draft(
         || diff.summary.truncated
         || diff.source_truncated
         || diff.capture_capped
-        || conversation.truncated;
+        || conversation.truncated
+        || planning.as_ref().is_some_and(|summary| summary.truncated);
     let files_part = files
         .map(|files| format!("\n\n{}", files.content))
         .unwrap_or_default();
@@ -303,6 +314,16 @@ pub(super) fn build_evidence_bundle_with_draft(
         },
         content,
     })
+}
+
+fn render_planning_evidence(run: &RunRecord) -> Option<Rendered> {
+    let facts = judge_record::planning_facts(run.observations.as_ref()?);
+    Some(bounded_fenced(
+        "text",
+        &facts,
+        PLANNING_EVIDENCE_BYTE_LIMIT,
+        JUDGE_RUN_RECORD_FILE,
+    ))
 }
 
 fn evidence_accounting(bytes: usize, fields_truncated: bool, bundle_cap_reached: bool) -> String {

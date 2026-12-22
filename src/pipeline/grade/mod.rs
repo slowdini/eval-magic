@@ -70,6 +70,12 @@ pub fn judge_sample_count(assertion_samples: Option<u32>, run_default: Option<u3
     assertion_samples.or(run_default).unwrap_or(1)
 }
 
+pub(crate) fn has_planning_check(assertions: &[crate::core::Assertion]) -> bool {
+    assertions
+        .iter()
+        .any(|assertion| matches!(assertion, crate::core::Assertion::PlanningCheck(_)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::judge_sample_count;

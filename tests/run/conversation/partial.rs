@@ -26,7 +26,14 @@ fn capture(cwd: &Path, message: &str, exit: &str) {
             {"type": "tool_use", "id": "call", "name": "Read", "input": {"file_path": "src/lib.txt"}}
         ]}
     });
-    let data = format!("{body}\n").replace('"', "\\\"");
+    capture_events(cwd, &[body], exit);
+}
+
+fn capture_events(cwd: &Path, events: &[Value], exit: &str) {
+    let data = events
+        .iter()
+        .map(|event| format!("{event}\n").replace('"', "\\\""))
+        .collect::<String>();
     stub_exec_template(
         cwd,
         &format!(
@@ -37,7 +44,7 @@ fn capture(cwd: &Path, message: &str, exit: &str) {
                 "--write",
                 "<outputs_dir>/claude-events.jsonl",
                 "--exit",
-                exit
+                exit,
             ])
         ),
     );
@@ -163,7 +170,7 @@ fn interrupted_capture_is_bound_to_the_launched_attempt() {
         .assert()
         .success()
         .stdout(contains("partial observations: 0"))
-        .stderr(contains("Planning evidence withheld."));
+        .stderr(contains("Its planning evidence was withheld."));
     fs::write(&dispatch_path, latest_plan).unwrap();
 
     capture(&cwd, "Interrupted again.", "9");
@@ -177,7 +184,7 @@ fn interrupted_capture_is_bound_to_the_launched_attempt() {
         .assert()
         .success()
         .stdout(contains("partial observations: 1"))
-        .stderr(contains("Planning evidence withheld."));
+        .stderr(contains("Its planning evidence was withheld."));
     assert_eq!(fs::read(run).unwrap(), old_run);
     assert_eq!(fs::read(timing).unwrap(), old_timing);
     let latest = read_json(&partial);
@@ -199,7 +206,7 @@ fn interrupted_capture_is_bound_to_the_launched_attempt() {
         .arg("--overwrite")
         .assert()
         .success()
-        .stderr(contains("Planning evidence withheld."));
+        .stderr(contains("Its planning evidence was withheld."));
     assert!(!current_tool.exists());
     assert!(!cell.join("command-checks").exists());
     assert!(!cell.join("mutation-checks").exists());
@@ -363,4 +370,208 @@ fn interrupted_resume_excludes_a_mismatched_native_session() {
         partial["observations"]["rounds"][1]["coverage"]["assistant_message"]["reason"],
         "uncorrelated"
     );
+}
+
+#[test]
+fn partial_planning_slots_isolate_mixed_checks() {
+    let temp = tempfile::tempdir().unwrap();
+    let evals = json!({"skill_name":"mr-review","evals":[{
+        "id":"review","prompt":"Review the project.","expected_output":"Plan.",
+        "assertions":[
+            {"id":"entry","type":"planning_check","any_of":[{"outcome":"agent_attempted"}]},
+            {"id":"never-entry","type":"planning_check","any_of":[{"outcome":"agent_attempted"}],"expect":"absent"},
+            {"id":"draft","type":"planning_check","any_of":[{"outcome":"draft_written"}]},
+            {"id":"previous-text","type":"transcript_check","check":"assistant_message_matches","pattern":"Previous answer"},
+            {"id":"command","type":"command_check","command":fixture(&["--write","check-launched"]),"weight":2},
+            {"id":"mutation","type":"mutation_check","command":fixture(&["--exit","0"]),
+             "mutant":{"replace":{"src/lib.txt":"mutants/replacement.txt"}}},
+            {"id":"size","type":"diff_scope","max_files_touched":3},
+            {"id":"judge","type":"llm_judge","rubric":"Check the review.","samples":2},
+            {"id":"rubric","type":"rubric_judge","question":"Was it complete?",
+             "levels":[{"points":0,"criteria":"Incomplete."},{"points":1,"criteria":"Complete."}]}
+        ]
+    }]});
+    let (skill, cwd) = setup(temp.path(), &evals.to_string());
+    fs::create_dir_all(temp.path().join("codebase/src")).unwrap();
+    fs::write(temp.path().join("codebase/src/lib.txt"), "original").unwrap();
+    let mutants = skill.join("mr-review/evals/mutants");
+    fs::create_dir_all(&mutants).unwrap();
+    fs::write(mutants.join("replacement.txt"), "mutated").unwrap();
+    prepare_one_shot_run(&skill, &cwd, "claude-code");
+    let iteration = iteration_dir(&cwd);
+    let dispatch = read_json(&iteration.join("dispatch.json"));
+    let tasks = dispatch["tasks"].as_array().unwrap();
+    let path = |index: usize, field: &str| Path::new(tasks[index][field].as_str().unwrap());
+    let run = path(0, "run_record_path");
+    let cell = run.parent().unwrap();
+    let second = path(1, "run_record_path").parent().unwrap();
+    let sentinel = path(0, "eval_root").join("check-launched");
+
+    capture(&cwd, "Previous answer", "0");
+    dispatch_one(&skill, &cwd, "claude-code", 0, false)
+        .assert()
+        .success();
+    pipeline_step(&cwd, &skill, "ingest").assert().success();
+    let old_run = fs::read(run).unwrap();
+    let old_timing = fs::read(path(0, "timing_path")).unwrap();
+    for result in [
+        "judge__sample-1",
+        "judge__sample-2",
+        "rubric",
+        "__skill_invoked",
+    ] {
+        fs::write(
+            cell.join(format!("judge-responses/{result}.json")),
+            r#"{"passed":true,"points":1,"evidence":"previous judge answer"}"#,
+        )
+        .unwrap();
+    }
+    let saved = [
+        "command-checks/command.json",
+        "mutation-checks/mutation.json",
+        "diff-scope.json",
+        "judge-responses/judge__sample-1.json",
+        "judge-responses/__skill_invoked.json",
+    ]
+    .map(|name| (cell.join(name), fs::read(cell.join(name)).unwrap()));
+    fs::remove_file(&sentinel).unwrap();
+
+    capture(&cwd, "Waiting for input.", "9");
+    dispatch_one(&skill, &cwd, "claude-code", 1, false)
+        .assert()
+        .failure();
+    let stream = json!({"type":"assistant","session_id":"native","message":{"content":[
+        {"type":"tool_use","name":"EnterPlanMode","id":"entry","input":{}}
+    ]}});
+    capture_events(&cwd, &[stream], "9");
+    dispatch_one(&skill, &cwd, "claude-code", 0, true)
+        .assert()
+        .failure();
+    pipeline_step(&cwd, &skill, "record-runs")
+        .assert()
+        .success()
+        .stdout(contains("partial observations: 2"));
+    let partial = cell.join("partial-observations.json");
+    let captured = read_json(&partial);
+    assert!(
+        captured["observations"]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["kind"] == "transition_attempt")
+    );
+
+    pipeline_step(&cwd, &skill, "ingest").assert().success();
+    pipeline_step(&cwd, &skill, "grade")
+        .arg("--finalize")
+        .assert()
+        .success();
+    let grade = read_json(&cell.join("grading.json"));
+    let results = grade["assertion_results"].as_array().unwrap();
+    assert_eq!(results[0]["passed"], true, "{results:?}");
+    assert_eq!(results[1]["passed"], false);
+    assert!(results[1].get("unverifiable").is_none());
+    assert_eq!(results[2]["unverifiable"], "evidence_incomplete");
+    assert_eq!(results[3]["passed"], false);
+    for result in &results[4..7] {
+        assert_eq!(result["passed"], false);
+        assert_eq!(result["unverifiable"], "evidence_incomplete");
+        assert_eq!(
+            result["evidence"],
+            "Incomplete attempt supplied planning evidence only."
+        );
+    }
+    assert_eq!(results[4]["weight"], 2.0);
+    assert_eq!(results[7]["votes"]["passed"], 0);
+    assert_eq!(results[8]["score"]["unverifiable"], 1);
+    assert!(!grade.to_string().contains("previous judge answer"));
+    assert_eq!(
+        read_json(&second.join("grading.json"))["assertion_results"][0]["unverifiable"],
+        "evidence_incomplete"
+    );
+    assert_eq!(fs::read(run).unwrap(), old_run);
+    assert_eq!(fs::read(path(0, "timing_path")).unwrap(), old_timing);
+    assert!(!path(1, "timing_path").exists());
+    assert!(!path(1, "run_record_path").exists());
+    assert!(!path(1, "conversation_path").exists());
+    assert!(!sentinel.exists());
+    assert!(!second.join("command-checks").exists());
+    assert!(!second.join("mutation-checks").exists());
+    assert!(!second.join("diff-scope.json").exists());
+    assert_eq!(
+        read_json(&iteration.join("judge-tasks.json"))["tasks"],
+        json!([])
+    );
+    let condition = tasks[0]["condition"].as_str().unwrap();
+    pipeline_step(&cwd, &skill, "aggregate").assert().success();
+    let benchmark = read_json(&iteration.join("benchmark.json"));
+    assert_eq!(benchmark["run_summary"][condition]["duration_ms"]["n"], 0);
+    assert_eq!(benchmark["run_summary"][condition]["total_tokens"]["n"], 0);
+    assert!(benchmark["run_summary"][condition]["usage"].is_null());
+    assert!(benchmark["diff_scope"].is_null());
+    assert_eq!(
+        benchmark["assertions"]["review"]["entry"][condition],
+        json!({"passed":1,"n":1,"verified":1,"unverifiable":0})
+    );
+    let second_condition = tasks[1]["condition"].as_str().unwrap();
+    capture_events(
+        &cwd,
+        &[
+            json!({"type":"assistant","session_id":"native","message":{"content":[
+                {"type":"text","text":"Fresh answer."}
+            ]}}),
+            json!({"type":"result","subtype":"success","session_id":"native","is_error":false,
+               "result":"Fresh answer."}),
+        ],
+        "0",
+    );
+    dispatch_one(&skill, &cwd, "claude-code", 1, true)
+        .assert()
+        .success();
+    pipeline_step(&cwd, &skill, "ingest")
+        .arg("--overwrite")
+        .assert()
+        .success();
+    let mut competing = captured;
+    let fresh_full = read_json(path(1, "run_record_path"));
+    competing["condition"] = json!(second_condition);
+    competing["attempt_id"] = fresh_full["observations"]["attempt_id"].clone();
+    competing["observations"]["attempt_id"] = competing["attempt_id"].clone();
+    fs::write(
+        second.join("partial-observations.json"),
+        competing.to_string(),
+    )
+    .unwrap();
+    pipeline_step(&cwd, &skill, "grade")
+        .arg("--finalize")
+        .assert()
+        .success();
+    let fresh = read_json(&second.join("grading.json"));
+    assert_eq!(fresh["assertion_results"][0]["passed"], false);
+    assert_eq!(fresh["assertion_results"][1]["passed"], true);
+    assert_eq!(fresh["assertion_results"][4]["passed"], true);
+    pipeline_step(&cwd, &skill, "aggregate").assert().success();
+    let benchmark = read_json(&iteration.join("benchmark.json"));
+    assert_eq!(benchmark["run_summary"][condition]["duration_ms"]["n"], 0);
+    assert_eq!(
+        benchmark["run_summary"][second_condition]["duration_ms"]["n"],
+        1
+    );
+    assert_eq!(benchmark["diff_scope"][condition], json!([]));
+    assert_eq!(
+        benchmark["diff_scope"][second_condition]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    for (path, bytes) in saved {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    fs::remove_file(second.join("command-checks/command.json")).unwrap();
+    pipeline_step(&cwd, &skill, "grade")
+        .arg("--finalize")
+        .assert()
+        .failure()
+        .stderr(contains("missing command_check result"));
 }

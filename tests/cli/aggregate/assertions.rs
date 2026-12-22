@@ -858,3 +858,89 @@ fn aggregate_without_a_pass_fail_endpoint_in_any_run_omits_cases() {
         json!(0)
     );
 }
+
+#[test]
+fn planning_coverage_counts_verified_failures() {
+    let (_tmp, root) = canonical_root();
+    let (skill_dir, skill_md, iteration, cwd) = setup_agg(&root);
+    new_skill_conditions(&iteration, &skill_md);
+    let grading = |passed, unknown, grader| {
+        let result = |id, grader, passed, unknown, weight| {
+            let mut value = json!({"id":id,"grader":grader,"passed":passed,"evidence":"recorded"});
+            if unknown {
+                value["unverifiable"] = json!("evidence_incomplete");
+            }
+            if let Some(weight) = weight {
+                value["weight"] = json!(weight);
+            }
+            value
+        };
+        json!({
+            "assertion_results":[
+                result("planning",grader,passed,unknown,None),
+                result("observed","planning_check",false,true,Some(0)),
+                result("ordinary","transcript_check",true,false,Some(0))
+            ],
+            "summary":{"passed":u32::from(passed),"failed":u32::from(!passed),"total":1,
+                "pass_rate":f64::from(u32::from(passed)) }
+        })
+    };
+    for (index, (passed, unknown)) in
+        (1..).zip([(true, false), (true, false), (false, false), (false, true)])
+    {
+        write_timed_run(
+            &iteration,
+            "with_skill",
+            index,
+            grading(passed, unknown, "planning_check"),
+        );
+        write_timed_run(
+            &iteration,
+            "without_skill",
+            index,
+            grading(true, false, "planning_check"),
+        );
+    }
+    agg_cmd(&cwd, &skill_dir).assert().success();
+    let benchmark = read_benchmark(&iteration);
+    let counts = &benchmark["assertions"]["e1"];
+    assert_eq!(
+        counts["planning"]["with_skill"],
+        json!({"passed":2,"n":4,"verified":3,"unverifiable":1})
+    );
+    assert_eq!(
+        counts["planning"]["without_skill"],
+        json!({"passed":4,"n":4,"verified":4,"unverifiable":0})
+    );
+    assert_eq!(
+        counts["observed"]["with_skill"],
+        json!({"passed":0,"n":4,"verified":0,"unverifiable":4})
+    );
+    assert_eq!(counts["ordinary"]["with_skill"], json!({"passed":4,"n":4}));
+    assert_eq!(
+        benchmark["run_summary"]["with_skill"]["pass_rate"]["mean"],
+        0.5
+    );
+    let warnings = benchmark["validity_warnings"].to_string();
+    assert!(
+        warnings.contains("condition 'with_skill' had 1 unverifiable check result"),
+        "{warnings}"
+    );
+    assert!(
+        !warnings.contains("condition 'without_skill' had"),
+        "{warnings}"
+    );
+
+    write_timed_run(
+        &iteration,
+        "with_skill",
+        4,
+        grading(false, false, "transcript_check"),
+    );
+    agg_cmd(&cwd, &skill_dir)
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "inconsistent grading shapes for e1/planning/with_skill",
+        ));
+}

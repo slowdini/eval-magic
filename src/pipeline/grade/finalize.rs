@@ -15,18 +15,19 @@ use std::fs;
 use serde::Deserialize;
 
 use crate::adapters::{adapter_for, all_tool_vocabulary};
+use crate::core::capture_attempt::CaptureTask;
 use crate::core::fs::write_json;
 use crate::core::layout;
 use crate::core::{
     Assertion, AssertionResult, CheckUnverifiable, GradedAssertionResult, Grader, GradingResult,
-    GradingSummary, JudgeSampleResult, JudgeVotes, MetaResult, MetaSummary, RunRecord,
+    GradingSummary, JudgeSampleResult, JudgeVotes, MetaResult, MetaSummary,
     SKILL_INVOCATION_OBSERVED_META_ID, SKILL_INVOKED_META_ID, SKILL_NOT_INVOKED_META_ID,
     SampledAssertionResult, ScoreSummary, SkillTrigger, SkillUseVia, ToolInvocation,
     TranscriptExpectation,
 };
 use crate::pipeline::DiffScopeRecord;
 use crate::pipeline::error::PipelineError;
-use crate::pipeline::record_runs::partial::current_run;
+use crate::pipeline::record_runs::partial::{SelectedObservations, read_run, select_observations};
 use crate::pipeline::slots::run_slots;
 use crate::validation::{SchemaName, validate_against_schema};
 
@@ -51,6 +52,8 @@ pub struct FinalizeSummary {
     pub total_unverifiable: usize,
     /// Planning assertions whose captured evidence cannot settle the outcome.
     pub planning_unverifiable: usize,
+    pub planning_verified: usize,
+    pub incomplete_runner_unverifiable: usize,
     /// `command_check` results that established neither a pass nor a failure; not in
     /// `total_graded`.
     pub check_unverifiable: usize,
@@ -91,6 +94,24 @@ struct JudgeResponse {
     /// absent from every other verdict.
     #[serde(default)]
     unverifiable: Option<CheckUnverifiable>,
+}
+
+fn incomplete_runner_result(assertion: &Assertion) -> Option<AssertionResult> {
+    let (id, grader) = match assertion {
+        Assertion::CommandCheck(check) => (&check.id, Grader::CommandCheck),
+        Assertion::MutationCheck(check) => (&check.id, Grader::MutationCheck),
+        Assertion::DiffScope(check) => (&check.id, Grader::DiffScope),
+        _ => return None,
+    };
+    Some(AssertionResult {
+        id: id.clone(),
+        passed: false,
+        evidence: "Incomplete attempt supplied planning evidence only.".into(),
+        confidence: Some(1.0),
+        grader: Some(grader),
+        weight: None,
+        unverifiable: Some(CheckUnverifiable::EvidenceIncomplete),
+    })
 }
 
 /// Fold runner checks and judge responses into a `grading.json` per
@@ -141,39 +162,41 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                 let grading_path = slot.dir.join("grading.json");
 
                 let run_record_path = slot.dir.join("run.json");
-                let run_record: Option<RunRecord> = if run_record_path.exists() {
-                    Some(validate_against_schema(
-                        SchemaName::RunRecord,
-                        &serde_json::from_str(&fs::read_to_string(&run_record_path)?)?,
-                        &run_record_path.to_string_lossy(),
-                    )?)
+                let run_record = run_record_path
+                    .exists()
+                    .then(|| read_run(&run_record_path))
+                    .transpose()?;
+                let selected = if super::has_planning_check(assertions) {
+                    select_observations(&slot.dir, run_record.as_ref())?
                 } else {
-                    None
+                    SelectedObservations::Unavailable
                 };
-
-                let planning_observations = if assertions
-                    .iter()
-                    .any(|assertion| matches!(assertion, Assertion::PlanningCheck(_)))
-                    && let Some(run) = run_record.as_ref()
-                    && current_run(&slot.dir, run)?
-                {
-                    run.observations.as_ref()
-                } else {
-                    None
+                let task = CaptureTask::new(&ev.id, cond, slot.run_index);
+                let partial_only = matches!(&selected, SelectedObservations::Partial(partial) if partial.task == task);
+                let planning_observations = match &selected {
+                    SelectedObservations::Full(run) => run.observations.as_ref(),
+                    SelectedObservations::Partial(partial) if partial_only => {
+                        Some(&partial.observations)
+                    }
+                    _ => None,
                 };
+                let run_record = run_record.as_ref().filter(|_| !partial_only);
                 let mut assertion_results: Vec<GradedAssertionResult> = Vec::new();
                 if has_assertions {
                     for assertion in assertions {
+                        if partial_only && let Some(result) = incomplete_runner_result(assertion) {
+                            summary.incomplete_runner_unverifiable += 1;
+                            assertion_results.push(result.into());
+                            continue;
+                        }
                         match assertion {
                             Assertion::TranscriptCheck(tc) => {
                                 let invocations: &[ToolInvocation] = run_record
-                                    .as_ref()
                                     .map(|r| r.tool_invocations.as_slice())
                                     .unwrap_or(&[]);
-                                let conversation = run_record
-                                    .as_ref()
-                                    .and_then(|run| run.conversation.as_ref());
-                                let absence_gap = absence_unverifiable(tc, run_record.as_ref());
+                                let conversation =
+                                    run_record.and_then(|run| run.conversation.as_ref());
+                                let absence_gap = absence_unverifiable(tc, run_record);
                                 let result = match &absence_gap {
                                     Some(reason) => unverifiable_absence(&tc.id, reason),
                                     None => grade_transcript_check_with_context(
@@ -203,6 +226,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 if result.unverifiable.is_some() {
                                     summary.planning_unverifiable += 1;
                                 } else {
+                                    summary.planning_verified += 1;
                                     summary.total_graded += 1;
                                 }
                                 assertion_results.push(result.into());
@@ -216,7 +240,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                     for sample_index in 1..=sample_count {
                                         let response_path = judge_responses_dir
                                             .join(format!("{}__sample-{sample_index}.json", j.id));
-                                        if !response_path.exists() {
+                                        if partial_only || !response_path.exists() {
                                             summary.warnings.push(format!(
                                                 "missing judge response: {} (sample will be FAIL)",
                                                 response_path.display()
@@ -267,7 +291,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 }
                                 let response_path =
                                     judge_responses_dir.join(format!("{}.json", j.id));
-                                if !response_path.exists() {
+                                if partial_only || !response_path.exists() {
                                     summary.warnings.push(format!(
                                         "missing judge response: {} (assertion will be FAIL)",
                                         response_path.display()
@@ -314,6 +338,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                     rubric,
                                     sample_count,
                                     &judge_responses_dir,
+                                    !partial_only,
                                     &mut summary.warnings,
                                 )?;
                                 if result.score.points.is_some() {
@@ -439,7 +464,7 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                     for (index, skill_name) in condition_skills.iter().enumerate() {
                         let stem = meta_response_stem(meta_id, index, *multi_skill);
                         let response_path = judge_responses_dir.join(format!("{stem}.json"));
-                        if response_path.exists() {
+                        if !partial_only && response_path.exists() {
                             let response: JudgeResponse =
                                 serde_json::from_str(&fs::read_to_string(&response_path)?)?;
                             let passed = response.passed;
