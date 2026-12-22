@@ -78,6 +78,15 @@ impl TranscriptSection {
             .unwrap_or_default()
     }
 
+    /// Flat mappings can record a change without the fields that attribute it.
+    pub(crate) fn planning_selector_gaps(&self) -> impl Iterator<Item = ObservationKind> + '_ {
+        let mappings = self.observation_mappings();
+        mappings
+            .iter()
+            .filter(|mapping| !mapping.captures_planning_attribution(mappings))
+            .map(|mapping| mapping.kind)
+    }
+
     pub(crate) fn observation_owners(&self) -> Result<BTreeMap<ObservationKind, String>, String> {
         let mut owners = BTreeMap::new();
         if let Some(reader) = self.observation_reader {

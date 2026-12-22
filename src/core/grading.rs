@@ -318,6 +318,7 @@ impl GradedAssertionResult {
 #[serde(rename_all = "snake_case")]
 pub enum Grader {
     TranscriptCheck,
+    PlanningCheck,
     LlmJudge,
     RubricJudge,
     CommandCheck,

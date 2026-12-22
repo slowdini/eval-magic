@@ -145,3 +145,28 @@ fn rejects_an_unknown_expectation() {
     }]);
     assert!(validate_evals_config(&config, "evals.json").is_err());
 }
+
+#[test]
+fn planning_check_rejects_empty_and_wrong_fields() {
+    let mut config = base();
+    let assertion = json!({
+        "type": "planning_check", "id": "entry", "any_of": [{"outcome": "agent_entered"}],
+        "expect": "absent", "weight": 0.5
+    });
+    config["evals"][0]["assertions"] = json!([assertion]);
+    validate_evals_config(&config, "evals.json").unwrap();
+
+    for routes in [
+        json!([]),
+        json!([{"outcome": "agent_entered", "before_project_change": true}]),
+        json!([{"outcome": "agent_attempted", "pattern": "plan"}]),
+        json!([{"outcome": "request_and_wait", "pattern": "switch"}]),
+        json!([{"name": "agent_entered"}]),
+    ] {
+        config["evals"][0]["assertions"][0]["any_of"] = routes.clone();
+        assert!(
+            validate_evals_config(&config, "evals.json").is_err(),
+            "{routes}"
+        );
+    }
+}

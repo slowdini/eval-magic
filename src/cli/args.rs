@@ -207,7 +207,9 @@ pub(crate) enum Commands {
     /// its effective sample count of judge tasks per condition and repetition. Review the printed run
     /// summary and obtain confirmation before spending model usage. `--dry-run`
     /// prints that summary (the plan, the dispatch count and the statistical
-    /// floor) and writes nothing.
+    /// floor) and writes nothing. Both modes check the selected evals'
+    /// `planning_check` alternatives against the launch and observation
+    /// capabilities before staging.
     ///
     /// Git is required. Every task environment is an independent, clean
     /// repository with a deterministic baseline commit and no remotes (clean
@@ -438,6 +440,8 @@ pub(crate) enum Commands {
     /// `outputs/<harness>-events.jsonl` when the harness exposes transcripts,
     /// under `outputs/turn-<n>/`. Dispatch the judge tasks it lists with
     /// `eval-magic dispatch --judges`.
+    /// The captured observations also supply `planning_check` evidence to
+    /// `grade --finalize`.
     /// Re-running after a fix is safe — every sub-step skips work already done.
     Ingest(IngestArgs),
     #[command(about = super::compare_args::ABOUT, long_about = super::compare_args::LONG_ABOUT)]
@@ -448,7 +452,8 @@ pub(crate) enum Commands {
     ///
     /// Fixed-order chain: grade `--finalize` → aggregate. Merges judge verdicts,
     /// runner-owned `command_check` and `mutation_check` results, and deterministic
-    /// `diff_scope` files/lines thresholds into normal `grading.json` files, then writes
+    /// `diff_scope` files/lines thresholds, and grades `planning_check` from
+    /// each run's captured observations before writing `grading.json` and
     /// `benchmark.json` with per-assertion rollups from observed assertion
     /// results. Binary assertions keep their `passed`/`n` rollup; sampled LLM
     /// assertions retain every verdict, pooled vote counts, vote proportion, and
@@ -459,8 +464,8 @@ pub(crate) enum Commands {
     /// records the result without counting it), so `pass_rate` is the weighted
     /// mean while `passed`/`failed`/`total` stay plain counts. See
     /// `eval-magic docs assertions`.
-    /// An unverifiable `command_check` or `mutation_check` result (timed out, could not
-    /// run, or, for a mutation check, inconclusive) is a failed
+    /// An unverifiable runner check, including a `planning_check` with
+    /// incomplete evidence, is a failed
     /// result in `grading.json` with an `unverifiable` field; it is tallied in
     /// `summary.unverifiable`, kept out of the "substantive assertion(s) graded" count, and
     /// reported on its own line for each type.
@@ -569,6 +574,9 @@ pub(crate) enum Commands {
     /// evidence names the alias that matched. See `eval-magic docs judging`. A `diff_scope` assertion gates the captured file count
     /// and/or added-plus-removed line count. Git supplies both, so the codebase's
     /// own `.gitignore` decides what counts and ignored build output stays out.
+    /// `planning_check` uses typed observations of attempts, entry, drafts,
+    /// presentations, and approvals. `grade --finalize` grades the alternatives
+    /// from the recorded run and counts unavailable evidence as a failed result by weight.
     /// Grade captures scope before it injects held-out `command_check.setup_files`
     /// (removed again after the check). Commands run in the task environment by
     /// default. Set `command_check.result` to `working` to try changed
@@ -707,8 +715,8 @@ pub(crate) enum Commands {
     /// weight 0, adds no `pass_rate` sample. `benchmark.json` also reports each
     /// case's own `pass_rate` per condition under `cases`, from the same
     /// per-run samples. A result with an `unverifiable` marker (a timed-out or
-    /// could-not-run `command_check`, an unverifiable `mutation_check`, or an absence
-    /// `transcript_check` on an incomplete transcript) still counts as failed; its per-assertion cell gains an
+    /// could-not-run `command_check`, an unverifiable `mutation_check`, or incomplete evidence for an
+    /// absence `transcript_check` or a `planning_check`) still counts as failed; its per-assertion cell gains an
     /// `unverifiable` count, and each condition that lost a counted check gets a validity
     /// warning, because conditions that lose different numbers of checks are not compared
     /// like for like. See `eval-magic docs judging` and

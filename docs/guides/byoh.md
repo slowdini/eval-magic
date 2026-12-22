@@ -246,6 +246,13 @@ Other omitted actors default to `unknown`.
 A tool name can identify a transition attempt. Acknowledgments record delivery. Plan text carries
 no verified local path or cleanup authority.
 
+For a `planning_check` to credit a mapped agent attempt, select both the target `mode` and
+the attempt's `actor`. To confirm agent entry through flat mappings, also select the same
+`call_id` on the attempt and its later `mode_change`, within the same round. A mode report's
+`actor` identifies its reporter. Named readers can separately supply the known initiator.
+Select draft or revision text from records that report a completed write. Keep plan
+presentation and affirmative approval in their own mappings. See `eval-magic docs assertions`.
+
 Use one mapping per kind. An overlay that supplies the array replaces the inherited mappings
 as a whole. Run `eval-magic harness lint` to validate the effective descriptor. A descriptor layer
 that declares `[transcript]` must include `events_filename`.

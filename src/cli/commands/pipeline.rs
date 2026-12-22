@@ -352,6 +352,12 @@ pub(crate) fn run_grade(args: GradeArgs) -> anyhow::Result<()> {
             "\nFinalized: {} substantive assertion(s) graded, {} skill-invocation meta-check(s) graded, {} transcript_check unverifiable (no tool calls recorded, or an absence check on an incomplete transcript).",
             s.total_graded, s.total_meta_graded, s.total_unverifiable
         );
+        if s.planning_unverifiable > 0 {
+            println!(
+                "{} planning_check unverifiable, counted by weight.",
+                s.planning_unverifiable
+            );
+        }
         if s.rubric_unverifiable > 0 {
             println!(
                 "{} rubric_judge unverifiable (no verified verdict) — excluded from the rubric score, not counted as 0.",

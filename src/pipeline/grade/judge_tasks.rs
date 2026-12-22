@@ -381,7 +381,8 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                         // during finalize.
                         Assertion::CommandCheck(_)
                         | Assertion::DiffScope(_)
-                        | Assertion::MutationCheck(_) => continue,
+                        | Assertion::MutationCheck(_)
+                        | Assertion::PlanningCheck(_) => continue,
                     };
                     let sample_count = judge_sample_count(samples, ctx.conditions.judge_samples);
                     for index in 1..=sample_count {

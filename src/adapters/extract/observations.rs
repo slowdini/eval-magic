@@ -46,6 +46,28 @@ impl ObservationMapping {
         serialized_name(self.kind)
     }
 
+    pub(in crate::adapters) fn captures_planning_attribution(&self, mappings: &[Self]) -> bool {
+        let has = |mapping: &Self, selectors: &[Selector]| {
+            selectors
+                .iter()
+                .all(|selector| mapping.selectors.contains_key(selector))
+        };
+        match self.kind {
+            ObservationKind::TransitionAttempt => has(self, &[Selector::Mode, Selector::Actor]),
+            ObservationKind::ModeChange => {
+                has(self, &[Selector::CallId])
+                    && mappings.iter().any(|mapping| {
+                        mapping.kind == ObservationKind::TransitionAttempt
+                            && has(
+                                mapping,
+                                &[Selector::Mode, Selector::Actor, Selector::CallId],
+                            )
+                    })
+            }
+            _ => true,
+        }
+    }
+
     pub(in crate::adapters) fn validate(&self) -> Result<(), String> {
         use ObservationKind::*;
         let required: &[Selector] = match self.kind {
