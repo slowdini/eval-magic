@@ -17,8 +17,8 @@ use crate::sandbox::GuardMarker;
 
 use super::cli_command::{render_agent_dispatch_command, render_cli_model_arg};
 use super::descriptor::{
-    HarnessDescriptor, PlanFileSection, TranscriptSection, render_staged_slug, stage_name_error,
-    subst,
+    HarnessDescriptor, InitialSubjectStdin, PlanFileSection, TranscriptSection, render_staged_slug,
+    stage_name_error, subst,
 };
 use super::harness::{
     CliDispatchContext, CliManifestContext, GuardNativeTools, HarnessAdapter, ToolVocabulary,
@@ -58,6 +58,29 @@ impl DescriptorAdapter {
     /// data source.
     pub(crate) fn descriptor(&self) -> &HarnessDescriptor {
         &self.descriptor
+    }
+
+    /// The first subject round belongs to the runner because it can supply stdin.
+    pub(crate) fn initial_subject_command(
+        &self,
+        mode: SessionMode,
+        guard: bool,
+        agent_model: Option<&str>,
+        agent_env: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        if mode == SessionMode::Plan && !self.has_plan_mode() {
+            return None;
+        }
+        if let Some(initial) = &self.descriptor.dispatch.initial_subject {
+            return Some(self.render_template(
+                &initial.exec_template,
+                mode,
+                guard,
+                agent_model,
+                agent_env,
+            ));
+        }
+        self.cli_exec_command_in_mode(mode, guard, agent_model, agent_env)
     }
 
     /// The single-dispatch command: the exec template with `{model_arg}` /
@@ -101,7 +124,7 @@ impl DescriptorAdapter {
     }
 
     /// The command template `role` runs: its own when the descriptor declares one, else
-    /// `exec_template`. An eval agent always runs `exec_template`.
+    /// `exec_template`. Subject dispatch is rendered separately by the runner.
     fn role_template(&self, role: DispatchRole) -> Option<&String> {
         let dispatch = &self.descriptor.dispatch;
         let own = match role {
@@ -551,6 +574,14 @@ impl HarnessAdapter for DescriptorAdapter {
             .map(|_| self.render_exec_command(mode, guard, agent_model, agent_env))
     }
 
+    fn initial_subject_stdin(&self) -> Option<InitialSubjectStdin> {
+        self.descriptor
+            .dispatch
+            .initial_subject
+            .as_ref()
+            .map(|initial| initial.stdin)
+    }
+
     fn has_conversation_resume(&self) -> bool {
         self.descriptor.conversation.is_some()
     }
@@ -590,6 +621,12 @@ impl HarnessAdapter for DescriptorAdapter {
             "ingest{} --iteration {} --harness {}",
             ctx.target_args, ctx.iteration, self.descriptor.label
         );
+        if self.initial_subject_stdin().is_some() {
+            return format!(
+                "\nNext: eval-magic dispatch{} --iteration {} --harness {}\nThen run `eval-magic {ingest_line}`.",
+                ctx.target_args, ctx.iteration, self.descriptor.label
+            );
+        }
         let Some(template) = &self.descriptor.dispatch.next_steps_template else {
             // Generic fallbacks: a runner-ready descriptor with an exec
             // template still earns a copy-pasteable recipe. The no-template

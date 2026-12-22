@@ -439,6 +439,23 @@
           "type": "string",
           "description": "Copy/pasteable single-dispatch command; <eval-root>-style angle placeholders are prose for the human."
         },
+        "initial_subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stdin", "exec_template"],
+          "description": "Optional prompt delivery and alternate command for the first subject round. Requires dispatch.exec_template for other launches.",
+          "properties": {
+            "stdin": {
+              "enum": ["text", "claude-stream-json"],
+              "description": "Send the prepared prompt as exact bytes or as a single UTF-8 Claude stream-JSON user message."
+            },
+            "exec_template": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Command reading the initial prompt from stdin. Requires <outputs_dir> and retains applicable {model_arg}, {guard_args}, and {mode_args} slots."
+            }
+          }
+        },
         "judge_exec_template": {
           "type": "string",
           "description": "Optional command for judge dispatches (eval-magic dispatch --judges), used instead of exec_template. Same slots ({model_arg}, {mode_args}); must reference <eval-root>, <dispatch_prompt_path> and <outputs_dir> and must not reference {guard_args}. Requires exec_template. Absent: judges run exec_template."

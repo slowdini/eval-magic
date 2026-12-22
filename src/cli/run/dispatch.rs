@@ -13,6 +13,7 @@ use std::path::Path;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::adapters::descriptor::InitialSubjectStdin;
 use crate::adapters::{CliManifestContext, adapter_for};
 use crate::core::fs::artifact_path;
 use crate::core::{
@@ -420,6 +421,15 @@ pub fn build_manifest(
         Some(b) => format!("Mode: {mode_str} (baseline: {b})"),
         None => format!("Mode: {mode_str}"),
     };
+    let adapter = adapter_for(harness);
+    let initial_stdin = adapter.initial_subject_stdin();
+    let prompt_handoff = match initial_stdin {
+        Some(_) => format!(
+            "Subject prompt delivery: {}. Use `eval-magic dispatch` to send the prepared prompt from each task's `dispatch_prompt_path` in the sibling `dispatch.json`.",
+            InitialSubjectStdin::delivery_label(initial_stdin)
+        ),
+        None => "In an agent session, read `dispatch.json` (sibling of this file) instead of this manifest. Each task has a `dispatch_prompt_path` field pointing at the file that holds the full prompt — dispatch the task with a short \"read this file and follow it\" instruction rather than inlining the prompt — plus exact paths for `run.json` and `timing.json`.".to_string(),
+    };
     let mut header = vec![
         format!("# Dispatch manifest — {skill_name} iteration-{iteration}"),
         String::new(),
@@ -429,7 +439,7 @@ pub fn build_manifest(
         String::new(),
         "## How to use this manifest".to_string(),
         String::new(),
-        "In an agent session, read `dispatch.json` (sibling of this file) instead of this manifest. Each task has a `dispatch_prompt_path` field pointing at the file that holds the full prompt — dispatch the task with a short \"read this file and follow it\" instruction rather than inlining the prompt — plus exact paths for `run.json` and `timing.json`.".to_string(),
+        prompt_handoff,
         String::new(),
         // Dispatch shells out to POSIX command lines, so the manifest states the
         // requirement the same way RUNBOOK.md does (issue #248).
@@ -463,11 +473,13 @@ pub fn build_manifest(
              See `eval-magic docs isolation`.\n"
                 .into(),
         );
-    } else if let Some(lines) = adapter_for(harness).cli_manifest_section(CliManifestContext {
-        guard,
-        agent_model,
-        agent_env,
-    }) {
+    } else if initial_stdin.is_none()
+        && let Some(lines) = adapter.cli_manifest_section(CliManifestContext {
+            guard,
+            agent_model,
+            agent_env,
+        })
+    {
         header.extend(lines);
     }
     header.extend([

@@ -58,10 +58,9 @@ label = "{label}"
 
 ## judge_exec_template and responder_exec_template are optional per-role overrides of
 ## exec_template. `eval-magic dispatch --judges` runs the first for every judge task, and every
-## responder consultation runs the second; eval agents always run exec_template. Absent, the role
-## runs exec_template. Both roles read prompt.txt and write verdict.json beside it in their own
-## <eval-root>. A judge also gets the task's evidence files. A responder starts with only its
-## prompt. Use <outputs_dir> for harness logs and keep it out of the model's prompt because it
+## responder consultation runs the second. A role without an override runs exec_template. Both
+## roles read prompt.txt and write verdict.json beside it in their own <eval-root>. A judge also
+## gets the task's evidence files. A responder starts with only its prompt. Use <outputs_dir> for harness logs and keep it out of the model's prompt because it
 ## points into the iteration. Narrowing the role's tools or skills leaves the eval agent unchanged.
 ## A role template takes the same {model_arg} slot, must reference <eval-root>,
 ## <dispatch_prompt_path>, and <outputs_dir>, and must capture the event stream at
@@ -85,6 +84,18 @@ label = "{label}"
 
 ## guard_args (guard-only args spliced at {guard_args}) and model_note (sentence spliced at
 ## {model_note}) are niche — see the schema; guard_args only matters to guarded built-ins.
+
+## [dispatch.initial_subject] is optional and requires the base exec_template.
+## It applies to the first subject round. The base command stays available to role
+## fallbacks and the probe. Resume uses its own command.
+## Choose "text" for exact prepared prompt bytes or "claude-stream-json" for one
+## UTF-8 user message as a JSON line. Both inputs end at EOF. Use `eval-magic dispatch`
+## to run the alternate. Leave stdin connected, capture events and stderr separately
+## under <outputs_dir>, retain active model/guard slots, and include {mode_args} when
+## [plan_mode] is configured. See `eval-magic docs byoh`.
+# [dispatch.initial_subject]
+# stdin = "text"
+# exec_template = '{label} run --read-stdin{model_arg} > <outputs_dir>/{label}-events.jsonl 2> <outputs_dir>/{label}-stderr.log'
 
 ## [dispatch.env] declares non-secret defaults for the commands eval-magic spawns for eval-agent,
 ## responder, and judge dispatches. Descriptor layers merge keys; repeatable run --agent-env

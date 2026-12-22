@@ -44,6 +44,7 @@ const CHECKS: &[Check] = &[
     check_tool_roles_disjoint,
     check_template_placeholder_backing,
     role_templates::validate,
+    check_initial_subject_template,
     check_manifest_template_newline,
     check_skills_block_item,
 ];
@@ -480,6 +481,40 @@ fn check_template_placeholder_backing(d: &HarnessDescriptor) -> Result<(), Strin
                  it is not set"
             ));
         }
+    }
+    Ok(())
+}
+
+/// The stdin command must preserve the launch options supplied by the base template.
+fn check_initial_subject_template(d: &HarnessDescriptor) -> Result<(), String> {
+    let Some(initial) = &d.dispatch.initial_subject else {
+        return Ok(());
+    };
+    let field = "dispatch.initial_subject.exec_template";
+    let template = &initial.exec_template;
+    let base = d
+        .dispatch
+        .exec_template
+        .as_deref()
+        .filter(|base| !base.trim().is_empty())
+        .ok_or_else(|| format!("{field} requires dispatch.exec_template"))?;
+    if template.trim().is_empty() {
+        return Err(format!("{field} must not be blank"));
+    }
+    if !template.contains("<outputs_dir>") {
+        return Err(format!("{field} must reference <outputs_dir>"));
+    }
+    for slot in ["{model_arg}", "{guard_args}"] {
+        if base.contains(slot) && !template.contains(slot) {
+            return Err(format!(
+                "{field} must retain the {slot} slot from dispatch.exec_template"
+            ));
+        }
+    }
+    if template.contains("{guard_args}") && d.dispatch.guard_args.is_none() {
+        return Err(format!(
+            "{field} references {{guard_args}} but dispatch.guard_args is not set"
+        ));
     }
     Ok(())
 }

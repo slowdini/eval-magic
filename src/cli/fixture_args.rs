@@ -43,6 +43,9 @@ pub struct FixtureArgs {
     /// Append a fixed started marker before sleeping.
     #[arg(long, value_name = "FILE")]
     pub append_started: Option<PathBuf>,
+    /// Copy stdin to a file until EOF.
+    #[arg(long, value_name = "FILE")]
+    pub capture_stdin: Option<PathBuf>,
     /// Sleep this many milliseconds before producing output or checking requirements.
     #[arg(long = "sleep-ms")]
     pub sleep_ms: Option<u64>,

@@ -45,10 +45,11 @@ generates re-emits `--harness-file`. Follow the printed next steps or the comman
 - `run` resolves the descriptor layers, freezes the descriptor and launch inputs in
   `dispatch.json`, and records the preparation digest in `conditions.json`.
 - `dispatch` uses the frozen initial, resume, and responder templates. It also uses the
-  preparation-time launch arguments, environment, and transcript parser.
+  preparation-time prompt delivery, launch arguments, environment, and transcript parser.
 - `ingest` resolves the current parser and tool declarations for transcript parsing and grading.
   It reads prepared evidence and emits judge tasks locally, without launching a harness process.
-- `dispatch --judges` uses the frozen judge override or the initial-template fallback.
+- `dispatch --judges` uses the frozen judge override or the initial-template fallback
+  (`[dispatch].exec_template`).
 
 `dispatch` and `ingest` warn when the resolved descriptor digest differs from the preparation
 digest. After a deliberate edit, pass `--accept-harness-drift` once to record the resolved digest
@@ -62,8 +63,8 @@ cached. `--overwrite` reruns selected tasks with the same preparation-time templ
 
 ## Add a dispatch command first
 
-The highest-leverage field is `[dispatch].exec_template`. It is the command `eval-magic dispatch`
-spawns for every task, so without it there is nothing for the runner to run.
+The runner requires `[dispatch].exec_template` as its base command. By default that command
+starts each subject session, and it also backs judge and responder launches without role overrides.
 
 ```toml
 label = "cool-custom-harness"
@@ -147,6 +148,42 @@ The probe renders the real command, asks for confirmation, invokes the harness C
 directory, parses the configured event capture, and checks that the normalized final response is
 nonempty. It can spend tokens and use network services. Static lint runs first, and non-interactive
 use defaults to no; `--yes` explicitly accepts the dispatch and `--probe-timeout SECONDS` bounds it.
+
+## Deliver the first subject prompt on stdin
+
+Add `[dispatch.initial_subject]` to a descriptor or overlay to send the prepared
+`dispatch_prompt_path` as input to a fresh subject session. `stdin = "text"` delivers the exact file
+bytes. `stdin = "claude-stream-json"` requires valid UTF-8 and sends one JSON line ending in LF with
+`{"type":"user","message":{"role":"user","content":"<exact prompt text>"}}`. The supplied input
+ends at EOF, and the original prompt file is retained.
+
+For Claude Code, this overlay selects the stream-JSON transport and keeps the built-in model and
+mode slots and separate capture streams.
+
+```toml
+label = "claude-code"
+
+[dispatch.initial_subject]
+stdin = "claude-stream-json"
+exec_template = """
+cd <eval-root> && exec claude -p --input-format stream-json \
+  --output-format stream-json --verbose{mode_args}{model_arg} \
+  > <outputs_dir>/claude-events.jsonl \
+  2> <outputs_dir>/claude-stderr.log
+"""
+```
+
+Use `eval-magic dispatch` with the prepared iteration. The alternate command runs from the task
+environment and inherits the usual dispatch environment. Have the harness read its stdin directly.
+Capture the configured event stream and the stderr log separately under `<outputs_dir>`. Keep the
+base command's `{model_arg}` and `{guard_args}` slots where present, and use `{mode_args}` when
+`[plan_mode]` is configured. Static `eval-magic harness lint` checks the descriptor and required slots.
+The optional live probe exercises the base command. Offline fixtures verify byte delivery and the
+Claude envelope. The overlay selects prompt transport and inherits the built-in tool settings.
+
+The base command remains required for role fallback and the probe. Judges and responders use their
+role commands or the base fallback. Follow-up and plan-approval turns use the native resume command.
+`--codex-git-writes` requires stock launch settings, including file-reference delivery.
 
 ## Give judges and responders their own command
 

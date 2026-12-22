@@ -18,6 +18,25 @@ pub(super) fn validate(descriptor: &HarnessDescriptor) -> Result<(), String> {
         .conversation
         .as_ref()
         .is_some_and(|conversation| conversation.resume_exec_template.contains(SLOT));
+    if let Some(initial) = &descriptor.dispatch.initial_subject {
+        let field = "dispatch.initial_subject.exec_template";
+        match (
+            descriptor.plan_mode.is_some(),
+            initial.exec_template.contains(SLOT),
+        ) {
+            (true, false) => {
+                return Err(format!(
+                    "[plan_mode] requires {field} to carry the {SLOT} slot"
+                ));
+            }
+            (false, true) => {
+                return Err(format!(
+                    "{field} references {SLOT} but no [plan_mode] table fills it"
+                ));
+            }
+            _ => {}
+        }
+    }
     if descriptor.plan_mode.is_none() {
         if exec_has_slot {
             return Err(format!(

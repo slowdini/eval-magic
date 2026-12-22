@@ -96,6 +96,11 @@ pub(crate) enum HarnessCommands {
     /// the temp `eval_root`, parses the configured transcript capture, and
     /// verifies it contains a non-empty final response.
     ///
+    /// For `[dispatch.initial_subject]`, static lint checks the alternate
+    /// template's slots. Author it to read stdin directly and redirect stdout
+    /// and stderr to separate files under `<outputs_dir>`. The live probe
+    /// exercises the base template. See `eval-magic docs byoh`.
+    ///
     /// `--probe` invokes the real harness CLI (network, tokens, usage
     /// limits), so it is opt-in and never runs as part of standard CI checks
     /// — it is a one-time BYOH check. Before exec it prints an "about to

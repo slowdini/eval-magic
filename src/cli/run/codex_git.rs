@@ -21,10 +21,11 @@ pub(super) use checkout::{Identity, identity, privatize_objects};
 const SKILLS: &str = ".agents/skills";
 
 const SLOT: &str = "{codex_git_args}";
-const LAUNCH_FIELDS: [&str; 4] = [
+const LAUNCH_FIELDS: [&str; 5] = [
     "/skills_dir",
     "/dispatch/exec_template",
     "/dispatch/guard_args",
+    "/dispatch/initial_subject",
     "/conversation/resume_exec_template",
 ];
 

@@ -305,11 +305,37 @@ pub struct DispatchSection {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exec_template: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub initial_subject: Option<InitialSubjectSection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub judge_exec_template: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub responder_exec_template: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manifest_template: Option<String>,
+}
+
+/// An alternate command and stdin transport for the first subject round.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct InitialSubjectSection {
+    pub stdin: InitialSubjectStdin,
+    pub exec_template: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InitialSubjectStdin {
+    Text,
+    ClaudeStreamJson,
+}
+
+impl InitialSubjectStdin {
+    pub(crate) fn delivery_label(encoding: Option<Self>) -> &'static str {
+        match encoding {
+            None => "file reference",
+            Some(Self::Text) => "stdin (text)",
+            Some(Self::ClaudeStreamJson) => "stdin (claude-stream-json)",
+        }
+    }
 }
 
 /// Native same-session continuation for scripted multi-turn evals.
@@ -374,6 +400,7 @@ impl DispatchSection {
             && self.model_note.is_none()
             && self.next_steps_template.is_none()
             && self.exec_template.is_none()
+            && self.initial_subject.is_none()
             && self.judge_exec_template.is_none()
             && self.responder_exec_template.is_none()
             && self.manifest_template.is_none()
