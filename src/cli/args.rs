@@ -377,6 +377,9 @@ pub(crate) enum Commands {
     TeardownGuard(CommonArgs),
     /// Ingest recorded transcripts into run records.
     ///
+    /// New records include ordered observations, per-round coverage, and the
+    /// effective reader's provenance. See `eval-magic docs conversations`.
+    ///
     /// Fixed-order chain: record-runs → detect-stray-writes → grade. Assembles
     /// each task's `run.json` + `timing.json`, scans for stray
     /// writes, and maps raw per-env guard logs through `dispatch.json` into
@@ -472,8 +475,9 @@ pub(crate) enum Commands {
     /// duration. Historical completion artifacts fall back to transcript duration
     /// when available. Regenerate records and timing after accounting changes
     /// with `--overwrite`, here or on `ingest`, which runs this step first.
-    /// The run-record format supports optional ordered `observations` and per-round
-    /// signal coverage. See `eval-magic docs conversations`.
+    /// New records carry ordered `observations`, per-round signal coverage, and
+    /// the reader provenance from this invocation. An existing run record keeps
+    /// its provenance until regenerated. See `eval-magic docs conversations`.
     ///
     /// When the harness's transcript reports a breakdown beneath the token
     /// total, `timing.json` also records a `usage` object beside `total_tokens`:

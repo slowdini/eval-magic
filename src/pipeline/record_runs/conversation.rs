@@ -1,12 +1,14 @@
+use super::observations::{ObservationCapture, ObservedRound};
 use super::*;
-use crate::adapters::TokenUsageAggregation;
 use crate::adapters::transcript::TranscriptEvent;
+use crate::adapters::{HarnessAdapter, TokenUsageAggregation};
 use crate::core::{ConversationEvent, ConversationRecord, ToolInvocation, UsageTotals};
 
 pub(super) struct TaskEvidence {
     pub summary: Option<TranscriptSummary>,
     pub conversation: ConversationRecord,
     pub transcripts_complete: bool,
+    pub observations: ObservationCapture,
 }
 
 pub(super) fn for_task(task: &DispatchTask) -> Result<Option<ConversationRecord>, PipelineError> {
@@ -29,12 +31,12 @@ pub(super) fn for_task(task: &DispatchTask) -> Result<Option<ConversationRecord>
 /// tool events. Historical assistant/tool events in the completion artifact are
 /// deliberately ignored so one source owns their bytes and ordering.
 pub(super) fn evidence_for_task(
-    harness: Harness,
+    adapter: &dyn HarnessAdapter,
     task: &DispatchTask,
     completion: &ConversationRecord,
 ) -> TaskEvidence {
     let rounds = completion.delivered_followups.saturating_add(1);
-    let Some(filename) = adapter_for(harness).cli_events_filename() else {
+    let Some(filename) = adapter.cli_events_filename() else {
         let mut conversation = completion.clone();
         conversation.duration_ms = None;
         conversation
@@ -45,6 +47,7 @@ pub(super) fn evidence_for_task(
             summary: None,
             conversation,
             transcripts_complete: false,
+            observations: ObservationCapture::default(),
         };
     };
 
@@ -56,8 +59,10 @@ pub(super) fn evidence_for_task(
     let mut transcript_events = Vec::new();
     let mut summaries = Vec::new();
     let mut complete = true;
+    let mut observations = ObservationCapture::default();
 
     for round in 1..=rounds {
+        let round_start = conversation.events.len();
         for event in completion.events.iter().filter(|event| {
             matches!(event, ConversationEvent::UserMessage { round: event_round, .. } if *event_round == round)
         }) {
@@ -82,18 +87,28 @@ pub(super) fn evidence_for_task(
         let path = Path::new(&task.outputs_dir)
             .join(format!("turn-{round}"))
             .join(&filename);
-        if !path.exists() {
+        let observed = ObservedRound::read(
+            adapter,
+            &path,
+            round,
+            completion.timed_out_in_round != Some(round),
+        );
+        let summary = path
+            .exists()
+            .then(|| adapter.parse_cli_events_full(&path).ok())
+            .flatten();
+        let Some(summary) = summary else {
             complete = false;
+            observed.append(
+                &mut observations,
+                &conversation.events[round_start..],
+                &[],
+                completion.plan.as_ref(),
+            );
             continue;
-        }
-        let summary = match adapter_for(harness).parse_cli_events_full(&path) {
-            Ok(summary) => summary,
-            Err(_) => {
-                complete = false;
-                continue;
-            }
         };
 
+        let summary_start = conversation.events.len();
         let mut final_text_present = false;
         for event in &summary.events {
             let ordinal = conversation.events.len() as u32;
@@ -131,6 +146,7 @@ pub(super) fn evidence_for_task(
                 }
             }
         }
+        let summary_end = conversation.events.len();
         if let Some(text) = &summary.final_text
             && !final_text_present
         {
@@ -147,11 +163,20 @@ pub(super) fn evidence_for_task(
                 text: text.clone(),
             });
         }
+        if summary.final_text.is_some() {
+            observations.final_message_round = Some(round);
+        }
+        observed.append(
+            &mut observations,
+            &conversation.events[round_start..],
+            &conversation.events[summary_start..summary_end],
+            completion.plan.as_ref(),
+        );
         summaries.push(summary);
     }
 
     let summary = (!summaries.is_empty()).then(|| {
-        let aggregation = adapter_for(harness).conversation_token_usage_aggregation();
+        let aggregation = adapter.conversation_token_usage_aggregation();
         let total_tokens = match aggregation {
             TokenUsageAggregation::Sum => {
                 sum_some(summaries.iter().map(|summary| summary.total_tokens))
@@ -184,6 +209,7 @@ pub(super) fn evidence_for_task(
         summary,
         conversation,
         transcripts_complete: complete,
+        observations,
     }
 }
 

@@ -425,6 +425,24 @@ fn records_runner_duration_without_partial_tokens_when_a_round_transcript_is_mis
     assert_eq!(result.recorded, 1);
     assert_eq!(result.missing_transcript, 1);
     assert!(paths[0].run_record_path.exists());
+    let run = read_run(&iter, "clarify", "with_skill");
+    let observed = run.observations.expect("rounds are recorded");
+    assert_eq!(observed.final_message_round, Some(1));
+    assert_eq!(
+        observed
+            .rounds
+            .iter()
+            .map(|round| round.round)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert!(
+        observed
+            .events
+            .iter()
+            .any(|event| event.round == 1 && event.line.is_none())
+    );
+    assert!(observed.events.iter().any(|event| event.round == 2 && event.source == crate::core::ObservationSource::Runner));
     let timing = read_timing_value(&iter, "clarify", "with_skill");
     assert!(timing.get("total_tokens").is_none());
     assert!(timing.get("token_source").is_none());
@@ -531,6 +549,9 @@ fn records_a_run_whose_conversation_timed_out_in_a_later_round() {
     assert_eq!(conversation.status, ConversationStatus::TimedOut);
     assert_eq!(conversation.timed_out_in_round, Some(2));
     assert_eq!(conversation.duration_ms, None);
+    let observed = run.observations.expect("usable evidence survives timeout");
+    assert_eq!(observed.final_message_round, Some(1));
+    assert_eq!(observed.rounds.last().unwrap().round, 2);
     let timing = read_timing_value(&iter, "clarify", "with_skill");
     assert!(timing.get("total_tokens").is_none(), "{timing}");
     assert_eq!(timing["duration_ms"], 456);
@@ -600,4 +621,139 @@ fn plan_mode_rounds_keep_their_mode_through_ingest() {
     assert_eq!(user_turns[1]["mode"], "act");
     assert_eq!(user_turns[1]["origin"], json!({"runner": "plan_approval"}));
     assert_eq!(conversation["plan"]["signal"], "plan_file");
+}
+
+#[test]
+fn runner_shapes_keep_legacy_order_and_controls() {
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let tasks = ["one-shot", "scripted", "responder", "plan-first"].map(|eval_id| FixtureTask {
+        eval_id,
+        condition: "with_skill",
+    });
+    for (task, paths) in tasks.iter().zip(write_iteration(&iter, &tasks)) {
+        let plan = task.eval_id == "plan-first";
+        let followup = task.eval_id != "one-shot";
+        let mut turns =
+            vec![json!({"type": "user_message", "ordinal": 0, "round": 1, "text": "Fix it."})];
+        if followup {
+            let mut turn =
+                json!({"type": "user_message", "ordinal": 1, "round": 2, "text": "Go ahead."});
+            if plan {
+                turns[0]["mode"] = json!("plan");
+                turn["mode"] = json!("act");
+                turn["origin"] = json!({"runner": "plan_approval"});
+            } else if task.eval_id == "responder" {
+                turn["origin"] = json!({"responder": "llm", "rationale": "A reply."});
+            }
+            turns.push(turn);
+        }
+        let mut completion = json!({
+            "status": "completed", "delivered_followups": u32::from(followup),
+            "duration_ms": 123, "events": turns
+        });
+        if plan {
+            completion["plan"] =
+                json!({"presented_in_round": 1, "approved_in_round": 2, "signal": "plan_file"});
+        }
+        fs::write(
+            paths.outputs_dir.join("conversation.json"),
+            completion.to_string(),
+        )
+        .unwrap();
+        for round in 1..=1 + u32::from(followup) {
+            write_codex_events(&paths.outputs_dir.join(format!("turn-{round}")), "Done.");
+        }
+    }
+
+    record_runs(&iter, 1, Harness::resolve("codex").unwrap(), false).unwrap();
+    for task in &tasks {
+        let run = read_run(&iter, task.eval_id, task.condition);
+        let round_count = if task.eval_id == "one-shot" { 1 } else { 2 };
+        let conversation = serde_json::to_value(run.conversation.unwrap()).unwrap();
+        let observed = serde_json::to_value(run.observations.expect(task.eval_id)).unwrap();
+        let events = observed["events"].as_array().unwrap();
+        let turns: Vec<_> = events
+            .iter()
+            .filter(|event| event["kind"] == "user_message")
+            .collect();
+        assert_eq!(turns.len(), round_count);
+        assert_eq!(turns[0]["actor"], "user");
+        assert_eq!(turns[0]["conversation_ordinal"], 0);
+        assert_eq!(turns[0]["order"], "known");
+        assert_eq!(observed["final_message_round"], round_count);
+        assert_eq!(
+            observed["rounds"][0]["coverage"]["initial_mode"]["status"],
+            "unsupported"
+        );
+        assert_eq!(
+            observed["rounds"][0]["coverage"]["tool_call"]["status"],
+            "unsupported"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| event["kind"] != "initial_mode" && event["kind"] != "turn_end")
+        );
+        for (index, chunk) in conversation["events"]
+            .as_array()
+            .unwrap()
+            .chunks(3)
+            .enumerate()
+        {
+            assert_eq!(chunk[0]["ordinal"], index * 3);
+            assert_eq!(chunk[1]["ordinal"], index * 3 + 1);
+            assert_eq!(chunk[2]["ordinal"], index * 3 + 2);
+            assert_eq!(run.tool_invocations[index].ordinal as usize, index * 3 + 1);
+        }
+        for kind in ["tool_call", "tool_result", "assistant_message"] {
+            let fallback = events.iter().find(|event| event["kind"] == kind).unwrap();
+            assert_eq!(fallback["order"], "unknown");
+            assert_eq!(fallback["source"], "transcript");
+            assert_eq!(
+                fallback["conversation_ordinal"],
+                if kind == "assistant_message" { 2 } else { 1 }
+            );
+            assert!(fallback.get("line").is_none());
+            assert!(fallback.get("outcome").is_none());
+        }
+        if round_count == 2 {
+            let actor = match task.eval_id {
+                "responder" => "responder",
+                "plan-first" => "runner",
+                _ => "user",
+            };
+            assert_eq!(turns[1]["actor"], actor);
+            assert_eq!(turns[1]["conversation_ordinal"], 3);
+        }
+        let approval = events.iter().find(|event| event["kind"] == "plan_approved");
+        if task.eval_id == "plan-first" {
+            assert_eq!(conversation["events"][0]["mode"], "plan");
+            assert_eq!(conversation["events"][3]["mode"], "act");
+            assert_eq!(
+                conversation["events"][3]["origin"],
+                json!({"runner": "plan_approval"})
+            );
+            assert_eq!(conversation["plan"]["presented_in_round"], 1);
+            let approval = approval.unwrap();
+            assert_eq!(approval["actor"], "runner");
+            assert_eq!(approval["initiator"], "runner");
+            assert_eq!(approval["round"], 2);
+            assert_eq!(approval["conversation_ordinal"], 3);
+            let presentation = events
+                .iter()
+                .find(|event| event["kind"] == "plan_presented")
+                .unwrap();
+            assert_eq!(presentation["round"], 1);
+            assert_eq!(presentation["order"], "unknown");
+            assert_eq!(presentation["name"], "plan_file");
+            assert_eq!(presentation["source"], "runner");
+        } else {
+            assert!(approval.is_none());
+        }
+        assert_eq!(
+            read_timing_value(&iter, task.eval_id, task.condition)["duration_ms"],
+            123
+        );
+    }
 }

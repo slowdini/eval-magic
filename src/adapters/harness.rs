@@ -22,6 +22,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::adapters::observations::{ObservationSupport, PositionedInput, RoundObservations};
 use crate::core::{
     AvailableSkill, DispatchRole, HarnessRunCapabilities, SessionMode, ToolInvocation,
 };
@@ -343,6 +344,16 @@ pub trait HarnessAdapter {
                 self.label()
             ),
         ))
+    }
+
+    /// Signals an independent observation reader can report from the native stream.
+    fn observation_support(&self) -> ObservationSupport {
+        ObservationSupport::default()
+    }
+
+    /// Read ordered observations without changing the primary transcript summary.
+    fn read_observations(&self, _input: &PositionedInput, _round: u32) -> RoundObservations {
+        RoundObservations::default()
     }
 
     /// **Enhancement: transcript ingest.** The native skill-invocation part of

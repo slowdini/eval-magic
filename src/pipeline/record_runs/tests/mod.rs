@@ -11,6 +11,7 @@ use tempfile::TempDir;
 mod assembly;
 mod conversation;
 mod mcp_servers;
+mod observations;
 mod permission_denials;
 mod prompt_read;
 mod skips;

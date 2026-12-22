@@ -12,7 +12,8 @@ pub struct RecordRunsArgs {
     /// Regenerate run.json and timing.json for every task, replacing existing ones.
     ///
     /// Without it, an existing `run.json` is kept and `timing.json` is only backfilled
-    /// where missing. Use this to reingest old records after parser changes.
+    /// where missing. Regenerating refreshes observation evidence and the effective
+    /// reader digest. Use this to reingest old records after parser changes.
     #[arg(long)]
     pub overwrite: bool,
 }

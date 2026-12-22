@@ -50,6 +50,12 @@ generates re-emits `--harness-file`. Follow the printed next steps or the comman
   It reads prepared evidence and emits judge tasks locally, without launching a harness process.
 - `dispatch --judges` uses the frozen judge override or the initial-template fallback.
 
+New run records from `ingest` and `record-runs` include the effective descriptor digest,
+transcript filename, primary parser, and any extraction mapping digest. The prepared digest
+comes from the original `conditions.json` field and survives acknowledgment of descriptor
+drift. To recapture observations and reader provenance from the current descriptor, use
+`ingest --overwrite` or `record-runs --overwrite`. See `eval-magic docs conversations`.
+
 `dispatch` and `ingest` warn when the resolved descriptor digest differs from the preparation
 digest. After a deliberate edit, pass `--accept-harness-drift` once to record the resolved digest
 in `conditions.json` (`harness_descriptor_acknowledged`) and silence the general warning for

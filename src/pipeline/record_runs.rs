@@ -46,6 +46,7 @@ use crate::validation::{SchemaName, validate_against_schema};
 use prompt_read::{prompt_read_failed, prompt_sentinel};
 
 mod conversation;
+mod observations;
 mod prompt_read;
 
 /// The `dispatch.json` envelope record-runs reads.
@@ -258,8 +259,10 @@ pub fn record_runs(
     let tasks = dispatch.tasks.unwrap_or_default();
 
     let mut result = RecordRunsResult::default();
-    let detects_denials = adapter_for(harness).surfaces_permission_denials();
-    let reports_surface = adapter_for(harness).surfaces_session_surface();
+    let adapter = adapter_for(harness);
+    let detects_denials = adapter.surfaces_permission_denials();
+    let reports_surface = adapter.surfaces_session_surface();
+    let observation_reader = observations::reader_info(iteration_dir, harness);
     let mut denial_tasks: Vec<TaskPermissionDenials> = Vec::new();
     let mut surface_tasks: Vec<TaskSessionSurface> = Vec::new();
     for task in &tasks {
@@ -267,7 +270,7 @@ pub fn record_runs(
             result.skipped_incomplete_conversation += 1;
             continue;
         };
-        let evidence = conversation::evidence_for_task(harness, task, &completion);
+        let evidence = conversation::evidence_for_task(adapter, task, &completion);
         let summary = evidence.summary.as_ref();
         if summary.is_none() || !evidence.transcripts_complete {
             result.missing_transcript += 1;
@@ -348,7 +351,9 @@ pub fn record_runs(
                 conversation: Some(evidence.conversation.clone()),
                 codebase: task.codebase.clone(),
                 skill_source: task.skill_source.clone(),
-                observations: None,
+                observations: observation_reader
+                    .clone()
+                    .map(|reader| evidence.observations.with_reader(reader)),
             };
             validate_against_schema::<RunRecord>(
                 SchemaName::RunRecord,
