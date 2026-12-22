@@ -1,11 +1,14 @@
 //! The `harness` subcommands: scaffold, inspect, and validate the layered
-//! harness descriptor registry (`init`, `list`, `show`, `lint`).
+//! harness descriptor registry.
 
 use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, bail};
 
+use crate::adapters::capture_capabilities::{
+    CaptureCapabilities, LaunchProfile, SignalCapability, serialized_name,
+};
 use crate::adapters::descriptor::layers::{
     Layer, check_user_layer_restrictions, default_config_root, discover_sources,
 };
@@ -35,6 +38,7 @@ pub(crate) fn run_harness(args: HarnessArgs, harness_file: Option<&str>) -> anyh
         } => run_init_scaffold(&name, stdout, force),
         HarnessCommands::List => run_list(),
         HarnessCommands::Show { name } => run_show(&name),
+        HarnessCommands::Capabilities { name } => run_capabilities(&name),
         HarnessCommands::Lint {
             target,
             as_builtin,
@@ -175,11 +179,7 @@ fn run_list() -> anyhow::Result<()> {
 /// Print one harness's resolved (layer-merged) descriptor as authorable TOML,
 /// headed by its provenance chain.
 fn run_show(name: &str) -> anyhow::Result<()> {
-    let Some(info) = harness_info().find(|info| info.label == name) else {
-        return Err(Harness::resolve(name)
-            .expect_err("name is absent from the registry")
-            .into());
-    };
+    let info = registered_harness(name)?;
     println!("# {name} — resolved descriptor (after layer merging)");
     println!("# sources:");
     for (layer, path) in info.sources {
@@ -188,6 +188,79 @@ fn run_show(name: &str) -> anyhow::Result<()> {
     println!();
     print!("{}", toml::to_string(info.descriptor)?);
     Ok(())
+}
+
+fn run_capabilities(name: &str) -> anyhow::Result<()> {
+    let info = registered_harness(name)?;
+    let capabilities = CaptureCapabilities::resolve(&info);
+    println!("Harness {} ({})", info.label, layer_chain(&info));
+
+    for (phase, resumed) in [("initial", false), ("resume", true)] {
+        let launch = capabilities.for_phase(resumed);
+        let modes = if launch.runner_modes.is_empty() {
+            "unavailable".to_owned()
+        } else {
+            launch
+                .runner_modes
+                .iter()
+                .map(serialized_name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let delivery = serialized_name(launch.delivery);
+        let control = serialized_name(launch.subject_switch);
+        let override_note = if launch.profile == LaunchProfile::UnverifiedOverride {
+            "  unverified launch override"
+        } else {
+            ""
+        };
+        println!(
+            "\n{phase}  runner={modes}  delivery={delivery}  subject switch={control}{override_note}"
+        );
+        if let Some(roster) = launch.claude_roster {
+            let presence = if roster.enter_plan_mode_offered {
+                "offered"
+            } else {
+                "absent"
+            };
+            println!(
+                "EnterPlanMode {presence} (observed on Claude Code {})",
+                roster.observed_version
+            );
+            if !roster.excluded_tools.is_empty() {
+                println!(
+                    "stdio permission prompts with excluded tools {}",
+                    roster.excluded_tools.join(", ")
+                );
+            }
+        }
+        if launch.profile != LaunchProfile::Unavailable {
+            for (&kind, row) in &launch.signals {
+                print_capability(&serialized_name(kind), row);
+            }
+            print_capability("plan_artifact", &launch.plan_artifact);
+        }
+    }
+    Ok(())
+}
+
+fn print_capability(signal: &str, row: &SignalCapability) {
+    println!(
+        "{signal}  {}  {}  {}",
+        serialized_name(row.support),
+        row.source,
+        row.conditions
+    );
+}
+
+fn registered_harness(name: &str) -> anyhow::Result<HarnessInfo> {
+    harness_info()
+        .find(|info| info.label == name)
+        .ok_or_else(|| {
+            Harness::resolve(name)
+                .expect_err("name is absent from the registry")
+                .into()
+        })
 }
 
 /// Lint a descriptor file, or every discovered layer of a registered name.

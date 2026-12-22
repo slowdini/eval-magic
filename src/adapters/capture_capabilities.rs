@@ -1,0 +1,560 @@
+//! Offline subject launch expectations and evidence available from the resolved reader.
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use serde::Serialize;
+
+use crate::core::{ObservationKind, SessionMode};
+
+use super::descriptor::layers::Layer;
+use super::descriptor::{
+    EMBEDDED_DESCRIPTORS, HarnessDescriptor, InitialSubjectStdin, TranscriptSection,
+    finalize_descriptor, parse_descriptor_value,
+};
+use super::registry::HarnessInfo;
+
+// Keep the 2.1.346 comparison limited to the documented launch, including its
+// setting sources. A transport-only override says nothing about tool exposure.
+const CLAUDE_PROTOCOL_TEMPLATE: &str = r#"cd <eval-root> && exec claude -p --setting-sources project,local --input-format stream-json --output-format stream-json --verbose \
+  --permission-prompt-tool stdio --disallowed-tools ExitPlanMode AskUserQuestion SendToProject SendToProjectContext{mode_args}{model_arg} \
+  > <outputs_dir>/claude-events.jsonl \
+  2> <outputs_dir>/claude-stderr.log"#;
+const CLAUDE_PROTOCOL_EXCLUSIONS: &[&str] = &[
+    "ExitPlanMode",
+    "AskUserQuestion",
+    "SendToProject",
+    "SendToProjectContext",
+];
+
+static BUILT_INS: LazyLock<BTreeMap<String, HarnessDescriptor>> = LazyLock::new(|| {
+    EMBEDDED_DESCRIPTORS
+        .iter()
+        .map(|(path, toml)| {
+            let value = parse_descriptor_value(toml, path).expect("bundled harness TOML parses");
+            let descriptor = finalize_descriptor(&value, path).expect("bundled harness validates");
+            (descriptor.label.clone(), descriptor)
+        })
+        .collect()
+});
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct CaptureCapabilities {
+    initial: LaunchCapabilities,
+    resume: LaunchCapabilities,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct LaunchCapabilities {
+    pub runner_modes: Vec<SessionMode>,
+    pub delivery: PromptDelivery,
+    pub subject_switch: SubjectSwitch,
+    pub profile: LaunchProfile,
+    pub claude_roster: Option<ClaudeRosterExpectation>,
+    pub signals: BTreeMap<ObservationKind, SignalCapability>,
+    pub plan_artifact: SignalCapability,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PromptDelivery {
+    File,
+    Text,
+    ClaudeStreamJson,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SubjectSwitch {
+    Agent,
+    UserOnly,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LaunchProfile {
+    BuiltIn,
+    ClaudeStdioPermission,
+    UnverifiedOverride,
+    Custom,
+    Unavailable,
+}
+
+/// Version-scoped expectations for a fresh Claude session. Compare only with
+/// inventory local to the inspected launch and round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ClaudeRosterExpectation {
+    pub observed_version: &'static str,
+    pub enter_plan_mode_offered: bool,
+    pub excluded_tools: &'static [&'static str],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CaptureSupport {
+    Direct,
+    TextOnly,
+    Unavailable,
+    Unknown,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct SignalCapability {
+    pub support: CaptureSupport,
+    pub source: String,
+    pub conditions: &'static str,
+}
+
+impl SignalCapability {
+    fn new(support: CaptureSupport, source: impl Into<String>, conditions: &'static str) -> Self {
+        Self {
+            support,
+            source: source.into(),
+            conditions,
+        }
+    }
+}
+
+impl CaptureCapabilities {
+    pub fn resolve(info: &HarnessInfo) -> Self {
+        let baseline = info
+            .sources
+            .iter()
+            .any(|(layer, _)| *layer == Layer::Embedded)
+            .then(|| BUILT_INS.get(info.label))
+            .flatten();
+        Self {
+            initial: LaunchCapabilities::resolve(info.descriptor, baseline, false),
+            resume: LaunchCapabilities::resolve(info.descriptor, baseline, true),
+        }
+    }
+
+    pub fn for_phase(&self, resumed: bool) -> &LaunchCapabilities {
+        if resumed { &self.resume } else { &self.initial }
+    }
+}
+
+impl LaunchCapabilities {
+    fn resolve(
+        descriptor: &HarnessDescriptor,
+        baseline: Option<&HarnessDescriptor>,
+        resumed: bool,
+    ) -> Self {
+        let (template, delivery) = if descriptor.transcript.is_some() {
+            phase_template(descriptor, resumed)
+        } else {
+            (None, PromptDelivery::Unknown)
+        };
+        let profile = match (template, baseline) {
+            (None, _) => LaunchProfile::Unavailable,
+            (Some(_), None) => LaunchProfile::Custom,
+            (Some(template_text), Some(base))
+                if matching_launch_arguments(descriptor, base, template_text)
+                    && (template, delivery) == phase_template(base, resumed) =>
+            {
+                LaunchProfile::BuiltIn
+            }
+            (Some(CLAUDE_PROTOCOL_TEMPLATE), Some(base))
+                if !resumed
+                    && base.label == "claude-code"
+                    && delivery == PromptDelivery::ClaudeStreamJson
+                    && matching_launch_arguments(descriptor, base, CLAUDE_PROTOCOL_TEMPLATE) =>
+            {
+                LaunchProfile::ClaudeStdioPermission
+            }
+            (Some(_), Some(_)) => LaunchProfile::UnverifiedOverride,
+        };
+        let claude_roster = if !resumed && descriptor.label == "claude-code" {
+            let excluded_tools = match profile {
+                LaunchProfile::BuiltIn => Some(&[][..]),
+                LaunchProfile::ClaudeStdioPermission => Some(CLAUDE_PROTOCOL_EXCLUSIONS),
+                _ => None,
+            };
+            excluded_tools.map(|excluded_tools| ClaudeRosterExpectation {
+                observed_version: "2.1.346",
+                enter_plan_mode_offered: profile == LaunchProfile::ClaudeStdioPermission,
+                excluded_tools,
+            })
+        } else {
+            None
+        };
+        let available = template.is_some();
+        let plan_mode = available && descriptor.plan_mode.is_some();
+        let runner_modes = if plan_mode {
+            vec![SessionMode::Act, SessionMode::Plan]
+        } else if available {
+            vec![SessionMode::Act]
+        } else {
+            Vec::new()
+        };
+        let subject_switch = if claude_roster.is_some_and(|roster| roster.enter_plan_mode_offered) {
+            SubjectSwitch::Agent
+        } else {
+            SubjectSwitch::Unknown
+        };
+        let reader = descriptor.transcript.as_ref();
+        let support = reader
+            .map(TranscriptSection::observation_support)
+            .unwrap_or_default();
+        let summary = SummaryEvidence::resolve(reader);
+        let signals = ObservationKind::ALL
+            .iter()
+            .map(|&kind| {
+                let row = if !available {
+                    SignalCapability::new(
+                        CaptureSupport::Unavailable,
+                        "descriptor",
+                        "no launch for this phase",
+                    )
+                } else if support.kinds.contains(&kind) {
+                    let source = support
+                        .owners
+                        .get(&kind)
+                        .map(String::as_str)
+                        .unwrap_or_else(|| summary.source(kind).unwrap_or("transcript"));
+                    SignalCapability::new(
+                        CaptureSupport::Direct,
+                        source,
+                        native_conditions(kind, summary.flat_tools),
+                    )
+                } else {
+                    fallback_signal(kind, &summary, plan_mode, resumed)
+                };
+                (kind, row)
+            })
+            .collect();
+        let plan_artifact = if plan_mode {
+            SignalCapability::new(
+                CaptureSupport::Direct,
+                "runner plan record",
+                "outputs/plan.md after the runner accepts a presented plan",
+            )
+        } else {
+            SignalCapability::new(
+                CaptureSupport::Unavailable,
+                "runner plan record",
+                "requires a runner-started plan phase",
+            )
+        };
+        Self {
+            runner_modes,
+            delivery,
+            subject_switch,
+            profile,
+            claude_roster,
+            signals,
+            plan_artifact,
+        }
+    }
+}
+
+fn phase_template(descriptor: &HarnessDescriptor, resumed: bool) -> (Option<&str>, PromptDelivery) {
+    if resumed {
+        return match &descriptor.conversation {
+            Some(conversation) => (
+                Some(&conversation.resume_exec_template),
+                PromptDelivery::Text,
+            ),
+            None => (None, PromptDelivery::Unknown),
+        };
+    }
+    if let Some(initial) = &descriptor.dispatch.initial_subject {
+        let delivery = match initial.stdin {
+            InitialSubjectStdin::Text => PromptDelivery::Text,
+            InitialSubjectStdin::ClaudeStreamJson => PromptDelivery::ClaudeStreamJson,
+        };
+        return (Some(&initial.exec_template), delivery);
+    }
+    let template = descriptor.dispatch.exec_template.as_deref();
+    let delivery = if template.is_some_and(|template| template.contains("<dispatch_prompt_path>")) {
+        PromptDelivery::File
+    } else {
+        PromptDelivery::Unknown
+    };
+    (template, delivery)
+}
+
+fn matching_launch_arguments(
+    descriptor: &HarnessDescriptor,
+    baseline: &HarnessDescriptor,
+    template: &str,
+) -> bool {
+    fn mode_args(d: &HarnessDescriptor) -> Option<(&str, &str)> {
+        d.plan_mode
+            .as_ref()
+            .map(|plan| (plan.act_args.as_str(), plan.plan_args.as_str()))
+    }
+    fn model_flag(d: &HarnessDescriptor) -> Option<&str> {
+        d.model.as_ref().map(|model| model.flag.as_str())
+    }
+    (!template.contains("{mode_args}") || mode_args(descriptor) == mode_args(baseline))
+        && (!template.contains("{model_arg}") || model_flag(descriptor) == model_flag(baseline))
+        && (!template.contains("{guard_args}")
+            || descriptor.dispatch.guard_args == baseline.dispatch.guard_args)
+        && descriptor.dispatch.env == baseline.dispatch.env
+}
+
+struct SummaryEvidence {
+    message_source: Option<String>,
+    tool_source: Option<String>,
+    flat_tools: bool,
+    tool_results: bool,
+}
+
+impl SummaryEvidence {
+    fn resolve(transcript: Option<&TranscriptSection>) -> Self {
+        let parser = transcript.and_then(|transcript| transcript.parser);
+        let extract = transcript.and_then(|transcript| transcript.extract.as_ref());
+        let tools = extract.and_then(|extract| extract.tools.as_ref());
+        let named = parser.map(serialized_name);
+        let message_source = named.clone().or_else(|| {
+            let extract = extract?;
+            if extract.assistant_messages.is_some() {
+                Some("transcript.extract.assistant_messages".into())
+            } else {
+                extract
+                    .final_text
+                    .as_ref()
+                    .map(|_| "transcript.extract.final_text".into())
+            }
+        });
+        Self {
+            message_source,
+            tool_source: named.or_else(|| tools.map(|_| "transcript.extract.tools".into())),
+            flat_tools: tools.is_some(),
+            tool_results: parser.is_some()
+                || tools.is_some_and(|tools| !tools.result_coalesce.is_empty()),
+        }
+    }
+
+    fn source(&self, kind: ObservationKind) -> Option<&str> {
+        use ObservationKind::*;
+        match kind {
+            AssistantMessage | Question | TransitionAttempt => self.message_source.as_deref(),
+            ToolCall => self.tool_source.as_deref(),
+            ToolResult if self.tool_results => self.tool_source.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn serialized_name(value: impl Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => unreachable!("capability labels serialize as strings"),
+    }
+}
+
+fn native_conditions(kind: ObservationKind, flat_tools: bool) -> &'static str {
+    use ObservationKind::*;
+    match kind {
+        ToolCall if flat_tools => {
+            "locates the combined tool item where call start order is unknown"
+        }
+        ToolResult if flat_tools => {
+            "locates the selected result in the tool item with success unverified"
+        }
+        TransitionAttempt => "requires a structured attempt record",
+        TransitionOutcome => "requires an explicit outcome linked to the attempt",
+        ModeChange => "requires an observed mode change and correlation to attribute it",
+        Question => "requires a structured question record",
+        ProjectChange => "requires a matching edit record with outcome and source position",
+        TurnEnd => "requires a recognized terminal record",
+        _ => "requires matching structured records",
+    }
+}
+
+fn fallback_signal(
+    kind: ObservationKind,
+    summary: &SummaryEvidence,
+    plan_mode: bool,
+    resumed: bool,
+) -> SignalCapability {
+    use CaptureSupport::*;
+    use ObservationKind::*;
+    let row = SignalCapability::new;
+    match kind {
+        UserMessage => row(
+            Direct,
+            "runner conversation",
+            "records the prompt supplied by the runner",
+        ),
+        PlanPresented if plan_mode => row(
+            Direct,
+            "runner plan record",
+            "when the runner records a presentation in a plan phase",
+        ),
+        PlanApproved if plan_mode && resumed => row(
+            Direct,
+            "runner plan record",
+            "when the runner delivers approval on the act resume",
+        ),
+        AssistantMessage | TransitionAttempt | Question
+            if let Some(source) = summary.source(kind) =>
+        {
+            row(
+                TextOnly,
+                source,
+                "supplies wording for requests written in messages",
+            )
+        }
+        ToolCall | ToolResult if let Some(source) = summary.source(kind) => row(
+            Unknown,
+            source,
+            "summary may include tool records with native positions and outcomes unverified",
+        ),
+        ProjectChange => row(
+            Unavailable,
+            "descriptor",
+            "requires a structured edit outcome with source order",
+        ),
+        _ => row(
+            Unavailable,
+            "descriptor",
+            "no configured source for this signal",
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::descriptor::{
+        HarnessDescriptor, finalize_descriptor, merge_descriptor_value, parse_descriptor_value,
+    };
+    use crate::adapters::registry::{HarnessInfo, harness_info};
+    use crate::core::ObservationKind::{ModeChange, Question, TransitionAttempt, Wait};
+
+    const PROTOCOL_OVERLAY: &str = r#"label = "claude-code"
+
+[dispatch.initial_subject]
+stdin = "claude-stream-json"
+exec_template = '''
+cd <eval-root> && exec claude -p --setting-sources project,local --input-format stream-json --output-format stream-json --verbose \
+  --permission-prompt-tool stdio --disallowed-tools ExitPlanMode AskUserQuestion SendToProject SendToProjectContext{mode_args}{model_arg} \
+  > <outputs_dir>/claude-events.jsonl \
+  2> <outputs_dir>/claude-stderr.log'''
+"#;
+
+    #[test]
+    fn capability_changes_are_phase_local() {
+        let info = harness_info()
+            .find(|info| info.label == "claude-code")
+            .unwrap();
+        let resolve = |descriptor: HarnessDescriptor| {
+            let layered = HarnessInfo {
+                descriptor: Box::leak(Box::new(descriptor)),
+                ..info
+            };
+            CaptureCapabilities::resolve(&layered)
+        };
+        let stock = CaptureCapabilities::resolve(&info);
+        let initial = stock.for_phase(false);
+        let resume = stock.for_phase(true);
+        assert_eq!(initial.subject_switch, SubjectSwitch::Unknown);
+        assert!(!initial.claude_roster.unwrap().enter_plan_mode_offered);
+        assert!(resume.claude_roster.is_none());
+        assert_eq!(
+            initial.signals[&TransitionAttempt].support,
+            CaptureSupport::Direct
+        );
+        assert_eq!(
+            initial.signals[&TransitionAttempt].source,
+            "claude-stream-json"
+        );
+
+        let mut unrelated = info.descriptor.clone();
+        unrelated.dispatch.model_note = Some("Unrelated prose".into());
+        unrelated.dispatch.responder_exec_template = unrelated.dispatch.exec_template.clone();
+        assert_eq!(resolve(unrelated), stock);
+
+        let mut merged = info.value.clone();
+        let overlay = parse_descriptor_value(PROTOCOL_OVERLAY, "opt-in overlay").unwrap();
+        merge_descriptor_value(&mut merged, overlay);
+        let protocol = finalize_descriptor(&merged, "resolved opt-in overlay").unwrap();
+        let verified = resolve(protocol.clone());
+        let opted_in = verified.for_phase(false);
+        assert_eq!(opted_in.delivery, PromptDelivery::ClaudeStreamJson);
+        assert_eq!(opted_in.subject_switch, SubjectSwitch::Agent);
+        let roster = opted_in.claude_roster.unwrap();
+        assert!(roster.enter_plan_mode_offered);
+        assert_eq!(
+            roster.excluded_tools,
+            [
+                "ExitPlanMode",
+                "AskUserQuestion",
+                "SendToProject",
+                "SendToProjectContext"
+            ],
+        );
+        assert_eq!(verified.for_phase(true), resume);
+
+        let mut transport_only = protocol.clone();
+        transport_only.dispatch.initial_subject.as_mut().unwrap().exec_template = r#"cd <eval-root> && exec claude -p --input-format stream-json --output-format stream-json --verbose{mode_args}{model_arg} > <outputs_dir>/claude-events.jsonl"#.into();
+        let transport_only = resolve(transport_only);
+        assert_eq!(
+            transport_only.for_phase(false).profile,
+            LaunchProfile::UnverifiedOverride
+        );
+        assert_eq!(
+            transport_only.for_phase(false).subject_switch,
+            SubjectSwitch::Unknown
+        );
+        assert!(transport_only.for_phase(false).claude_roster.is_none());
+        assert_eq!(transport_only.for_phase(true), resume);
+        assert_eq!(
+            transport_only.for_phase(false).signals[&TransitionAttempt],
+            initial.signals[&TransitionAttempt]
+        );
+
+        let mut custom_resume = protocol.clone();
+        custom_resume
+            .conversation
+            .as_mut()
+            .unwrap()
+            .resume_exec_template
+            .push_str(" # Changed launch");
+        let custom_resume = resolve(custom_resume);
+        assert_eq!(custom_resume.for_phase(false), opted_in);
+        assert_eq!(
+            custom_resume.for_phase(true).profile,
+            LaunchProfile::UnverifiedOverride
+        );
+
+        let mut environment = protocol.clone();
+        environment
+            .dispatch
+            .env
+            .insert("CLAUDE_CONFIG_DIR".into(), "/another/config".into());
+        let environment = resolve(environment);
+        assert!([false, true].into_iter().all(|resumed| {
+            environment.for_phase(resumed).profile == LaunchProfile::UnverifiedOverride
+        }));
+
+        let mut mode_args = protocol;
+        mode_args.plan_mode.as_mut().unwrap().act_args = " --permission-mode default".into();
+        assert_eq!(
+            resolve(mode_args).for_phase(false).profile,
+            LaunchProfile::UnverifiedOverride
+        );
+
+        let codex = harness_info().find(|info| info.label == "codex").unwrap();
+        let codex = CaptureCapabilities::resolve(&codex);
+        for resumed in [false, true] {
+            let phase = codex.for_phase(resumed);
+            assert_eq!(phase.subject_switch, SubjectSwitch::Unknown);
+            assert_eq!(phase.signals[&Question].support, CaptureSupport::TextOnly);
+            assert_eq!(
+                phase.signals[&Question].source,
+                "transcript.extract.assistant_messages"
+            );
+            assert_eq!(
+                phase.signals[&ModeChange].support,
+                CaptureSupport::Unavailable
+            );
+            assert_eq!(phase.signals[&Wait].support, CaptureSupport::Unavailable);
+        }
+    }
+}

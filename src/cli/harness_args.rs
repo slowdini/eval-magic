@@ -54,7 +54,8 @@ pub(crate) enum HarnessCommands {
     /// `built-in + project`) and the enhancements the resolved descriptor
     /// declares (staging, skills-block, transcript, model-flag, guard,
     /// shadow-preflight, dispatch-recipes, conversation-resume, plan-mode;
-    /// `baseline` when none). The session's
+    /// `baseline` when none). For subject launches and transcript evidence,
+    /// use `harness capabilities NAME`. The session's
     /// default harness — `claude-code`, or the `--harness-file` descriptor when
     /// one is loaded — is marked `(default)`.
     List,
@@ -69,6 +70,27 @@ pub(crate) enum HarnessCommands {
     /// them.
     Show {
         /// Registered harness name (see `harness list`).
+        name: String,
+    },
+    /// Inspect a resolved harness's subject launches and capture coverage offline.
+    ///
+    /// Shows the runner's start and resume modes, prompt delivery, subject
+    /// switch control, and which signals the readers can capture. Matching
+    /// structured records can supply direct evidence. Message text can supply
+    /// request wording. An unverified launch override leaves tool availability
+    /// unknown, even when a configured reader can still parse matching records.
+    ///
+    ///   eval-magic harness capabilities claude-code
+    ///   eval-magic --harness-file overlay.toml harness capabilities claude-code
+    ///
+    /// Uses the same merged layers as `harness show`. Version-specific
+    /// observations describe particular launches and may differ on your setup.
+    /// This inspection launches no harness. The separate opt-in
+    /// `harness lint --probe` checks final-response recovery. See
+    /// `eval-magic docs byoh` for details.
+    #[command(verbatim_doc_comment)]
+    Capabilities {
+        /// Registered harness label after descriptor merging.
         name: String,
     },
     /// Validate a descriptor file, or every layer of a registered harness.

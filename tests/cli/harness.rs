@@ -200,6 +200,105 @@ fn harness_show_unknown_name_lists_known_harnesses() {
 }
 
 #[test]
+fn capabilities_resolve_builtin_and_byoh_without_launch() {
+    let tmp = TempDir::new().unwrap();
+    for (name, runner, resume) in [
+        ("antigravity", "act, plan", "act, plan"),
+        ("claude-code", "act, plan", "act, plan"),
+        ("cline", "act", "unavailable"),
+        ("codex", "act", "act"),
+        ("opencode", "act, plan", "act, plan"),
+    ] {
+        skill_eval()
+            .current_dir(tmp.path())
+            .args(["harness", "capabilities", name])
+            .assert()
+            .success()
+            .stdout(
+                contains(format!("Harness {name} (built-in)"))
+                    .and(contains(format!("initial  runner={runner}  delivery=file")))
+                    .and(contains(format!("resume  runner={resume}"))),
+            );
+    }
+    assert!(tmp.path().read_dir().unwrap().next().is_none());
+
+    let file = tmp.path().join("flat.toml");
+    let binary = env!("CARGO_BIN_EXE_eval-magic");
+    fs::write(
+        &file,
+        format!(
+            r#"label = "flat"
+
+[dispatch]
+exec_template = '''cd <eval-root> && "{binary}" __fixture --text launched --write launched < <dispatch_prompt_path> > <outputs_dir>/events.jsonl'''
+
+[tools]
+write = ["edit"]
+shell = ["command"]
+
+[transcript]
+events_filename = "events.jsonl"
+
+[transcript.extract.final_text]
+field = "text"
+
+[transcript.extract.tools]
+where = {{ type = "tool" }}
+name_field = "name"
+
+[[transcript.extract.observations]]
+kind = "initial_mode"
+mode = "permissionMode"
+"#,
+        ),
+    )
+    .unwrap();
+
+    skill_eval()
+        .current_dir(tmp.path())
+        .arg("--harness-file")
+        .arg(&file)
+        .args(["harness", "capabilities", "flat"])
+        .assert()
+        .success()
+        .stdout(
+            contains("Harness flat (file)")
+                .and(contains(
+                    "initial  runner=act  delivery=file  subject switch=unknown",
+                ))
+                .and(contains(
+                    "initial_mode  direct  transcript.extract.observations[0]",
+                ))
+                .and(contains("tool_call  direct  transcript.extract.tools"))
+                .and(contains("call start order is unknown"))
+                .and(contains("tool_result  unavailable"))
+                .and(contains("resume  runner=unavailable")),
+        );
+    assert!(!tmp.path().join("launched").exists());
+    assert_eq!(tmp.path().read_dir().unwrap().count(), 1);
+
+    skill_eval()
+        .current_dir(tmp.path())
+        .arg("--harness-file")
+        .arg(&file)
+        .args(["harness", "capabilities", "absent"])
+        .assert()
+        .failure()
+        .stderr(contains("unknown harness 'absent'").and(contains("flat")));
+
+    let output = skill_eval()
+        .current_dir(tmp.path())
+        .arg("--harness-file")
+        .arg(&file)
+        .args(["harness", "show", "flat"])
+        .assert()
+        .success();
+    let descriptor: toml::Value =
+        toml::from_str(std::str::from_utf8(&output.get_output().stdout).unwrap()).unwrap();
+    assert_eq!(descriptor["label"].as_str(), Some("flat"));
+}
+
+#[test]
 fn harness_lint_passes_a_valid_file() {
     let tmp = TempDir::new().unwrap();
     let file = tmp.path().join("cool.toml");
