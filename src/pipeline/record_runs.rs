@@ -348,6 +348,7 @@ pub fn record_runs(
                 conversation: Some(evidence.conversation.clone()),
                 codebase: task.codebase.clone(),
                 skill_source: task.skill_source.clone(),
+                observations: None,
             };
             validate_against_schema::<RunRecord>(
                 SchemaName::RunRecord,

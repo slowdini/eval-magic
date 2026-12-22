@@ -19,6 +19,7 @@ pub mod fs;
 pub mod git;
 pub mod grading;
 pub mod layout;
+pub mod observations;
 pub mod path_globs;
 pub mod runtime;
 pub mod timing;
@@ -31,6 +32,7 @@ pub use capabilities::HarnessRunCapabilities;
 pub use context::{ContextError, DetectInput, Harness, RunContext, detect_run_context};
 pub use git::BASELINE_REF;
 pub(crate) use git::IsolatedGit;
+pub use observations::*;
 pub(crate) use runtime::{
     CapturedRun, POSIX_TOOLING_REQUIREMENT, ShellOutcome, posix_shell, run_captured_in_posix_shell,
     run_in_posix_shell, validate_agent_environment_entry,

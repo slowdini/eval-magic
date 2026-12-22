@@ -528,6 +528,7 @@ fn run_record_skill_path_null_emitted() {
         conversation: None,
         codebase: None,
         skill_source: None,
+        observations: None,
     };
     let out = serde_json::to_value(&rec).unwrap();
     // Required-but-nullable keys are present with a null value.

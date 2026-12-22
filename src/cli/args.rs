@@ -472,6 +472,8 @@ pub(crate) enum Commands {
     /// duration. Historical completion artifacts fall back to transcript duration
     /// when available. Regenerate records and timing after accounting changes
     /// with `--overwrite`, here or on `ingest`, which runs this step first.
+    /// The run-record format supports optional ordered `observations` and per-round
+    /// signal coverage. See `eval-magic docs conversations`.
     ///
     /// When the harness's transcript reports a breakdown beneath the token
     /// total, `timing.json` also records a `usage` object beside `total_tokens`:

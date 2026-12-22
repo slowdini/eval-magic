@@ -132,6 +132,32 @@ with the task unfinished, so `dispatch` warns about each one by name and
 `validity_warnings`. That count is the one to read first: one arm truncated more
 often than the other is a threat to the comparison, not just to the run.
 
+## Ordered observations
+
+The optional `observations` block in `run.json` describes evidence about a session. For
+example, an initial mode, an attempt to switch modes, and an observed switch are separate
+events. A mode report with no initiator leaves the initiator unknown. An acknowledgment
+records delivery alone. An event with no outcome leaves the outcome unknown. Use
+`conversation` for runner-controlled delivery and `conversation.plan` for the runner's plan record.
+
+Each event has a one-based round, a source (`runner`, `transcript`, or `supplement`), a kind,
+and an actor. An event can carry a one-based source line and a zero-based block. A call on
+line 2 and its result on line 5 can share conversation ordinal 1, even with a message between
+them. Ordinals continue to refer to the existing conversation events. When an event has
+`order: "unknown"`, its array position alone cannot establish when it happened.
+`final_message_round`, when present, identifies the round that supplied `final_message`.
+
+The `reader` object records reader provenance, including the harness, eval-magic version,
+effective descriptor digest, events filename, and primary parser. The prepared descriptor
+digest, named observation reader, and mapping digest can appear where available.
+
+Each entry in `rounds` records coverage by signal kind. `complete` means the reader had
+complete input for that kind, even if it produced zero events. `unsupported` means the
+source cannot supply that kind. `gap` identifies incomplete evidence and requires a reason
+(`missing`, `malformed`, `interrupted`, or `uncorrelated`). A coverage entry can name its source
+and the earliest affected line and block. An absent kind, round, or observations block
+leaves coverage unknown, including in historical records.
+
 ## Dispatch timing
 
 Every task driven by `eval-magic dispatch` records `duration_ms` in its completed, stopped, or
