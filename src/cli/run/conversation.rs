@@ -31,11 +31,12 @@ use crate::core::{
 use crate::validation::{SchemaName, validate_against_schema};
 
 use super::dispatch::DispatchTask;
-use plan_files::CreatedPlanFiles;
+use plan_files::{CreatedPlanFiles, capture_plan_round};
 use plan_phase::{PLAN_APPROVAL_PROMPT, PlanDecision, PresentedPlan};
 use responder::{Consultation, ResponderRuntime};
 use turn_plan::{NextTurn, TurnPlan};
 
+mod draft;
 mod plan_files;
 mod plan_phase;
 mod responder;
@@ -208,7 +209,17 @@ pub fn run_task(
     let mut plan_files = None;
     let result = run_rounds(adapter, task, settings, overwrite, timeout, &mut plan_files);
     let warnings = plan_files
-        .map(CreatedPlanFiles::remove)
+        .map(|mut files| {
+            let cell = Path::new(&task.run_record_path)
+                .parent()
+                .expect("a prepared run has a cell");
+            match files.persist_drafts(cell, Path::new(&task.outputs_dir)) {
+                Ok(()) => files.remove(),
+                Err(error) => vec![format!(
+                    "could not preserve verified plan evidence: {error}"
+                )],
+            }
+        })
         .unwrap_or_default()
         .into_iter()
         .map(|warning| format!("{}: {warning}", task.agent_description))
@@ -256,6 +267,10 @@ fn run_rounds(
     let cell = Path::new(&task.run_record_path)
         .parent()
         .ok_or_else(|| anyhow!("task run record has no parent directory"))?;
+    let base_outputs = Path::new(&task.outputs_dir);
+    let previous = (!task.plan_mode.starts_in_plan_mode())
+        .then(|| CaptureAttempt::read(cell).ok().flatten())
+        .flatten();
     let mut attempt = CaptureAttempt::start(
         cell,
         CaptureTask::new(&task.eval_id, &task.condition, task.run_index),
@@ -266,6 +281,10 @@ fn run_rounds(
         .eval_root
         .as_deref()
         .ok_or_else(|| anyhow!("multi-turn task is missing eval_root"))?;
+    if let Some(previous) = previous {
+        attempt.ensure_current()?;
+        previous.clear_previous_draft(Path::new(eval_root), base_outputs)?;
+    }
     // Plan mode starts the session read-only and the approval resumes it, so
     // a plan-mode task needs the resume template even when it is otherwise
     // one-shot. Other one-shot tasks never resume, and a harness may support
@@ -305,17 +324,29 @@ fn run_rounds(
     } else {
         None
     };
-    // The plan file only matters while planning; `home` resolves its `~`.
-    let plan_file = starts_planning.then(|| adapter.plan_file()).flatten();
+    let plan_file = adapter.plan_file();
     let home = std::env::home_dir();
     // The files already under the plan root are the operator's, and another
     // task's. Listed before round 1 so only what this task creates is removed.
-    if let (Some(plan_file), Some(home)) = (plan_file.as_ref(), home.as_deref()) {
-        *plan_files = Some(CreatedPlanFiles::before_first_round(
-            plan_file,
-            home,
-            Path::new(eval_root),
-        ));
+    if let Some(plan_file) = &plan_file
+        && let Some(tracking_home) = home
+            .as_deref()
+            .or_else(|| (!plan_file.root.starts_with('~')).then_some(Path::new(eval_root)))
+    {
+        let mut files =
+            CreatedPlanFiles::before_first_round(plan_file, tracking_home, Path::new(eval_root));
+        if adapter
+            .observation_support()
+            .owners
+            .get(&crate::core::ObservationKind::PlanDraft)
+            .is_some_and(|owner| owner == "claude-stream-json")
+        {
+            files.drafts = Some(draft::Drafts::new(
+                attempt.attempt_id.clone(),
+                !starts_planning,
+            ));
+        }
+        *plan_files = Some(files);
     }
     if overwrite && conversation_path.exists() {
         attempt.ensure_current()?;
@@ -343,7 +374,6 @@ fn run_rounds(
         TurnPlan::OneShot | TurnPlan::Scripted(_) => None,
     };
 
-    let base_outputs = Path::new(&task.outputs_dir);
     let mut harness_duration = Duration::ZERO;
     let mut events = vec![ConversationEvent::UserMessage {
         ordinal: 0,
@@ -393,15 +423,18 @@ fn run_rounds(
         1,
         turn_deadline,
         initial_stdin,
+    );
+    capture_plan_round(
+        plan_files,
+        adapter,
+        &mut attempt,
+        &first_outputs,
+        first_execution.as_ref().ok(),
     )?;
+    let first_execution = first_execution?;
     harness_duration = harness_duration.saturating_add(first_execution.duration);
     if first_execution.outcome == RoundOutcome::TimedOut {
-        // Turn 1 never answered, so there is no session to resume and the
-        // seeded user message is the whole record. What the transcript holds so
-        // far still shows which plan files it wrote.
-        if let Ok(summary) = parse_round(adapter, &first_outputs, &events_filename, 1) {
-            record_plan_writes(plan_files, &summary, true);
-        }
+        // Turn 1 never answered, so there is no session to resume.
         return write_conversation(
             &conversation_path,
             ConversationRecord {
@@ -420,9 +453,7 @@ fn run_rounds(
             Path::new(eval_root),
         );
     }
-    attempt.finish_round()?;
     let first_summary = parse_round(adapter, &first_outputs, &events_filename, 1)?;
-    record_plan_writes(plan_files, &first_summary, true);
     let session_id = if needs_resume {
         Some(
             first_summary
@@ -602,18 +633,21 @@ fn run_rounds(
             round,
             turn_deadline,
             None,
+        );
+        capture_plan_round(
+            plan_files,
+            adapter,
+            &mut attempt,
+            &round_outputs,
+            execution.as_ref().ok(),
         )?;
+        let execution = execution?;
         harness_duration = harness_duration.saturating_add(execution.duration);
         let parsed = parse_round(adapter, &round_outputs, &events_filename, round);
-        if let Ok(summary) = &parsed {
-            let attributable = summary.session_id.is_some() && summary.session_id == session_id;
-            record_plan_writes(plan_files, summary, attributable);
-        }
         if execution.outcome == RoundOutcome::TimedOut {
             timed_out_in_round = Some(round);
             break;
         }
-        attempt.finish_round()?;
         let summary = parsed?;
         if let Some(observed) = summary.session_id.as_deref()
             && Some(observed) != session_id.as_deref()
@@ -670,18 +704,6 @@ fn run_rounds(
 struct ResumeTemplates {
     act: String,
     plan: Option<String>,
-}
-
-/// Note the plan targets in a round. Only a round attributed to the task
-/// can support deletion, even when the runner accepts a missing resume ID.
-fn record_plan_writes(
-    plan_files: &mut Option<CreatedPlanFiles>,
-    summary: &TranscriptSummary,
-    attributable: bool,
-) {
-    if let Some(plan_files) = plan_files {
-        plan_files.record(summary, attributable);
-    }
 }
 
 /// The plan a plan-mode round presented through the harness's plan file, when

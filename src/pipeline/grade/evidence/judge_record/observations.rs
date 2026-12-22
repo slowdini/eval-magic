@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::core::{
-    ObservationActor, ObservationKind, ObservationOrder, ObservationOutcome, ObservationRound,
-    ObservationScope, ObservationSource, Observations,
+    ObservationActor, ObservationEvent, ObservationKind, ObservationOrder, ObservationOutcome,
+    ObservationRound, ObservationScope, ObservationSource, Observations,
 };
 
 #[derive(Serialize)]
@@ -43,6 +43,8 @@ struct JudgeObservationEvent<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     plan_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    artifact_path: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     phase: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mode: Option<&'a str>,
@@ -58,6 +60,12 @@ struct JudgeObservationEvent<'a> {
 
 impl<'a> From<&'a Observations> for JudgeObservations<'a> {
     fn from(observations: &'a Observations) -> Self {
+        Self::new(observations, None)
+    }
+}
+
+impl<'a> JudgeObservations<'a> {
+    pub(super) fn new(observations: &'a Observations, draft: Option<&ObservationEvent>) -> Self {
         let mut sources = HashMap::new();
         let mut turns = HashMap::new();
         let mut calls = HashMap::new();
@@ -85,6 +93,9 @@ impl<'a> From<&'a Observations> for JudgeObservations<'a> {
                     event.interaction_id.as_deref(),
                 ),
                 plan_id: alias(&mut plans, "plan", event.plan_id.as_deref()),
+                artifact_path: draft
+                    .filter(|draft| std::ptr::eq(event, *draft))
+                    .map(|_| crate::pipeline::grade::judge_files::JUDGE_PLAN_FILE),
                 phase: event.phase.as_deref(),
                 mode: event.mode.as_deref(),
                 name: event.name.as_deref(),

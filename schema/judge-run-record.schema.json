@@ -117,6 +117,7 @@
         "call_id": { "type": "string", "pattern": "^call-[1-9][0-9]*$" },
         "interaction_id": { "type": "string", "pattern": "^interaction-[1-9][0-9]*$" },
         "plan_id": { "type": "string", "pattern": "^plan-[1-9][0-9]*$" },
+        "artifact_path": { "const": "plan.md" },
         "phase": { "type": "string" },
         "mode": { "type": "string" },
         "name": { "type": "string" },
@@ -125,7 +126,9 @@
         "outcome": {
           "enum": ["succeeded", "failed", "denied", "unknown", "approved", "rejected", "completed", "interrupted"]
         }
-      }
+      },
+      "if": { "required": ["artifact_path"] },
+      "then": { "properties": { "kind": { "enum": ["plan_draft", "plan_revision"] } } }
     },
     "observationSource": {
       "enum": ["runner", "transcript", "supplement"]

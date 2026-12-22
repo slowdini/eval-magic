@@ -407,9 +407,10 @@ pub(crate) enum Commands {
     /// checkouts of recorded results, including linked worktrees and moved
     /// branches. One checkout must pass every environment matrix cell. `EVAL_MAGIC_TASK_ROOT`
     /// points back to the original environment in those checkouts. Each
-    /// command sees `EVAL_MAGIC_OUTPUTS_DIR`, the run's outputs directory, where
-    /// a plan-mode run leaves `plan.md`, and `EVAL_MAGIC_DIFF_SCOPE`, the path of
-    /// the run's `diff-scope.json`. Every assertion field is documented in
+    /// command sees `EVAL_MAGIC_OUTPUTS_DIR`, the run's outputs directory, which
+    /// can include `plan.md` for a presented plan or verified draft. It also sees
+    /// `EVAL_MAGIC_DIFF_SCOPE`, the path of the run's `diff-scope.json`.
+    /// Every assertion field is documented in
     /// `eval-magic docs assertions`. A command is bounded by `timeout_seconds`
     /// (default 1800); a timeout, or a command that could not run (exit 126 or 127, or
     /// its `unverifiable_exit_code`), is an unverifiable result that counts as failed and
@@ -562,8 +563,8 @@ pub(crate) enum Commands {
     /// checkouts including uncommitted work, falling back to moved branches, or
     /// `committed` to require a new commit. One temporary checkout must pass every
     /// environment matrix cell. These checks get the original environment as `EVAL_MAGIC_TASK_ROOT`.
-    /// Each command sees `EVAL_MAGIC_OUTPUTS_DIR`,
-    /// the run's outputs directory, where a plan-mode run leaves `plan.md`, and
+    /// Each command sees `EVAL_MAGIC_OUTPUTS_DIR`, the run's outputs directory, which
+    /// can include `plan.md` for a presented plan or verified draft. It also sees
     /// `EVAL_MAGIC_DIFF_SCOPE`, the path of the run's `diff-scope.json`. Every
     /// assertion field is documented in `eval-magic docs assertions`. A command is
     /// bounded by `timeout_seconds` (default 1800); a timeout, or a command that could

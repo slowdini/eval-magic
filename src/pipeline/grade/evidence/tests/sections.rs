@@ -105,7 +105,7 @@ fn a_plan_without_an_artifact_path_keeps_only_the_plan_from_cell_outputs() {
     fs::write(outputs_dir.join("plan.md"), plan).unwrap();
     let record = record_with_plan(None);
 
-    write_judge_plan(&record, &run_dir).unwrap();
+    write_judge_plan(&record, &run_dir, None).unwrap();
     let bundle = bundle_with(&record, &run_dir);
 
     assert_eq!(fs::read_to_string(run_dir.join("plan.md")).unwrap(), plan);

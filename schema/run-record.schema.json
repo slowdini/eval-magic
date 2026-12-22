@@ -137,6 +137,7 @@
         "call_id": { "type": "string" },
         "interaction_id": { "type": "string" },
         "plan_id": { "type": "string" },
+        "artifact_path": { "type": "string", "minLength": 1 },
         "timestamp": { "type": ["number", "string"] },
         "phase": { "type": "string" },
         "mode": { "type": "string" },
@@ -146,7 +147,9 @@
         "outcome": {
           "enum": ["succeeded", "failed", "denied", "unknown", "approved", "rejected", "completed", "interrupted"]
         }
-      }
+      },
+      "if": { "required": ["artifact_path"] },
+      "then": { "properties": { "kind": { "enum": ["plan_draft", "plan_revision"] } } }
     },
     "observationReader": {
       "type": "object",

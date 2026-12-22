@@ -8,10 +8,14 @@ use std::path::{Path, PathBuf};
 
 use crate::adapters::TranscriptSummary;
 use crate::adapters::descriptor::PlanFileSection;
+use crate::adapters::descriptor_adapter::DescriptorAdapter;
+use crate::core::capture_attempt::CaptureAttempt;
 use crate::core::fs::checked_path;
 use crate::sandbox::resolve_path;
 
+use super::draft::{self, Drafts};
 use super::plan_phase::replay;
+use super::{RoundExecution, RoundOutcome};
 
 pub(super) struct CreatedPlanFiles {
     root: PathBuf,
@@ -21,6 +25,7 @@ pub(super) struct CreatedPlanFiles {
     baseline: Baseline,
     /// Every path with a possible task effect, with ownership when established.
     paths: BTreeMap<PathBuf, Option<OwnedPlan>>,
+    pub(super) drafts: Option<Drafts>,
 }
 
 #[derive(Default)]
@@ -99,7 +104,59 @@ impl CreatedPlanFiles {
             content_field: plan_file.content_field.clone(),
             baseline,
             paths: BTreeMap::new(),
+            drafts: None,
         }
+    }
+
+    pub(super) fn record_round(
+        &mut self,
+        adapter: &DescriptorAdapter,
+        attempt: &CaptureAttempt,
+        outputs: &Path,
+        completed: bool,
+    ) {
+        let path = outputs.join(&attempt.events_filename);
+        let Some(round) = draft::read_round(adapter, attempt, &self.eval_root, &path, completed)
+        else {
+            self.invalidate_verified_bytes();
+            return;
+        };
+        self.record(&round.summary, round.attributable && !round.damaged);
+        if round.attributable
+            && let Some(drafts) = &mut self.drafts
+        {
+            drafts.record(
+                round.number,
+                round.digest,
+                &round.summary,
+                &self.root,
+                &self.eval_root,
+                &self.content_field,
+            );
+        }
+        if round.damaged || !round.attributable {
+            self.invalidate_verified_bytes();
+        }
+    }
+
+    // An unobserved part of a launched round can change any earlier candidate.
+    fn invalidate_verified_bytes(&mut self) {
+        if let Some(drafts) = &mut self.drafts {
+            drafts.invalidate();
+        }
+        for owned in self.paths.values_mut().flatten() {
+            owned.text = None;
+        }
+    }
+
+    pub(super) fn persist_drafts(&mut self, cell: &Path, outputs: &Path) -> io::Result<()> {
+        let Some(drafts) = self.drafts.take() else {
+            return Ok(());
+        };
+        let mut attempt = CaptureAttempt::read(cell)?
+            .filter(|attempt| attempt.attempt_id == drafts.attempt_id)
+            .ok_or_else(|| io::Error::other("the plan draft belongs to a superseded attempt"))?;
+        drafts.persist(&mut attempt, &self.eval_root, outputs)
     }
 
     pub(super) fn record(&mut self, summary: &TranscriptSummary, attributable: bool) {
@@ -178,6 +235,23 @@ impl CreatedPlanFiles {
         }
         warnings
     }
+}
+
+pub(super) fn capture_plan_round(
+    files: &mut Option<CreatedPlanFiles>,
+    adapter: &DescriptorAdapter,
+    attempt: &mut CaptureAttempt,
+    outputs: &Path,
+    execution: Option<&RoundExecution>,
+) -> anyhow::Result<()> {
+    let completed = execution.is_some_and(|execution| execution.outcome == RoundOutcome::Completed);
+    if completed {
+        attempt.finish_round()?;
+    }
+    if let Some(files) = files {
+        files.record_round(adapter, attempt, outputs, completed);
+    }
+    Ok(())
 }
 
 fn remove_verified(anchor: &Path, path: &Path, owned: &File, text: &str) -> io::Result<bool> {

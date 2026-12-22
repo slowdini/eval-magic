@@ -1,6 +1,7 @@
 use super::skill_evidence::check_skill_evidence_from_transcript;
 use super::*;
 use crate::core::ToolInvocation;
+use crate::pipeline::grade::evidence::build_evidence_bundle;
 use serde_json::json;
 
 fn inv(name: &str, args: Option<serde_json::Value>, ordinal: u32) -> ToolInvocation {

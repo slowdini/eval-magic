@@ -32,8 +32,8 @@ use crate::validation::{SchemaName, validate_against_schema};
 
 use super::GradeContext;
 use super::evidence::{
-    EvidenceBundleRef, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle, write_judge_plan,
-    write_judge_run_record,
+    EvidenceBundleRef, JUDGE_PROMPT_BYTE_LIMIT, build_evidence_bundle_with_draft, verified_draft,
+    write_judge_plan, write_judge_run_record_with_draft,
 };
 use super::judge_files::JUDGE_EVIDENCE_FILE;
 use super::judge_sample_count;
@@ -295,6 +295,7 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
     let tasks_path = ctx.iteration_dir.join("judge-tasks.json");
     let previous = stale_verdicts::emitted_definitions(&tasks_path);
 
+    let draft_roots = crate::pipeline::record_runs::draft_output_roots(ctx.iteration_dir);
     let mut tasks: Vec<JudgeTask> = Vec::new();
     let mut summary = EmitSummary::default();
     let mut unverifiable = 0usize;
@@ -345,10 +346,20 @@ pub fn emit_judge_tasks(ctx: &GradeContext) -> Result<EmitSummary, PipelineError
                 fs::create_dir_all(&judge_responses_dir)?;
                 fs::create_dir_all(&judge_prompts_dir)?;
                 let evidence_path = slot.dir.join(JUDGE_EVIDENCE_FILE);
-                let judge_record_path = write_judge_run_record(&run_record, &slot.dir)?;
-                write_judge_plan(&run_record, &slot.dir)?;
-                let evidence =
-                    build_evidence_bundle(&run_record, &judge_record_path, &evidence_path)?;
+                let draft = draft_roots
+                    .get(&run_record_path)
+                    .and_then(|(root, outputs)| {
+                        verified_draft(&run_record, &slot.dir, root, outputs)
+                    });
+                write_judge_plan(&run_record, &slot.dir, draft.as_ref())?;
+                let judge_record_path =
+                    write_judge_run_record_with_draft(&run_record, &slot.dir, draft.as_ref())?;
+                let evidence = build_evidence_bundle_with_draft(
+                    &run_record,
+                    &judge_record_path,
+                    &evidence_path,
+                    draft.as_ref(),
+                )?;
                 fs::write(&evidence_path, &evidence.content)?;
 
                 let mut task_stem_owners: HashMap<String, String> = HashMap::new();

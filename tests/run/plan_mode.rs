@@ -1111,3 +1111,5 @@ fn a_missing_plan_source_fails_the_run() {
         .failure()
         .stderr(contains("plan source").and(contains("add-cache.md")));
 }
+
+mod spontaneous;

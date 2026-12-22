@@ -438,9 +438,10 @@ applied afterward and may restore any of them.
 The command's environment includes:
 
 - `EVAL_MAGIC_OUTPUTS_DIR`: the absolute path of the run's outputs directory, in every command and
-  every matrix cell. A plan-mode run writes its plan to `plan.md` there, so a check can read
-  `"$EVAL_MAGIC_OUTPUTS_DIR/plan.md"`. The same directory holds the harness's other captured
-  artifacts for the run. An `env` entry with the same name replaces the value.
+  every matrix cell. When a run saves a presented plan or a verified draft, a check can read
+  `"$EVAL_MAGIC_OUTPUTS_DIR/plan.md"`. See `eval-magic docs conversations` for capture and
+  evidence rules. The same directory holds the harness's other captured artifacts. An `env`
+  entry with the same name replaces the value.
 - `EVAL_MAGIC_DIFF_SCOPE`: the absolute path of the run's `diff-scope.json`, in every command and
   every matrix cell, and in every `mutation_check` command. The file lists the environment's diff
   and the diff of each worktree or branch the agent moved to (see `eval-magic docs codebase`). It
