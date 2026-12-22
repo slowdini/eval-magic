@@ -797,7 +797,8 @@ pub(crate) enum Commands {
     /// earlier descriptor overrides individual fields (field-level merge, not
     /// whole-file shadowing); a new `label` defines a new harness usable with
     /// `--harness`. `list` surveys the registry, `show` prints one resolved
-    /// descriptor, and `lint` validates a descriptor file or registered name.
+    /// descriptor, `capabilities` inspects subject launches and evidence
+    /// offline, and `lint` validates a descriptor file or registered name.
     Harness(HarnessArgs),
     /// Print an embedded reference doc, or list the available topics.
     ///

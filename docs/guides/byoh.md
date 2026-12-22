@@ -40,6 +40,38 @@ Its `label` becomes the default harness for that invocation. Every follow-up com
 generates re-emits `--harness-file`. Follow the printed next steps or the commands in
 `RUNBOOK.md` to resolve the same descriptor when its layers are unchanged.
 
+## Inspect capture capabilities before dispatch
+
+```sh
+eval-magic harness capabilities claude-code
+eval-magic --harness-file overlay.toml harness capabilities claude-code
+```
+
+The report applies the same descriptor layers as `harness show`, in order from built-in to
+user, project, and explicit file. It shows the runner's available modes for the initial and
+resumed subject launches. `delivery=file` passes a prompt-file reference. `delivery=text` means
+raw stdin on the initial launch or a text argument on resume. `delivery=claude-stream-json`
+means one JSON message on stdin. `delivery=unknown` means the report could not identify a
+delivery method. Judge and responder commands have their own templates.
+
+Each evidence row gives a support level, its source, and the conditions for using that source.
+`direct` requires the listed record. `text-only` can supply request wording. `unavailable`
+means the resolved configuration has no supported source for that signal. `unknown` means the
+available information cannot establish support. A launch in plan mode establishes the runner's
+selection. A transition tool call establishes an attempt. Confirmation requires separate mode
+evidence. Tool inventory can report what a session offered.
+
+The Claude tool inventory notes apply to observed initial launches on Claude Code 2.1.346.
+The recognized opt-in configuration uses stdio permission prompts and
+`--setting-sources project,local` along with stream-JSON input. A transport-only overlay leaves
+tool availability unknown. Hold setting sources constant when
+comparing launches. An `unverified launch override` leaves those launch expectations unknown.
+The resolved reader still reports direct support for records it can parse.
+
+This command reads descriptor configuration without running a harness or reading session logs.
+`harness lint --probe` is the separate opt-in live check for final-response recovery from the
+base template. Use `harness show NAME` to get the resolved descriptor as TOML.
+
 ## Descriptor changes after preparation
 
 - `run` resolves the descriptor layers, freezes the descriptor and launch inputs in
@@ -476,5 +508,6 @@ It contains:
 2. The mechanical registration in `src/adapters/descriptor.rs`.
 3. `docs/<label>-notes.md` with evidence for every enabled value.
 
-Attach clean lint output, the harness version, and an end-to-end smoke-eval result. The descriptor
-registry and `eval-magic harness list` are the capability source of truth.
+Attach clean lint output, the harness version, and an end-to-end smoke-eval result.
+`eval-magic harness list` summarizes the enhancements declared by each registered descriptor.
+`eval-magic harness capabilities NAME` reports subject launches and available evidence.
