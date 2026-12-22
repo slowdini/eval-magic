@@ -345,12 +345,36 @@
     "assertion": {
       "oneOf": [
         { "$ref": "#/definitions/transcriptCheck" },
+        { "$ref": "#/definitions/planningCheck" },
         { "$ref": "#/definitions/llmJudge" },
         { "$ref": "#/definitions/rubricJudge" },
         { "$ref": "#/definitions/commandCheck" },
         { "$ref": "#/definitions/diffScope" },
         { "$ref": "#/definitions/mutationCheck" }
       ]
+    },
+    "planningCheck": {
+      "type": "object",
+      "required": ["id", "type", "any_of"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "const": "planning_check" },
+        "any_of": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["outcome"],
+            "additionalProperties": false,
+            "properties": {
+              "outcome": { "enum": ["agent_attempted", "agent_entered", "draft_written", "plan_presented", "plan_approved"] }
+            }
+          }
+        },
+        "expect": { "enum": ["present", "absent"], "default": "present" },
+        "weight": { "type": "number", "minimum": 0, "default": 1 }
+      }
     },
     "transcriptCheck": {
       "type": "object",

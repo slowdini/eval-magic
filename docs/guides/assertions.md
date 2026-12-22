@@ -2,13 +2,14 @@
 
 > **Audience:** eval authors writing the `assertions` array of an eval in `evals/evals.json`.
 
-Each eval's `assertions` array holds objects of six types. Every assertion carries an `id` and a
+Each eval's `assertions` array holds objects of seven types. Every assertion carries an `id` and a
 `type`; the rest of its fields depend on the type. An unknown field fails `eval-magic validate`,
 so a misspelled optional field never passes silently.
 
 | `type` | Graded by | Use it to check |
 |--------|-----------|-----------------|
 | `transcript_check` | the runner, with a regex | which tools ran, or what the assistant said |
+| `planning_check` | the runner, from captured observations | whether a specific planning outcome occurred |
 | `llm_judge` | a judge model, pass or fail | a qualitative question with a yes or no answer |
 | `rubric_judge` | a judge model, one level of your rubric | a qualitative question with degrees |
 | `command_check` | the runner, running your shell command | a fact about the finished environment or the captured plan |
@@ -24,8 +25,8 @@ Every pass/fail result carries a weight, and a run's `pass_rate` is the weighted
 results: each result's pass (1) or fail (0) times its weight, summed, over the sum of the weights.
 With every weight at 1 this is passed over total.
 
-`transcript_check`, `llm_judge`, `command_check`, `diff_scope` and `mutation_check` accept `weight`,
-a number of at least 0 that defaults to 1. `rubric_judge` takes none: its score is its own endpoint and never
+`transcript_check`, `planning_check`, `llm_judge`, `command_check`, `diff_scope` and
+`mutation_check` accept `weight`, a number of at least 0 that defaults to 1. `rubric_judge` takes none: its score is its own endpoint and never
 enters `pass_rate`. For an `llm_judge` with several samples, the weight applies to its vote
 proportion and its pass^k in the same weighted means.
 
@@ -73,7 +74,9 @@ A runner-owned check can end without establishing a pass or a failure. Its resul
 - `inconclusive`: a `mutation_check` could not give a verdict, because its reference run failed or a
   signal ended one of its runs, so the result proves nothing.
 - `evidence_incomplete`: a `transcript_check` with `expect: "absent"` could not be graded, because
-  the run's transcript is missing or cut short. The `__skill_not_invoked` check of a
+  the run's transcript is missing or cut short. A `planning_check` carries this marker when
+  its captured observations cannot establish the requested outcome or its absence.
+  The `__skill_not_invoked` check of a
   `skill_should_trigger: false` eval carries it for the same reason, and also when the run has no
   deterministic skill signal. So does the `__skill_invocation_observed` result of a
   `skill_should_trigger: null` eval, which has no judge fallback (see `eval-magic docs judging`).
@@ -88,6 +91,52 @@ way, because a condition that loses more checks than the other is not compared l
 result with `weight` 0 is not tallied in `summary` and raises no warning, since it does not touch
 `pass_rate`; its per-assertion cell still shows it. To run a `command_check` or a `mutation_check`
 again, see Reuse and re-running under that type.
+
+## `planning_check`
+
+Checks typed planning observations in the recorded run. To require confirmed agent entry, write:
+
+```json
+{
+  "id": "entered-planning",
+  "type": "planning_check",
+  "any_of": [{"outcome": "agent_entered"}]
+}
+```
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `id` | string | yes | Names the assertion in results. |
+| `type` | `"planning_check"` | yes | Selects this assertion type. |
+| `any_of` | array | yes | Nonempty list of objects, each selecting one `outcome`. |
+| `expect` | `"present"` or `"absent"` | no | Defaults to `"present"`. |
+| `weight` | number ≥ 0 | no | Defaults to 1. A weight of 0 records the result without changing the pass rate. |
+
+| Outcome | Evidence that satisfies it |
+|---|---|
+| `agent_attempted` | A direct attempt by the agent to enter plan mode. A denied attempt qualifies. |
+| `agent_entered` | A confirmed change into plan mode with the agent as initiator, or a confirmed change uniquely linked to an earlier agent attempt. |
+| `draft_written` | A verified plan draft or revision, including a mapped native draft record with substantive text. |
+| `plan_presented` | A distinct observation of plan presentation. |
+| `plan_approved` | An explicit affirmative approval with a recorded actor. |
+
+A runner or client starting in plan mode establishes the initial mode. Confirmation of agent
+entry requires a change. An unlinked status report leaves its initiator unresolved, and a tool
+result reports the attempted action's outcome. A verified draft supports the draft outcome.
+Presentation and approval each require their own evidence.
+
+With `expect: "present"` (the default), any witnessed alternative passes. Use
+`expect: "absent"` to require absence of every applicable alternative. A witnessed outcome then
+fails the check, even if another alternative lacks coverage. Missing or interrupted coverage
+can leave either expectation unverifiable. An unverifiable result carries `evidence_incomplete`,
+sets `passed: false`, and counts according to `weight` (default 1). Results identify the
+decisive observation or coverage gap by its recorded location.
+
+Both `run` and `run --dry-run` check selected cases against the prepared harness and relevant
+launch phases before staging. Presence requires at least one potentially observable route.
+Absence requires coverage for every applicable route with known support. Preflight reports
+excluded alternatives and unknown support. `grade --finalize` reads the observations already
+captured for the run, including when the assertion was authored later.
 
 ## `transcript_check`
 

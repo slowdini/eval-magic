@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 mod drift;
 mod extract;
 mod guard_provenance;
+mod planning_check;
 
 #[test]
 fn prepared_capabilities_survive_reader_drift() {

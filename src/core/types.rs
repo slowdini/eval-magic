@@ -13,9 +13,11 @@ use serde::{Deserialize, Serialize};
 // Preserve the established `core::types::*` artifact API while focused
 // implementations live in sibling modules.
 mod command_check;
+mod planning_check;
 pub use super::grading::*;
 pub use super::timing::{TimingRecord, TimingSource};
 pub use command_check::{AssertionCommandCheck, ResultTree};
+pub use planning_check::{AssertionPlanningCheck, PlanningRoute, RouteRequirements};
 use serde_json::Value;
 
 use crate::core::context::Harness;
@@ -78,6 +80,7 @@ where
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Assertion {
     TranscriptCheck(AssertionTranscriptCheck),
+    PlanningCheck(AssertionPlanningCheck),
     LlmJudge(AssertionLlmJudge),
     RubricJudge(AssertionRubricJudge),
     CommandCheck(AssertionCommandCheck),
@@ -91,6 +94,7 @@ impl Assertion {
     pub fn weight(&self) -> Option<f64> {
         match self {
             Self::TranscriptCheck(assertion) => assertion.weight,
+            Self::PlanningCheck(assertion) => assertion.weight,
             Self::LlmJudge(assertion) => assertion.weight,
             Self::RubricJudge(_) => None,
             Self::CommandCheck(assertion) => assertion.weight,

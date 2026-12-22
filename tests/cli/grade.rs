@@ -13,6 +13,7 @@ mod finalize;
 mod judge_tasks;
 mod negative_invocation;
 mod observed_invocation;
+mod planning_check;
 mod rubric;
 mod sampling;
 mod staged_read;

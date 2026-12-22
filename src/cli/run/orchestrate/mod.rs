@@ -29,6 +29,7 @@ mod build;
 mod env_prep;
 mod envs;
 mod git;
+mod planning_preflight;
 mod report;
 mod resolve;
 mod shadow_preflight;
@@ -292,6 +293,15 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
     }
     let opts = &preflight.opts;
 
+    let capture = planning_preflight::PreparedCapture::resolve(ctx, opts)?;
+    for warning in planning_preflight::planning_preflight(
+        &resolved.selected_evals,
+        &capture,
+        ctx.harness.name(),
+    )? {
+        eprintln!("⚠ {warning}");
+    }
+
     let staging = stage::plan(ctx, opts, &resolved)?;
     print_run_plan(ctx, opts, &resolved);
     if opts.dry_run {
@@ -302,7 +312,7 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
     for warning in &staged.warnings {
         eprintln!("⚠ {warning}");
     }
-    let num_tasks = build::write_dispatch(ctx, opts, &resolved, &staged)?;
+    let num_tasks = build::write_dispatch(ctx, opts, &resolved, &staged, capture)?;
     build::post_build(ctx, opts, &resolved, &staged)?;
     print_next_steps(ctx, opts, &resolved, num_tasks);
     Ok(())

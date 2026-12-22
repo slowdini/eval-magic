@@ -26,6 +26,7 @@ use crate::core::{
 };
 use crate::pipeline::DiffScopeRecord;
 use crate::pipeline::error::PipelineError;
+use crate::pipeline::record_runs::partial::current_run;
 use crate::pipeline::slots::run_slots;
 use crate::validation::{SchemaName, validate_against_schema};
 
@@ -36,6 +37,7 @@ use super::judge_sample_count;
 use super::judge_tasks::meta_response_stem;
 use super::mutation_check::MutationCheckResult;
 use super::non_invocation_run::{NonInvocationRun, classify_non_invocation_run};
+use super::planning_check::grade_planning_check;
 use super::rubric_verdict::grade_rubric_judge;
 use super::transcript_check::{
     ToolNaming, absence_unverifiable, grade_transcript_check_with_context, unverifiable_absence,
@@ -47,6 +49,8 @@ pub struct FinalizeSummary {
     pub total_graded: usize,
     pub total_meta_graded: usize,
     pub total_unverifiable: usize,
+    /// Planning assertions whose captured evidence cannot settle the outcome.
+    pub planning_unverifiable: usize,
     /// `command_check` results that established neither a pass nor a failure; not in
     /// `total_graded`.
     pub check_unverifiable: usize,
@@ -147,6 +151,16 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                     None
                 };
 
+                let planning_observations = if assertions
+                    .iter()
+                    .any(|assertion| matches!(assertion, Assertion::PlanningCheck(_)))
+                    && let Some(run) = run_record.as_ref()
+                    && current_run(&slot.dir, run)?
+                {
+                    run.observations.as_ref()
+                } else {
+                    None
+                };
                 let mut assertion_results: Vec<GradedAssertionResult> = Vec::new();
                 if has_assertions {
                     for assertion in assertions {
@@ -183,6 +197,15 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                                 } else {
                                     summary.total_graded += 1;
                                 }
+                            }
+                            Assertion::PlanningCheck(check) => {
+                                let result = grade_planning_check(check, planning_observations);
+                                if result.unverifiable.is_some() {
+                                    summary.planning_unverifiable += 1;
+                                } else {
+                                    summary.total_graded += 1;
+                                }
+                                assertion_results.push(result.into());
                             }
                             Assertion::LlmJudge(j) => {
                                 let sample_count =

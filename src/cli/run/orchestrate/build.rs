@@ -48,6 +48,7 @@ pub(super) fn write_dispatch(
     opts: &RunOptions,
     r: &Resolved,
     staged: &Staged,
+    capture: super::planning_preflight::PreparedCapture,
 ) -> Result<usize, RunError> {
     // `conditions.json` is echoed into `dispatch.json` beside the tasks, which
     // carry the same skill path — spelling it differently in the two places
@@ -371,28 +372,15 @@ pub(super) fn write_dispatch(
     // descriptor it freezes and the guard state it dispatches under are needed
     // whether or not any eval declares scripted turns.
     {
-        let descriptor = crate::adapters::registry::descriptor_value_for(ctx.harness);
         let envelope = dispatch_json
             .as_object_mut()
             .expect("dispatch envelope is an object");
         envelope.insert("guard".to_string(), Value::Bool(guard_armed));
-        let mut frozen = descriptor.clone();
         if opts.codex_git_writes {
             envelope.insert("codex_git_writes".into(), Value::Bool(true));
-            codex_git::configure_agents(&mut frozen);
         }
-        let info = crate::adapters::registry::harness_info()
-            .find(|info| info.label == ctx.harness.name())
-            .expect("the selected harness is registered");
-        let mut effective: crate::adapters::descriptor::HarnessDescriptor =
-            serde_json::from_value(frozen.clone())?;
-        effective.dispatch.env.clone_from(&conditions.agent_env);
-        let capabilities =
-            crate::adapters::capture_capabilities::CaptureCapabilities::resolve_effective(
-                &info, &effective,
-            );
-        envelope.insert("capture_capabilities".into(), json!(capabilities));
-        envelope.insert("harness_descriptor".to_string(), frozen);
+        envelope.insert("capture_capabilities".into(), json!(capture.capabilities));
+        envelope.insert("harness_descriptor".to_string(), capture.frozen);
     }
     // The isolation-batch plan the executing session/human follows: which evals
     // share an env, why, and (per condition) the env each batch runs in. There is
