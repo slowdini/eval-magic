@@ -174,10 +174,9 @@ consultations through `[dispatch].responder_exec_template` when the harness
 declares one, else `[dispatch].exec_template`. Any harness that can resume a
 session can run a responder eval.
 
-Nothing is read from a harness-native question tool, and nothing needs to be: a
-dispatch runs headless with stdin detached, so a tool that asks the user has no
-channel to be answered on. Free text is the only mechanism that fits, and it
-happens to be the portable one.
+Responder consultations use the assistant's free-text response. A descriptor can
+supply the first subject prompt on stdin, which ends at EOF. Harness-native
+question tools have no interactive input channel in this workflow.
 
 ## Scripted turns
 

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::adapters::descriptor::InitialSubjectStdin;
 use crate::adapters::{CliDispatchContext, adapter_for};
 use crate::cli::command_target_args;
 use crate::core::{Assertion, BootstrapScope, RunContext};
@@ -38,6 +39,10 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
         ctx.suite_label(),
         r.iteration,
         mode_str(r.mode)
+    );
+    println!(
+        "  Subject prompt delivery: {}",
+        InitialSubjectStdin::delivery_label(adapter_for(ctx.harness).initial_subject_stdin())
     );
     // A standalone suite is named apart from its skills: no member owns it, and a
     // reader has to be able to find it again.

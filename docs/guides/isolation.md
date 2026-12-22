@@ -557,6 +557,18 @@ A harness that restricts skill names (OpenCode and Antigravity: lowercase letter
 single hyphens, at most 64 characters; Cline: lowercase letters, digits, hyphens and
 underscores) fails the run with that rule rather than renaming the skill.
 
+## Subject prompt delivery
+
+The default dispatch passes a reference to the prepared prompt file. An opted-in harness descriptor
+can deliver the contents of each task's `dispatch_prompt_path` as the initial user message on stdin.
+Prompt delivery is an evaluation condition. Keep it consistent across runs when comparing an
+unrelated treatment.
+
+`run` reports the selected method, and `dispatch` reports the method frozen in `dispatch.json`.
+Prepare a fresh iteration to switch methods. Missing or unreadable input fails the task before
+launch when stdin delivery is configured. See `eval-magic docs byoh` for the two encodings and
+the Claude Code overlay.
+
 ## The task repository is a separate boundary
 
 Skill-source isolation is about what a dispatch can *load*. The task repository is about what it can

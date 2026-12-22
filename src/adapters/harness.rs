@@ -27,7 +27,7 @@ use crate::core::{
 };
 use crate::sandbox::GuardMarker;
 
-use super::descriptor::PlanFileSection;
+use super::descriptor::{InitialSubjectStdin, PlanFileSection};
 use super::skill_shadow::{PluginShadowReport, ShadowPreflightState, ShadowSource};
 use super::{PermissionDenial, SessionSurface, TranscriptSummary};
 
@@ -579,6 +579,11 @@ pub trait HarnessAdapter {
             SessionMode::Act => self.cli_exec_command(guard, agent_model, agent_env),
             SessionMode::Plan => None,
         }
+    }
+
+    /// Stdin encoding for the first subject round, when configured.
+    fn initial_subject_stdin(&self) -> Option<InitialSubjectStdin> {
+        None
     }
 
     /// **Enhancement: native conversation resume.** Whether the harness can

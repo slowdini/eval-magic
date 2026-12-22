@@ -12,7 +12,8 @@
 
 use std::path::Path;
 
-use crate::adapters::RUNBOOK_TEMPLATE;
+use crate::adapters::descriptor::InitialSubjectStdin;
+use crate::adapters::{RUNBOOK_TEMPLATE, adapter_for};
 use crate::core::fs::artifact_path;
 use crate::core::{Harness, Mode, POSIX_TOOLING_REQUIREMENT};
 
@@ -81,17 +82,23 @@ pub(crate) fn build_runbook(ctx: &RunbookContext) -> String {
     ];
 
     let label = harness_label(ctx.harness);
-    let dispatch_note = if label == "codex" {
+    let mut dispatch_note = String::new();
+    if let Some(encoding) = adapter_for(ctx.harness).initial_subject_stdin() {
+        dispatch_note = format!(
+            "Subject prompt delivery: {}. The dispatch command reads the prepared prompt for each task from its `dispatch_prompt_path`.\n\n",
+            InitialSubjectStdin::delivery_label(Some(encoding))
+        );
+    }
+    if label == "codex" {
         let sandbox = if ctx.codex_git_writes {
             "`--codex-git-writes` workspace profile"
         } else {
             "`--sandbox workspace-write`"
         };
         let note = include_str!("../../../profiles/codex/dispatch-note.md").trim_end();
-        render(note, &[("TASK_SANDBOX", sandbox)]) + "\n\n"
-    } else {
-        String::new()
-    };
+        dispatch_note.push_str(&render(note, &[("TASK_SANDBOX", sandbox)]));
+        dispatch_note.push_str("\n\n");
+    }
     // The runner drives each phase; commands vary only by the harness selector.
     let dispatch_cmd = format!(
         "eval-magic dispatch{} --iteration {} --harness {label}",

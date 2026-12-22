@@ -143,3 +143,87 @@ fn claude_code_judge_and_responder_commands_are_lean() {
         );
     }
 }
+
+#[test]
+fn subject_stdin_does_not_change_role_or_resume_templates() {
+    use crate::adapters::descriptor::InitialSubjectStdin;
+    use crate::core::SessionMode;
+
+    let adapter = adapter_from(
+        r#"
+label = "demo"
+
+[tools]
+write = ["file_change"]
+shell = ["command_execution"]
+
+[transcript]
+events_filename = "demo-events.jsonl"
+parser = "codex-items"
+
+[model]
+flag = "--model"
+
+[dispatch]
+exec_template = "base{mode_args}{model_arg}{guard_args} <dispatch_prompt_path> > <outputs_dir>/demo-events.jsonl"
+responder_exec_template = "respond{mode_args}{model_arg} <eval-root> <dispatch_prompt_path> > <outputs_dir>/demo-events.jsonl"
+guard_args = " --guard"
+
+[dispatch.initial_subject]
+stdin = "text"
+exec_template = "inline{mode_args}{model_arg}{guard_args} > <outputs_dir>/demo-events.jsonl 2> <outputs_dir>/stderr.log"
+
+[conversation]
+resume_exec_template = "resume{mode_args}{model_arg}{guard_args} --cd <eval-root> {session_arg} {prompt_arg} > <outputs_dir>/demo-events.jsonl"
+
+[plan_mode]
+plan_args = " --plan"
+act_args = " --act"
+"#,
+    );
+    let env = BTreeMap::from([("FOO".into(), "subject".into())]);
+    assert_eq!(
+        adapter.initial_subject_stdin(),
+        Some(InitialSubjectStdin::Text)
+    );
+    let inline = adapter
+        .initial_subject_command(SessionMode::Plan, true, Some("small"), &env)
+        .unwrap();
+    for expected in [
+        "export FOO=subject",
+        "inline --plan --model small --guard",
+        "> <outputs_dir>/demo-events.jsonl",
+        "2> <outputs_dir>/stderr.log",
+    ] {
+        assert!(inline.contains(expected), "{inline}");
+    }
+    let probe = adapter.cli_exec_command(true, Some("small"), &env).unwrap();
+    assert!(
+        probe.contains("base --act --model small --guard <dispatch_prompt_path>"),
+        "{probe}"
+    );
+    for (role, template) in [
+        (DispatchRole::Agent, "base"),
+        (DispatchRole::Judge, "base"),
+        (DispatchRole::Responder, "respond"),
+    ] {
+        let command = adapter
+            .cli_exec_command_for_role(role, Some("small"), &env)
+            .unwrap();
+        assert!(command.contains(" --act --model small"), "{command}");
+        assert!(command.contains("<dispatch_prompt_path>"), "{command}");
+        assert!(
+            !command.contains("inline") && !command.contains("--guard"),
+            "{command}"
+        );
+        assert!(command.contains(template), "{command}");
+    }
+    let resume = adapter
+        .cli_resume_command_in_mode(SessionMode::Act, true, Some("small"), &env)
+        .unwrap();
+    assert!(
+        resume.contains("resume --act --model small --guard"),
+        "{resume}"
+    );
+    assert!(resume.contains("{session_arg} {prompt_arg}"), "{resume}");
+}

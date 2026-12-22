@@ -303,6 +303,10 @@ pub(crate) enum Commands {
     /// gives no usable reply or hits `max_turns`, check the warning and last assistant
     /// message before trusting the result. See `eval-magic docs conversations`.
     ///
+    /// Subject prompt delivery comes from the preparation snapshot. The default
+    /// is a file reference. A harness descriptor can opt into supplying the
+    /// prepared prompt on stdin for the first round. See `eval-magic docs byoh`.
+    ///
     /// A `plan_mode` task runs its opening round in the harness's plan mode
     /// and saves the presented plan as `outputs/plan.md`. It then approves the
     /// plan with one fixed message and continues the same session in act mode,

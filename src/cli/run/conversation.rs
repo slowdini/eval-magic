@@ -8,23 +8,24 @@
 //! Loading the plan these tasks come from belongs to [`super::drive`].
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, anyhow, bail, ensure};
+use serde_json::json;
 
 use crate::adapters::cli_command::shell_quote_arg;
-use crate::adapters::descriptor::PlanFileSection;
-use crate::adapters::descriptor::subst;
+use crate::adapters::descriptor::{InitialSubjectStdin, PlanFileSection, subst};
 use crate::adapters::descriptor_adapter::DescriptorAdapter;
 use crate::adapters::harness::HarnessAdapter;
 use crate::adapters::transcript::TranscriptSummary;
 use crate::core::fs::artifact_path;
+use crate::core::runtime::run_in_posix_shell_with_stdin;
 use crate::core::{
     ConversationEvent, ConversationRecord, ConversationStatus, ConversationStopReason, PlanRecord,
     ResponderOutcome, ResponderStopCause, RunnerTurn, SessionMode, ShellOutcome, TurnOrigin,
-    run_in_posix_shell,
 };
 use crate::validation::{SchemaName, validate_against_schema};
 
@@ -267,7 +268,7 @@ fn run_rounds(
         SessionMode::Act
     };
     let initial_template = adapter
-        .cli_exec_command_in_mode(mode, guard, agent_model, agent_env)
+        .initial_subject_command(mode, guard, agent_model, agent_env)
         .ok_or_else(|| match mode {
             SessionMode::Plan => anyhow!("harness declares no plan-mode dispatch command"),
             SessionMode::Act => anyhow!("harness declares no initial dispatch command"),
@@ -340,6 +341,16 @@ fn run_rounds(
         origin: None,
         mode: starts_planning.then_some(mode),
     }];
+    let initial_stdin = adapter
+        .initial_subject_stdin()
+        .map(|encoding| prepare_subject_stdin(Path::new(&task.dispatch_prompt_path), encoding))
+        .transpose()
+        .with_context(|| {
+            format!(
+                "turn 1: subject prompt delivery failed for {}",
+                task.dispatch_prompt_path
+            )
+        })?;
     let first_outputs = base_outputs.join("turn-1");
     let initial_command = render_command(
         &initial_template,
@@ -359,6 +370,7 @@ fn run_rounds(
         agent_env,
         1,
         turn_deadline,
+        initial_stdin,
     )?;
     harness_duration = harness_duration.saturating_add(first_execution.duration);
     if first_execution.outcome == RoundOutcome::TimedOut {
@@ -557,6 +569,7 @@ fn run_rounds(
             agent_env,
             round,
             turn_deadline,
+            None,
         )?;
         harness_duration = harness_duration.saturating_add(execution.duration);
         if execution.outcome == RoundOutcome::TimedOut {
@@ -764,6 +777,28 @@ fn render_command(
     )
 }
 
+/// Open and encode the prepared prompt before the shell or harness can start.
+fn prepare_subject_stdin(path: &Path, encoding: InitialSubjectStdin) -> anyhow::Result<File> {
+    // Check before opening so a FIFO cannot block. Check the opened handle too
+    // because some hosts allow opening a directory for reading.
+    ensure!(fs::metadata(path)?.is_file(), "expected a regular file");
+    let mut source = File::open(path)?;
+    ensure!(source.metadata()?.is_file(), "expected a regular file");
+    if encoding == InitialSubjectStdin::Text {
+        return Ok(source);
+    }
+    let mut content = String::new();
+    source.read_to_string(&mut content)?;
+    let mut input = tempfile::tempfile()?;
+    serde_json::to_writer(
+        &mut input,
+        &json!({"type":"user","message":{"role":"user","content":content}}),
+    )?;
+    input.write_all(b"\n")?;
+    input.rewind()?;
+    Ok(input)
+}
+
 /// Run one round's harness command. `deadline` is the whole task's, not this
 /// round's: a scripted conversation is one dispatch from the operator's point
 /// of view, so its budget spans every turn it delivers.
@@ -777,6 +812,7 @@ fn execute_round(
     agent_env: &BTreeMap<String, String>,
     round: u32,
     deadline: Option<Instant>,
+    stdin: Option<File>,
 ) -> anyhow::Result<RoundExecution> {
     fs::create_dir_all(outputs_dir)
         .with_context(|| format!("failed to create turn {round} outputs"))?;
@@ -784,7 +820,8 @@ fn execute_round(
     // cannot finish is not begun.
     let remaining = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
     let started = Instant::now();
-    let shell_result = run_in_posix_shell(command, eval_root, agent_env, remaining);
+    let shell_result =
+        run_in_posix_shell_with_stdin(command, eval_root, agent_env, remaining, stdin);
     let duration = started.elapsed();
     let outcome = shell_result.map_err(|message| anyhow!("turn {round}: {message}"))?;
     match outcome {
@@ -863,7 +900,16 @@ mod tests {
             shell_quote_arg(&events.to_string_lossy())
         );
 
-        execute_round(&command, tmp.path(), &outputs, &BTreeMap::new(), 1, None).unwrap();
+        execute_round(
+            &command,
+            tmp.path(),
+            &outputs,
+            &BTreeMap::new(),
+            1,
+            None,
+            None,
+        )
+        .unwrap();
 
         assert_eq!(
             std::fs::read_to_string(events).unwrap(),

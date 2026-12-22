@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -226,19 +227,25 @@ fn wait_with_deadline(
 /// rather than through process-global state, which is what lets several
 /// dispatches run concurrently in their own task environments.
 ///
-/// All three standard streams are `null`. stdin, because harness command lines
-/// detach it themselves so a permission prompt cannot block on a TTY, and
-/// concurrent children must not contend for the terminal. stdout and stderr,
-/// because every harness `exec_template` redirects them into the task's outputs
-/// directory itself — and because inheriting them would defeat the timeout:
-/// only the direct child is killed, so a shell that has already forked leaves
-/// a grandchild holding the inherited pipe open, and the caller stays blocked
-/// on it long past the deadline it just enforced.
+/// All three standard streams are detached from the terminal. A harness template
+/// redirects its own stdout and stderr to capture files. Leaving those streams
+/// detached also keeps a descendant's open pipe from blocking the timeout.
 pub(crate) fn run_in_posix_shell(
     command: &str,
     cwd: &Path,
     env: &BTreeMap<String, String>,
     timeout: Option<Duration>,
+) -> Result<ShellOutcome, String> {
+    run_in_posix_shell_with_stdin(command, cwd, env, timeout, None)
+}
+
+/// Like [`run_in_posix_shell`], with an optional prepared file attached to stdin.
+pub(crate) fn run_in_posix_shell_with_stdin(
+    command: &str,
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    timeout: Option<Duration>,
+    stdin: Option<File>,
 ) -> Result<ShellOutcome, String> {
     let shell = posix_shell().map_err(str::to_string)?;
     let mut process = Command::new(shell);
@@ -248,7 +255,7 @@ pub(crate) fn run_in_posix_shell(
     clear_git_environment(&mut process);
     let mut child = process
         .envs(env)
-        .stdin(Stdio::null())
+        .stdin(stdin.map_or_else(Stdio::null, Stdio::from))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

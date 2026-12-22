@@ -260,3 +260,38 @@ fn codex_git_writes_is_discoverable_at_preparation_and_dispatch() {
             .stdout(contains("--codex-git-writes"));
     }
 }
+
+#[test]
+fn codex_git_writes_rejects_an_alternate_subject_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (skill, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let overlay = tmp.path().join("inline.toml");
+    let initial_subject = serde_json::json!({
+        "stdin": "text",
+        "exec_template": "fixture{guard_args}{model_arg} > <outputs_dir>/codex-events.jsonl",
+    });
+    fs::write(&overlay, format!(
+        "label = \"codex\"\n[dispatch.initial_subject]\nstdin = \"text\"\nexec_template = '{}'\n",
+        initial_subject["exec_template"].as_str().unwrap()
+    )).unwrap();
+
+    cli(&cwd, &skill, "run")
+        .arg("--codex-git-writes")
+        .arg("--harness-file")
+        .arg(&overlay)
+        .assert()
+        .failure()
+        .stderr(contains(
+            "requires the built-in Codex /dispatch/initial_subject",
+        ));
+    prepare(&cwd, &skill);
+    let plan = iteration_dir(&cwd).join("dispatch.json");
+    let mut data = read_json(&plan);
+    data["harness_descriptor"]["dispatch"]["initial_subject"] = initial_subject;
+    fs::write(plan, data.to_string()).unwrap();
+    cli(&cwd, &skill, "dispatch")
+        .args(["--task-index", "0"])
+        .assert()
+        .failure()
+        .stderr(contains("incomplete --codex-git-writes plan"));
+}

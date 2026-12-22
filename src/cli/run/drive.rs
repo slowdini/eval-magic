@@ -17,8 +17,9 @@ use std::time::Duration;
 use anyhow::{Context, anyhow};
 use serde::Deserialize;
 
-use crate::adapters::descriptor::finalize_descriptor;
+use crate::adapters::descriptor::{InitialSubjectStdin, finalize_descriptor};
 use crate::adapters::descriptor_adapter::DescriptorAdapter;
+use crate::adapters::harness::HarnessAdapter;
 use crate::cli::run::conversation::{DispatchSettings, TaskOutcome, cause_label, run_task};
 use crate::cli::run::dispatch::DispatchTask;
 use crate::cli::run::eval_selection::{selects_eval, validate_eval_selection};
@@ -227,6 +228,10 @@ pub fn command_dispatch(
         );
     }
 
+    println!(
+        "Subject prompt delivery: {}",
+        InitialSubjectStdin::delivery_label(adapter.initial_subject_stdin())
+    );
     let reports = run_pool(jobs, selected.len(), |slot| {
         let adapter = envelope.adapter(dispatch_path)?;
         let task = &envelope.tasks[selected[slot]];

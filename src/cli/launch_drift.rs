@@ -30,7 +30,11 @@ fn template_for_role(descriptor: &Value, role: LaunchRole) -> Option<(&str, &'st
     let field = |pointer, path| Some((descriptor.pointer(pointer)?.as_str()?, path));
     let initial = || field("/dispatch/exec_template", "dispatch.exec_template");
     match role {
-        LaunchRole::Initial => initial(),
+        LaunchRole::Initial => field(
+            "/dispatch/initial_subject/exec_template",
+            "dispatch.initial_subject.exec_template",
+        )
+        .or_else(initial),
         LaunchRole::Resume => field(
             "/conversation/resume_exec_template",
             "conversation.resume_exec_template",

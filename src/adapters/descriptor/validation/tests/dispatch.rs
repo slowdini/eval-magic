@@ -101,3 +101,75 @@ fn rejects_a_role_template_without_an_exec_template() {
         );
     }
 }
+
+#[test]
+fn inline_subject_delivery_is_validated_after_merge() {
+    use crate::adapters::descriptor::{finalize_descriptor, merge_descriptor_value};
+
+    let mut base = serde_json::to_value(
+        load_descriptor(
+            &format!(
+                "{MINIMAL}\n[dispatch]\nexec_template = 'demo{{model_arg}} <dispatch_prompt_path>'"
+            ),
+            "base.toml",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(base["dispatch"].get("initial_subject").is_none());
+    for (inline, error) in [
+        (
+            serde_json::json!({"stdin":"text","exec_template":"demo{model_arg} <outputs_dir>"}),
+            None,
+        ),
+        (
+            serde_json::json!({"stdin":"claude-stream-json","exec_template":"demo{model_arg} <outputs_dir>"}),
+            None,
+        ),
+        (
+            serde_json::json!({"stdin":"unknown","exec_template":"demo"}),
+            Some("stdin"),
+        ),
+        (serde_json::json!({"stdin":"text"}), Some("exec_template")),
+        (
+            serde_json::json!({"stdin":"text","exec_template":"  "}),
+            Some("exec_template"),
+        ),
+        (
+            serde_json::json!({"stdin":"text","exec_template":"demo{model_arg}"}),
+            Some("<outputs_dir>"),
+        ),
+        (
+            serde_json::json!({"stdin":"text","exec_template":"demo <outputs_dir>"}),
+            Some("{model_arg}"),
+        ),
+        (
+            serde_json::json!({"stdin":"text","exec_template":"demo{model_arg}{mode_args} <outputs_dir>"}),
+            Some("{mode_args}"),
+        ),
+        (
+            serde_json::json!({"stdin":"text","exec_template":"demo{model_arg}{guard_args} <outputs_dir>"}),
+            Some("{guard_args}"),
+        ),
+    ] {
+        let mut merged = base.clone();
+        merge_descriptor_value(
+            &mut merged,
+            serde_json::json!({"dispatch": {"initial_subject": inline}}),
+        );
+        let result = finalize_descriptor(&merged, "base.toml + overlay.toml");
+        if let Some(expected) = error {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(expected), "expected {expected} in {error}");
+        } else {
+            assert!(result.is_ok(), "{result:?}");
+        }
+    }
+    base["dispatch"] = serde_json::json!({
+        "initial_subject": {"stdin":"text","exec_template":"demo <outputs_dir>"}
+    });
+    let error = finalize_descriptor(&base, "base.toml + overlay.toml")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("requires dispatch.exec_template"), "{error}");
+}

@@ -52,3 +52,4 @@ mod staged_read;
 mod staging;
 mod starting_state;
 mod statistical_floor;
+mod subject_stdin;

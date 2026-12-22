@@ -40,6 +40,12 @@ fn execute_fixture(
     if let Some(path) = &args.append_started {
         write_to(path, "started\n", true)?;
     }
+    if let Some(path) = &args.capture_stdin {
+        let mut file = fs::File::create(path)
+            .with_context(|| format!("creating stdin capture {}", path.display()))?;
+        io::copy(&mut io::stdin().lock(), &mut file)
+            .with_context(|| format!("capturing stdin to {}", path.display()))?;
+    }
     if let Some(millis) = args.sleep_ms {
         std::thread::sleep(std::time::Duration::from_millis(millis));
     }
