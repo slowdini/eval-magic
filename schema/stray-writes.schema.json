@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://eval-magic.dev/schema/stray-writes.schema.json",
   "title": "Stray-Write Report",
-  "description": "Output of detect-stray-writes. Flags subagent file writes / mutating commands that targeted paths outside a run's private task environment. Lives at <workspace>/iteration-N/stray-writes.json.",
+  "description": "Output of detect-stray-writes. Records out-of-bounds writes, shell warnings, and live-source reads in <workspace>/iteration-N/stray-writes.json.",
   "type": "object",
   "required": ["generated", "iteration", "totals", "runs"],
   "additionalProperties": false,
@@ -47,7 +47,7 @@
           },
           "warnings": {
             "type": "array",
-            "description": "Heuristic: a recognized development mutation had an invocation cwd or explicit destination outside the task environment, an output redirection/tee target could not be proven in bounds, or a Git operation escaped the local task repository.",
+            "description": "Shell calls that failed containment or command policy checks, or whose executable name depends on expansion. A call can have both a policy or containment finding and an unresolved executable warning.",
             "items": { "$ref": "#/definitions/finding" }
           },
           "live_source_reads": {

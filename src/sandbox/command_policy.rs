@@ -153,15 +153,38 @@ fn segment_denied(words: &[&ShellWord], policy: &GuardPolicyConfig, malformed: b
         || super::mutation_targets::segment_is_recognized(words)
 }
 
+fn literal_shell_script(words: &[&ShellWord]) -> Option<String> {
+    match normalized_command(words)? {
+        NormalizedCommand::Script(script) if !script.contains('\0') => Some(script),
+        _ => None,
+    }
+}
+
 pub(super) fn literal_shell_scripts(command: &str) -> Vec<String> {
-    let lexed = lex_shell(command);
-    lexed
+    lex_shell(command)
         .command_segments()
-        .filter_map(|words| match normalized_command(&words)? {
-            NormalizedCommand::Script(script) if !script.contains('\0') => Some(script),
-            _ => None,
-        })
+        .filter_map(|words| literal_shell_script(&words))
         .collect()
+}
+
+/// The audit reports uncertainty once per tool call, independently of any
+/// denial in the same command. Never evaluate an expansion to resolve it.
+pub(crate) fn has_unresolved_executable(command: &str) -> bool {
+    lex_shell(command).command_segments().any(|words| {
+        let Some(index) = executable_index(&words, WrapperScope::Audit) else {
+            return false;
+        };
+        let word = words[index];
+        if word.dynamic {
+            // These shell tests and the end of a group contain characters
+            // that the path scanner conservatively marks as globs.
+            return !matches!(word.value.as_str(), "[" | "[[" | "}");
+        }
+        word.executable_name()
+            .is_some_and(|name| SHELL_WRAPPERS.contains(&name))
+            && literal_shell_script(&words[index..])
+                .is_some_and(|script| has_unresolved_executable(&script))
+    })
 }
 
 pub(super) fn classify_command_policy(

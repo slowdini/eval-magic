@@ -131,9 +131,15 @@ pub(crate) struct RunArgs {
     /// operands, their `-t`/`--target-directory` destinations, and the sources a
     /// `mv` unlinks must all resolve inside the environment. A glob confined to one
     /// path component under an in-env directory stays allowed; a variable or command
-    /// expansion names no path and is blocked. The guard and `detect-stray-writes`
-    /// share a shell scanner. Both can miss writes through dynamic executable
-    /// names, scripts, interpreters, shell functions, or unrecognized utilities.
+    /// expansion names no path and is blocked.
+    ///
+    /// The guard allows an unresolved executable name such as `"$TOOL"` unless
+    /// another check blocks the call. `detect-stray-writes` warns when the shared
+    /// scanner finds an expansion in the executable name. A literal tool with
+    /// dynamic arguments or a leading assignment still gets its usual checks.
+    /// A clean audit means the scanner found no issues in the calls it checked.
+    /// It can miss writes through scripts, interpreters, shell functions, or
+    /// unrecognized utilities.
     ///
     /// Local Git operations such as status, diff, add, commit, and branching are
     /// allowed inside the task repository. Repository-routing escapes and remote Git

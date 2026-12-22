@@ -309,6 +309,11 @@ fn docs_guard_keeps_configuration_defaults_and_boundary_contracts() {
         .stdout(contains("guard_armed"))
         .stdout(contains("preparation state"))
         .stdout(contains("empty denial log"))
+        .stdout(contains("unresolved executable"))
+        .stdout(contains("A clean audit"))
+        .stdout(contains(
+            "https://github.com/slowdini/eval-magic/issues/new",
+        ))
         .stdout(contains("unknown"))
         .stdout(contains("cannot override"))
         .stdout(contains("Control native tools"))
@@ -321,6 +326,8 @@ fn docs_guard_keeps_configuration_defaults_and_boundary_contracts() {
         .success()
         .stdout(contains("eval-magic docs guard"))
         .stdout(contains("guard_armed"))
+        .stdout(contains("unresolved executable"))
+        .stdout(contains("A clean audit"))
         .stdout(contains("Hook loading and enforcement"));
     skill_eval()
         .args(["dispatch", "--help"])

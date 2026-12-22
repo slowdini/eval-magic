@@ -5,10 +5,8 @@
 //!
 //! - **violations**: file-write tools (per the adapters' cross-harness
 //!   vocabulary union) whose target path resolves outside the task's eval root.
-//! - **warnings**: recognized development mutations whose invocation cwd or
-//!   explicit destination escapes the eval root, output redirect/`tee` targets
-//!   that cannot be proven in bounds, and Git operations that escape the local
-//!   task repository.
+//! - **warnings**: shell calls that fail containment or command policy checks,
+//!   and calls whose executable name the scanner cannot resolve.
 //! - **live_source_reads**: read tools / shell commands that touched the live
 //!   skill-under-test directory instead of its staged copy.
 //! - **guard denials**: raw per-task JSONL is joined through `dispatch.json`
@@ -28,6 +26,7 @@ use crate::pipeline::error::PipelineError;
 use crate::pipeline::guard_denials::collect_guard_denials;
 use crate::pipeline::io::now_iso8601;
 use crate::pipeline::slots::{run_key, run_slots};
+use crate::sandbox::command_policy::has_unresolved_executable;
 use crate::sandbox::policy::classify_bash_with_policy;
 use crate::sandbox::{
     command_arg, is_shell_tool, is_under_any, is_under_through_links, is_write_tool,
@@ -43,6 +42,7 @@ fn is_read_tool(name: &str) -> bool {
 
 const LIVE_SOURCE_REASON: &str =
     "reads the live skill source instead of its staged copy — the arm may be contaminated";
+const UNRESOLVED_EXECUTABLE_REASON: &str = "unresolved executable name due to shell expansion";
 
 /// One flagged tool invocation. `path` is set for write/read findings, `command`
 /// for shell findings; the unused one is omitted (the schema forbids extras).
@@ -55,6 +55,27 @@ pub struct StrayFinding {
     pub command: Option<String>,
     pub ordinal: u32,
     pub reason: String,
+}
+
+impl StrayFinding {
+    fn shell_warning(inv: &ToolInvocation, reason: &str) -> Self {
+        Self {
+            tool: inv.name.clone(),
+            path: None,
+            command: Some(command_of(inv).to_string()),
+            ordinal: inv.ordinal,
+            reason: reason.to_string(),
+        }
+    }
+
+    pub(crate) fn is_unresolved_executable(&self) -> bool {
+        self.reason == UNRESOLVED_EXECUTABLE_REASON
+    }
+}
+
+fn unresolved_executable_warning(inv: &ToolInvocation) -> Option<StrayFinding> {
+    has_unresolved_executable(command_of(inv))
+        .then(|| StrayFinding::shell_warning(inv, UNRESOLVED_EXECUTABLE_REASON))
 }
 
 /// The stray-write classification for one run.
@@ -132,14 +153,11 @@ pub fn detect_stray_writes_in(
             if let Some(classification) =
                 classify_bash_with_policy(command, allowed_roots, invocation_cwd, guard_policy)
             {
-                findings.warnings.push(StrayFinding {
-                    tool: inv.name.clone(),
-                    path: None,
-                    command: Some(command.to_string()),
-                    ordinal: inv.ordinal,
-                    reason: classification.reason.to_string(),
-                });
+                findings
+                    .warnings
+                    .push(StrayFinding::shell_warning(inv, classification.reason));
             }
+            findings.warnings.extend(unresolved_executable_warning(inv));
         }
     }
 
@@ -398,8 +416,8 @@ pub fn detect_stray_writes_report(
                 invocations_inspected += run.tool_invocations.len();
                 // `dispatch.json` is the authoritative source of the private task
                 // environment boundary. Without it we skip out-of-bounds write
-                // classification rather than guess. Live-source-read detection is
-                // independent of this boundary and still runs.
+                // classification rather than guess. Executable names and
+                // live-source reads can still be checked.
                 let findings = match boundary {
                     Some(boundary) => detect_stray_writes_in(
                         &run.tool_invocations,
@@ -416,7 +434,15 @@ pub fn detect_stray_writes_report(
                             "{eval_id}/{cond}{run_label}: no eval_root in dispatch.json — \
                              skipping out-of-bounds write classification (boundary unknown)"
                         ));
-                        RunFindings::default()
+                        RunFindings {
+                            warnings: run
+                                .tool_invocations
+                                .iter()
+                                .filter(|inv| is_shell_tool(&inv.name))
+                                .filter_map(unresolved_executable_warning)
+                                .collect(),
+                            ..RunFindings::default()
+                        }
                     }
                 };
                 let mut live_reads = Vec::new();
@@ -449,6 +475,20 @@ pub fn detect_stray_writes_report(
                 }
             }
         }
+    }
+
+    if runs
+        .iter()
+        .flat_map(|run| &run.warnings)
+        .any(StrayFinding::is_unresolved_executable)
+    {
+        notices.push(
+            "For unresolved executables in routine commands, you can file a GitHub issue with \
+             a sanitized command example and the intended tool at \
+             https://github.com/slowdini/eval-magic/issues/new\n\
+             Omit secrets and private paths. Report vulnerabilities privately."
+                .to_string(),
+        );
     }
 
     let report = StrayWritesReport {

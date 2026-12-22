@@ -25,6 +25,88 @@ fn invocation(name: &str, command: &str) -> ToolInvocation {
 }
 
 #[test]
+fn unresolved_executables_warn_only_in_the_audit_and_preserve_other_findings() {
+    let policy = GuardPolicyConfig {
+        allow_commands: vec!["cargo test".to_string()],
+        ..GuardPolicyConfig::default()
+    };
+    let marker = GuardMarker {
+        active: Some(true),
+        allowed_roots: Some(vec![ALLOWED_ROOT.to_string()]),
+        expires_at: None,
+        denial_log_path: None,
+        guard_policy: Some(policy.clone()),
+    };
+    let cwd = Path::new(ALLOWED_ROOT);
+    let check = |command: &str, unresolved: bool, denial: Option<&str>| {
+        let evaluation =
+            decide_with_cwd("Bash", &json!({"command": command}), Some(&marker), 0, cwd);
+        let findings = detect_stray_writes_with_policy(
+            &[invocation("Bash", command)],
+            ALLOWED_ROOT,
+            cwd,
+            &policy,
+        );
+        assert_eq!(evaluation.decision.allow, denial.is_none(), "{command}");
+        assert!(findings.violations.is_empty(), "{command}");
+        let mut reasons = findings.warnings.iter().map(|w| w.reason.as_str());
+        if let Some(reason) = denial {
+            assert!(
+                evaluation.decision.reason.unwrap().contains(reason),
+                "{command}"
+            );
+            assert_eq!(reasons.next(), Some(reason), "{command}");
+        }
+        if unresolved {
+            assert!(
+                reasons
+                    .next()
+                    .is_some_and(|r| r.contains("unresolved executable")),
+                "missing warning for {command}: {findings:?}"
+            );
+        }
+        assert_eq!(reasons.next(), None, "{command}");
+    };
+
+    for command in [
+        r#""$CHECKER" --version"#,
+        "env MODE=$MODE timeout 5 ./bin/check-$TARGET",
+        "cat input | $FILTER && $CHECKER",
+        "bash -lc 'if true; then \"$CHECKER\"; fi'",
+        "xargs -n 1 $CHECKER",
+        "tools/check-*",
+    ] {
+        check(command, true, None);
+    }
+    for command in [
+        "custom-tool --version",
+        r#"MODE="$MODE" cargo test "$FILTER""#,
+        "env MODE=$MODE cargo test",
+        "MODE=$MODE",
+        "echo $CHECKER",
+        "'$CHECKER' --version",
+        "command -v \"$CHECKER\"",
+        "if [ -n \"$MODE\" ]; then { echo \"$MODE\"; }; fi",
+        "[[ -f $FILE ]]",
+        "sh -c \"$SCRIPT\"",
+    ] {
+        check(command, false, None);
+    }
+    for command in ["MODE=$MODE cargo build", "cargo $SUBCOMMAND"] {
+        check(
+            command,
+            false,
+            Some("command not allowed by eval guard policy"),
+        );
+    }
+    check(
+        "$CHECKER > /outside/log",
+        true,
+        Some("output redirection to a file"),
+    );
+}
+
+#[test]
 fn realistic_development_commands_match_between_guard_and_stray_write_audit() {
     let allowed = [
         "npm install",
