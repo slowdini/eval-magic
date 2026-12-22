@@ -278,12 +278,11 @@ The base command remains required for role fallback and the probe. Judges and re
 role commands or the base fallback. Follow-up and plan-approval turns use the native resume command.
 `--codex-git-writes` requires stock launch settings, including file-reference delivery.
 
-### Let the subject enter plan mode on Claude Code 2.1.346
+### Let Claude Code request plan mode
 
-Issue #483 reports that Claude Code 2.1.346 offered `EnterPlanMode` under the stdio
-permission protocol. The following separate overlay reproduces the reported initial
-launch. It sends one user message and closes stdin. It disallows the listed tools that
-would ask the host to answer on stdin.
+Use the stdio permission protocol to make `EnterPlanMode` available on Claude Code
+versions that support this launch. This overlay sends one user message and closes stdin.
+It disallows the listed tools that would ask the host to answer on stdin.
 
 ```toml
 label = "claude-code"
@@ -302,10 +301,9 @@ roster on the version you run. A tool that still makes a host request can fail w
 `Tool permission request failed: AbortError: Stream closed`. The raw diagnostic is retained
 in its capture. This single-message launch cannot answer permission requests.
 
-The extra `--setting-sources project,local` flag matches the launch reported in issue #483.
-It also changes which settings Claude loads compared with the transport-only example. Hold
-settings constant across conditions when you want to measure the effect of prompt delivery or
-tool exposure. Both prompt delivery and tool exposure can affect the treatment your suite measures.
+The `--setting-sources project,local` flag changes which settings Claude loads compared
+with the transport-only example. Hold settings constant across conditions to measure the
+effect of prompt delivery or tool exposure.
 
 This overlay applies to the initial subject only. Judges and responders use their role templates.
 Subsequent subject turns use the base descriptor's native resume command. Run
