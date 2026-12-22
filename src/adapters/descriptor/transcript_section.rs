@@ -64,17 +64,21 @@ pub struct TranscriptSection {
 }
 
 impl TranscriptSection {
-    /// Native observation support is independent of primary parser selection.
+    /// The selected primary format can contribute passive positions.
     pub(crate) fn observation_support(&self) -> crate::adapters::observations::ObservationSupport {
-        crate::adapters::observations::ObservationSupport::default()
+        self.parser
+            .map(TranscriptParser::observation_support)
+            .unwrap_or_default()
     }
 
     pub(crate) fn read_observations(
         &self,
-        _input: &crate::adapters::observations::PositionedInput,
-        _round: u32,
+        input: &crate::adapters::observations::PositionedInput,
+        round: u32,
     ) -> crate::adapters::observations::RoundObservations {
-        crate::adapters::observations::RoundObservations::default()
+        self.parser
+            .map(|parser| parser.read_observations(input, round))
+            .unwrap_or_default()
     }
 
     /// Parse the events file into ordered tool invocations, through whichever

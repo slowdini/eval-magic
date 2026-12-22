@@ -34,12 +34,33 @@ pub(crate) struct TranscriptRecord {
     message: Option<Message>,
 }
 
-/// Content blocks of a message: the array as-is, or empty for string/absent
-/// content.
-fn content_blocks(message: &Option<Message>) -> &[Value] {
-    match message.as_ref().and_then(|m| m.content.as_ref()) {
-        Some(Value::Array(arr)) => arr,
-        _ => &[],
+impl TranscriptRecord {
+    /// The message's content array, in its original block order.
+    pub(super) fn blocks(&self) -> &[Value] {
+        match self
+            .message
+            .as_ref()
+            .and_then(|message| message.content.as_ref())
+        {
+            Some(Value::Array(blocks)) => blocks,
+            _ => &[],
+        }
+    }
+}
+
+pub(super) enum AssistantBlock<'a> {
+    Text(&'a str),
+    ToolUse,
+}
+
+pub(super) fn assistant_block(block: &Value) -> Option<AssistantBlock<'_>> {
+    match block.get("type").and_then(Value::as_str) {
+        Some("text") => block
+            .get("text")
+            .and_then(Value::as_str)
+            .map(AssistantBlock::Text),
+        Some("tool_use") => Some(AssistantBlock::ToolUse),
+        _ => None,
     }
 }
 
@@ -118,7 +139,7 @@ pub(crate) fn extract_invocations(records: &[TranscriptRecord]) -> ToolEvidence 
 
     for record in records {
         let rtype = record.record_type.as_deref();
-        let blocks = content_blocks(&record.message);
+        let blocks = record.blocks();
 
         if rtype == Some("assistant") {
             for block in blocks {
@@ -185,7 +206,7 @@ pub(crate) fn tool_result_texts(records: &[TranscriptRecord]) -> HashMap<String,
         if record.record_type.as_deref() != Some("user") {
             continue;
         }
-        for block in content_blocks(&record.message) {
+        for block in record.blocks() {
             if block.get("type").and_then(Value::as_str) != Some("tool_result") {
                 continue;
             }
@@ -207,18 +228,16 @@ pub(crate) fn extract_events(
         if record.record_type.as_deref() != Some("assistant") {
             continue;
         }
-        for block in content_blocks(&record.message) {
+        for block in record.blocks() {
             let ordinal = events.len() as u32;
-            match block.get("type").and_then(Value::as_str) {
-                Some("text") => {
-                    if let Some(text) = block.get("text").and_then(Value::as_str) {
-                        events.push(TranscriptEvent::AssistantMessage {
-                            ordinal,
-                            text: text.to_string(),
-                        });
-                    }
+            match assistant_block(block) {
+                Some(AssistantBlock::Text(text)) => {
+                    events.push(TranscriptEvent::AssistantMessage {
+                        ordinal,
+                        text: text.to_string(),
+                    });
                 }
-                Some("tool_use") => {
+                Some(AssistantBlock::ToolUse) => {
                     if let Some(invocation) = invocations.get(tool_index) {
                         events.push(TranscriptEvent::ToolInvocation {
                             ordinal,
@@ -245,7 +264,8 @@ pub(crate) fn last_assistant_text(records: &[TranscriptRecord]) -> Option<String
         if record.record_type.as_deref() != Some("assistant") {
             continue;
         }
-        let texts: Vec<&str> = content_blocks(&record.message)
+        let texts: Vec<&str> = record
+            .blocks()
             .iter()
             .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
             .filter_map(|b| b.get("text").and_then(Value::as_str))

@@ -59,6 +59,9 @@ pub struct LocatedObservation {
 pub struct RoundObservations {
     pub events: Vec<LocatedObservation>,
     pub gaps: BTreeMap<ObservationKind, ObservationGap>,
+    /// Summary calls whose folded result is already represented by physical evidence,
+    /// even when an ambiguous result cannot carry a verified summary link.
+    pub covered_result_indices: BTreeSet<usize>,
     pub terminal_seen: bool,
 }
 
