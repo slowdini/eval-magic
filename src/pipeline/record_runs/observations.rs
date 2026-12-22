@@ -1,0 +1,310 @@
+//! Assemble optional native observations beside existing conversation evidence.
+
+use std::collections::BTreeSet;
+use std::{fs, path::Path};
+
+use crate::adapters::HarnessAdapter;
+use crate::adapters::observations::{
+    ObservationGap, ObservationSupport, RoundObservations, read_positioned_jsonl,
+};
+use crate::adapters::registry::{descriptor_digest, descriptor_value_for};
+use crate::core::fs::fnv1a_hex;
+use crate::core::{
+    ConversationEvent, CoverageGapReason, Harness, ObservationActor, ObservationEvent,
+    ObservationKind, ObservationOrder, ObservationOutcome, ObservationReaderInfo, ObservationRound,
+    ObservationScope, ObservationSource, Observations, PlanRecord, PlanSignal, SessionMode,
+    SignalCoverage, SignalCoverageStatus, TurnOrigin,
+};
+
+pub(super) fn reader_info(iteration_dir: &Path, harness: Harness) -> Option<ObservationReaderInfo> {
+    let transcript = &descriptor_value_for(harness)["transcript"];
+    let events_filename = transcript["events_filename"].as_str()?;
+    let prepared_digest = fs::read(iteration_dir.join("conditions.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|record| {
+            record["harness_descriptor_digest"]
+                .as_str()
+                .map(str::to_owned)
+        });
+    Some(ObservationReaderInfo {
+        harness: harness.name().to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        effective_digest: descriptor_digest(harness),
+        events_filename: events_filename.to_owned(),
+        primary: transcript["parser"]
+            .as_str()
+            .unwrap_or("extract")
+            .to_owned(),
+        prepared_digest,
+        mapping_digest: transcript.get("extract").map(|mapping| {
+            fnv1a_hex(&serde_json::to_vec(mapping).expect("a descriptor value serializes"))
+        }),
+        observation_reader: None,
+    })
+}
+
+#[derive(Default)]
+pub(super) struct ObservationCapture {
+    pub(super) events: Vec<ObservationEvent>,
+    pub(super) rounds: Vec<ObservationRound>,
+    pub(super) final_message_round: Option<u32>,
+}
+
+impl ObservationCapture {
+    pub(super) fn with_reader(self, reader: ObservationReaderInfo) -> Observations {
+        Observations {
+            reader,
+            events: self.events,
+            rounds: self.rounds,
+            final_message_round: self.final_message_round,
+        }
+    }
+}
+
+pub(super) struct ObservedRound {
+    round: u32,
+    support: ObservationSupport,
+    stream_gap: Option<ObservationGap>,
+    native: RoundObservations,
+}
+
+impl ObservedRound {
+    /// Read the attributable stream independently of whether its primary summary is usable.
+    pub(super) fn read(
+        adapter: &dyn HarnessAdapter,
+        path: &Path,
+        round: u32,
+        bounded: bool,
+    ) -> Self {
+        let support = adapter.observation_support();
+        let mut read = Self {
+            round,
+            support,
+            stream_gap: None,
+            native: RoundObservations::default(),
+        };
+        if read.support.kinds.is_empty() {
+            return read;
+        }
+        let input = read_positioned_jsonl(path);
+        read.native = adapter.read_observations(&input, round);
+        read.stream_gap = input.gap;
+        if !bounded || (read.support.requires_terminal && !read.native.terminal_seen) {
+            let interruption = ObservationGap {
+                reason: CoverageGapReason::Interrupted,
+                line: input.next_line,
+                block: None,
+            };
+            read.stream_gap = Some(
+                read.stream_gap
+                    .map_or(interruption, |gap| gap.earliest(interruption)),
+            );
+        }
+        read
+    }
+
+    /// Keep native event order. Summary fallbacks carry no physical position, and therefore
+    /// cannot be inserted between native events based on apparent text or ordinal matches.
+    pub(super) fn append(
+        mut self,
+        capture: &mut ObservationCapture,
+        legacy_events: &[ConversationEvent],
+        summary_events: &[ConversationEvent],
+        plan: Option<&PlanRecord>,
+    ) {
+        let mut approval_ordinal = None;
+        for legacy in legacy_events {
+            if let Some(opening) = opening_turn(legacy) {
+                if opening.actor == ObservationActor::Runner {
+                    approval_ordinal = opening.conversation_ordinal;
+                }
+                capture.events.push(opening);
+            }
+        }
+        if let Some(plan) = plan
+            && plan.approved_in_round == Some(self.round)
+        {
+            let mut approved = runner_plan_event(self.round, ObservationKind::PlanApproved);
+            approved.conversation_ordinal = approval_ordinal;
+            if approval_ordinal.is_some() {
+                approved.order = ObservationOrder::Known;
+            }
+            approved.outcome = Some(ObservationOutcome::Approved);
+            capture.events.push(approved);
+        }
+
+        let mut anchored = BTreeSet::new();
+        for native in self.native.events.drain(..) {
+            let mut event = native.event;
+            event.round = self.round;
+            event.conversation_ordinal = None;
+            if let Some(index) = native.summary_index {
+                event.conversation_ordinal = summary_events
+                    .get(index)
+                    .and_then(|summary| linked_ordinal(summary, event.kind));
+                if let Some(ordinal) = event.conversation_ordinal {
+                    anchored.insert((event.kind, ordinal));
+                } else {
+                    let gap = ObservationGap {
+                        reason: CoverageGapReason::Uncorrelated,
+                        line: event.line,
+                        block: event.block,
+                    };
+                    self.native
+                        .gaps
+                        .entry(event.kind)
+                        .and_modify(|prior| *prior = prior.earliest(gap))
+                        .or_insert(gap);
+                }
+            }
+            capture.events.push(event);
+        }
+        for legacy in legacy_events {
+            append_fallbacks(legacy, &anchored, &mut capture.events);
+        }
+        if let Some(plan) = plan
+            && plan.presented_in_round == self.round
+        {
+            let mut presented = runner_plan_event(self.round, ObservationKind::PlanPresented);
+            let signal = match plan.signal {
+                PlanSignal::PlanFile => "plan_file",
+                PlanSignal::Responder => "responder",
+                PlanSignal::FinalMessage => "final_message",
+            };
+            presented.name = Some(signal.to_owned());
+            capture.events.push(presented);
+        }
+        capture.rounds.push(ObservationRound {
+            round: self.round,
+            coverage: ObservationKind::ALL
+                .iter()
+                .map(|&kind| (kind, self.coverage(kind)))
+                .collect(),
+        });
+    }
+
+    fn coverage(&self, kind: ObservationKind) -> SignalCoverage {
+        let supported = self.support.kinds.contains(&kind);
+        let gap = match (self.stream_gap, self.native.gaps.get(&kind).copied()) {
+            (Some(stream), Some(local)) => Some(stream.earliest(local)),
+            (stream, local) => stream.or(local),
+        };
+        let mut coverage = SignalCoverage {
+            status: SignalCoverageStatus::Unsupported,
+            source: None,
+            from_line: None,
+            from_block: None,
+        };
+        if supported {
+            coverage.source = Some(ObservationSource::Transcript);
+            coverage.status = SignalCoverageStatus::Complete;
+            if let Some(gap) = gap {
+                coverage.status = SignalCoverageStatus::Gap { reason: gap.reason };
+                coverage.from_line = gap.line;
+                coverage.from_block = gap.block;
+            }
+        }
+        coverage
+    }
+}
+
+fn opening_turn(event: &ConversationEvent) -> Option<ObservationEvent> {
+    let ConversationEvent::UserMessage {
+        ordinal,
+        round,
+        text,
+        origin,
+        mode,
+    } = event
+    else {
+        return None;
+    };
+    let actor = match origin {
+        None => ObservationActor::User,
+        Some(TurnOrigin::Responder { .. }) => ObservationActor::Responder,
+        Some(TurnOrigin::Runner { .. }) => ObservationActor::Runner,
+    };
+    let mut opening = ObservationEvent::new(
+        *round,
+        ObservationSource::Runner,
+        ObservationKind::UserMessage,
+        actor,
+    );
+    opening.order = ObservationOrder::Known;
+    opening.conversation_ordinal = Some(*ordinal);
+    opening.text = Some(text.clone());
+    opening.mode = mode.map(|mode| match mode {
+        SessionMode::Plan => "plan".into(),
+        SessionMode::Act => "act".into(),
+    });
+    Some(opening)
+}
+
+fn runner_plan_event(round: u32, kind: ObservationKind) -> ObservationEvent {
+    let mut event = ObservationEvent::new(
+        round,
+        ObservationSource::Runner,
+        kind,
+        ObservationActor::Runner,
+    );
+    event.initiator = Some(ObservationActor::Runner);
+    event.scope = Some(ObservationScope::Plan);
+    event
+}
+
+fn linked_ordinal(event: &ConversationEvent, kind: ObservationKind) -> Option<u32> {
+    use ObservationKind::*;
+    match event {
+        ConversationEvent::AssistantMessage { ordinal, .. }
+            if !matches!(kind, ToolCall | ToolResult) =>
+        {
+            Some(*ordinal)
+        }
+        ConversationEvent::ToolInvocation { ordinal, .. } if kind != AssistantMessage => {
+            Some(*ordinal)
+        }
+        _ => None,
+    }
+}
+
+fn append_fallbacks(
+    legacy: &ConversationEvent,
+    anchored: &BTreeSet<(ObservationKind, u32)>,
+    events: &mut Vec<ObservationEvent>,
+) {
+    use ObservationActor::{Agent, Harness};
+    use ObservationKind::*;
+    let mut push = |kind, actor, round, ordinal, name: Option<&String>, text: Option<&String>| {
+        if !anchored.contains(&(kind, ordinal)) {
+            let mut event =
+                ObservationEvent::new(round, ObservationSource::Transcript, kind, actor);
+            event.conversation_ordinal = Some(ordinal);
+            event.name = name.cloned();
+            event.text = text.cloned();
+            events.push(event);
+        }
+    };
+    match legacy {
+        ConversationEvent::AssistantMessage {
+            ordinal,
+            round,
+            text,
+        } => {
+            push(AssistantMessage, Agent, *round, *ordinal, None, Some(text));
+        }
+        ConversationEvent::ToolInvocation {
+            ordinal,
+            round,
+            name,
+            result,
+            ..
+        } => {
+            push(ToolCall, Agent, *round, *ordinal, Some(name), None);
+            if result.is_some() {
+                push(ToolResult, Harness, *round, *ordinal, Some(name), None);
+            }
+        }
+        ConversationEvent::UserMessage { .. } => {}
+    }
+}

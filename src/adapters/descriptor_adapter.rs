@@ -23,6 +23,7 @@ use super::descriptor::{
 use super::harness::{
     CliDispatchContext, CliManifestContext, GuardNativeTools, HarnessAdapter, ToolVocabulary,
 };
+use super::observations::{ObservationSupport, PositionedInput, RoundObservations};
 use super::skill_shadow::{PluginShadowReport, ShadowPreflightState, ShadowSource};
 use super::skills_block::{DEFAULT_HEADER, DEFAULT_ITEM, render_skills_block};
 use super::{PermissionDenial, SessionSurface, TranscriptSummary};
@@ -347,6 +348,22 @@ impl HarnessAdapter for DescriptorAdapter {
                 ),
             )),
         }
+    }
+
+    fn observation_support(&self) -> ObservationSupport {
+        self.descriptor.transcript.as_ref().map_or_else(
+            ObservationSupport::default,
+            TranscriptSection::observation_support,
+        )
+    }
+
+    fn read_observations(&self, input: &PositionedInput, round: u32) -> RoundObservations {
+        self.descriptor
+            .transcript
+            .as_ref()
+            .map_or_else(RoundObservations::default, |transcript| {
+                transcript.read_observations(input, round)
+            })
     }
 
     fn surfaces_permission_denials(&self) -> bool {

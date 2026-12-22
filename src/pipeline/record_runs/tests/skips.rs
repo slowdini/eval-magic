@@ -111,3 +111,65 @@ fn skips_the_run_when_its_transcript_is_missing() {
     assert!(!run_exists(&iter, "crash", "with_skill"));
     assert!(!timing_exists(&iter, "crash", "with_skill"));
 }
+
+#[test]
+fn reader_provenance_survives_drift_and_overwrite() {
+    use crate::adapters::registry::{descriptor_digest, descriptor_value_for};
+    use crate::core::fs::fnv1a_hex;
+
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "drift",
+            condition: "with_skill",
+        }],
+    );
+    let codex = Harness::resolve("codex").unwrap();
+    let claude = Harness::resolve("claude-code").unwrap();
+    let prepared = descriptor_digest(claude);
+    let current = descriptor_digest(codex);
+    let conditions = iter.join("conditions.json");
+    fs::write(
+        &conditions,
+        json!({"harness_descriptor_digest": prepared}).to_string(),
+    )
+    .unwrap();
+    write_claude_events(&paths[0].outputs_dir, "Initial.");
+    write_codex_events(&paths[0].outputs_dir, "Replayed.");
+    record_runs(&iter, 1, claude, false).unwrap();
+    let before = fs::read(&paths[0].run_record_path).unwrap();
+    let legacy = read_run(&iter, "drift", "with_skill").observations.unwrap();
+    assert_eq!(legacy.reader.primary, "claude-stream-json");
+    assert_eq!(legacy.reader.effective_digest, prepared);
+
+    fs::write(
+        &conditions,
+        json!({
+            "harness_descriptor_digest": prepared,
+            "harness_descriptor_acknowledged": [current]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    record_runs(&iter, 1, codex, false).unwrap();
+    assert_eq!(fs::read(&paths[0].run_record_path).unwrap(), before);
+
+    record_runs(&iter, 1, codex, true).unwrap();
+    let replayed = read_run(&iter, "drift", "with_skill");
+    let reader = replayed.observations.unwrap().reader;
+    assert_eq!(replayed.final_message, "Replayed.");
+    assert_eq!(reader.harness, "codex");
+    assert_eq!(reader.version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(reader.events_filename, "codex-events.jsonl");
+    assert_eq!(reader.primary, "extract");
+    assert_eq!(reader.prepared_digest.as_deref(), Some(prepared.as_str()));
+    assert_eq!(reader.effective_digest, current);
+    let mapping =
+        serde_json::to_vec(&descriptor_value_for(codex)["transcript"]["extract"]).unwrap();
+    assert_eq!(
+        reader.mapping_digest.as_deref(),
+        Some(fnv1a_hex(&mapping).as_str())
+    );
+}

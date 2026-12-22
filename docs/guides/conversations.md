@@ -134,29 +134,35 @@ often than the other is a threat to the comparison, not just to the run.
 
 ## Ordered observations
 
-The optional `observations` block in `run.json` describes evidence about a session. For
-example, an initial mode, an attempt to switch modes, and an observed switch are separate
-events. A mode report with no initiator leaves the initiator unknown. An acknowledgment
-records delivery alone. An event with no outcome leaves the outcome unknown. Use
-`conversation` for runner-controlled delivery and `conversation.plan` for the runner's plan record.
+New `run.json` records include `observations` alongside `conversation`. The runner contributes
+the opening user turn of each round and any presentation and approval in `conversation.plan`.
+These describe runner actions. The mode on an opening turn describes the selected launch mode.
+An observed mode change and the actor who initiated it require native evidence.
+An acknowledgment records delivery alone. An event with no outcome leaves the outcome unknown.
 
 Each event has a one-based round, a source (`runner`, `transcript`, or `supplement`), a kind,
 and an actor. An event can carry a one-based source line and a zero-based block. A call on
 line 2 and its result on line 5 can share conversation ordinal 1, even with a message between
-them. Ordinals continue to refer to the existing conversation events. When an event has
-`order: "unknown"`, its array position alone cannot establish when it happened.
-`final_message_round`, when present, identifies the round that supplied `final_message`.
+them. Ordinals refer to the existing conversation events. When the source positions are
+unavailable, legacy assistant messages, calls, and retained results have `order: "unknown"`.
+Ordering within a round requires comparable positions. Array indices and conversation
+ordinals alone cannot establish precedence. `final_message_round` identifies the actual round
+that supplied `final_message`, including a recovered answer from an earlier round.
 
-The `reader` object records reader provenance, including the harness, eval-magic version,
-effective descriptor digest, events filename, and primary parser. The prepared descriptor
-digest, named observation reader, and mapping digest can appear where available.
+The `reader` object records provenance from the descriptor resolved by `ingest` or
+`record-runs`. It includes the harness, eval-magic version, effective descriptor digest,
+events filename, and primary parser. It also carries the extraction mapping digest when
+present and the original preparation digest when known. Dispatch uses its frozen descriptor.
+An existing record retains its provenance until you re-ingest with `--overwrite`. See
+`eval-magic docs byoh`.
 
-Each entry in `rounds` records coverage by signal kind. `complete` means the reader had
-complete input for that kind, even if it produced zero events. `unsupported` means the
-source cannot supply that kind. `gap` identifies incomplete evidence and requires a reason
-(`missing`, `malformed`, `interrupted`, or `uncorrelated`). A coverage entry can name its source
-and the earliest affected line and block. An absent kind, round, or observations block
-leaves coverage unknown, including in historical records.
+Each entry in `rounds` records native coverage by signal kind. `complete` means the reader had
+a bounded, intact stream for that kind, even if it produced zero events. `unsupported` means
+the reader makes no native claim for that kind. Runner facts and legacy references can still
+be present. `gap` records incomplete evidence with a reason (`missing`, `malformed`,
+`interrupted`, or `uncorrelated`) and the earliest affected source position when available.
+Usable events from that round can survive a gap. An absent kind, round, or observations
+block leaves coverage unknown, including in historical records.
 
 ## Dispatch timing
 

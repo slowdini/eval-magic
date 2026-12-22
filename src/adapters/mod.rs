@@ -33,6 +33,7 @@ pub mod descriptor_adapter;
 pub mod extract;
 pub(crate) mod guard;
 pub mod harness;
+pub mod observations;
 pub mod opencode;
 pub mod registry;
 pub mod skill_shadow;
