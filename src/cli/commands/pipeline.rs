@@ -186,10 +186,6 @@ pub(crate) fn run_detect_stray_writes(args: CommonArgs) -> anyhow::Result<()> {
     println!("Wrote {}", dir.join("stray-writes.json").display());
     println!("Wrote {}", dir.join("guard-denials.json").display());
 
-    for notice in &report.notices {
-        eprintln!("⚠ {notice}");
-    }
-
     if report.guard_denials > 0 {
         eprintln!(
             "⚠ {} guard denial(s) altered agent behavior — inspect guard-denials.json before \
@@ -210,6 +206,14 @@ pub(crate) fn run_detect_stray_writes(args: CommonArgs) -> anyhow::Result<()> {
             );
         }
         for w in &r.warnings {
+            if w.is_unresolved_executable() {
+                let run = r.run_index.map(|k| format!(" run-{k}")).unwrap_or_default();
+                eprintln!(
+                    "⚠ {}/{}{run}: {} (ordinal {}) — {}. See stray-writes.json.",
+                    r.eval_id, r.condition, w.tool, w.ordinal, w.reason
+                );
+                continue;
+            }
             eprintln!(
                 "⚠ {}/{}: Bash {} (ordinal {}): {}",
                 r.eval_id,
@@ -231,6 +235,10 @@ pub(crate) fn run_detect_stray_writes(args: CommonArgs) -> anyhow::Result<()> {
         }
     }
 
+    for notice in &report.notices {
+        eprintln!("⚠ {notice}");
+    }
+
     let t = report.totals;
     let clean = t.violations == 0 && t.warnings == 0 && t.live_source_reads == 0;
     if clean && report.invocations_inspected == 0 {
@@ -241,9 +249,14 @@ pub(crate) fn run_detect_stray_writes(args: CommonArgs) -> anyhow::Result<()> {
         println!("✓ No out-of-bounds writes or live-source reads detected.");
     } else {
         eprintln!(
-            "\n{} violation(s), {} warning(s), {} live-source read(s). Runs with violations edited files outside their sandbox; runs with live-source reads saw the live skill instead of their staged copy — treat those data points as tainted.",
+            "\n{} violation(s), {} warning(s), {} live-source read(s).",
             t.violations, t.warnings, t.live_source_reads
         );
+        if t.violations > 0 || t.live_source_reads > 0 {
+            eprintln!(
+                "Treat data points with out-of-bounds file writes or live-source reads as tainted."
+            );
+        }
     }
     Ok(())
 }

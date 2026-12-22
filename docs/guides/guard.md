@@ -267,7 +267,32 @@ redirects point to, and Git ignores it.
 Command matching is by token prefix: an `allow_commands` entry allows every command that starts
 with those tokens, so `npm run` allows `npm run <anything>`.
 
-The scanner is not a shell parser. It reads unquoted `( … )` groups and `$( … )` bodies, and it
+## Interpret shell warnings
+
+The guard and `detect-stray-writes` share a scanner. When an executable name depends on expansion,
+as in `"$CHECKER" --version`, the scanner cannot tell which tool's policy applies. The live guard
+allows the call unless another check blocks it. For example, an out-of-bounds redirect still
+blocks the call.
+
+During `ingest`, `detect-stray-writes` records one **unresolved executable** warning per affected
+shell call in `stray-writes.json`, alongside any containment or command policy finding. Use the
+reported ordinal to find the command in that run. The warning alone cannot tell you whether
+the command wrote a file or the guard blocked it.
+
+The position of the expansion matters. In `MODE="$MODE" cargo test "$FILTER"`, the scanner can
+identify `cargo` and check its arguments against the policy. A literal tool such as `my-checker`
+can also run if no rule covers it. Neither case triggers an unresolved executable warning.
+
+If this comes up in an ordinary workflow, you can
+[file a GitHub issue](https://github.com/slowdini/eval-magic/issues/new) with a sanitized example
+of how the command names the executable and which tool you intended to run. Omit secrets and
+private paths. [Report vulnerabilities privately](https://github.com/slowdini/eval-magic/security/advisories/new).
+
+A clean audit means the scanner found no issues in the recorded calls it could check. It cannot
+establish that every tool was identified or that all writes stayed inside the task environment.
+Check for missing transcripts and skipped checks before interpreting the result.
+
+The scanner uses heuristics. It reads unquoted `( … )` groups and `$( … )` bodies, and it
 unwraps a shell run with `-c` or a flag cluster that contains `c`. It does not read a substitution
 inside double quotes or backticks, a script file, or a shell started with an option that takes an
 argument before `-c` (`bash -o pipefail -c`). Neither the guard nor `detect-stray-writes` expands

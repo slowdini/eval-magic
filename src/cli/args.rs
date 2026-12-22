@@ -506,15 +506,19 @@ pub(crate) enum Commands {
     RecordRuns(RecordRunsArgs),
     /// Detect writes outside each private task environment.
     ///
-    /// Scans each run's `tool_invocations` and writes `stray-writes.json`: write
-    /// tools targeting paths outside the run's `eval_root` (violations), mutating
-    /// Bash heuristics (warnings), and live-source reads (an arm that read the live
-    /// skill instead of its staged copy). It also maps each guarded task's
+    /// Scans each run's `tool_invocations` and writes `stray-writes.json` with
+    /// out-of-bounds file writes (violations), shell warnings, and reads of the
+    /// live skill instead of its staged copy. Shell warnings cover containment
+    /// and command policy findings. The audit also warns when shell expansion
+    /// prevents the scanner from identifying the executable. See
+    /// `eval-magic docs guard` for examples and limits.
+    ///
+    /// The audit also maps each guarded task's
     /// `.eval-magic-outputs/guard-denials.jsonl` through `dispatch.json` and writes
     /// the schema-gated iteration-level `guard-denials.json`, even without
     /// `run.json`. Normal edits inside the task environment are allowed.
-    /// `aggregate` lifts findings and one warning per denial-affected task into
-    /// `benchmark.json`'s `validity_warnings`.
+    /// `aggregate` lifts violations, live-source reads, and one warning per
+    /// denial-affected task into `benchmark.json`'s `validity_warnings`.
     DetectStrayWrites(CommonArgs),
     /// Grade run records (runner checks + LLM-judge task emission).
     ///

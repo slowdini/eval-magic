@@ -5,6 +5,7 @@ use eval_magic::core::layout;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// `detect-stray-writes` reports a live-source read per run in stray-writes.json.
@@ -99,14 +100,12 @@ fn detect_stray_writes_reports_live_source_reads() {
     );
 }
 
-/// With no transcript tool-calls to inspect, `detect-stray-writes` must not
-/// report a clean pass: an empty `tool_invocations` array means it had nothing
-/// to check, so it flags the result unverifiable instead of falsely confident.
-#[test]
-fn detect_stray_writes_flags_unverifiable_when_nothing_was_inspected() {
+fn audit_command(
+    tmp: &TempDir,
+    invocations: impl FnOnce(&Path) -> serde_json::Value,
+) -> (assert_cmd::Command, PathBuf) {
     use serde_json::json;
 
-    let tmp = TempDir::new().unwrap();
     let root = resolved(tmp.path());
     let skill_dir = root.join("skill-dir");
     let skill_sub = skill_dir.join("mr-review");
@@ -141,8 +140,6 @@ fn detect_stray_writes_flags_unverifiable_when_nothing_was_inspected() {
     )
     .unwrap();
 
-    // A historical recorded run whose transcript never linked: normalized final
-    // response present, tool_invocations empty.
     fs::write(
         cond_dir.join("run.json"),
         serde_json::to_string(&json!({
@@ -152,7 +149,7 @@ fn detect_stray_writes_flags_unverifiable_when_nothing_was_inspected() {
             "prompt": "do the task",
             "files": [],
             "final_message": "done",
-            "tool_invocations": [],
+            "tool_invocations": invocations(&iteration_dir),
             "total_tokens": null,
             "duration_ms": null,
         }))
@@ -160,7 +157,8 @@ fn detect_stray_writes_flags_unverifiable_when_nothing_was_inspected() {
     )
     .unwrap();
 
-    skill_eval()
+    let mut command = skill_eval();
+    command
         .current_dir(&cwd)
         .arg("detect-stray-writes")
         .arg("--skill-dir")
@@ -168,11 +166,64 @@ fn detect_stray_writes_flags_unverifiable_when_nothing_was_inspected() {
         .arg("--skill")
         .arg("mr-review")
         .arg("--iteration")
-        .arg("1")
+        .arg("1");
+    (command, iteration_dir)
+}
+
+#[test]
+fn detect_stray_writes_flags_unverifiable_when_nothing_was_inspected() {
+    let tmp = TempDir::new().unwrap();
+    let (mut command, _) = audit_command(&tmp, |_| serde_json::json!([]));
+    command
         .assert()
         .success()
         .stderr(contains("Unverifiable"))
+        .stderr(contains("issues/new").not())
         .stdout(contains("No out-of-bounds").not());
+}
+
+#[test]
+fn unresolved_executables_have_local_evidence_and_one_reporting_hint_per_audit() {
+    use serde_json::json;
+
+    let tmp = TempDir::new().unwrap();
+    let (mut command, iteration) = audit_command(&tmp, |_| {
+        json!([
+            {"name": "Bash", "args": {"command": "echo $INPUT"}, "ordinal": 0},
+            {"name": "Bash", "args": {"command": "$CHECKER private-argument"}, "ordinal": 1},
+            {"name": "command_execution", "args": {"command": "$OTHER --version"}, "ordinal": 2},
+        ])
+    });
+    fs::write(
+        iteration.join("dispatch.json"),
+        json!({"tasks": [{"eval_id": "e1", "condition": "old_skill", "eval_root": iteration}]})
+            .to_string(),
+    )
+    .unwrap();
+
+    command
+        .assert()
+        .success()
+        .stdout(contains("No out-of-bounds").not())
+        .stderr(contains("unresolved executable"))
+        .stderr(contains("ordinal 1"))
+        .stderr(contains("https://github.com/slowdini/eval-magic/issues/new").count(1))
+        .stderr(contains("sanitized"))
+        .stderr(contains("tainted").not())
+        .stderr(contains("private-argument").not());
+
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(iteration.join("stray-writes.json")).unwrap()).unwrap();
+    assert_eq!(report["totals"]["violations"], 0);
+    assert_eq!(report["totals"]["warnings"], 2);
+    let warnings = &report["runs"][0]["warnings"];
+    assert_eq!(warnings[0]["ordinal"], 1);
+    assert_eq!(warnings[0]["command"], "$CHECKER private-argument");
+    assert_eq!(warnings[1]["tool"], "command_execution");
+    assert_eq!(warnings[1]["ordinal"], 2);
+    let denials: serde_json::Value =
+        serde_json::from_slice(&fs::read(iteration.join("guard-denials.json")).unwrap()).unwrap();
+    assert_eq!(denials["total_denials"], 0);
 }
 
 /// Without a `dispatch.json` eval_root for the run, the detector must not
@@ -182,90 +233,27 @@ fn detect_stray_writes_skips_write_classification_without_dispatch_eval_root() {
     use serde_json::json;
 
     let tmp = TempDir::new().unwrap();
-    let root = resolved(tmp.path());
-    let skill_dir = root.join("skill-dir");
-    let skill_sub = skill_dir.join("mr-review");
-    fs::create_dir_all(&skill_sub).unwrap();
-    fs::write(
-        skill_sub.join("SKILL.md"),
-        "---\nname: mr-review\ndescription: review MRs\n---\n\nbody\n",
-    )
-    .unwrap();
-    let skill_md = skill_sub.join("SKILL.md").to_string_lossy().into_owned();
-
-    let cwd = root.join("work");
-    let iteration_dir = cwd
-        .join(".eval-magic")
-        .join("mr-review")
-        .join("iteration-1");
-    let cond_dir = layout::cell_dir(&iteration_dir, "e1", "old_skill");
-    fs::create_dir_all(&cond_dir).unwrap();
-
-    fs::write(
-        iteration_dir.join("conditions.json"),
-        serde_json::to_string(&json!({
-            "mode": "revision",
-            "conditions": [
-                {"name": "old_skill", "blind_key": "k-old_skill", "skill_path": skill_md},
-                {"name": "new_skill", "blind_key": "k-new_skill", "skill_path": skill_md},
-            ],
-            "timestamp": "2026-06-08T00:00:00.000Z",
-            "harness": "claude-code",
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-
-    // The agent wrote into the isolated env's outputs tree — the real new-layout
-    // location, which is NOT under the old `<cond_dir>/outputs` fallback path.
-    let env_output = iteration_dir
-        .join("env")
-        .join(".eval-magic-outputs")
-        .join("eval-e1")
-        .join("old_skill")
-        .join("answer.md")
-        .to_string_lossy()
-        .into_owned();
-
-    // No dispatch.json is written: the run has no recorded eval_root.
-    fs::write(
-        cond_dir.join("run.json"),
-        serde_json::to_string(&json!({
-            "eval_id": "e1",
-            "condition": "old_skill",
-            "skill_path": skill_md,
-            "prompt": "do the task",
-            "files": [],
-            "final_message": "done",
-            "tool_invocations": [
-                {"name": "Write", "args": {"file_path": env_output}, "ordinal": 0},
-            ],
-            "total_tokens": null,
-            "duration_ms": null,
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-
-    skill_eval()
-        .current_dir(&cwd)
-        .arg("detect-stray-writes")
-        .arg("--skill-dir")
-        .arg(&skill_dir)
-        .arg("--skill")
-        .arg("mr-review")
-        .arg("--iteration")
-        .arg("1")
+    let (mut command, iteration_dir) = audit_command(&tmp, |iteration| {
+        // A framework output is outside the condition directory. Without a
+        // recorded task root the detector cannot judge that write.
+        let env_output = iteration.join("env/.eval-magic-outputs/eval-e1/old_skill/answer.md");
+        json!([
+            {"name": "Write", "args": {"file_path": env_output}, "ordinal": 0},
+            {"name": "Bash", "args": {"command": "$CHECKER"}, "ordinal": 1},
+        ])
+    });
+    command
         .assert()
         .success()
-        .stderr(contains("no eval_root in dispatch.json"));
+        .stderr(contains("no eval_root in dispatch.json"))
+        .stderr(contains("unresolved executable"));
 
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(iteration_dir.join("stray-writes.json")).unwrap())
             .unwrap();
-    // The env-layout write is NOT mis-flagged: with no known boundary the detector
-    // refuses to guess rather than fabricating a wrong one.
     assert_eq!(report["totals"]["violations"], json!(0));
+    // Identifying a dynamic executable needs no filesystem boundary.
+    assert_eq!(report["totals"]["warnings"], json!(1));
 }
 
 /// With `dispatch.json` carrying the task's eval_root, the detector permits
@@ -372,7 +360,9 @@ fn detect_stray_writes_uses_eval_root_boundary_from_dispatch() {
         .arg("--iteration")
         .arg("1")
         .assert()
-        .success();
+        .success()
+        .stderr(contains("tainted"))
+        .stderr(contains("issues/new").not());
 
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(iteration_dir.join("stray-writes.json")).unwrap())

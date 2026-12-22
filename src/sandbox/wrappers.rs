@@ -5,6 +5,9 @@ use super::shell_targets::{ShellWord, is_leading_reserved_word};
 pub(super) enum WrapperScope {
     Policy,
     Filesystem,
+    /// Follow all known wrappers and keep the executable's position even
+    /// when the shell has to expand its name.
+    Audit,
 }
 
 struct WrapperSpec {
@@ -126,10 +129,14 @@ pub(super) fn executable_index(words: &[&ShellWord], scope: WrapperScope) -> Opt
         .position(|word| !word.is_assignment() && !is_leading_reserved_word(word))?;
     let extra = match scope {
         WrapperScope::Policy => &[][..],
-        WrapperScope::Filesystem => FILESYSTEM_WRAPPERS,
+        WrapperScope::Filesystem | WrapperScope::Audit => FILESYSTEM_WRAPPERS,
     };
     loop {
-        let name = words.get(index)?.executable_name()?;
+        let word = words.get(index)?;
+        if matches!(scope, WrapperScope::Audit) && word.dynamic {
+            return Some(index);
+        }
+        let name = word.executable_name()?;
         let Some(wrapper) = WRAPPERS.iter().chain(extra).find(|spec| spec.name == name) else {
             return Some(index);
         };
@@ -142,6 +149,13 @@ pub(super) fn executable_index(words: &[&ShellWord], scope: WrapperScope) -> Opt
             }
             if !option.starts_with('-') || (option == "-" && name != "env") {
                 break;
+            }
+            // In lookup mode the operand names a tool to describe.
+            if matches!(scope, WrapperScope::Audit)
+                && name == "command"
+                && option.contains(['v', 'V'])
+            {
+                return None;
             }
             index += 1 + usize::from(wrapper.operand_options.contains(&option));
         }
