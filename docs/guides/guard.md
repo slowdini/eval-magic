@@ -349,6 +349,12 @@ both files. Codex reports some refusals only with the shell invocation it ran, s
 can read `/bin/zsh -lc pwd` where another harness reads `pwd`, and a multi-line Codex command is
 recorded up to its first line.
 
+Denial records include the dispatch round and, when reported, the native call ID.
+Guard blocks are attributed to the guard for warning counts. A write or patch refusal is
+attributed to plan mode when observations establish planning at invocation. Unresolved
+refusals and harness shell refusals stay in the harness count. See
+`eval-magic docs conversations`.
+
 Commands can contain secrets. Treat `guard-denials.json` and `permission-denials.json` with the same
 care as the transcripts.
 

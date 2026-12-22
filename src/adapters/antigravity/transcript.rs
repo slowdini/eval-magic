@@ -337,6 +337,7 @@ pub fn parse_antigravity_permission_denials(
                     continue;
                 };
                 push_unique(PermissionDenial {
+                    call_id: None,
                     tool: tool.to_string(),
                     reason: Some(reason),
                     input_keys: sorted_object_keys(info.get("parameters")),
@@ -376,6 +377,7 @@ pub fn parse_antigravity_permission_denials(
                         .or_else(|| obj.get("input"))
                         .or_else(|| obj.get("args"));
                     push_unique(PermissionDenial {
+                        call_id: None,
                         tool: tool.to_string(),
                         reason,
                         input_keys: sorted_object_keys(params),
@@ -665,12 +667,14 @@ mod tests {
             denials,
             vec![
                 PermissionDenial {
+                    call_id: None,
                     tool: "write_file".to_string(),
                     reason: Some("eval guard: blocked write_file outside sandbox".to_string()),
                     input_keys: vec!["Content".to_string(), "Path".to_string()],
                     command: None,
                 },
                 PermissionDenial {
+                    call_id: None,
                     tool: "run_command".to_string(),
                     reason: Some(
                         "Tool call denied by pre-tool hook: operator blocked rm".to_string()
@@ -679,18 +683,21 @@ mod tests {
                     command: Some("rm -rf /".to_string()),
                 },
                 PermissionDenial {
+                    call_id: None,
                     tool: "edit_file".to_string(),
                     reason: Some("Editing tools are refused while plan mode is on.".to_string()),
                     input_keys: vec!["Path".to_string(), "Target".to_string()],
                     command: None,
                 },
                 PermissionDenial {
+                    call_id: None,
                     tool: "run_command".to_string(),
                     reason: Some("Action requires user approval in headless mode".to_string()),
                     input_keys: vec!["CommandLine".to_string()],
                     command: Some("curl https://example.com".to_string()),
                 },
                 PermissionDenial {
+                    call_id: None,
                     tool: "write_to_file".to_string(),
                     reason: Some("Tool is not permitted in plan mode".to_string()),
                     input_keys: vec!["Overwrite".to_string(), "TargetFile".to_string()],

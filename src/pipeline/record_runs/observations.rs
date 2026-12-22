@@ -1,15 +1,17 @@
 //! Assemble optional native observations beside existing conversation evidence.
 
+use super::denial_actions::{attributed_denials, linked_refusals};
 use super::project_effects::{self, EffectContext};
 
 use std::collections::BTreeSet;
 use std::{fs, path::Path};
 
-use crate::adapters::HarnessAdapter;
+use crate::adapters::capabilities::TranscriptParser;
 use crate::adapters::observations::{
     ObservationGap, ObservationSupport, RoundLaunchFacts, RoundObservations, read_positioned_jsonl,
 };
 use crate::adapters::registry::{descriptor_digest, descriptor_value_for};
+use crate::adapters::{HarnessAdapter, PermissionDenial};
 use crate::core::fs::fnv1a_hex;
 use crate::core::{
     ConversationEvent, CoverageGapReason, Harness, ObservationActor, ObservationEvent,
@@ -17,6 +19,7 @@ use crate::core::{
     ObservationScope, ObservationSource, Observations, PlanRecord, PlanSignal, SessionMode,
     SignalCoverage, SignalCoverageStatus, TurnOrigin,
 };
+use crate::pipeline::permission_denials::CapturedDenial;
 
 pub(super) fn reader_info(iteration_dir: &Path, harness: Harness) -> Option<ObservationReaderInfo> {
     let transcript = &descriptor_value_for(harness)["transcript"];
@@ -52,6 +55,7 @@ pub(super) struct ObservationCapture {
     pub(super) rounds: Vec<ObservationRound>,
     pub(super) final_message_round: Option<u32>,
     pub(super) launch_facts: Vec<(u32, RoundLaunchFacts)>,
+    pub(super) denials: Vec<CapturedDenial>,
 }
 
 impl ObservationCapture {
@@ -71,6 +75,7 @@ pub(super) struct ObservedRound {
     support: ObservationSupport,
     stream_gap: Option<ObservationGap>,
     native: RoundObservations,
+    denials: Vec<CapturedDenial>,
 }
 
 impl ObservedRound {
@@ -92,6 +97,7 @@ impl ObservedRound {
                 block: None,
             }),
             native: RoundObservations::default(),
+            denials: Vec::new(),
         }
     }
 
@@ -117,6 +123,7 @@ impl ObservedRound {
         bounded: bool,
         effects: &EffectContext<'_>,
         plan_round: Option<&crate::core::capture_attempt::PlanRound>,
+        denials: Vec<PermissionDenial>,
     ) -> Self {
         let support = adapter
             .observation_support()
@@ -126,15 +133,21 @@ impl ObservedRound {
             support,
             stream_gap: None,
             native: RoundObservations::default(),
+            denials: Vec::new(),
         };
         if read.support.kinds.is_empty() {
+            read.denials = denials
+                .into_iter()
+                .map(|denial| CapturedDenial {
+                    denial,
+                    round: Some(round),
+                    planning_write: false,
+                })
+                .collect();
             return read;
         }
         let input = read_positioned_jsonl(path);
         read.native = adapter.read_observations(&input, round);
-        if let Some(reader) = read.support.project_action_reader(effects.roles) {
-            project_effects::append(&mut read.native, &input, reader, effects, plan_round);
-        }
         read.stream_gap = input.gap;
         if !bounded || (read.support.requires_terminal && !read.native.terminal_seen) {
             let interruption = ObservationGap {
@@ -145,6 +158,30 @@ impl ObservedRound {
             read.stream_gap = Some(
                 read.stream_gap
                     .map_or(interruption, |gap| gap.earliest(interruption)),
+            );
+        }
+        let refused =
+            if adapter.permission_denials_parser() == Some(TranscriptParser::ClaudeStreamJson) {
+                linked_refusals(&denials, &read.native, input.gap)
+            } else {
+                BTreeSet::new()
+            };
+        read.denials = attributed_denials(
+            round,
+            denials,
+            &refused,
+            &read.native,
+            &adapter.tool_vocabulary(),
+            |kind| read.coverage(kind),
+        );
+        if let Some(reader) = read.support.project_action_reader(effects.roles) {
+            project_effects::append(
+                &mut read.native,
+                &input,
+                reader,
+                effects,
+                plan_round,
+                &refused,
             );
         }
         read
@@ -244,6 +281,7 @@ impl ObservedRound {
         summary_events: &[ConversationEvent],
         plan: Option<&PlanRecord>,
     ) {
+        capture.denials.append(&mut self.denials);
         let mut approval_ordinal = None;
         for legacy in legacy_events {
             if let Some(opening) = opening_turn(legacy) {

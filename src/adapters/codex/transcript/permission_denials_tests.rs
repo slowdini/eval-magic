@@ -21,6 +21,7 @@ fn extracts_approval_policy_denial_from_sibling_stderr_capture() {
     assert_eq!(
         parse_codex_permission_denials(&events_path).unwrap(),
         vec![crate::adapters::PermissionDenial {
+            call_id: None,
             tool: "Bash".into(),
             reason: Some("approval required by policy, but AskForApproval is set to Never".into()),
             input_keys: vec!["command".into()],
@@ -48,6 +49,7 @@ fn extracts_explicit_rule_denial_without_copying_the_command_into_the_reason() {
     assert_eq!(
         denials,
         vec![crate::adapters::PermissionDenial {
+            call_id: None,
             tool: "Bash".into(),
             reason: Some("permission-denial probe".into()),
             input_keys: vec!["command".into()],
@@ -74,6 +76,7 @@ fn extracts_pre_tool_use_shell_denial_and_preserves_guard_attribution() {
     assert_eq!(
         parse_codex_permission_denials(&events_path).unwrap(),
         vec![crate::adapters::PermissionDenial {
+            call_id: None,
             tool: "Bash".into(),
             reason: Some("eval guard: probe denial".into()),
             input_keys: vec!["command".into()],
@@ -104,6 +107,7 @@ fn extracts_pre_tool_use_patch_denial_without_copying_patch_payload() {
     assert_eq!(
         denials,
         vec![crate::adapters::PermissionDenial {
+            call_id: None,
             tool: "apply_patch".into(),
             reason: Some("eval guard: probe denial".into()),
             input_keys: vec!["command".into()],
@@ -202,6 +206,7 @@ fn a_shell_wrapped_refusal_that_names_no_command_still_records_the_denial() {
     assert_eq!(
         parse_codex_permission_denials(&events_path).unwrap(),
         vec![crate::adapters::PermissionDenial {
+            call_id: None,
             tool: "Bash".into(),
             reason: Some("permission-denial probe".into()),
             input_keys: vec!["command".into()],

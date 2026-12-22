@@ -42,6 +42,9 @@ pub enum TranscriptEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionDenial {
     pub tool: String,
+    /// Native call identifier, scoped to the originating transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
     /// The harness's refusal text, when it surfaces one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,

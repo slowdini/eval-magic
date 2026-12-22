@@ -365,6 +365,11 @@ impl HarnessAdapter for DescriptorAdapter {
             .is_some_and(TranscriptSection::surfaces_permission_denials)
     }
 
+    fn permission_denials_parser(&self) -> Option<super::capabilities::TranscriptParser> {
+        let transcript = self.descriptor.transcript.as_ref()?;
+        transcript.permission_denials_parser.or(transcript.parser)
+    }
+
     fn parse_permission_denials(&self, path: &Path) -> io::Result<Vec<PermissionDenial>> {
         match &self.descriptor.transcript {
             Some(transcript) => transcript.parse_permission_denials(path),

@@ -37,6 +37,7 @@ const ARG_OMIT_KEYS: [&str; 7] = [
 
 fn permission_denial(tool: &str, reason: &str, command: Option<&str>) -> PermissionDenial {
     PermissionDenial {
+        call_id: None,
         tool: tool.into(),
         reason: Some(reason.into()),
         input_keys: vec!["command".into()],

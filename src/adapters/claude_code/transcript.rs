@@ -211,11 +211,17 @@ pub(crate) fn tool_result_texts(records: &[TranscriptRecord]) -> HashMap<String,
                 continue;
             }
             if let Some(id) = block.get("tool_use_id").and_then(Value::as_str) {
-                texts.insert(id.to_string(), stringify_result(block.get("content")));
+                texts
+                    .entry(id.to_owned())
+                    .and_modify(|text| *text = None)
+                    .or_insert_with(|| Some(stringify_result(block.get("content"))));
             }
         }
     }
     texts
+        .into_iter()
+        .filter_map(|(id, text)| Some((id, text?)))
+        .collect()
 }
 
 pub(crate) fn extract_events(

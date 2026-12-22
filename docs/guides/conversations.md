@@ -425,10 +425,12 @@ any environment is built.
   stopped it — is counted per condition in `benchmark.json`'s
   `validity_warnings`, because it never attempted the task. A plan-only run
   presents a plan, so it is not one of those.
-- An agent that tries to edit while planning is refused by the mode itself.
-  That refusal is recorded in `permission-denials.json` as behavioral evidence
-  and marked `plan_mode_attributed`, but it raises no validity warning: the
-  mode refusing a write is the mode working.
+- `permission-denials.json` marks a refused write or patch as `plan_mode_attributed`
+  when the linked action took place in plan mode. This can follow a direct mode report at
+  the action or a continuous history of mode observations up to that point. A refusal
+  reported at the end of a round still uses the mode at invocation. A refusal after a
+  confirmed switch to act mode, an unresolved refusal, and a refused shell command all
+  remain in the harness warning count. Guard blocks are counted by the guard report.
 
 ### Drafts from a subject that starts in act mode
 

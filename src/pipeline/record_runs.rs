@@ -38,8 +38,8 @@ use crate::adapters::{TranscriptSummary, adapter_for, descriptor::HarnessDescrip
 use crate::core::capture_attempt::{CaptureAttempt, CaptureTask};
 use crate::core::fs::{write_json, write_json_atomic};
 use crate::core::{
-    CodebaseRecord, ConditionSkill, ConversationEvent, ConversationRecord, Harness, RunRecord,
-    SessionMode, SkillSource, TimingRecord, TimingSource,
+    CodebaseRecord, ConditionSkill, ConversationRecord, Harness, RunRecord, SkillSource,
+    TimingRecord, TimingSource,
 };
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::permission_denials::{self, CapturedDenial, TaskPermissionDenials};
@@ -50,6 +50,7 @@ use prompt_read::{prompt_read_failed, prompt_sentinel};
 
 pub(crate) mod capabilities;
 mod conversation;
+mod denial_actions;
 mod observations;
 pub(crate) mod partial;
 mod project_effects;
@@ -337,7 +338,9 @@ pub fn record_runs(
         let Some(completion) = completion.filter(|_| bound) else {
             result.skipped_incomplete_conversation += 1;
             retained_run(run_record_path, attempt.as_ref(), &mut result)?;
-            partial.record(adapter, task, PartialReason::MissingCompletion, &mut result)?;
+            let denials =
+                partial.record(adapter, task, PartialReason::MissingCompletion, &mut result)?;
+            collect_denials(task, denials, &mut denial_tasks, &mut result);
             continue;
         };
         let mut evidence = conversation::evidence_for_task(
@@ -352,24 +355,15 @@ pub fn record_runs(
             result.missing_transcript += 1;
         }
 
-        // Collected before the record/timing skips below: a refused tool call is
-        // worth reporting even for a task that never becomes a graded data point.
-        // (A scripted task missing conversation.json is the one exception — it
-        // returned above, since without it the rounds that ran are unknown.)
-        if detects_denials {
-            let denials = TaskPermissionDenials::new(
-                task.eval_id.clone(),
-                task.condition.clone(),
-                task.run_index,
-                permission_denials_for_task(harness, task, &completion),
-            );
-            if denials.harness_denial_count() > 0 {
-                result.permission_denials += denials.harness_denial_count();
-                result.permission_denial_tasks += 1;
-            }
-            denial_tasks.push(denials);
+        let denials = std::mem::take(&mut evidence.observations.denials);
+        if !denials.is_empty()
+            && CaptureAttempt::read(cell)?
+                .as_ref()
+                .map(|attempt| &attempt.attempt_id)
+                == attempt.as_ref().map(|attempt| &attempt.attempt_id)
+        {
+            collect_denials(task, denials, &mut denial_tasks, &mut result);
         }
-
         // Collected here for the same reason as the denials above: a task that
         // never becomes a graded data point still carries evidence about which
         // live sources its dispatches could see.
@@ -569,50 +563,25 @@ fn session_surfaces_for_task(
         .collect()
 }
 
-/// The tool calls the harness refused across a task's transcript(s): the
-/// per-round events files, each denial paired with the phase of the round it
-/// came from. A missing or unparseable transcript contributes nothing — absence
-/// of evidence is not a denial.
-fn permission_denials_for_task(
-    harness: Harness,
+fn collect_denials(
     task: &DispatchTask,
-    conversation: &ConversationRecord,
-) -> Vec<CapturedDenial> {
-    let adapter = adapter_for(harness);
-    let Some(filename) = adapter.cli_events_filename() else {
-        return Vec::new();
-    };
-    let outputs_dir = Path::new(&task.outputs_dir);
-    (1..=conversation.delivered_followups.saturating_add(1))
-        .map(|round| {
-            let path = outputs_dir.join(format!("turn-{round}")).join(&filename);
-            (round, path)
-        })
-        .filter(|(_, path)| path.exists())
-        .flat_map(|(round, path)| {
-            let plan_phase = round_ran_in_plan_mode(conversation, round);
-            adapter
-                .parse_permission_denials(&path)
-                .into_iter()
-                .flatten()
-                .map(move |denial| CapturedDenial { denial, plan_phase })
-        })
-        .collect()
-}
-
-/// Whether `round` ran in the harness's plan mode, per the user message that
-/// opened it. Absent modes mean the whole run was act mode.
-fn round_ran_in_plan_mode(conversation: &ConversationRecord, round: u32) -> bool {
-    conversation.events.iter().any(|event| {
-        matches!(
-            event,
-            ConversationEvent::UserMessage {
-                round: event_round,
-                mode: Some(SessionMode::Plan),
-                ..
-            } if *event_round == round
-        )
-    })
+    captured: Vec<CapturedDenial>,
+    denial_tasks: &mut Vec<TaskPermissionDenials>,
+    result: &mut RecordRunsResult,
+) {
+    if captured.is_empty() {
+        return;
+    }
+    let denials = TaskPermissionDenials::new(
+        task.eval_id.clone(),
+        task.condition.clone(),
+        task.run_index,
+        captured,
+    );
+    let count = denials.harness_denial_count();
+    result.permission_denials += count;
+    result.permission_denial_tasks += usize::from(count > 0);
+    denial_tasks.push(denials);
 }
 
 #[cfg(test)]

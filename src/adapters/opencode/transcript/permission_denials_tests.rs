@@ -46,6 +46,7 @@ fn tool_use_error(tool: &str, state: Value) -> Value {
 /// A denial that records no command: every tool but a shell tool.
 fn denial(tool: &str, reason: &str, input_keys: &[&str]) -> crate::adapters::PermissionDenial {
     crate::adapters::PermissionDenial {
+        call_id: Some("call_1".into()),
         tool: tool.into(),
         reason: Some(reason.into()),
         input_keys: input_keys.iter().map(|k| (*k).into()).collect(),

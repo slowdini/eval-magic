@@ -16,7 +16,7 @@ use crate::validation::{SchemaName, validate_against_schema};
 
 use super::conversation::evidence_for_partial;
 use super::prompt_read::{prompt_read_failed, prompt_sentinel};
-use super::{DispatchTask, HarnessDescriptor, RecordRunsResult, capabilities, fs};
+use super::{CapturedDenial, DispatchTask, HarnessDescriptor, RecordRunsResult, capabilities, fs};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -210,17 +210,15 @@ impl PartialCapture<'_> {
         task: &DispatchTask,
         reason: PartialReason,
         tally: &mut RecordRunsResult,
-    ) -> Result<(), PipelineError> {
+    ) -> Result<Vec<CapturedDenial>, PipelineError> {
         let (Some(attempt), Some(reader)) = (self.attempt, self.reader) else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         if attempt.rounds.is_empty() || attempt.events_filename != reader.events_filename {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let run_path = Path::new(&task.run_record_path);
-        if run_path.exists() && attempt.matches_run(&read_run(run_path)?) {
-            return Ok(());
-        }
+        let full_retained = run_path.exists() && attempt.matches_run(&read_run(run_path)?);
         let path = self.cell.join(PARTIAL_OBSERVATIONS_FILE);
         let mut evidence = evidence_for_partial(adapter, task, attempt, self.frozen);
         if evidence.summary.as_ref().is_some_and(|summary| {
@@ -231,11 +229,20 @@ impl PartialCapture<'_> {
             )
         }) {
             remove_current_partial(self.cell, attempt)?;
-            return Ok(());
+            return Ok(Vec::new());
+        }
+        if CaptureAttempt::read(self.cell)?
+            .is_none_or(|current| current.attempt_id != attempt.attempt_id)
+        {
+            return Ok(Vec::new());
+        }
+        let denials = std::mem::take(&mut evidence.observations.denials);
+        if full_retained {
+            return Ok(denials);
         }
         if !self.overwrite && read_partial(self.cell, attempt).ok().flatten().is_some() {
             tally.partial_observations += 1;
-            return Ok(());
+            return Ok(denials);
         }
         let abort_warnings = capabilities::annotate(
             self.expected,
@@ -261,8 +268,9 @@ impl PartialCapture<'_> {
                 .is_some_and(|current| current.attempt_id == attempt.attempt_id)
             {
                 tally.warnings.extend(abort_warnings);
+                return Ok(denials);
             }
-            return Ok(());
+            return Ok(Vec::new());
         }
         validate_against_schema::<PartialObservations>(
             SchemaName::PartialObservations,
@@ -277,8 +285,9 @@ impl PartialCapture<'_> {
                 .warnings
                 .extend(capabilities::warnings(&partial.task, &partial.observations));
             tally.partial_observations += 1;
+            return Ok(denials);
         }
-        Ok(())
+        Ok(Vec::new())
     }
 }
 

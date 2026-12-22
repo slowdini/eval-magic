@@ -58,7 +58,7 @@ struct DenialEntry {
     #[serde(default)]
     tool_name: String,
     #[serde(default)]
-    tool_use_id: Option<String>,
+    tool_use_id: Option<Value>,
     #[serde(default)]
     tool_input: Option<Value>,
 }
@@ -373,11 +373,15 @@ pub fn parse_claude_permission_denials(path: &Path) -> io::Result<Vec<Permission
                 .map(|input| input.keys().cloned().collect::<Vec<_>>())
                 .unwrap_or_default();
             input_keys.sort();
+            let call_id = entry
+                .tool_use_id
+                .as_ref()
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty());
             PermissionDenial {
+                call_id: call_id.map(str::to_owned),
                 tool: entry.tool_name.clone(),
-                reason: entry
-                    .tool_use_id
-                    .as_deref()
+                reason: call_id
                     .and_then(|id| reasons.get(id))
                     .map(|reason| unwrap_guard_hook_error(reason)),
                 input_keys,
