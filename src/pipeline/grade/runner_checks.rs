@@ -235,7 +235,9 @@ where
             ))
         })?;
         let results_dir = run_dir.join(C::KIND.results_dir);
-        if !run_record_path.exists() {
+        if !run_record_path.exists()
+            || !crate::pipeline::record_runs::partial::current_run_file(run_dir, run_record_path)?
+        {
             summary.skipped_incomplete += 1;
             if has_cached_results(&results_dir)? {
                 summary

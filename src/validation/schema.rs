@@ -21,6 +21,7 @@ use crate::validation::error::ValidationError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SchemaName {
     RunRecord,
+    PartialObservations,
     Evals,
     Grading,
     StrayWrites,
@@ -45,6 +46,7 @@ impl SchemaName {
     /// Every schema, for building the validator cache.
     const ALL: &[SchemaName] = &[
         SchemaName::RunRecord,
+        SchemaName::PartialObservations,
         SchemaName::Evals,
         SchemaName::Grading,
         SchemaName::StrayWrites,
@@ -70,6 +72,7 @@ impl SchemaName {
     pub fn as_str(self) -> &'static str {
         match self {
             SchemaName::RunRecord => "run-record",
+            SchemaName::PartialObservations => "partial-observations",
             SchemaName::Evals => "evals",
             SchemaName::Grading => "grading",
             SchemaName::StrayWrites => "stray-writes",
@@ -95,6 +98,9 @@ impl SchemaName {
     fn source(self) -> &'static str {
         match self {
             SchemaName::RunRecord => include_str!("../../schema/run-record.schema.json"),
+            SchemaName::PartialObservations => {
+                include_str!("../../schema/partial-observations.schema.json")
+            }
             SchemaName::Evals => include_str!("../../schema/evals.schema.json"),
             SchemaName::Grading => include_str!("../../schema/grading.schema.json"),
             SchemaName::StrayWrites => include_str!("../../schema/stray-writes.schema.json"),
@@ -203,6 +209,7 @@ mod tests {
     mod mutation_check;
     mod non_invocation;
     mod observations;
+    mod partial_observations;
     mod unverifiable;
 
     /// The canonical valid run-record the cases below mutate.

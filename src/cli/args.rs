@@ -382,7 +382,8 @@ pub(crate) enum Commands {
     /// Ingest recorded transcripts into run records.
     ///
     /// New records include ordered observations, per-round coverage, and the
-    /// effective reader's provenance. See `eval-magic docs conversations`.
+    /// effective reader's provenance. Attributable interrupted attempts may
+    /// retain partial observations. See `eval-magic docs conversations`.
     ///
     /// Fixed-order chain: record-runs → detect-stray-writes → grade. Assembles
     /// each task's `run.json` + `timing.json`, scans for stray
@@ -482,8 +483,9 @@ pub(crate) enum Commands {
     /// New records carry ordered `observations`, per-round signal coverage, and
     /// the reader provenance from this invocation. Claude stream-json observations
     /// can locate messages, tool calls, and results at separate transcript positions.
-    /// Existing records keep their provenance until regenerated.
-    /// See `eval-magic docs conversations`.
+    /// Existing records keep their provenance until regenerated. Attributable
+    /// interrupted attempts may write `partial-observations.json` without a full
+    /// record or timing. See `eval-magic docs conversations`.
     ///
     /// When the harness's transcript reports a breakdown beneath the token
     /// total, `timing.json` also records a `usage` object beside `total_tokens`:

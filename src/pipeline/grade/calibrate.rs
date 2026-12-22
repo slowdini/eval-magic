@@ -515,6 +515,7 @@ fn plan_sample(
             .or_else(|| inputs.judge_model.map(str::to_string)),
         is_meta: false,
         run_record_path: artifact_path(&cell_dir.join("run.json")),
+        subject_attempt_id: None,
         response_path: artifact_path(&response_path),
         dispatch_prompt_path: artifact_path(&prompt_path),
         evidence_bundle: bundle.reference.clone(),

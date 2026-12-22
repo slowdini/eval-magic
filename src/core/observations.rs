@@ -12,6 +12,8 @@ pub struct Observations {
     pub events: Vec<ObservationEvent>,
     pub rounds: Vec<ObservationRound>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub final_message_round: Option<u32>,
 }
 

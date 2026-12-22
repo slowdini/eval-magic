@@ -33,7 +33,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::adapters::{TranscriptSummary, adapter_for};
-use crate::core::fs::write_json;
+use crate::core::capture_attempt::{CaptureAttempt, CaptureTask};
+use crate::core::fs::{write_json, write_json_atomic};
 use crate::core::{
     CodebaseRecord, ConditionSkill, ConversationEvent, ConversationRecord, Harness, RunRecord,
     SessionMode, SkillSource, TimingRecord, TimingSource,
@@ -47,7 +48,11 @@ use prompt_read::{prompt_read_failed, prompt_sentinel};
 
 mod conversation;
 mod observations;
+pub(crate) mod partial;
 mod prompt_read;
+
+use partial::{PartialCapture, retained_run};
+pub use partial::{PartialObservations, PartialReason, SelectedObservations, select_observations};
 
 /// The `dispatch.json` envelope record-runs reads.
 #[derive(Debug, Deserialize)]
@@ -72,6 +77,7 @@ struct DispatchTask {
     #[serde(alias = "fixtures")]
     files: Vec<String>,
     outputs_dir: String,
+    eval_root: Option<String>,
     run_record_path: String,
     timing_path: String,
     #[serde(default)]
@@ -99,6 +105,8 @@ pub struct RecordRunsResult {
     pub missing_transcript: usize,
     pub skipped_prompt_unread: usize,
     pub skipped_incomplete_conversation: usize,
+    pub partial_observations: usize,
+    pub warnings: Vec<String>,
     /// Tool calls the harness refused, excluding the write guard's own blocks
     /// (`guard-denials.json` reports those). Always 0 for a harness whose
     /// transcript cannot identify a refusal.
@@ -220,9 +228,8 @@ impl RecordRunsResult {
         ))
     }
 
-    /// Warn when a task never produced its runner-owned completion artifact.
-    /// Raw per-turn transcripts are intentionally not ingested without it
-    /// because the driver may have failed between rounds.
+    /// Warn when a task has no completion bound to its current attempt.
+    /// Attributable partial observations are reported separately from full records.
     pub fn incomplete_conversation_warning(&self) -> Option<String> {
         let n = self.skipped_incomplete_conversation;
         if n == 0 {
@@ -230,10 +237,10 @@ impl RecordRunsResult {
         }
         let plural = if n == 1 { "" } else { "s" };
         Some(format!(
-            "⚠ {n} task{plural} skipped — conversation.json is missing, so \
+            "⚠ {n} task{plural} skipped — conversation.json is missing or belongs to an earlier attempt, so \
              eval-magic cannot distinguish a completed/stopped scenario from an interrupted \
              dispatch. Re-run `eval-magic dispatch` — it retries exactly the tasks with no \
-             completion artifact."
+             completion artifact. Use --overwrite if a stale completion file remains."
         ))
     }
 }
@@ -266,11 +273,42 @@ pub fn record_runs(
     let mut denial_tasks: Vec<TaskPermissionDenials> = Vec::new();
     let mut surface_tasks: Vec<TaskSessionSurface> = Vec::new();
     for task in &tasks {
-        let Some(completion) = conversation::for_task(task)? else {
+        let run_record_path = Path::new(&task.run_record_path);
+        let cell = run_record_path.parent().ok_or_else(|| {
+            PipelineError::Message(format!(
+                "run record has no parent directory: {}",
+                run_record_path.display()
+            ))
+        })?;
+        let attempt = CaptureAttempt::read(cell)?;
+        if let Some(attempt) = &attempt
+            && attempt.task != CaptureTask::new(&task.eval_id, &task.condition, task.run_index)
+        {
+            return Err(PipelineError::Message(format!(
+                "capture attempt at {} names another task",
+                cell.display()
+            )));
+        }
+        let partial = PartialCapture {
+            cell,
+            attempt: attempt.as_ref(),
+            reader: observation_reader.as_ref(),
+            overwrite,
+        };
+        let completion = conversation::for_task(task)?;
+        let bound = attempt.as_ref().is_none_or(|attempt| {
+            task.conversation_path
+                .as_deref()
+                .is_some_and(|path| attempt.matches_completion(Path::new(path)))
+        });
+        let Some(completion) = completion.filter(|_| bound) else {
             result.skipped_incomplete_conversation += 1;
+            retained_run(run_record_path, attempt.as_ref(), &mut result)?;
+            partial.record(adapter, task, PartialReason::MissingCompletion, &mut result)?;
             continue;
         };
-        let evidence = conversation::evidence_for_task(adapter, task, &completion);
+        let evidence =
+            conversation::evidence_for_task(adapter, task, &completion, attempt.as_ref());
         let summary = evidence.summary.as_ref();
         if summary.is_none() || !evidence.transcripts_complete {
             result.missing_transcript += 1;
@@ -307,10 +345,18 @@ pub fn record_runs(
             });
         }
 
-        let run_record_path = Path::new(&task.run_record_path);
         if run_record_path.exists() && !overwrite {
             // A prior ingest already wrote this run.json — leave it untouched.
             result.skipped_existing += 1;
+            if retained_run(run_record_path, attempt.as_ref(), &mut result)? {
+                if summary
+                    .and_then(|summary| summary.final_text.as_ref())
+                    .is_none()
+                {
+                    partial.record(adapter, task, PartialReason::NoFinalResponse, &mut result)?;
+                }
+                continue;
+            }
         } else if let Some(summary) = summary
             && prompt_read_failed(
                 summary,
@@ -323,12 +369,16 @@ pub fn record_runs(
             // instructions. Skip both run.json and timing so the no-op can't be
             // graded as data.
             result.skipped_prompt_unread += 1;
+            retained_run(run_record_path, attempt.as_ref(), &mut result)?;
+            partial.discard_current()?;
             continue;
         } else {
             let final_message = summary.and_then(|summary| summary.final_text.clone());
             let Some(final_message) = final_message else {
                 // No transcript text means there is no final response to grade.
                 result.skipped_no_final_response += 1;
+                retained_run(run_record_path, attempt.as_ref(), &mut result)?;
+                partial.record(adapter, task, PartialReason::NoFinalResponse, &mut result)?;
                 continue;
             };
 
@@ -351,16 +401,25 @@ pub fn record_runs(
                 conversation: Some(evidence.conversation.clone()),
                 codebase: task.codebase.clone(),
                 skill_source: task.skill_source.clone(),
-                observations: observation_reader
-                    .clone()
-                    .map(|reader| evidence.observations.with_reader(reader)),
+                observations: observation_reader.clone().map(|reader| {
+                    let mut observed = evidence.observations.with_reader(reader);
+                    observed.attempt_id =
+                        attempt.as_ref().map(|attempt| attempt.attempt_id.clone());
+                    observed
+                }),
             };
             validate_against_schema::<RunRecord>(
                 SchemaName::RunRecord,
                 &serde_json::to_value(&record)?,
                 &task.run_record_path,
             )?;
-            write_json(run_record_path, &record)?;
+            let latest_attempt = CaptureAttempt::read(cell)?;
+            if latest_attempt.as_ref().map(|attempt| &attempt.attempt_id)
+                != attempt.as_ref().map(|attempt| &attempt.attempt_id)
+            {
+                continue;
+            }
+            write_json_atomic(run_record_path, &record)?;
             result.recorded += 1;
         }
 

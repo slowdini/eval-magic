@@ -113,6 +113,7 @@
         "reader": { "$ref": "#/definitions/observationReader" },
         "events": { "type": "array", "items": { "$ref": "#/definitions/observationEvent" } },
         "rounds": { "type": "array", "items": { "$ref": "#/definitions/observationRound" } },
+        "attempt_id": { "type": "string", "minLength": 1 },
         "final_message_round": { "type": "integer", "minimum": 1 }
       }
     },

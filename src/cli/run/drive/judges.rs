@@ -24,7 +24,9 @@ use crate::adapters::harness::HarnessAdapter;
 use crate::cli::run::conversation::render_dispatch_command;
 use crate::cli::run::drive::{DispatchEnvelope, check_plan_selection};
 use crate::cli::run::eval_selection::selects_eval;
+use crate::core::capture_attempt::CaptureAttempt;
 use crate::core::{DispatchRole, ShellOutcome, posix_shell, run_in_posix_shell};
+use crate::pipeline::record_runs::partial::read_run;
 
 use super::judge_dir::JudgeDir;
 use super::{Describe, run_pool};
@@ -47,6 +49,7 @@ struct JudgeTask {
     /// a task `grade` wrote before a judge ran from its own directory.
     #[serde(default)]
     run_record_path: Option<String>,
+    subject_attempt_id: Option<String>,
     response_path: String,
     dispatch_prompt_path: String,
     #[serde(default)]
@@ -56,6 +59,30 @@ struct JudgeTask {
 }
 
 impl JudgeTask {
+    fn verify_attempt(&self) -> anyhow::Result<()> {
+        if let Some(path) = self.run_record_path.as_deref().map(Path::new)
+            && let Some(cell) = path.parent()
+        {
+            let current = CaptureAttempt::read(cell)?;
+            let fresh = match (current, self.subject_attempt_id.as_deref()) {
+                (None, None) => true,
+                (Some(attempt), Some(expected)) if attempt.attempt_id == expected => {
+                    attempt.matches_run(&read_run(path)?)
+                }
+                _ => false,
+            };
+            if fresh {
+                return Ok(());
+            }
+        } else if self.subject_attempt_id.is_none() {
+            return Ok(());
+        }
+        anyhow::bail!(
+            "{}: judge task belongs to another dispatch attempt. Regenerate judge tasks with eval-magic ingest.",
+            self.description()
+        );
+    }
+
     fn description(&self) -> String {
         let base = format!("{}:{}:{}", self.eval_id, self.condition, self.assertion_id);
         match (self.sample_index, self.sample_count) {
@@ -206,6 +233,10 @@ fn run_judge_batch(
     posix_shell().map_err(|message| anyhow::anyhow!("{message}"))?;
     envelope.adapter(dispatch_path)?;
 
+    for task in &selected {
+        task.verify_attempt()?;
+    }
+
     let pending: Vec<&JudgeTask> = selected
         .iter()
         .copied()
@@ -257,6 +288,7 @@ fn dispatch_judge(
     agent_env: &BTreeMap<String, String>,
     timeout: Option<Duration>,
 ) -> Result<(), String> {
+    task.verify_attempt().map_err(|error| error.to_string())?;
     // Guard arguments are deliberately off: a judge runs outside every guarded
     // task env, and the hook-trust bypass exists only for eval-agent dispatches
     // whose cwd actually contains the vetted guard hook.
@@ -286,6 +318,7 @@ fn dispatch_judge(
         Ok(ShellOutcome::TimedOut) => Err("judge command timed out".to_string()),
         Err(message) => Err(message),
     };
+    task.verify_attempt().map_err(|error| error.to_string())?;
     let collected = judge_dir.collect_verdict(Path::new(&task.response_path));
     match (process, collected) {
         (Ok(()), collected) => collected,

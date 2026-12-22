@@ -147,14 +147,18 @@ pub(crate) fn run_record_runs(args: RecordRunsArgs) -> anyhow::Result<()> {
     let result = pipeline::record_runs(&dir, iteration, ctx.harness, args.overwrite)?;
 
     println!(
-        "\nRecorded: {}, skipped (existing run.json): {}, skipped (no final response): {}, skipped (prompt unread): {}, skipped (missing completion artifact): {}, missing transcript: {}",
+        "\nRecorded: {}, skipped (existing run.json): {}, skipped (no final response): {}, skipped (prompt unread): {}, skipped (missing completion artifact): {}, missing transcript: {}, partial observations: {}",
         result.recorded,
         result.skipped_existing,
         result.skipped_no_final_response,
         result.skipped_prompt_unread,
         result.skipped_incomplete_conversation,
-        result.missing_transcript
+        result.missing_transcript,
+        result.partial_observations
     );
+    for warning in &result.warnings {
+        eprintln!("⚠ {warning}");
+    }
     if let Some(warning) = result.transcript_warning(ctx.harness) {
         eprintln!("{warning}");
     }

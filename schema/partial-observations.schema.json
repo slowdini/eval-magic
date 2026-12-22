@@ -1,0 +1,201 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://eval-magic.dev/schema/partial-observations.schema.json",
+  "title": "Partial Run Observations",
+  "description": "Attributable evidence from a dispatch attempt without a complete run record.",
+  "type": "object",
+  "required": ["eval_id", "condition", "attempt_id", "reason", "observations", "events"],
+  "additionalProperties": false,
+  "properties": {
+    "eval_id": { "type": "string" },
+    "condition": { "type": "string" },
+    "run_index": { "type": "integer", "minimum": 1 },
+    "attempt_id": { "type": "string", "minLength": 1 },
+    "reason": { "enum": ["missing_completion", "no_final_response"] },
+    "observations": { "$ref": "#/definitions/observations" },
+    "events": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "$ref": "#/definitions/userMessage" },
+          { "$ref": "#/definitions/assistantMessage" },
+          { "$ref": "#/definitions/conversationTool" }
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "observations": {
+      "type": "object",
+      "required": ["reader", "events", "rounds"],
+      "additionalProperties": false,
+      "properties": {
+        "reader": { "$ref": "#/definitions/observationReader" },
+        "events": { "type": "array", "items": { "$ref": "#/definitions/observationEvent" } },
+        "rounds": { "type": "array", "items": { "$ref": "#/definitions/observationRound" } },
+        "attempt_id": { "type": "string", "minLength": 1 },
+        "final_message_round": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "observationReader": {
+      "type": "object",
+      "required": ["harness", "version", "effective_digest", "events_filename", "primary"],
+      "additionalProperties": false,
+      "properties": {
+        "harness": { "type": "string" },
+        "version": { "type": "string" },
+        "effective_digest": { "type": "string" },
+        "events_filename": { "type": "string" },
+        "primary": { "type": "string" },
+        "prepared_digest": { "type": "string" },
+        "observation_reader": { "type": "string" },
+        "mapping_digest": { "type": "string" }
+      }
+    },
+    "observationEvent": {
+      "type": "object",
+      "required": ["round", "source", "order", "kind", "actor"],
+      "additionalProperties": false,
+      "properties": {
+        "round": { "type": "integer", "minimum": 1 },
+        "source": { "$ref": "#/definitions/observationSource" },
+        "order": { "enum": ["known", "unknown"] },
+        "kind": { "$ref": "#/definitions/observationKind" },
+        "actor": { "$ref": "#/definitions/observationActor" },
+        "initiator": { "$ref": "#/definitions/observationActor" },
+        "line": { "type": "integer", "minimum": 1 },
+        "block": { "type": "integer", "minimum": 0 },
+        "conversation_ordinal": { "type": "integer", "minimum": 0 },
+        "source_id": { "type": "string" },
+        "session_id": { "type": "string" },
+        "turn_id": { "type": "string" },
+        "call_id": { "type": "string" },
+        "interaction_id": { "type": "string" },
+        "plan_id": { "type": "string" },
+        "timestamp": { "type": ["number", "string"] },
+        "phase": { "type": "string" },
+        "mode": { "type": "string" },
+        "name": { "type": "string" },
+        "text": { "type": "string" },
+        "scope": { "enum": ["project", "plan", "other", "unknown"] },
+        "outcome": {
+          "enum": ["succeeded", "failed", "denied", "unknown", "approved", "rejected", "completed", "interrupted"]
+        }
+      }
+    },
+    "observationSource": {
+      "enum": ["runner", "transcript", "supplement"]
+    },
+    "observationKind": {
+      "enum": [
+        "user_message", "assistant_message", "tool_call", "tool_result", "initial_mode",
+        "transition_attempt", "transition_outcome", "mode_change", "question", "acknowledgment",
+        "reply", "wait", "plan_draft", "plan_revision", "plan_presented", "plan_approved",
+        "project_change", "turn_end"
+      ]
+    },
+    "observationActor": {
+      "enum": ["agent", "harness", "user", "runner", "responder", "unknown"]
+    },
+    "observationRound": {
+      "type": "object",
+      "required": ["round", "coverage"],
+      "additionalProperties": false,
+      "properties": {
+        "round": { "type": "integer", "minimum": 1 },
+        "coverage": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/definitions/observationKind" },
+          "additionalProperties": { "$ref": "#/definitions/signalCoverage" }
+        }
+      }
+    },
+    "signalCoverage": {
+      "type": "object",
+      "required": ["status"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["complete", "unsupported", "gap"] },
+        "reason": { "enum": ["missing", "malformed", "interrupted", "uncorrelated"] },
+        "source": { "$ref": "#/definitions/observationSource" },
+        "from_line": { "type": "integer", "minimum": 1 },
+        "from_block": { "type": "integer", "minimum": 0 }
+      },
+      "if": { "properties": { "status": { "const": "gap" } } },
+      "then": { "required": ["reason"] },
+      "else": { "not": { "required": ["reason"] } }
+    },
+    "userMessage": {
+      "type": "object",
+      "required": ["type", "ordinal", "round", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "user_message" },
+        "ordinal": { "type": "integer", "minimum": 0 },
+        "round": { "type": "integer", "minimum": 1 },
+        "text": { "type": "string" },
+        "origin": {
+          "type": "object",
+          "description": "Who produced this turn, when the eval did not author it. Absent on the eval's opening prompt and on scripted turns; the responder shape marks a derived turn, the runner shape a fixed turn the runner sends every run the same way.",
+          "oneOf": [
+            {
+              "required": ["responder"],
+              "additionalProperties": false,
+              "properties": {
+                "responder": {
+                  "type": "string",
+                  "enum": ["llm"],
+                  "description": "Which responder produced the turn."
+                },
+                "rationale": {
+                  "type": "string",
+                  "description": "The responder's own one-line account of why it answered this way. Absent when it offered none."
+                }
+              }
+            },
+            {
+              "required": ["runner"],
+              "additionalProperties": false,
+              "properties": {
+                "runner": {
+                  "type": "string",
+                  "enum": ["plan_approval"],
+                  "description": "The fixed turn the runner sent: plan_approval moves a plan-mode session into act mode."
+                }
+              }
+            }
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["plan", "act"],
+          "description": "The session mode of the round this message opens. Present on every user message of a plan-mode eval; absent otherwise, since those runs are entirely in act mode."
+        }
+      }
+    },
+    "assistantMessage": {
+      "type": "object",
+      "required": ["type", "ordinal", "round", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "assistant_message" },
+        "ordinal": { "type": "integer", "minimum": 0 },
+        "round": { "type": "integer", "minimum": 1 },
+        "text": { "type": "string" }
+      }
+    },
+    "conversationTool": {
+      "type": "object",
+      "required": ["type", "ordinal", "round", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "tool_invocation" },
+        "ordinal": { "type": "integer", "minimum": 0 },
+        "round": { "type": "integer", "minimum": 1 },
+        "name": { "type": "string" },
+        "args": { "type": ["object", "string", "array", "null"] },
+        "result": { "type": ["string", "object", "null"] }
+      }
+    }
+  }
+}

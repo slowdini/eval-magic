@@ -57,6 +57,7 @@ impl ObservationCapture {
             reader,
             events: self.events,
             rounds: self.rounds,
+            attempt_id: None,
             final_message_round: self.final_message_round,
         }
     }
@@ -70,6 +71,37 @@ pub(super) struct ObservedRound {
 }
 
 impl ObservedRound {
+    pub(super) fn missing(
+        adapter: &dyn HarnessAdapter,
+        round: u32,
+        reason: CoverageGapReason,
+    ) -> Self {
+        Self {
+            round,
+            support: adapter.observation_support(),
+            stream_gap: Some(ObservationGap {
+                reason,
+                line: None,
+                block: None,
+            }),
+            native: RoundObservations::default(),
+        }
+    }
+
+    pub(super) fn matches_session(&self, expected: &str) -> bool {
+        self.native
+            .session_ids
+            .iter()
+            .map(String::as_str)
+            .chain(
+                self.native
+                    .events
+                    .iter()
+                    .filter_map(|item| item.event.session_id.as_deref()),
+            )
+            .all(|session| session == expected)
+    }
+
     /// Read the attributable stream independently of whether its primary summary is usable.
     pub(super) fn read(
         adapter: &dyn HarnessAdapter,

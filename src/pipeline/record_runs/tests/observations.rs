@@ -106,7 +106,8 @@ fn missing_and_timed_out_rounds_keep_evidence() {
         b"{\"kind\":\"question\"}\n",
     );
 
-    let evidence = super::super::conversation::evidence_for_task(&FixtureReader, task, &completion);
+    let evidence =
+        super::super::conversation::evidence_for_task(&FixtureReader, task, &completion, None);
     assert!(!evidence.transcripts_complete);
     assert_eq!(
         evidence.summary.unwrap().final_text.as_deref(),
@@ -166,7 +167,8 @@ fn missing_and_timed_out_rounds_keep_evidence() {
     let mut bounded = completion;
     bounded.status = crate::core::ConversationStatus::Completed;
     bounded.timed_out_in_round = None;
-    let evidence = super::super::conversation::evidence_for_task(&FixtureReader, task, &bounded);
+    let evidence =
+        super::super::conversation::evidence_for_task(&FixtureReader, task, &bounded, None);
     assert_eq!(
         evidence.observations.rounds[2].coverage[&Question].status,
         Gap {
@@ -178,7 +180,8 @@ fn missing_and_timed_out_rounds_keep_evidence() {
         "reader.jsonl",
         b"{\"kind\":\"turn_end\"}\n",
     );
-    let evidence = super::super::conversation::evidence_for_task(&FixtureReader, task, &bounded);
+    let evidence =
+        super::super::conversation::evidence_for_task(&FixtureReader, task, &bounded, None);
     assert_eq!(
         evidence.observations.rounds[2].coverage[&Question].status,
         Complete
