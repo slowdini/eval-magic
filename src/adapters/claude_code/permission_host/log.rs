@@ -1,0 +1,382 @@
+//! The decision log: one JSON line per request and one per decision.
+//!
+//! It is the host's only state. Claude Code starts the host again when it exits during a session,
+//! and a resumed round starts another, so what earlier hosts granted has to come from here.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::PermissionHostError;
+use super::policy::{Decision, DecisionReason, History, Outcome, PermissionRequest};
+use crate::sandbox::install::iso_millis;
+use crate::sandbox::now_ms;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Behavior {
+    Allow,
+    Deny,
+}
+
+/// One line of the log. `tool_use_id` joins a request to its decision and both to the transcript.
+/// It is absent only when the request carried none.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
+enum LogRecord {
+    Request {
+        timestamp: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_use_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+        /// The names of the input's fields, sorted.
+        input_keys: Vec<String>,
+        /// The whole input, for questions and plans only. Another tool's input can hold file
+        /// contents or secrets, so only its field names are kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<Value>,
+    },
+    Decision {
+        timestamp: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_use_id: Option<String>,
+        behavior: Behavior,
+        reason: DecisionReason,
+        /// What the agent was told: the reply to a question or the text of a denial. Absent for
+        /// an approval, which carries no text of the host's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+}
+
+/// An open log and what the decisions in it used up.
+#[derive(Debug)]
+pub(crate) struct DecisionLog {
+    path: PathBuf,
+    pub(super) file: File,
+    history: History,
+}
+
+impl DecisionLog {
+    /// Open the log at `path`, creating it if needed, and take up where its last decision left
+    /// off. A log that cannot be read back in full is an error: guessing what it granted could
+    /// grant it again.
+    pub(crate) fn open(path: &Path) -> Result<Self, PermissionHostError> {
+        let failed = |source| PermissionHostError::Log {
+            path: path.to_path_buf(),
+            source,
+        };
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(failed)?;
+        let contents = fs::read_to_string(path).map_err(failed)?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            file,
+            history: replay(path, &contents)?,
+        })
+    }
+
+    pub(super) fn history(&self) -> &History {
+        &self.history
+    }
+
+    pub(super) fn record_request(
+        &mut self,
+        request: &PermissionRequest,
+    ) -> Result<(), PermissionHostError> {
+        let mut input_keys: Vec<String> = request
+            .input
+            .as_object()
+            .map(|input| input.keys().cloned().collect())
+            .unwrap_or_default();
+        input_keys.sort();
+        self.append(&LogRecord::Request {
+            timestamp: iso_millis(now_ms()),
+            tool_use_id: request.tool_use_id.clone(),
+            tool: request.tool.clone(),
+            input_keys,
+            input: request.is_interactive().then(|| request.input.clone()),
+        })
+    }
+
+    pub(super) fn record_decision(
+        &mut self,
+        request: &PermissionRequest,
+        decision: &Decision,
+    ) -> Result<(), PermissionHostError> {
+        let (behavior, message) = match &decision.outcome {
+            Outcome::Answer(reply) => (Behavior::Allow, Some(reply.clone())),
+            Outcome::Approve => (Behavior::Allow, None),
+            Outcome::Deny(message) => (Behavior::Deny, Some(message.clone())),
+        };
+        self.append(&LogRecord::Decision {
+            timestamp: iso_millis(now_ms()),
+            tool_use_id: request.tool_use_id.clone(),
+            behavior,
+            reason: decision.reason,
+            message,
+        })?;
+        self.history
+            .record(request.tool_use_id.as_deref(), decision.reason);
+        Ok(())
+    }
+
+    fn append(&mut self, record: &LogRecord) -> Result<(), PermissionHostError> {
+        serde_json::to_vec(record)
+            .map_err(io::Error::from)
+            .and_then(|mut line| {
+                line.push(b'\n');
+                self.file.write_all(&line)
+            })
+            .map_err(|source| PermissionHostError::Log {
+                path: self.path.clone(),
+                source,
+            })
+    }
+}
+
+/// Rebuild what the logged decisions used up.
+fn replay(path: &Path, contents: &str) -> Result<History, PermissionHostError> {
+    if !contents.is_empty() && !contents.ends_with('\n') {
+        return Err(PermissionHostError::IncompleteLog {
+            path: path.to_path_buf(),
+        });
+    }
+    let mut history = History::default();
+    for (index, line) in contents.lines().enumerate() {
+        let record =
+            serde_json::from_str(line).map_err(|source| PermissionHostError::CorruptLog {
+                path: path.to_path_buf(),
+                line: index + 1,
+                source,
+            })?;
+        if let LogRecord::Decision {
+            tool_use_id,
+            reason,
+            ..
+        } = record
+        {
+            history.record(tool_use_id.as_deref(), reason);
+        }
+    }
+    Ok(history)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    use super::super::policy::{HostPolicy, decide};
+    use super::*;
+
+    fn revise_once() -> HostPolicy {
+        serde_json::from_value(json!({
+            "answers": [{"reply": "French."}, {"reply": "Formal."}],
+            "plan": {"type": "revise_once", "feedback": "Add a second line."},
+            "max_replies": 8
+        }))
+        .unwrap()
+    }
+
+    fn request(id: &str, tool: &str, input: Value) -> PermissionRequest {
+        PermissionRequest::from_arguments(
+            &json!({"tool_name": tool, "input": input, "tool_use_id": id}),
+        )
+    }
+
+    fn question(id: &str) -> PermissionRequest {
+        request(
+            id,
+            "AskUserQuestion",
+            json!({"questions": [{"question": "Which one?"}]}),
+        )
+    }
+
+    fn plan(id: &str) -> PermissionRequest {
+        request(id, "ExitPlanMode", json!({"plan": "1. Write hello.py"}))
+    }
+
+    /// Log and decide one request the way the host does.
+    fn handle(log: &mut DecisionLog, request: &PermissionRequest) -> DecisionReason {
+        log.record_request(request).unwrap();
+        let decision = decide(&revise_once(), &log.history, request);
+        log.record_decision(request, &decision).unwrap();
+        decision.reason
+    }
+
+    /// The log's lines, with each timestamp checked and removed.
+    fn lines(path: &Path) -> Vec<Value> {
+        fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut record: Value = serde_json::from_str(line).unwrap();
+                let timestamp = record.as_object_mut().unwrap().remove("timestamp").unwrap();
+                chrono::DateTime::parse_from_rfc3339(timestamp.as_str().unwrap()).unwrap();
+                record
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_question_and_a_plan_are_logged_in_full_with_their_decisions() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("decisions.jsonl");
+        let mut log = DecisionLog::open(&path).unwrap();
+        handle(&mut log, &question("q1"));
+        handle(&mut log, &plan("p1"));
+        handle(&mut log, &plan("p2"));
+
+        assert_eq!(
+            lines(&path),
+            [
+                json!({"event": "request", "tool_use_id": "q1", "tool": "AskUserQuestion",
+                    "input_keys": ["questions"], "input": {"questions": [{"question": "Which one?"}]}}),
+                json!({"event": "decision", "tool_use_id": "q1", "behavior": "allow",
+                    "reason": "scripted_answer", "message": "French."}),
+                json!({"event": "request", "tool_use_id": "p1", "tool": "ExitPlanMode",
+                    "input_keys": ["plan"], "input": {"plan": "1. Write hello.py"}}),
+                json!({"event": "decision", "tool_use_id": "p1", "behavior": "deny",
+                    "reason": "plan_revision_requested", "message": "The user has not approved this plan and asked for a revision: Add a second line."}),
+                json!({"event": "request", "tool_use_id": "p2", "tool": "ExitPlanMode",
+                    "input_keys": ["plan"], "input": {"plan": "1. Write hello.py"}}),
+                json!({"event": "decision", "tool_use_id": "p2", "behavior": "allow",
+                    "reason": "plan_approved"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn another_tools_input_is_logged_by_field_name_only() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("decisions.jsonl");
+        let mut log = DecisionLog::open(&path).unwrap();
+        handle(
+            &mut log,
+            &request(
+                "w1",
+                "Write",
+                json!({"file_path": "/secret/path", "content": "secret text"}),
+            ),
+        );
+
+        assert_eq!(
+            lines(&path)[0],
+            json!({"event": "request", "tool_use_id": "w1", "tool": "Write",
+                "input_keys": ["content", "file_path"]})
+        );
+        assert!(!fs::read_to_string(&path).unwrap().contains("secret"));
+    }
+
+    #[test]
+    fn a_request_without_an_id_or_tool_is_still_logged() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("decisions.jsonl");
+        let mut log = DecisionLog::open(&path).unwrap();
+        handle(&mut log, &PermissionRequest::from_arguments(&Value::Null));
+
+        assert_eq!(
+            lines(&path),
+            [
+                json!({"event": "request", "input_keys": []}),
+                json!({"event": "decision", "behavior": "deny", "reason": "malformed_request",
+                    "message": "The user denied permission for this tool call."}),
+            ]
+        );
+    }
+
+    /// Claude Code restarts a host that exits, so a second host must not ask for a second revision
+    /// or hand out the same answer again.
+    #[test]
+    fn a_reopened_log_restores_what_was_used_and_decided() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("decisions.jsonl");
+        let mut first = DecisionLog::open(&path).unwrap();
+        assert_eq!(
+            handle(&mut first, &question("q1")),
+            DecisionReason::ScriptedAnswer
+        );
+        assert_eq!(
+            handle(&mut first, &plan("p1")),
+            DecisionReason::PlanRevisionRequested
+        );
+        drop(first);
+
+        let mut second = DecisionLog::open(&path).unwrap();
+        assert_eq!(
+            handle(&mut second, &question("q1")),
+            DecisionReason::DuplicateRequest
+        );
+        assert_eq!(
+            handle(&mut second, &plan("p2")),
+            DecisionReason::PlanApproved
+        );
+        handle(&mut second, &question("q2"));
+        assert_eq!(lines(&path).last().unwrap()["message"], "Formal.");
+        assert_eq!(lines(&path).len(), 10, "the first host's lines are kept");
+    }
+
+    /// A host that stopped before deciding leaves the request open, which is how a lost decision
+    /// is found later. The request is not decided, so the same ID can still be answered.
+    #[test]
+    fn a_request_without_a_decision_uses_nothing_up() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("decisions.jsonl");
+        let mut first = DecisionLog::open(&path).unwrap();
+        first.record_request(&plan("p1")).unwrap();
+        drop(first);
+
+        let mut second = DecisionLog::open(&path).unwrap();
+        assert_eq!(
+            handle(&mut second, &plan("p1")),
+            DecisionReason::PlanRevisionRequested
+        );
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_read_back_in_full_is_an_error_naming_the_line() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("decisions.jsonl");
+        let mut log = DecisionLog::open(&path).unwrap();
+        handle(&mut log, &plan("p1"));
+        let intact = fs::read_to_string(&path).unwrap();
+
+        for (contents, expected) in [
+            (format!("{intact}not json\n"), "decisions.jsonl:3"),
+            (
+                format!("{intact}{{\"event\":\"other\"}}\n"),
+                "decisions.jsonl:3",
+            ),
+            (intact.trim_end().to_string(), "incomplete"),
+        ] {
+            fs::write(&path, &contents).unwrap();
+            let error = DecisionLog::open(&path).unwrap_err().to_string();
+            assert!(
+                error.contains(expected),
+                "expected {expected:?} in {error:?}"
+            );
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                contents,
+                "a damaged log is left as it was"
+            );
+        }
+    }
+
+    #[test]
+    fn a_log_in_a_missing_directory_is_an_error_naming_the_path() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("missing").join("decisions.jsonl");
+
+        let error = DecisionLog::open(&path).unwrap_err().to_string();
+        assert!(error.contains(&path.display().to_string()), "{error}");
+    }
+}

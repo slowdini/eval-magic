@@ -16,6 +16,7 @@ descriptor references:
 | `stream_json.rs` | `claude-stream-json` summary/denial reader + surface compatibility reference |
 | `transcript.rs` | JSONL record shapes + shared tool-call extractors |
 | `plugin_shadow.rs` | plugin-shadow detection + isolation banner (`claude-plugins`) |
+| `permission_host.rs` | the hidden `permission-host` MCP server; its policy and log are in `permission_host/` |
 
 The write guard has no per-harness code: the descriptor's `[guard]` block (hook file, matcher,
 hook-entry and `hookSpecificOutput` verdict templates) is rendered by the generic engine in
@@ -143,7 +144,8 @@ scratch repository with one bug:
   tool list, `ToolSearch` does not find it, and an agent that called it anyway got
   `Error: No such tool available: ExitPlanMode. ExitPlanMode is disabled for this session, in
   subagents as well as here.` `AskUserQuestion` is absent the same way, so questions arrive as
-  text — which is what the responder answers.
+  text — which is what the responder answers. Passing `--permission-prompt-tool` makes both
+  available (see "Permission host").
 - Claude Code presents plans by writing to `~/.claude/plans/<slug>.md` and closing the turn with
   the plan. The reader matches `tool_result` to the invocation by native ID. An unambiguous
   result with `is_error: false` or an omitted flag verifies success. A true flag or
@@ -196,6 +198,84 @@ tool or a successful result alone supplies no confirmed change.
 Relaxing the default closes the common case, not the class — a deny rule, a managed setting, or an
 operator-overridden mode still refuses calls — so refusals are detected and reported rather than
 assumed away (see "Permission denials" below).
+
+## Permission host
+
+`eval-magic permission-host --policy <FILE> --log <FILE>` is a hidden MCP server that answers the
+questions and plan approvals a headless session cannot. No dispatch starts it. To use it, launch
+`claude -p` with an `--mcp-config` that names it and point the permission prompt at its one tool:
+
+```bash
+claude -p "<PROMPT>" --permission-mode plan \
+  --mcp-config mcp.json --strict-mcp-config \
+  --permission-prompt-tool mcp__host__decide
+```
+
+```json
+{"mcpServers": {"host": {"command": "eval-magic",
+  "args": ["permission-host", "--policy", "policy.json", "--log", "decisions.jsonl"]}}}
+```
+
+The policy decides everything before the session starts. Only `question_matches` is optional, and
+`plan.type` is `approve`, `revise_once` or `refuse`:
+
+```json
+{
+  "answers": [{"reply": "French please.", "question_matches": "(?i)language|french"}],
+  "plan": {"type": "revise_once", "feedback": "Also print a second line."},
+  "max_replies": 8
+}
+```
+
+- **Answers go out in order**, one per `AskUserQuestion` request even when it holds several
+  questions. `question_matches` runs against all of their text. A mismatch declines the question and
+  keeps the answer for a later one.
+- **`max_replies` counts answers and revision requests**, not approvals or refusals. When it blocks
+  a revision, the plan is refused: `revise_once` never approves a plan it has not sent back.
+- **`revise_once` does not check that the plan changed.** It approves the next plan presented, so
+  whether the agent followed the feedback is for the eval to grade.
+- **Every other tool is denied**, as is a request with no `tool_use_id`, no question or plan text,
+  or an ID that already has a decision.
+
+### Decision log
+
+Each request appends a `request` line and then a `decision` line, joined by `tool_use_id`. The
+decision has the `behavior`, a `reason` (`DecisionReason` in `permission_host/policy.rs`) and the
+text the agent received. A request keeps its whole `input` for questions and plans only; other tools
+keep just their input keys, as the guard's denial log does.
+
+The log is the host's only state. `claude` starts the host again when it exits mid-session, so the
+host rebuilds its counts from the log, and a restart cannot reuse an answer or ask for a second
+revision. The decision is written before the reply. If the log cannot be written or read back, the
+host exits nonzero without replying.
+
+**A session whose host died still ends in `success`** with an empty `permission_denials`. The only
+trace is a `request` line with no `decision`, or no line at all.
+
+### Protocol
+
+Traced on `claude` **2.1.354** on 2026-12-22 and 2026-12-23, headless with stdin detached. The
+captured requests are `tests/fixtures/claude-code/permission-host-2.1.354.jsonl`.
+
+- The transport is newline-delimited JSON-RPC 2.0 over stdio. `claude` sends `server/discover`
+  first, from a newer MCP revision, and falls back to `initialize` (protocol `2025-11-25`) on the
+  host's `-32601`. After a restart it sends `tools/call` without another `tools/list`.
+- A decision is one text block that holds `{"behavior": "allow"}` or
+  `{"behavior": "deny", "message": "…"}`. `claude` rejects it when `structuredContent` is present.
+- A question is answered by allowing it with `updatedInput`: the original input plus `"answers": {}`
+  and `"response": "<REPLY>"`. The agent reads `The user responded: <REPLY>`.
+- A bare `{"behavior": "allow"}` approves a plan, and the agent receives the full plan text back.
+  Returning the input as `updatedInput` is avoided because Claude Code's documentation limits it to
+  about 40 KB. Versions 2.1.86 through 2.1.206 required the field.
+- A denial reaches the agent as a tool error, and a denied plan is listed in `permission_denials`.
+  **The text has to say that it comes from the user.** With the feedback alone, `claude-haiku-5-5`
+  presented the same plan again in 5 of 5 sessions; with "The user has not approved this plan and
+  asked for a revision:" before it, the plan was revised in 5 of 5.
+
+The protocol code is hand-written because one tool with one client needs four methods, and the
+official Rust SDK would bring an async runtime. Reconsider it if `claude` drops the `initialize`
+handshake, if requests have to be handled concurrently or cancelled, or if a second tool or client
+is added.
 
 ## Permission denials
 

@@ -69,15 +69,21 @@ pub fn run() -> anyhow::Result<()> {
              target instead"
         );
     }
-    // The hidden guard hooks fire on every PreToolUse in a dispatched session
-    // and only ever need the embedded descriptors — skip layered discovery so
-    // a broken user descriptor can't add noise or latency per tool call (the
-    // lazy registry fallback serves them embedded-only).
-    let is_guard_hook = matches!(
+    // The hidden guard hooks and the permission host are started by a harness
+    // during a dispatched session, the hooks on every PreToolUse. None needs a
+    // user's descriptors — skip layered discovery so a broken one can't add
+    // noise, latency or a failure there (the lazy registry fallback serves
+    // them embedded-only).
+    let embedded_descriptors_only = matches!(
         cli.command,
-        Some(Commands::Guard { .. } | Commands::GuardCodex { .. } | Commands::GuardHook { .. })
+        Some(
+            Commands::Guard { .. }
+                | Commands::GuardCodex { .. }
+                | Commands::GuardHook { .. }
+                | Commands::PermissionHost { .. }
+        )
     );
-    if !is_guard_hook {
+    if !embedded_descriptors_only {
         crate::adapters::registry::init_registry(cli.harness_file.as_deref().map(Path::new))?;
     }
     dispatch(cli.command, cli.harness_file.as_deref())
@@ -129,6 +135,7 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
         Commands::Guard { check, marker } => run_guard(marker, check),
         Commands::GuardCodex { marker } => run_guard_codex(marker),
         Commands::GuardHook { harness, marker } => run_guard_hook(&harness, marker, false),
+        Commands::PermissionHost { policy, log } => run_permission_host(&policy, &log),
         Commands::Fixture(args) => run_fixture(args),
         Commands::RecordRuns(args) => run_record_runs(args),
         Commands::DetectStrayWrites(args) => run_detect_stray_writes(args),

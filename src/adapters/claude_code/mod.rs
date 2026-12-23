@@ -5,9 +5,11 @@
 //! [`crate::adapters::guard`]); this module tree keeps only the code-backed
 //! capabilities the descriptor references: `claude -p` stream-json transcript
 //! parsing ([`stream_json`] + [`transcript`]) and plugin-shadow detection
-//! ([`plugin_shadow`]).
+//! ([`plugin_shadow`]). [`permission_host`] is the MCP server behind the hidden
+//! `permission-host` command, which no descriptor references.
 
 pub(crate) mod observations;
+pub(crate) mod permission_host;
 pub mod plugin_shadow;
 pub mod stream_json;
 pub mod transcript;

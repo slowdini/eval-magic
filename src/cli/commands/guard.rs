@@ -36,7 +36,7 @@ pub(crate) fn run_guard_codex(marker: Option<String>) -> anyhow::Result<()> {
 /// The generic PreToolUse hook entry point. Reads the hook payload from stdin
 /// and the marker path from argv, resolves the harness's guard from the
 /// embedded descriptors (hook invocations skip layered discovery — see
-/// `cli::run`'s `is_guard_hook` gate), and prints a deny verdict for
+/// `cli::run`'s `embedded_descriptors_only` gate), and prints a deny verdict for
 /// out-of-bounds calls. It **fails open** — an unknown harness, a guard-less
 /// descriptor, or any error path allows the call and exits 0, so the guard can
 /// never brick a session.

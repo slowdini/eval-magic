@@ -25,5 +25,6 @@ mod init;
 mod mutation_check;
 mod package;
 mod permission_denials;
+mod permission_host;
 mod stray_writes;
 mod workspace;
