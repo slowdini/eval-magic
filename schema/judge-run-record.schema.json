@@ -238,7 +238,8 @@
             "agent_response_mismatch",
             "responder_cannot_answer",
             "max_turns_reached",
-            "plan_not_presented"
+            "plan_not_presented",
+            "plan_not_approved"
           ]
         },
         "stopped_before_followup": {
@@ -402,17 +403,18 @@
         },
         "approved_in_round": {
           "type": "integer",
-          "minimum": 2,
-          "description": "The round the runner's fixed approval opened in act mode. Absent on a plan_only run, which presents its plan and stops without one."
+          "minimum": 1,
+          "description": "The first round that worked in act mode: the one the runner's fixed approval opened, or the presenting round itself when an interaction policy approved the plan inside the session. Absent on a plan_only run, which presents its plan and stops without one."
         },
         "signal": {
           "type": "string",
           "enum": [
             "plan_file",
             "responder",
-            "final_message"
+            "final_message",
+            "exit_plan_mode"
           ],
-          "description": "What marked the plan as presented, in the order they are tried: the harness wrote its declared plan file (plan_file), the responder judged the agent finished planning (responder), or neither was available and the planning round's final message was taken as the plan (final_message)."
+          "description": "What marked the plan as presented, in the order they are tried: the harness wrote its declared plan file (plan_file), the responder judged the agent finished planning (responder), or neither was available and the planning round's final message was taken as the plan (final_message). exit_plan_mode is apart from that order: the agent presented the plan inside its session and an interaction policy approved it there."
         },
         "artifact_path": {
           "type": "string",

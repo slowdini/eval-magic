@@ -13,6 +13,7 @@ use super::{
 };
 
 mod conversation;
+mod interaction;
 mod plan_mode;
 mod role_templates;
 mod transcript;
@@ -41,6 +42,7 @@ const CHECKS: &[Check] = &[
     transcript::check_tiers,
     conversation::validate,
     plan_mode::validate,
+    interaction::validate,
     check_tool_roles_disjoint,
     check_template_placeholder_backing,
     role_templates::validate,

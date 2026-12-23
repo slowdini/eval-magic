@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::core::SwitchControl as SubjectSwitch;
 use crate::core::{ObservationKind, SessionMode};
 
+use super::capabilities::InteractionHost;
 use super::descriptor::layers::Layer;
 use super::descriptor::{
     EMBEDDED_DESCRIPTORS, HarnessDescriptor, InitialSubjectStdin, TranscriptSection,
@@ -28,6 +29,10 @@ const CLAUDE_PROTOCOL_EXCLUSIONS: &[&str] = &[
     "SendToProjectContext",
 ];
 
+/// Tools Claude Code offers only when something can answer their requests. `EnterPlanMode` is the
+/// third.
+const CLAUDE_HOST_TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode"];
+
 static BUILT_INS: LazyLock<BTreeMap<String, HarnessDescriptor>> = LazyLock::new(|| {
     EMBEDDED_DESCRIPTORS
         .iter()
@@ -43,6 +48,10 @@ static BUILT_INS: LazyLock<BTreeMap<String, HarnessDescriptor>> = LazyLock::new(
 pub struct CaptureCapabilities {
     initial: LaunchCapabilities,
     resume: LaunchCapabilities,
+    /// The launches of an eval with an `interaction` setting. Absent when the harness cannot run
+    /// one, and from an iteration that has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    interactive: Option<Box<CaptureCapabilities>>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,17 +79,21 @@ pub enum PromptDelivery {
 pub enum LaunchProfile {
     BuiltIn,
     ClaudeStdioPermission,
+    ClaudePermissionHost,
     UnverifiedOverride,
     Custom,
     Unavailable,
 }
 
-/// Version-scoped expectations for a fresh Claude session. Compare only with
+/// Version-scoped expectations for one Claude launch. Compare only with
 /// inventory local to the inspected launch and round.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaudeRosterExpectation {
     pub observed_version: String,
     pub enter_plan_mode_offered: bool,
+    /// The other tools that only this launch offers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offered_tools: Vec<String>,
     pub excluded_tools: Vec<String>,
 }
 
@@ -125,9 +138,34 @@ impl CaptureCapabilities {
             .any(|(layer, _)| *layer == Layer::Embedded)
             .then(|| BUILT_INS.get(info.label))
             .flatten();
+        let phases = |interactive| Self {
+            initial: LaunchCapabilities::resolve(descriptor, baseline, false, interactive),
+            resume: LaunchCapabilities::resolve(descriptor, baseline, true, interactive),
+            interactive: None,
+        };
         Self {
-            initial: LaunchCapabilities::resolve(descriptor, baseline, false),
-            resume: LaunchCapabilities::resolve(descriptor, baseline, true),
+            interactive: descriptor
+                .interaction_support()
+                .is_ok()
+                .then(|| Box::new(phases(true))),
+            ..phases(false)
+        }
+    }
+
+    /// Leave out the interactive launches, for an iteration that has none.
+    pub(crate) fn without_interactive(self) -> Self {
+        Self {
+            interactive: None,
+            ..self
+        }
+    }
+
+    /// The launches of a task, by whether its eval is interactive.
+    pub fn for_task(&self, interactive: bool) -> Option<&Self> {
+        if interactive {
+            self.interactive.as_deref()
+        } else {
+            Some(self)
         }
     }
 
@@ -141,6 +179,7 @@ impl LaunchCapabilities {
         descriptor: &HarnessDescriptor,
         baseline: Option<&HarnessDescriptor>,
         resumed: bool,
+        interactive: bool,
     ) -> Self {
         let (template, delivery) = if descriptor.transcript.is_some() {
             phase_template(descriptor, resumed)
@@ -152,12 +191,21 @@ impl LaunchCapabilities {
             (Some(_), None) => LaunchProfile::Custom,
             (Some(template_text), Some(base))
                 if matching_launch_arguments(descriptor, base, template_text)
+                    && (!interactive || descriptor.interaction == base.interaction)
                     && (template, delivery) == phase_template(base, resumed) =>
             {
-                LaunchProfile::BuiltIn
+                match descriptor.interaction.as_ref().filter(|_| interactive) {
+                    Some(interaction) => match interaction.host {
+                        InteractionHost::ClaudePermissionTool => {
+                            LaunchProfile::ClaudePermissionHost
+                        }
+                    },
+                    None => LaunchProfile::BuiltIn,
+                }
             }
             (Some(CLAUDE_PROTOCOL_TEMPLATE), Some(base))
                 if !resumed
+                    && !interactive
                     && base.label == "claude-code"
                     && delivery == PromptDelivery::ClaudeStreamJson
                     && matching_launch_arguments(descriptor, base, CLAUDE_PROTOCOL_TEMPLATE) =>
@@ -166,19 +214,31 @@ impl LaunchCapabilities {
             }
             (Some(_), Some(_)) => LaunchProfile::UnverifiedOverride,
         };
-        let claude_roster = if !resumed && descriptor.label == "claude-code" {
-            let excluded_tools = match profile {
-                LaunchProfile::BuiltIn => Some(&[][..]),
-                LaunchProfile::ClaudeStdioPermission => Some(CLAUDE_PROTOCOL_EXCLUSIONS),
-                _ => None,
-            };
-            excluded_tools.map(|excluded_tools| ClaudeRosterExpectation {
-                observed_version: "2.1.346".into(),
-                enter_plan_mode_offered: profile == LaunchProfile::ClaudeStdioPermission,
-                excluded_tools: excluded_tools.iter().map(|&name| name.to_owned()).collect(),
-            })
-        } else {
+        let names = |tools: &[&str]| tools.iter().map(|&name| name.to_owned()).collect();
+        let claude_roster = if descriptor.label != "claude-code" {
             None
+        } else {
+            match profile {
+                LaunchProfile::BuiltIn if !resumed => Some(ClaudeRosterExpectation {
+                    observed_version: "2.1.346".into(),
+                    enter_plan_mode_offered: false,
+                    offered_tools: Vec::new(),
+                    excluded_tools: Vec::new(),
+                }),
+                LaunchProfile::ClaudeStdioPermission => Some(ClaudeRosterExpectation {
+                    observed_version: "2.1.346".into(),
+                    enter_plan_mode_offered: true,
+                    offered_tools: Vec::new(),
+                    excluded_tools: names(CLAUDE_PROTOCOL_EXCLUSIONS),
+                }),
+                LaunchProfile::ClaudePermissionHost => Some(ClaudeRosterExpectation {
+                    observed_version: "2.1.354".into(),
+                    enter_plan_mode_offered: true,
+                    offered_tools: names(CLAUDE_HOST_TOOLS),
+                    excluded_tools: Vec::new(),
+                }),
+                _ => None,
+            }
         };
         let available = template.is_some();
         let plan_mode = available && descriptor.plan_mode.is_some();
@@ -255,7 +315,7 @@ impl LaunchCapabilities {
                         )
                     }
                 } else {
-                    fallback_signal(kind, &summary, plan_mode, resumed)
+                    fallback_signal(kind, &summary, plan_mode, resumed, interactive)
                 };
                 (kind, row)
             })
@@ -431,11 +491,17 @@ fn fallback_signal(
     summary: &SummaryEvidence,
     plan_mode: bool,
     resumed: bool,
+    interactive: bool,
 ) -> SignalCapability {
     use CaptureSupport::*;
     use ObservationKind::*;
     let row = SignalCapability::new;
     match kind {
+        PlanPresented | PlanApproved if interactive => row(
+            Unavailable,
+            "runner plan record",
+            "the runner takes no part in a plan reviewed inside the session",
+        ),
         UserMessage => row(
             Direct,
             "runner conversation",
@@ -485,7 +551,9 @@ mod tests {
         HarnessDescriptor, finalize_descriptor, merge_descriptor_value, parse_descriptor_value,
     };
     use crate::adapters::registry::{HarnessInfo, harness_info};
-    use crate::core::ObservationKind::{ModeChange, Question, TransitionAttempt, Wait};
+    use crate::core::ObservationKind::{
+        ModeChange, PlanApproved, PlanPresented, Question, TransitionAttempt, Wait,
+    };
 
     const PROTOCOL_OVERLAY: &str = r#"label = "claude-code"
 
@@ -497,6 +565,65 @@ cd <eval-root> && exec claude -p --setting-sources project,local --input-format 
   > <outputs_dir>/claude-events.jsonl \
   2> <outputs_dir>/claude-stderr.log'''
 "#;
+
+    /// Under a permission host Claude offers three more tools, which it does not on the launch
+    /// every other eval uses. Both phases start a host, so both expect them.
+    #[test]
+    fn a_launch_with_a_permission_host_has_its_own_profile() {
+        let info = harness_info()
+            .find(|info| info.label == "claude-code")
+            .unwrap();
+        let stock = CaptureCapabilities::resolve(&info);
+        let interactive = stock.for_task(true).unwrap();
+        for resumed in [false, true] {
+            let launch = interactive.for_phase(resumed);
+            assert_eq!(launch.profile, LaunchProfile::ClaudePermissionHost);
+            assert_eq!(launch.subject_switch, SubjectSwitch::Agent);
+            let roster = launch.claude_roster.as_ref().unwrap();
+            assert!(roster.enter_plan_mode_offered);
+            assert_eq!(roster.offered_tools, ["AskUserQuestion", "ExitPlanMode"]);
+            assert!(roster.excluded_tools.is_empty());
+            for kind in [PlanPresented, PlanApproved] {
+                assert_eq!(
+                    launch.signals[&kind].support,
+                    CaptureSupport::Unavailable,
+                    "{kind:?}"
+                );
+            }
+            let one_shot = stock.for_task(false).unwrap().for_phase(resumed);
+            assert_eq!(one_shot.profile, LaunchProfile::BuiltIn);
+            assert_eq!(launch.signals[&Question], one_shot.signals[&Question]);
+        }
+    }
+
+    /// The roster was observed with the shipped host flags. Other flags say nothing about it, and
+    /// they do not touch the launches that leave them out.
+    #[test]
+    fn an_interaction_override_changes_only_the_interactive_launch() {
+        let info = harness_info()
+            .find(|info| info.label == "claude-code")
+            .unwrap();
+        let resolve = |descriptor| CaptureCapabilities::resolve_effective(&info, &descriptor);
+        let mut changed = info.descriptor.clone();
+        changed
+            .interaction
+            .as_mut()
+            .unwrap()
+            .launch_args
+            .push_str(" --verbose");
+        let changed = resolve(changed);
+        let interactive = changed.for_task(true).unwrap().for_phase(false);
+        assert_eq!(interactive.profile, LaunchProfile::UnverifiedOverride);
+        assert!(interactive.claude_roster.is_none());
+        assert_eq!(
+            changed.for_phase(false),
+            CaptureCapabilities::resolve(&info).for_phase(false)
+        );
+
+        let mut without_host = info.descriptor.clone();
+        without_host.interaction = None;
+        assert!(resolve(without_host).for_task(true).is_none());
+    }
 
     #[test]
     fn capability_changes_are_phase_local() {

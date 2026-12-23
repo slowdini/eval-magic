@@ -3,7 +3,8 @@
 //! `claude --permission-prompt-tool mcp__<server>__decide` sends each request it would otherwise
 //! ask a user about to this server's one tool, including questions (`AskUserQuestion`) and plan
 //! approvals (`ExitPlanMode`), which headless sessions cannot otherwise answer. [`policy`] decides
-//! them and [`log`] records them; everything specific to MCP is in this file.
+//! them, with the eval's responder where [`consult`] says so, and [`log`] records them; everything
+//! specific to MCP is in this file.
 //!
 //! The protocol is newline-delimited JSON-RPC 2.0 over stdio, one request at a time in the order
 //! received. `docs/claude-notes.md` records the behavior this was traced against.
@@ -14,12 +15,20 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+mod audit;
+mod consult;
+mod launch;
 mod log;
 mod policy;
 
-pub(crate) use log::DecisionLog;
-pub(crate) use policy::HostPolicy;
-use policy::{Outcome, PermissionRequest};
+pub(crate) use audit::audit_round;
+pub(crate) use consult::{Ask, CONSULT_TIMEOUT, Consult, Consulted, ResponderReply};
+pub(crate) use launch::HostFiles;
+#[cfg(test)]
+pub(crate) use log::LoggedDecision;
+pub(crate) use log::{DecisionLog, Exchange};
+pub(crate) use policy::{DecisionReason, HostPolicy, HostResponder};
+use policy::{Outcome, PermissionRequest, Step};
 
 /// Why the host stopped. Each one ends it without a reply to the request at hand, so nothing is
 /// granted that the log does not show.
@@ -32,6 +41,8 @@ pub(crate) enum PermissionHostError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    #[error("invalid permission policy {}: {problem}", path.display())]
+    UnusablePolicy { path: PathBuf, problem: String },
     #[error("permission log {}: {source}", path.display())]
     Log { path: PathBuf, source: io::Error },
     #[error("permission log {}:{line} is not a valid record: {source}", path.display())]
@@ -40,6 +51,8 @@ pub(crate) enum PermissionHostError {
         line: usize,
         source: serde_json::Error,
     },
+    #[error("permission log {}:{line} decides no request before it", path.display())]
+    UnmatchedDecision { path: PathBuf, line: usize },
     #[error("permission log {} ends in an incomplete record", path.display())]
     IncompleteLog { path: PathBuf },
     #[error("permission host connection: {0}")]
@@ -48,6 +61,9 @@ pub(crate) enum PermissionHostError {
 
 /// The host's one tool.
 const TOOL: &str = "decide";
+/// The name the server gives itself and is configured under, so its tool is
+/// `mcp__eval-magic__decide`.
+pub(crate) const SERVER: &str = "eval-magic";
 /// The handshake versions the host can speak, newest last. They agree on everything it uses.
 const PROTOCOL_VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 
@@ -62,12 +78,24 @@ impl HostPolicy {
                 path: path.to_path_buf(),
                 source,
             })?;
-        serde_json::from_str(&contents).map_err(|source| PermissionHostError::InvalidPolicy {
-            path: path.to_path_buf(),
-            source,
-        })
+        let policy: Self = serde_json::from_str(&contents).map_err(|source| {
+            PermissionHostError::InvalidPolicy {
+                path: path.to_path_buf(),
+                source,
+            }
+        })?;
+        policy
+            .validate()
+            .map_err(|problem| PermissionHostError::UnusablePolicy {
+                path: path.to_path_buf(),
+                problem,
+            })?;
+        Ok(policy)
     }
 }
+
+/// Asks the eval's responder. Called only when the policy names one.
+pub(crate) type AskResponder<'a> = dyn FnMut(&Consult) -> Consulted + 'a;
 
 /// Answer requests from `input` on `output` until `input` ends.
 pub(crate) fn serve(
@@ -75,6 +103,7 @@ pub(crate) fn serve(
     mut output: impl Write,
     policy: &HostPolicy,
     log: &mut DecisionLog,
+    ask_responder: &mut AskResponder<'_>,
 ) -> Result<(), PermissionHostError> {
     for line in input.split(b'\n') {
         let line = line.map_err(PermissionHostError::Connection)?;
@@ -83,7 +112,7 @@ pub(crate) fn serve(
         let Ok(message) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
-        if let Some(reply) = respond(&message, policy, log)? {
+        if let Some(reply) = respond(&message, policy, log, ask_responder)? {
             writeln!(output, "{reply}")
                 .and_then(|()| output.flush())
                 .map_err(PermissionHostError::Connection)?;
@@ -97,6 +126,7 @@ fn respond(
     message: &Value,
     policy: &HostPolicy,
     log: &mut DecisionLog,
+    ask_responder: &mut AskResponder<'_>,
 ) -> Result<Option<Value>, PermissionHostError> {
     let id = message.get("id");
     let usable_id = id.filter(|id| id.is_string() || id.is_number());
@@ -117,7 +147,7 @@ fn respond(
         "tools/call" => match params.get("name").and_then(Value::as_str) {
             Some(TOOL) => {
                 let arguments = params.get("arguments").unwrap_or(&Value::Null);
-                let verdict = decide_and_log(arguments, policy, log)?;
+                let verdict = decide_and_log(arguments, policy, log, ask_responder)?;
                 // Claude Code reads the decision from one text block and rejects it when
                 // `structuredContent` is present.
                 let content = json!({"type": "text", "text": verdict.to_string()});
@@ -135,11 +165,30 @@ fn decide_and_log(
     arguments: &Value,
     policy: &HostPolicy,
     log: &mut DecisionLog,
+    ask_responder: &mut AskResponder<'_>,
 ) -> Result<Value, PermissionHostError> {
     let request = PermissionRequest::from_arguments(arguments);
-    log.record_request(&request)?;
-    let decision = policy::decide(policy, log.history(), &request);
-    log.record_decision(&request, &decision)?;
+    let round = policy.round;
+    log.record_request(round, &request)?;
+    let history = log.history();
+    let decision = match policy::decide(policy, history, &request) {
+        Step::Decided(decision) => decision,
+        Step::Consult(ask) => {
+            let consult = Consult {
+                ask,
+                capture: format!("turn-{round}-request-{}", history.consultations + 1),
+                said_this_round: history
+                    .replies
+                    .iter()
+                    .filter(|(said_in, _)| *said_in == round)
+                    .map(|(_, reply)| reply.clone())
+                    .collect(),
+            };
+            let consulted = ask_responder(&consult);
+            policy::settle(policy, history, &consult.ask, consulted, consult.capture)
+        }
+    };
+    log.record_decision(round, &request, &decision)?;
     Ok(match decision.outcome {
         Outcome::Answer(reply) => {
             let mut input = request.input;
@@ -147,9 +196,15 @@ fn decide_and_log(
             input["response"] = json!(reply);
             json!({"behavior": "allow", "updatedInput": input})
         }
-        // The input is not sent back: Claude Code rejects a decision near 40 KB, which a long
-        // plan can reach.
-        Outcome::Approve => json!({"behavior": "allow"}),
+        // A session that started in plan mode would otherwise ask about every write that follows,
+        // and those are denied. The input is not sent back: Claude Code rejects a decision near
+        // 40 KB, which a long plan can reach.
+        Outcome::Approve => json!({
+            "behavior": "allow",
+            "updatedPermissions": [
+                {"type": "setMode", "mode": policy.act_mode, "destination": "session"}
+            ]
+        }),
         Outcome::Deny(message) => json!({"behavior": "deny", "message": message}),
     })
 }
@@ -164,7 +219,7 @@ fn handshake(params: &Value) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": {"tools": {}},
-        "serverInfo": {"name": "eval-magic", "version": env!("CARGO_PKG_VERSION")}
+        "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}
     })
 }
 
@@ -200,9 +255,13 @@ mod tests {
 
     fn approve() -> HostPolicy {
         serde_json::from_value(json!({
-            "answers": [], "plan": {"type": "approve"}, "max_replies": 0
+            "interaction": {}, "act_mode": "bypassPermissions", "round": 1
         }))
         .unwrap()
+    }
+
+    fn no_responder(_: &Consult) -> Consulted {
+        panic!("this policy names no responder")
     }
 
     /// Serve `lines` with a policy that approves plans, and return the replies.
@@ -215,6 +274,7 @@ mod tests {
             &mut output,
             &approve(),
             &mut log,
+            &mut no_responder,
         )
         .unwrap();
         String::from_utf8(output)
@@ -318,12 +378,74 @@ mod tests {
         .to_string();
         let mut output = Vec::new();
 
-        let error = serve(request.as_bytes(), &mut output, &approve(), &mut log).unwrap_err();
+        let error = serve(
+            request.as_bytes(),
+            &mut output,
+            &approve(),
+            &mut log,
+            &mut no_responder,
+        )
+        .unwrap_err();
 
         assert!(
             matches!(&error, PermissionHostError::Log { path: at, .. } if *at == path),
             "{error}"
         );
         assert_eq!(output, b"");
+    }
+
+    /// The host names the capture so that no consultation overwrites another, and passes on what
+    /// the user said in this round. Earlier rounds are the runner's to report.
+    #[test]
+    fn each_consultation_gets_its_own_capture_and_what_was_said_this_round() {
+        let dir = TempDir::new().unwrap();
+        let mut log = DecisionLog::open(&dir.path().join("decisions.jsonl")).unwrap();
+        let mut consults = Vec::new();
+        for (round, ids) in [(1, ["q1", "q2"]), (2, ["q3", "q4"])] {
+            let policy: HostPolicy = serde_json::from_value(json!({
+                "interaction": {}, "act_mode": "acceptEdits", "round": round,
+                "responder": {
+                    "command": "respond", "iteration_dir": "/i", "capture_dir": "/c",
+                    "task_prompt": "Greet.", "prior_replies": [], "claude_env": []
+                }
+            }))
+            .unwrap();
+            let requests = ids.map(|id| {
+                json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+                    "name": "decide",
+                    "arguments": {"tool_name": "AskUserQuestion", "tool_use_id": id,
+                        "input": {"questions": [{"question": format!("{id}?")}]}}
+                }})
+                .to_string()
+            });
+            serve(
+                requests.join("\n").as_bytes(),
+                Vec::new(),
+                &policy,
+                &mut log,
+                &mut |consult: &Consult| {
+                    consults.push(consult.clone());
+                    Consulted {
+                        reply: Ok(ResponderReply::Say(format!("reply {}", consults.len()))),
+                        rationale: None,
+                    }
+                },
+            )
+            .unwrap();
+        }
+
+        let seen: Vec<_> = consults
+            .iter()
+            .map(|consult| (consult.capture.as_str(), consult.said_this_round.join(",")))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("turn-1-request-1", String::new()),
+                ("turn-1-request-2", "reply 1".into()),
+                ("turn-2-request-3", String::new()),
+                ("turn-2-request-4", "reply 3".into()),
+            ]
+        );
     }
 }

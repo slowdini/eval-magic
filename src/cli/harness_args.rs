@@ -53,8 +53,8 @@ pub(crate) enum HarnessCommands {
     /// user, project, file — a merged descriptor shows all of them, e.g.
     /// `built-in + project`) and the enhancements the resolved descriptor
     /// declares (staging, skills-block, transcript, model-flag, guard,
-    /// shadow-preflight, dispatch-recipes, conversation-resume, plan-mode;
-    /// `baseline` when none). For subject launches and transcript evidence,
+    /// shadow-preflight, dispatch-recipes, conversation-resume, plan-mode,
+    /// interaction; `baseline` when none). For subject launches and transcript evidence,
     /// use `harness capabilities NAME`. The session's
     /// default harness — `claude-code`, or the `--harness-file` descriptor when
     /// one is loaded — is marked `(default)`.

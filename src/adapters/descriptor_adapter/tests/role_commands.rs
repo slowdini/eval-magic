@@ -187,7 +187,7 @@ act_args = " --act"
         Some(InitialSubjectStdin::Text)
     );
     let inline = adapter
-        .initial_subject_command(SessionMode::Plan, true, Some("small"), &env)
+        .initial_subject_command(SessionMode::Plan, false, true, Some("small"), &env)
         .unwrap();
     for expected in [
         "export FOO=subject",
@@ -242,7 +242,7 @@ fn claude_opt_in_overlay_stays_on_initial_launch() {
         .unwrap()
         .1;
     let overlays: Vec<_> = stdin
-        .split("## Give judges and responders")
+        .split("\n## ")
         .next()
         .unwrap()
         .split("```toml\n")
@@ -281,7 +281,7 @@ fn claude_opt_in_overlay_stays_on_initial_launch() {
         );
         for mode in [SessionMode::Act, SessionMode::Plan] {
             let command = adapter
-                .initial_subject_command(mode, false, Some("opus"), env)
+                .initial_subject_command(mode, false, false, Some("opus"), env)
                 .unwrap();
             assert_eq!(command.contains("--permission-prompt-tool stdio"), expected);
             assert_eq!(
@@ -315,10 +315,54 @@ fn claude_opt_in_overlay_stays_on_initial_launch() {
     }
     assert!(
         opt_in
-            .initial_subject_command(SessionMode::Act, false, None, env)
+            .initial_subject_command(SessionMode::Act, false, false, None, env)
             .unwrap()
             .contains(
                 "--disallowed-tools ExitPlanMode AskUserQuestion SendToProject SendToProjectContext"
             )
     );
+}
+
+/// Only the agent under test has a user to ask, and only in an eval that opted in. Every other
+/// Claude Code command keeps the text it had before the slot existed.
+#[test]
+fn claude_interaction_arguments_reach_only_the_agents_interactive_rounds() {
+    use crate::core::SessionMode::{Act, Plan};
+
+    let descriptor =
+        crate::adapters::registry::descriptor_value_for(Harness::resolve("claude-code").unwrap());
+    let adapter = super::super::DescriptorAdapter::from_descriptor(
+        serde_json::from_value(descriptor.clone()).unwrap(),
+    );
+    let env = empty_env();
+    let args = " --mcp-config <interaction_config> --permission-prompt-tool \
+                mcp__eval-magic__decide --allow-dangerously-skip-permissions";
+
+    for (mode, mode_args) in [
+        (Act, " --permission-mode bypassPermissions"),
+        (Plan, " --permission-mode plan"),
+    ] {
+        for (interactive, expected) in [(true, args), (false, "")] {
+            let opening = format!("--verbose{mode_args}{expected} --model opus \\\n");
+            for command in [
+                adapter
+                    .initial_subject_command(mode, interactive, false, Some("opus"), env)
+                    .unwrap(),
+                adapter
+                    .resume_subject_command(mode, interactive, false, Some("opus"), env)
+                    .unwrap(),
+            ] {
+                assert!(command.contains(&opening), "{mode:?}: {command}");
+            }
+        }
+    }
+    for role in [
+        DispatchRole::Agent,
+        DispatchRole::Judge,
+        DispatchRole::Responder,
+    ] {
+        let command = adapter.cli_exec_command_for_role(role, None, env).unwrap();
+        assert!(!command.contains("interaction"), "{command}");
+        assert!(!command.contains("--mcp-config "), "{command}");
+    }
 }

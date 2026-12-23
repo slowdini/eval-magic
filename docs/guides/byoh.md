@@ -67,6 +67,10 @@ tool availability unknown. Hold setting sources constant when
 comparing launches. An `unverified launch override` leaves those launch expectations unknown.
 The resolved reader still reports direct support for records it can parse.
 
+`interactive initial` and `interactive resume` describe the launches of an eval that declares
+`interaction`. They appear when the descriptor supports it (see
+[Answer questions inside a session](#answer-questions-inside-a-session)).
+
 This command reads descriptor configuration without running a harness or reading session logs.
 `harness lint --probe` is the separate opt-in live check for final-response recovery from the
 base template. Use `harness show NAME` to get the resolved descriptor as TOML.
@@ -377,7 +381,8 @@ cd <eval-root> && exec claude -p --setting-sources project,local --input-format 
 Claude reports the offered tools in `system/init` when the roster is available. Check the
 roster on the version you run. A tool that still makes a host request can fail with
 `Tool permission request failed: AbortError: Stream closed`. The raw diagnostic is retained
-in its capture. This single-message launch cannot answer permission requests.
+in its capture. This single-message launch cannot answer permission requests. To let the agent
+ask questions and present plans, use the eval-side `interaction` setting instead of this overlay.
 
 The `--setting-sources project,local` flag changes which settings Claude loads compared
 with the transport-only example. Hold settings constant across conditions to measure the
@@ -386,6 +391,36 @@ effect of prompt delivery or tool exposure.
 This overlay applies to the initial subject only. Judges and responders use their role templates.
 Subsequent subject turns use the base descriptor's native resume command. Run
 `eval-magic harness lint <overlay.toml>` to validate the overlay without launching Claude.
+
+## Answer questions inside a session
+
+An eval that declares `interaction` needs a program that answers the agent while its session
+runs. The `[interaction]` table names that program and the arguments that connect it:
+
+```toml
+[interaction]
+host = "claude-permission-tool"
+launch_args = " --mcp-config <interaction_config> --permission-prompt-tool mcp__eval-magic__decide --allow-dangerously-skip-permissions"
+```
+
+`claude-permission-tool` is the only host. It serves Claude Code's `--permission-prompt-tool`, so the
+table is for descriptors that start Claude Code. For each round of an interactive eval, eval-magic
+writes an MCP configuration, puts its path in place of `<interaction_config>`, and puts the
+arguments in the template's `{interaction_args}` slot. The slot is empty for every other eval, and
+judges and responders never get it.
+
+`run` accepts an interactive eval when all of these hold:
+
+- The first-round template and `[conversation].resume_exec_template` have the `{interaction_args}`
+  slot. An overlay that replaces either template has to keep it.
+- `[plan_mode].act_args` names a `--permission-mode`. A session continues in that mode once its plan
+  is approved.
+
+Keep another flag after `<interaction_config>`. `--mcp-config` takes every value up to the next
+flag, so it would take the prompt as well. `--allow-dangerously-skip-permissions` lets a session
+that started in plan mode switch to `bypassPermissions`.
+
+The eval side is in `eval-magic docs conversations`.
 
 ## Give judges and responders their own command
 
@@ -423,7 +458,7 @@ The placeholders bind per role:
 |---|---|---|
 | `<eval-root>` | the judge's own working directory, holding the prompt copy and the task's files | a fresh directory under `<workspace>/.responders/<scope>/` holding only `prompt.txt` |
 | `<dispatch_prompt_path>` | `prompt.txt` in that directory, a copy of the prompt `grade` wrote | `prompt.txt` in the consultation's working directory |
-| `<outputs_dir>` | a per-verdict capture directory: the verdict path without `.json` | the run's `responder/turn-N/` capture directory |
+| `<outputs_dir>` | a per-verdict capture directory: the verdict path without `.json` | the consultation's capture directory, `responder/turn-N/` or `responder/turn-N-request-K/` in the run |
 
 Both processes start in their own `<eval-root>`. Write the verdict to `verdict.json` there.
 Use `<outputs_dir>` for harness logs and keep that path out of the model's prompt because it

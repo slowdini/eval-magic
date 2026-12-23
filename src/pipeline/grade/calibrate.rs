@@ -638,19 +638,22 @@ fn uncalibrated_rubrics(
         .collect()
 }
 
-/// One warning per eval with a selected fixture that declares turns, a responder or plan mode: a
-/// fixture is judged as a one-round run, so the eval's turns, responder and plan are not replayed.
+/// One warning per eval with a selected fixture that declares turns, a responder, plan mode or an
+/// interaction: a fixture is judged as a one-round run, so none of them is replayed.
 fn one_round_warnings(evals: &EvalsConfig, selected: &[ResolvedFixture]) -> Vec<String> {
     evals
         .evals
         .iter()
         .filter(|eval| selected.iter().any(|fixture| fixture.eval.id == eval.id))
         .filter(|eval| {
-            eval.turns.is_some() || eval.responder.is_some() || !eval.plan_mode.is_off()
+            eval.turns.is_some()
+                || eval.responder.is_some()
+                || !eval.plan_mode.is_off()
+                || eval.interaction.is_some()
         })
         .map(|eval| {
             format!(
-                "eval '{}' is multi-turn or plan-mode: its fixtures are judged as one-round runs, without its turns, responder or plan",
+                "eval '{}' is multi-turn, plan-mode or interactive: its fixtures are judged as one-round runs, without its turns, responder, plan or interaction",
                 eval.id
             )
         })

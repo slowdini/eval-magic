@@ -1,8 +1,8 @@
 //! Totals of the tokens and cost an iteration's dispatches reported, by role.
 //!
 //! [`collect_run_usage`] reads one run slot: the eval agent's `timing.json`, and the captured
-//! event logs of every judge (`judge-responses/<verdict>/`) and responder (`responder/turn-<n>/`)
-//! dispatch. `aggregate` merges the slots of a condition into [`ConditionUsage`]. Collection
+//! event logs of every judge (`judge-responses/<verdict>/`) and responder (each directory in
+//! `responder/`) dispatch. `aggregate` merges the slots of a condition into [`ConditionUsage`]. Collection
 //! never fails and never prints: a log that is missing, unreadable or unparseable is a dispatch
 //! that reported no usage, counted as `unreported` so a total can say it undercounts.
 

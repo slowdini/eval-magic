@@ -246,6 +246,7 @@ mod tests {
             baseline_check: None,
             setup: None,
             starting_state: None,
+            interaction: None,
         }
     }
 

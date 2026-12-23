@@ -552,6 +552,24 @@
           }
         }
       }
+    },
+    "interaction": {
+      "type": "object",
+      "required": ["host", "launch_args"],
+      "additionalProperties": false,
+      "description": "How the harness lets the agent ask questions and present plans in the middle of a session, for evals that declare interaction. An interactive eval also needs an {interaction_args} slot in the first round's template and in conversation.resume_exec_template, and a --permission-mode in plan_mode.act_args; a descriptor without them still runs every other eval.",
+      "properties": {
+        "host": {
+          "type": "string",
+          "enum": ["claude-permission-tool"],
+          "description": "What answers the agent. 'claude-permission-tool' has Claude Code start `eval-magic permission-host` as an MCP server and send it every permission request."
+        },
+        "launch_args": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Arguments spliced at {interaction_args} in the agent's rounds of an interactive eval, leading space included. Every other command renders the slot empty. <interaction_config> stands for the round's generated MCP configuration file and must be followed by another flag, because --mcp-config takes several values."
+        }
+      }
     }
   },
   "definitions": {

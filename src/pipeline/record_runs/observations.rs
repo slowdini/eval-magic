@@ -282,6 +282,9 @@ impl ObservedRound {
         plan: Option<&PlanRecord>,
     ) {
         capture.denials.append(&mut self.denials);
+        // A plan reviewed inside the session was presented and approved by the agent's own calls.
+        // The runner did neither, so it reports neither.
+        let plan = plan.filter(|plan| plan.signal != PlanSignal::ExitPlanMode);
         let mut approval_ordinal = None;
         for legacy in legacy_events {
             if let Some(opening) = opening_turn(legacy) {
@@ -348,6 +351,7 @@ impl ObservedRound {
                 PlanSignal::PlanFile => "plan_file",
                 PlanSignal::Responder => "responder",
                 PlanSignal::FinalMessage => "final_message",
+                PlanSignal::ExitPlanMode => "exit_plan_mode",
             };
             presented.name = Some(signal.to_owned());
             capture.events.push(presented);

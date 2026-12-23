@@ -205,9 +205,13 @@ pub(crate) enum Commands {
     /// before implementation; `plan_mode: "plan_only"` stops at the plan
     /// instead, costing one round. Both need the `plan-mode` capability
     /// (`eval-magic harness list`). A `plan_source` case costs one ordinary
-    /// act-mode round and needs no capability. Each `llm_judge` or `rubric_judge` assertion creates
-    /// its effective sample count of judge tasks per condition and repetition. Review the printed run
-    /// summary and obtain confirmation before spending model usage. `--dry-run`
+    /// act-mode round and needs no capability. An `interaction` case lets the agent
+    /// ask questions and present plans inside its session and answers them there,
+    /// with no extra round. It needs the `interaction` capability, and each request
+    /// left to a `responder` adds one small responder dispatch. Each `llm_judge` or
+    /// `rubric_judge` assertion creates its effective sample count of judge tasks
+    /// per condition and repetition. Review the printed run summary and obtain
+    /// confirmation before spending model usage. `--dry-run`
     /// prints that summary (the plan, the dispatch count and the statistical
     /// floor) and writes nothing. Both modes check the selected evals'
     /// `planning_check` alternatives against the launch and observation
@@ -312,6 +316,11 @@ pub(crate) enum Commands {
     /// the prompt, verdict and logs under the run's `responder/turn-N/`. If the responder
     /// gives no usable reply or hits `max_turns`, check the warning and last assistant
     /// message before trusting the result. See `eval-magic docs conversations`.
+    ///
+    /// A task whose eval declares `interaction` gets answers to its questions and
+    /// plans while a round runs. Every request and decision is recorded in the run's
+    /// `interaction/decisions.jsonl`. A round with a request that was never decided
+    /// fails the task, and a rerun starts it over.
     ///
     /// Subject prompt delivery comes from the preparation snapshot. The default
     /// is a file reference. A harness descriptor can opt into supplying the
@@ -792,7 +801,8 @@ pub(crate) enum Commands {
     /// Extend the seed in `evals/evals.json`: `turns` scripts same-session
     /// follow-ups and `responder` derives them instead, `plan_mode` starts the
     /// session in the harness's plan mode and `plan_source` hands it a plan
-    /// written beforehand (see `eval-magic docs conversations`),
+    /// written beforehand, `interaction` answers questions and plan approvals
+    /// inside the session (see `eval-magic docs conversations`),
     /// `files_root` resolves overlay sources
     /// applied at the codebase root, `files_commit` records that overlay as its
     /// own commit under an author, date and message you supply (see
@@ -905,8 +915,8 @@ pub(crate) enum Commands {
     /// from help.
     #[command(hide = true, name = "permission-host")]
     PermissionHost {
-        /// JSON file with the scripted answers, the plan policy and the reply
-        /// limit.
+        /// JSON file with the eval's `interaction` setting and what the round
+        /// needs besides it.
         #[arg(long)]
         policy: PathBuf,
         /// JSONL file each request and decision is appended to. A host started

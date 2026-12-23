@@ -26,6 +26,14 @@ use super::observations::{ObservationSupport, PositionedInput, RoundObservations
 use super::skill_shadow::{PluginShadowReport, ShadowPreflightState, ShadowSource};
 use super::{PermissionDenial, TranscriptSummary};
 
+/// What answers the questions and plans an agent presents mid-session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InteractionHost {
+    /// `eval-magic permission-host`, started by Claude Code as its permission prompt tool.
+    ClaudePermissionTool,
+}
+
 /// An opt-in reader for auxiliary transcript observations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]

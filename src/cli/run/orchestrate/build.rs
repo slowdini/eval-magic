@@ -276,6 +276,7 @@ pub(super) fn write_dispatch(
                         files,
                         turns: ev.turns.as_deref(),
                         responder: ev.responder.as_ref(),
+                        interaction: ev.interaction.as_ref(),
                         plan_mode: ev.plan_mode,
                         plan_text: plan_text_by_eval.get(ev.id.as_str()).map(String::as_str),
                         plan_source: ev.plan_source.as_deref(),

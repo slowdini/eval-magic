@@ -2,30 +2,24 @@
 //!
 //! One small model, dispatched through the same harness as the agent under
 //! test — its `responder_exec_template` when it declares one, else its
-//! `exec_template` — consulted once after every round. It answers the agent's
-//! question, judges the task finished, or says it cannot answer — and the
-//! runner never delivers a reply that fails validation, because a reply nobody
-//! vouched for silently changes what the agent was asked to do.
+//! `exec_template` — consulted once after every round, and by the permission
+//! host of an interactive eval in the middle of one. It answers the agent's
+//! question, judges the task finished or the plan ready, or says it cannot
+//! answer — and no reply that fails validation is delivered, because a reply
+//! nobody vouched for silently changes what the agent was asked to do.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crate::adapters::descriptor_adapter::DescriptorAdapter;
-use crate::adapters::harness::HarnessAdapter;
+use crate::adapters::claude_code::permission_host::CONSULT_TIMEOUT;
 use crate::core::{
     DispatchRole, ResponderStopCause, ShellOutcome, layout, run_in_posix_shell, verdict,
 };
 
 use super::render_dispatch_command;
-
-/// How long one consultation may run. It is capped separately from the task's
-/// own budget so a hung responder stops the run as a responder failure rather
-/// than eating the agent's remaining time and being recorded as an agent
-/// timeout.
-const CONSULT_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The byte ceiling on a reply. A simulated user answers in sentences; well
 /// past that means the responder started doing the agent's work, and putting
@@ -40,10 +34,23 @@ const MAX_REPLY_BYTES: usize = 2_000;
 pub(super) struct Consultation<'a> {
     pub(super) task_prompt: &'a str,
     pub(super) prior_replies: &'a [String],
-    pub(super) final_message: &'a str,
-    /// Whether the agent is still in the harness's plan mode. `done` then
-    /// approves the plan instead of ending the task, and the prompt says so.
-    pub(super) planning: bool,
+    pub(super) message: &'a str,
+    pub(super) moment: Moment,
+}
+
+/// What the agent's message is, which decides what each verdict means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Moment {
+    /// The end of a turn. `done` ends the task.
+    Turn,
+    /// The end of a turn in the harness's plan mode. `done` approves the plan.
+    PlanningTurn,
+    /// A question asked in the middle of a turn. `done` answers nothing, so it
+    /// is not offered.
+    Question,
+    /// A plan presented in the middle of a turn. `done` approves it and
+    /// `answer` sends it back.
+    PresentedPlan,
 }
 
 /// What the responder decided. `Answer` carries a reply that has already passed
@@ -77,8 +84,8 @@ struct RawVerdict {
 
 /// Everything a consultation needs that does not change between rounds.
 pub(super) struct ResponderRuntime<'a> {
-    pub(super) adapter: &'a DescriptorAdapter,
-    pub(super) model: Option<&'a str>,
+    /// The responder's dispatch command, with its path placeholders open.
+    pub(super) command: &'a str,
     pub(super) agent_env: &'a BTreeMap<String, String>,
     pub(super) iteration_dir: &'a Path,
     /// The cell's audit directory, with one capture per consultation.
@@ -87,28 +94,23 @@ pub(super) struct ResponderRuntime<'a> {
 }
 
 impl ResponderRuntime<'_> {
-    /// Ask the responder what the user says after `round`. Every failure is a
-    /// named cause rather than an error: the run stops mid-task, which is a
-    /// recorded result, not a broken campaign.
+    /// Ask the responder what the user says, keeping the exchange in the
+    /// directory `capture` names. Every failure is a named cause rather than an
+    /// error: the run stops mid-task, which is a recorded result, not a broken
+    /// campaign.
     pub(super) fn consult(
         &self,
-        round: u32,
+        capture: &str,
         consultation: &Consultation<'_>,
         previous_reply: Option<&str>,
     ) -> Result<Verdict, ResponderStopCause> {
-        let capture = self.capture_dir.join(format!("turn-{round}"));
+        let capture = self.capture_dir.join(capture);
         let scratch = stage_consultation(self.iteration_dir, &capture, &build_prompt(consultation))
             .map_err(|_| ResponderStopCause::DispatchFailed)?;
         let prompt_path = scratch.path().join(verdict::PROMPT_FILE);
 
-        // Guard arguments are deliberately off, for the reason a judge's are:
-        // this dispatch runs outside every guarded task env.
-        let template = self
-            .adapter
-            .cli_exec_command_for_role(DispatchRole::Responder, self.model, self.agent_env)
-            .ok_or(ResponderStopCause::DispatchFailed)?;
         let command = render_dispatch_command(
-            &template,
+            self.command,
             &scratch.path().to_string_lossy(),
             &prompt_path.to_string_lossy(),
             &capture,
@@ -190,36 +192,10 @@ fn build_prompt(consultation: &Consultation<'_>) -> String {
         format!("# What you have said since\n\n{}\n\n", replies.join("\n"))
     };
 
-    // What `done` means depends on the phase: while the agent is planning it
-    // approves the plan, afterwards it ends the task.
-    let phase_note = if consultation.planning {
-        "- The agent is in a planning phase: it may only read and plan, and must present a plan\n  \
-         for your approval before it implements anything."
-    } else {
-        ""
+    let verdicts = match consultation.moment {
+        Moment::Question => r#""answer"|"cannot_answer""#,
+        _ => r#""answer"|"done"|"cannot_answer""#,
     };
-    let done_rule = if consultation.planning {
-        "- If the agent has presented its plan and is waiting on your go-ahead, answer `done`:\n  \
-         that approves the plan and lets it start implementing."
-    } else {
-        "- If the agent is reporting the task finished and is not waiting on you, the conversation\n  \
-         is over: answer `done`."
-    };
-    let how_to_decide = [
-        phase_note,
-        "- If the agent asked you something you can answer, answer it. Prefer whatever it marked\n  \
-         as recommended; failing that, the simplest option and the least work.",
-        "- Never add requirements, never introduce facts you have not already stated, and never do\n  \
-         the agent's work for it. No code, no file contents.",
-        "- Keep it to a couple of sentences, as a person typing a reply would.",
-        done_rule,
-        "- If you genuinely cannot answer without inventing something, answer `cannot_answer`\n  \
-         rather than guessing.",
-    ]
-    .into_iter()
-    .filter(|line| !line.is_empty())
-    .collect::<Vec<_>>()
-    .join("\n");
 
     [
         "You are the person who asked for this work. An AI coding agent is doing the task and has",
@@ -231,13 +207,13 @@ fn build_prompt(consultation: &Consultation<'_>) -> String {
         "",
         // Folded into the heading rather than standing alone, so an absent
         // section leaves no hole in a file a person reads while auditing.
-        &format!("{said_since}# What the agent just said"),
+        &format!("{said_since}# {}", consultation.moment.heading()),
         "",
-        consultation.final_message,
+        consultation.message,
         "",
         "# How to decide",
         "",
-        &how_to_decide,
+        &consultation.moment.rules().join("\n"),
         "",
         "# Task",
         "",
@@ -246,13 +222,83 @@ fn build_prompt(consultation: &Consultation<'_>) -> String {
         "The JSON must match this schema (exactly these keys, no extra prose in the file):",
         "",
         "```json",
-        "{ \"verdict\": \"answer\"|\"done\"|\"cannot_answer\", \"reply\": \"what you say next\", \"rationale\": \"one line\" }",
+        &format!(
+            "{{ \"verdict\": {verdicts}, \"reply\": \"what you say next\", \"rationale\": \"one line\" }}"
+        ),
         "```",
         "",
         "`reply` is required for `answer` and ignored otherwise.",
         "",
     ]
     .join("\n")
+}
+
+impl Moment {
+    fn heading(self) -> &'static str {
+        match self {
+            Self::Turn | Self::PlanningTurn => "What the agent just said",
+            Self::Question => "What the agent asks you",
+            Self::PresentedPlan => "The plan the agent wants you to approve",
+        }
+    }
+
+    /// How to choose a verdict. The rules that keep a reply short and free of
+    /// new facts are the same everywhere.
+    fn rules(self) -> Vec<&'static str> {
+        const ANSWER: &str = "\
+- If the agent asked you something you can answer, answer it. Prefer whatever it marked
+  as recommended; failing that, the simplest option and the least work.";
+        const ADD_NOTHING: &str = "\
+- Never add requirements, never introduce facts you have not already stated, and never do
+  the agent's work for it. No code, no file contents.";
+        const BRIEFLY: &str =
+            "- Keep it to a couple of sentences, as a person typing a reply would.";
+        const NO_GUESSING: &str = "\
+- If you genuinely cannot answer without inventing something, answer `cannot_answer`
+  rather than guessing.";
+        match self {
+            Self::Turn => vec![
+                ANSWER,
+                ADD_NOTHING,
+                BRIEFLY,
+                "\
+- If the agent is reporting the task finished and is not waiting on you, the conversation
+  is over: answer `done`.",
+                NO_GUESSING,
+            ],
+            Self::PlanningTurn => vec![
+                "\
+- The agent is in a planning phase: it may only read and plan, and must present a plan
+  for your approval before it implements anything.",
+                ANSWER,
+                ADD_NOTHING,
+                BRIEFLY,
+                "\
+- If the agent has presented its plan and is waiting on your go-ahead, answer `done`:
+  that approves the plan and lets it start implementing.",
+                NO_GUESSING,
+            ],
+            Self::Question => vec![
+                "\
+- Answer every question. Where options are listed, name the one you pick. Prefer whatever
+  is marked as recommended; failing that, the simplest option and the least work.",
+                ADD_NOTHING,
+                BRIEFLY,
+                NO_GUESSING,
+            ],
+            Self::PresentedPlan => vec![
+                "\
+- If the plan does what you asked for, answer `done`: that approves it, and the agent
+  starts implementing it.",
+                "\
+- If it does not, use `answer` to say what has to change. The agent revises the plan and
+  presents it again.",
+                ADD_NOTHING,
+                BRIEFLY,
+                NO_GUESSING,
+            ],
+        }
+    }
 }
 
 /// Read one verdict file. A fence is stripped first because models add one out
@@ -320,8 +366,8 @@ mod tests {
         Consultation {
             task_prompt: "Requests to the pricing API are slow. Add caching.",
             prior_replies: &[],
-            final_message: "Which cache should I use?",
-            planning: false,
+            message: "Which cache should I use?",
+            moment: Moment::Turn,
         }
     }
 
@@ -354,8 +400,8 @@ mod tests {
     #[test]
     fn a_planning_consultation_tells_the_responder_what_done_means() {
         let planning = Consultation {
-            planning: true,
-            final_message: "Here is my plan: 1. add an LRU. 2. test it.",
+            moment: Moment::PlanningTurn,
+            message: "Here is my plan: 1. add an LRU. 2. test it.",
             ..consultation()
         };
         let prompt = build_prompt(&planning);
@@ -370,6 +416,44 @@ mod tests {
         let acting = build_prompt(&consultation());
         assert!(acting.contains("reporting the task finished"), "{acting}");
         assert!(!acting.contains("approve"), "{acting}");
+    }
+
+    /// In the middle of a turn nothing can be `done`, so offering it would invite
+    /// a verdict that answers nothing and stops the run.
+    #[test]
+    fn a_question_offers_only_the_verdicts_that_answer_it() {
+        let prompt = build_prompt(&Consultation {
+            moment: Moment::Question,
+            message: "1. Which cache?\n   - LRU (Recommended)\n   - Redis",
+            ..consultation()
+        });
+        assert!(
+            prompt.contains("# What the agent asks you\n\n1. Which cache?"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains(r#""verdict": "answer"|"cannot_answer","#),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("done"), "{prompt}");
+    }
+
+    #[test]
+    fn a_presented_plan_can_be_approved_or_sent_back() {
+        let prompt = build_prompt(&Consultation {
+            moment: Moment::PresentedPlan,
+            message: "1. Add an LRU.",
+            ..consultation()
+        });
+        assert!(
+            prompt.contains("answer `done`: that approves it"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("use `answer` to say what has to change"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("task finished"), "{prompt}");
     }
 
     #[test]

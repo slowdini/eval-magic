@@ -61,10 +61,12 @@ impl DescriptorAdapter {
         &self.descriptor
     }
 
-    /// The first subject round belongs to the runner because it can supply stdin.
+    /// The first subject round belongs to the runner because it can supply stdin and the files an
+    /// `interactive` round needs.
     pub(crate) fn initial_subject_command(
         &self,
         mode: SessionMode,
+        interactive: bool,
         guard: bool,
         agent_model: Option<&str>,
         agent_env: &BTreeMap<String, String>,
@@ -72,16 +74,28 @@ impl DescriptorAdapter {
         if mode == SessionMode::Plan && !self.has_plan_mode() {
             return None;
         }
-        if let Some(initial) = &self.descriptor.dispatch.initial_subject {
-            return Some(self.render_template(
-                &initial.exec_template,
-                mode,
-                guard,
-                agent_model,
-                agent_env,
-            ));
+        let dispatch = &self.descriptor.dispatch;
+        let template = match &dispatch.initial_subject {
+            Some(initial) => &initial.exec_template,
+            None => dispatch.exec_template.as_ref()?,
+        };
+        Some(self.render_template(template, mode, interactive, guard, agent_model, agent_env))
+    }
+
+    /// The command for each later round, which resumes the same session.
+    pub(crate) fn resume_subject_command(
+        &self,
+        mode: SessionMode,
+        interactive: bool,
+        guard: bool,
+        agent_model: Option<&str>,
+        agent_env: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        if mode == SessionMode::Plan && !self.has_plan_mode() {
+            return None;
         }
-        self.cli_exec_command_in_mode(mode, guard, agent_model, agent_env)
+        let template = &self.descriptor.conversation.as_ref()?.resume_exec_template;
+        Some(self.render_template(template, mode, interactive, guard, agent_model, agent_env))
     }
 
     /// The single-dispatch command: the exec template with `{model_arg}` /
@@ -97,15 +111,17 @@ impl DescriptorAdapter {
         let Some(template) = &self.descriptor.dispatch.exec_template else {
             return String::new();
         };
-        self.render_template(template, mode, guard, agent_model, agent_env)
+        self.render_template(template, mode, false, guard, agent_model, agent_env)
     }
 
-    /// `template` with `{model_arg}` / `{guard_args}` / `{mode_args}` filled, wrapped with the
-    /// git-environment prelude and the `[dispatch.env]` exports every harness process gets.
+    /// `template` with `{model_arg}` / `{guard_args}` / `{mode_args}` / `{interaction_args}`
+    /// filled, wrapped with the git-environment prelude and the `[dispatch.env]` exports every
+    /// harness process gets.
     fn render_template(
         &self,
         template: &str,
         mode: SessionMode,
+        interactive: bool,
         guard: bool,
         agent_model: Option<&str>,
         agent_env: &BTreeMap<String, String>,
@@ -118,6 +134,7 @@ impl DescriptorAdapter {
                     ("model_arg", &model_arg),
                     ("guard_args", self.guard_args(guard)),
                     ("mode_args", self.mode_args(mode)),
+                    ("interaction_args", self.interaction_args(interactive)),
                 ],
             ),
             agent_env,
@@ -136,28 +153,6 @@ impl DescriptorAdapter {
         own.or(dispatch.exec_template.as_ref())
     }
 
-    fn render_resume_command(
-        &self,
-        mode: SessionMode,
-        guard: bool,
-        agent_model: Option<&str>,
-        agent_env: &BTreeMap<String, String>,
-    ) -> Option<String> {
-        let template = &self.descriptor.conversation.as_ref()?.resume_exec_template;
-        let model_arg = render_cli_model_arg(self.model_flag(), agent_model);
-        Some(render_agent_dispatch_command(
-            &subst(
-                template,
-                &[
-                    ("model_arg", &model_arg),
-                    ("guard_args", self.guard_args(guard)),
-                    ("mode_args", self.mode_args(mode)),
-                ],
-            ),
-            agent_env,
-        ))
-    }
-
     /// The `{mode_args}` value for a round: the descriptor's plan or act
     /// fragment, or empty for a harness that declares no plan mode.
     fn mode_args(&self, mode: SessionMode) -> &str {
@@ -165,6 +160,15 @@ impl DescriptorAdapter {
             (Some(plan_mode), SessionMode::Plan) => &plan_mode.plan_args,
             (Some(plan_mode), SessionMode::Act) => &plan_mode.act_args,
             (None, _) => "",
+        }
+    }
+
+    /// The `{interaction_args}` value for a round: the descriptor's fragment in an interactive
+    /// one, empty everywhere else.
+    fn interaction_args(&self, interactive: bool) -> &str {
+        match &self.descriptor.interaction {
+            Some(interaction) if interactive => &interaction.launch_args,
+            _ => "",
         }
     }
 
@@ -559,7 +563,14 @@ impl HarnessAdapter for DescriptorAdapter {
         agent_env: &BTreeMap<String, String>,
     ) -> Option<String> {
         self.role_template(role).map(|template| {
-            self.render_template(template, SessionMode::Act, false, agent_model, agent_env)
+            self.render_template(
+                template,
+                SessionMode::Act,
+                false,
+                false,
+                agent_model,
+                agent_env,
+            )
         })
     }
 
@@ -624,10 +635,7 @@ impl HarnessAdapter for DescriptorAdapter {
         agent_model: Option<&str>,
         agent_env: &BTreeMap<String, String>,
     ) -> Option<String> {
-        if mode == SessionMode::Plan && !self.has_plan_mode() {
-            return None;
-        }
-        self.render_resume_command(mode, guard, agent_model, agent_env)
+        self.resume_subject_command(mode, false, guard, agent_model, agent_env)
     }
 
     fn cli_next_steps(&self, ctx: CliDispatchContext<'_>) -> String {

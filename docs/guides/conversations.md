@@ -24,6 +24,11 @@ front when the selected harness cannot. `eval-magic harness list` names the
 begins in the harness's plan mode needs the `plan-mode` capability as well; see
 "Starting in plan mode" below.
 
+Both answer the agent after it ends its turn. An agent that asks with its
+harness's own question tool, or presents a plan for approval, waits for the
+answer in the middle of a turn. `interaction` covers that; see "Questions and
+plan approvals inside a session" below.
+
 ## The responder
 
 ```json
@@ -50,7 +55,8 @@ plan-mode eval's approval, carries `origin.runner` instead.
 
 To audit a consultation, open the run's `responder/turn-<n>/`. It holds the
 original `prompt.txt`, the harness logs and `verdict.json` when the responder
-wrote one.
+wrote one. A consultation inside a session goes to
+`responder/turn-<n>-request-<k>/`, where `k` counts them over the whole task.
 
 ## What the responder is shown
 
@@ -123,6 +129,7 @@ dispatch call for different fixes.
 | `completed` | The responder judged the agent finished. The run stops rather than burning its remaining turns. |
 | `stopped`, `responder_cannot_answer` | The responder produced no usable reply. `responder_outcome.cause` says why. |
 | `stopped`, `max_turns_reached` | The agent was still asking at the bound. |
+| `stopped`, `plan_not_approved` | A `plan_mode` eval's `interaction` policy did not approve the agent's last plan. |
 | `timed_out` | The task outran `dispatch --timeout`. |
 
 A `stopped` conversation is recorded, not failed: `dispatch` exits zero and
@@ -270,11 +277,12 @@ timed-out `conversation.json` file. This is a runner-owned monotonic measurement
 inside the eval-agent harness subprocess. For a multi-turn task, it is the sum of the initial
 dispatch and every resumed round.
 
-The measurement excludes responder consultations, judge dispatches, time waiting in the task
-queue, and runner bookkeeping. Their token and cost usage is totalled separately by `aggregate`
-(see `eval-magic docs judging`). A timeout retains the elapsed time spent waiting for the
-harness process, including the up to 5 seconds it takes to stop, while a harness command that fails
-writes no completion artifact.
+The measurement excludes responder consultations between rounds, judge dispatches, time waiting in
+the task queue, and runner bookkeeping. A consultation inside a session is included, because the
+harness process waits for it. The token and cost usage of every consultation and judge is totalled
+separately by `aggregate` (see `eval-magic docs judging`). A timeout retains the elapsed time spent
+waiting for the harness process, including the up to 5 seconds it takes to stop, while a harness
+command that fails writes no completion artifact.
 
 During `ingest`, `timing.json` becomes the canonical location for the measurement. New timing files
 record provenance per metric: transcript-normalized tokens use `token_source: "transcript"`, and
@@ -307,8 +315,8 @@ declares one, else `[dispatch].exec_template`. Any harness that can resume a
 session can run a responder eval.
 
 Responder consultations use the assistant's free-text response. A descriptor can
-supply the first subject prompt on stdin, which ends at EOF. Harness-native
-question tools have no interactive input channel in this workflow.
+supply the first subject prompt on stdin, which ends at EOF. A harness-native
+question tool gets an answer only in an eval that declares `interaction`.
 
 ## Scripted turns
 
@@ -397,6 +405,10 @@ how a plan should be presented. These lines are the part that reads the same
 everywhere, and they are what makes the final message a reliable place to
 recover a plan from.
 
+An eval that also declares `interaction` replaces the last two: the agent is
+told to present its plan for approval through the planning mode, to revise it
+when asked, and to implement it in the same session once it is approved.
+
 ### How the runner knows the plan is ready
 
 Three signals, tried in this order:
@@ -411,6 +423,9 @@ A planning round can finish without a responder. With no verified plan file,
 the agent's closing message ends the phase, even if it is a question.
 A responder allows planning to continue over multiple rounds.
 `conversation.json` records the source in `plan.signal`.
+
+None of the three applies when an `interaction` policy approves the plan inside
+the session. The signal is then `exit_plan_mode`.
 
 Claude Code writes plans under `~/.claude/plans`. When the task ends,
 `dispatch` removes a plan file only if it was absent before the first round,
@@ -433,7 +448,9 @@ any environment is built.
   and the approval turn carries `origin.runner: plan_approval`.
 - `conversation.json`'s `plan` names the round the plan was presented in, which
   signal fired, and the round the approval opened. A plan-only run has no
-  approval round, so it records no `approved_in_round`.
+  approval round, so it records no `approved_in_round`. A plan approved inside
+  the session was presented and approved in the same round, and no approval turn
+  follows it.
 - A responder's `max_turns` is one budget across both phases: planning-phase
   answers count toward it.
 - A plan-then-act run whose session never left the planning phase — whatever
@@ -469,6 +486,101 @@ The write guard and stray-write audit allow the declared plan root. Dispatch
 cleans up host files only when it can verify task ownership, file identity, and
 current bytes. It preserves pre-existing, linked, replaced, and uncertain
 files. The saved copy comes from replayed transcript evidence.
+
+## Questions and plan approvals inside a session
+
+Claude Code can stop in the middle of a turn to ask a question
+(`AskUserQuestion`) or to present a plan (`ExitPlanMode`). A headless session has
+nobody to answer, so Claude Code does not offer it those tools. An eval that
+declares `interaction` gets them, together with a policy that answers:
+
+```json
+{
+  "id": "add-request-caching",
+  "prompt": "Requests to the pricing API are slow. Can you add caching?",
+  "expected_output": "A working cache with the pricing endpoint under 100ms.",
+  "plan_mode": true,
+  "interaction": {
+    "answers": [
+      { "reply": "In memory is fine.", "question_matches": "(?i)redis|memory" }
+    ],
+    "plan": { "type": "revise_once", "feedback": "Cover invalidation too." }
+  }
+}
+```
+
+`"interaction": {}` is enough to opt in. Both arms get the same tools and the
+same policy. The extra tools change what the agent can do, so compare the two
+arms with each other, not with an iteration that ran without `interaction`.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `answers` | none | Replies to questions, in the order they are given out. |
+| `plan` | `{"type": "approve"}` | What happens to a presented plan. |
+| `max_replies` | 8 | How many answers and revision requests the agent can receive over the whole task. |
+
+**Questions.** Each request takes the next answer, even when it holds several
+questions. `question_matches` is an optional regex on the questions' text. An
+answer that does not match stays next in line for a later question. A question
+that no answer covers goes to the eval's `responder`, or is declined when there
+is none.
+
+**Plans.** `plan.type` is one of:
+
+| Type | What the agent gets |
+| --- | --- |
+| `approve` | Approval of every plan. The session continues in act mode. |
+| `revise_once` | `feedback` on the first plan, then approval of the next one. Whether the plan changed is not checked, so grade that with an assertion. |
+| `refuse` | No approval. |
+| `ask_responder` | The responder's decision: `done` approves the plan and `answer` sends it back with that text. Requires a `responder`. |
+
+Approvals and refusals do not count toward `max_replies`. At the limit,
+questions are declined, and a plan that would be sent back is refused. A
+responder's `max_turns` counts only the follow-ups between rounds.
+
+`interaction` works with or without `plan_mode`, because an agent can also enter
+plan mode by itself. With `plan_mode: true`:
+
+- An approved plan is saved as `outputs/plan.md`, and the eval's `turns` or
+  `responder` continue after that round.
+- A round that ends with its plan refused stops the run as `plan_not_approved`.
+- If the agent ends its planning turn without presenting a plan, the final
+  message is the plan and the runner approves it, as it does without
+  `interaction`. The `plan` policy is not applied to that message.
+
+`run` rejects `interaction` together with `plan_mode: "plan_only"`, since
+approving a plan inside the session starts its implementation. It also rejects
+an interactive eval on a harness that cannot answer inside a session, and a
+`planning_check` assertion that depends on `plan_presented` or `plan_approved`
+alone. `eval-magic harness list` shows `interaction` for every harness that can.
+
+### Asking the responder inside a session
+
+The responder gets the same kind of prompt as between rounds, with the question
+or the plan in place of the agent's last message. `done` answers nothing, so it
+is not offered for a question. A consultation ends after 300 seconds, or sooner
+when `dispatch --timeout` runs out, and the reply goes through the checks in
+"What is never delivered". Repeating a reply is allowed for a question.
+
+When there is no usable reply, that request and every later one is declined. The
+agent finishes its turn, and the run stops as `responder_cannot_answer`.
+
+### When a round fails
+
+`dispatch` compares each round's transcript with the decisions on record. The
+task fails when a question or a plan got no decision, when the decision did not
+reach the agent, or when the program that answers did not start. The message
+names the round and the request. No `conversation.json` is written, so the next
+`dispatch` retries the task from the start.
+
+### What is recorded inside a session
+
+- The run's `interaction/decisions.jsonl` has every request and its decision, with
+  the reason and the round.
+- `interaction/turn-<n>/` has the policy and the MCP configuration of each round.
+- `permission-denials.json` includes declined questions and plans that were sent
+  back or refused, because Claude Code reports each of them as a denied call. The
+  warnings about permission denials count them too.
 
 ## Starting from a plan someone already wrote
 

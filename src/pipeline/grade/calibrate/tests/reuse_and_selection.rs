@@ -239,10 +239,13 @@ fn plan_warns_when_a_fixture_targets_a_multi_turn_eval() {
     responded["responder"] = json!({"type": "llm"});
     let mut planned_eval = eval_json("planned", vec![rubric("r", &[1, 0])]);
     planned_eval["plan_mode"] = json!(true);
+    let mut interactive = eval_json("interactive", vec![rubric("r", &[1, 0])]);
+    interactive["interaction"] = json!({});
     let evals = evals_with(vec![
         multi,
         responded,
         planned_eval,
+        interactive,
         eval_json("plain", vec![rubric("r", &[1, 0])]),
         eval_json("multi-without-fixtures", vec![rubric("r", &[1, 0])]),
     ]);
@@ -250,18 +253,19 @@ fn plan_warns_when_a_fixture_targets_a_multi_turn_eval() {
     env.write("m2", fixture("multi", "r", 0, "x"));
     env.write("r1", fixture("responded", "r", 1, "x"));
     env.write("p1", fixture("planned", "r", 1, "x"));
+    env.write("i1", fixture("interactive", "r", 1, "x"));
     env.write("s1", fixture("plain", "r", 1, "x"));
 
     let plan = env.plan(&evals);
 
     let note = |id: &str| {
         format!(
-            "eval '{id}' is multi-turn or plan-mode: its fixtures are judged as one-round runs, without its turns, responder or plan"
+            "eval '{id}' is multi-turn, plan-mode or interactive: its fixtures are judged as one-round runs, without its turns, responder, plan or interaction"
         )
     };
     assert_eq!(
         plan.warnings,
-        [note("multi"), note("responded"), note("planned")]
+        ["multi", "responded", "planned", "interactive"].map(note)
     );
     let quiet = {
         let env = Env::new();

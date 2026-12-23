@@ -211,11 +211,13 @@ fn eval_omits_absent_optionals() {
         baseline_check: None,
         setup: None,
         starting_state: None,
+        interaction: None,
     };
     let out = serde_json::to_value(&eval).unwrap();
     assert!(out.get("baseline_check").is_none());
     assert!(out.get("setup").is_none());
     assert!(out.get("starting_state").is_none());
+    assert!(out.get("interaction").is_none());
     assert!(out.get("files").is_none());
     assert!(out.get("files_root").is_none());
     assert!(out.get("files_commit").is_none());

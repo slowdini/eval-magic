@@ -121,6 +121,9 @@ Checks typed planning observations in the recorded run. To require confirmed age
 | `plan_approved` | An explicit affirmative approval with a recorded actor. |
 | `request_and_wait` | An ordered agent request matching a Rust regex and a clean wait through a linked explicit user decision or the normal end of its turn. |
 
+An eval that declares `interaction` has no evidence for `plan_presented` or `plan_approved`. `run`
+rejects a check that depends on those two alone.
+
 The first five outcomes accept `before_project_change: true` to require clean project history
 through the matched observation, including earlier rounds. For `agent_entered`, the boundary
 is the confirmed change into plan mode. A proven edit rules out later matches even if the edit

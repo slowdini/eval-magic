@@ -293,7 +293,25 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
     }
     let opts = &preflight.opts;
 
-    let capture = planning_preflight::PreparedCapture::resolve(ctx, opts)?;
+    let interactive_evals: Vec<&str> = resolved
+        .selected_evals
+        .iter()
+        .filter(|eval| eval.interaction.is_some())
+        .map(|eval| eval.id.as_str())
+        .collect();
+    let capture =
+        planning_preflight::PreparedCapture::resolve(ctx, opts, !interactive_evals.is_empty())?;
+    if let Some(gap) = &capture.interaction_gap
+        && !interactive_evals.is_empty()
+    {
+        return Err(RunError::msg(format!(
+            "--harness {} cannot run interactive evals ({}): {gap}, so nothing could answer the \
+             agent inside its session (`eval-magic harness list` names the harnesses with the \
+             interaction capability)",
+            ctx.harness.name(),
+            interactive_evals.join(", ")
+        )));
+    }
     for warning in planning_preflight::planning_preflight(
         &resolved.selected_evals,
         &capture,

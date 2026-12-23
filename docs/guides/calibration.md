@@ -100,8 +100,8 @@ and the counts still cover all of it.
 A judge that reads a calibration bundle closely can notice these differences from a real run's.
 None is hidden from it:
 
-- A fixture is judged as a one-round run. An eval that declares turns, a responder, or plan mode is
-  judged without them, and `calibrate` warns once for each such eval.
+- A fixture is judged as a one-round run. An eval that declares turns, a responder, plan mode, or
+  an interaction is judged without them, and `calibrate` warns once for each such eval.
 - The bundle has no `Final contents of modified files` section: a fixture supplies a patch, not the
   files it produced.
 - The object ids are placeholders: the base, head and tree in `diff-scope.json` are all zeros, and
