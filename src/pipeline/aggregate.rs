@@ -17,6 +17,7 @@
 mod assertions;
 mod cases;
 mod non_invocation;
+mod planning;
 mod rank_test;
 mod rubric;
 mod unverifiable;
@@ -33,6 +34,7 @@ use serde_json::Value;
 use self::assertions::AssertionRollup;
 use self::cases::CaseRollup;
 use self::non_invocation::{NonInvocationRollup, NonInvocationSummary};
+use self::planning::PlanningRollup;
 use self::rubric::{RubricRollup, RubricTest, RubricUnverifiable};
 use self::unverifiable::UnverifiableRollup;
 use crate::adapters::adapter_for;
@@ -41,10 +43,9 @@ use crate::core::capture_attempt::CaptureTask;
 use crate::core::fs::write_json;
 use crate::core::layout;
 use crate::core::{
-    CodebaseUse, ConditionsRecord, ConversationEvent, ConversationRecord, GradedAssertionResult,
-    Grader, GradingResult, Mode, ResponderEnding, ResponderStopCause,
-    SKILL_INVOCATION_OBSERVED_META_ID, SessionMode, SkillSource, SkillUseVia, TimingRecord,
-    TimingSource,
+    CodebaseUse, ConditionsRecord, ConversationRecord, GradedAssertionResult, Grader,
+    GradingResult, Mode, ResponderEnding, ResponderStopCause, SKILL_INVOCATION_OBSERVED_META_ID,
+    SkillSource, SkillUseVia, TimingRecord, TimingSource,
 };
 use crate::pipeline::DiffScopeMetrics;
 use crate::pipeline::error::PipelineError;
@@ -116,6 +117,9 @@ struct ConditionSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     rubric_unverifiable: Option<RubricUnverifiable>,
     duration_ms: Stats,
+    /// Present when the campaign has runs with a responder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    responder_ms: Option<Stats>,
     total_tokens: Stats,
     #[serde(skip_serializing_if = "Option::is_none")]
     skill_invocation_n: Option<usize>,
@@ -227,6 +231,7 @@ struct Bucket {
     vote_proportions: Vec<f64>,
     pass_power_k: Vec<f64>,
     durations: Vec<f64>,
+    responder_times: Vec<f64>,
     tokens: Vec<f64>,
     skill_invoked: Vec<bool>,
     /// Runs whose invocation check passed only through a staged `SKILL.md` read.
@@ -325,9 +330,7 @@ pub fn aggregate(
     // Tallied per condition on purpose: one arm being truncated more than the
     // other is the threat to the comparison, not the raw total.
     let mut responder_stops: HashMap<String, Vec<&'static str>> = HashMap::new();
-    // Per condition, plan-mode runs whose session never left the planning
-    // phase — whatever stopped it — since those never attempted the task.
-    let mut plans_never_implemented: HashMap<String, usize> = HashMap::new();
+    let mut planning = PlanningRollup::for_iteration(iteration_dir);
 
     for eval_dir in &eval_dirs {
         let eval_id = eval_dir.strip_prefix("eval-").unwrap_or(eval_dir);
@@ -379,9 +382,7 @@ pub fn aggregate(
                     if let Some(cause) = responder_stop_cause(&slot.dir) {
                         responder_stops.entry(cond.clone()).or_default().push(cause);
                     }
-                    if plan_never_implemented(&slot.dir) {
-                        *plans_never_implemented.entry(cond.clone()).or_default() += 1;
-                    }
+                    planning.record(eval_id, cond, &slot.dir);
                     // Before the missing-grading `continue`: judges and responders cost money
                     // whether or not the run was graded.
                     by_condition
@@ -488,6 +489,9 @@ pub fn aggregate(
                     if let Some(Some(duration)) = timing.duration_ms {
                         bucket.durations.push(duration as f64);
                     }
+                    bucket
+                        .responder_times
+                        .extend(timing.responder_ms.map(|time| time as f64));
                     if has_tokens {
                         token_sources.insert(timing_source_label(timing.effective_token_source()));
                     }
@@ -501,6 +505,9 @@ pub fn aggregate(
     }
 
     // Build the per-condition summaries, preserving condition order.
+    let has_responder_times = by_condition
+        .values()
+        .any(|bucket| !bucket.responder_times.is_empty());
     let mut run_summary = serde_json::Map::new();
     let mut summaries: HashMap<String, ConditionSummary> = HashMap::new();
     for cond in &condition_names {
@@ -524,6 +531,7 @@ pub fn aggregate(
             rubric_score: rubric.has_gradings().then(|| stats(rubric.scores(cond), 3)),
             rubric_unverifiable: rubric.has_gradings().then(|| rubric.unverifiable(cond)),
             duration_ms: stats(&bucket.durations, 0),
+            responder_ms: has_responder_times.then(|| stats(&bucket.responder_times, 0)),
             total_tokens: stats(&bucket.tokens, 0),
             skill_invocation_n,
             skill_invocation_rate,
@@ -658,19 +666,7 @@ pub fn aggregate(
         ));
     }
 
-    for cond in &condition_names {
-        let Some(count) = plans_never_implemented
-            .get(cond)
-            .filter(|count| **count > 0)
-        else {
-            continue;
-        };
-        validity_warnings.push(format!(
-            "condition '{cond}' had {count} plan-mode run(s) that never reached implementation — \
-             the session ended while still planning, so their gradings are not comparable with \
-             a completed run's."
-        ));
-    }
+    validity_warnings.extend(planning.validity_warnings(&condition_names));
 
     git_isolation::collect_warnings(iteration_dir, &mut validity_warnings);
     collect_stray_warnings(iteration_dir, &mut validity_warnings);
@@ -795,27 +791,6 @@ fn timing_source_label(source: TimingSource) -> String {
         TimingSource::Transcript => "transcript",
     }
     .to_string()
-}
-
-/// Whether a plan-mode run ended before its plan was approved: its opening
-/// round ran in plan mode and no approval was recorded, whatever stopped it —
-/// a missing plan, an exhausted responder bound, a refusal, or a timeout.
-/// Read leniently, like [`responder_stop_cause`].
-fn plan_never_implemented(run_dir: &Path) -> bool {
-    let Ok(raw) = fs::read_to_string(run_dir.join("conversation.json")) else {
-        return false;
-    };
-    let Ok(record) = serde_json::from_str::<ConversationRecord>(&raw) else {
-        return false;
-    };
-    let started_planning = matches!(
-        record.events.first(),
-        Some(ConversationEvent::UserMessage {
-            mode: Some(SessionMode::Plan),
-            ..
-        })
-    );
-    started_planning && record.plan.is_none()
 }
 
 /// Why one run's responder ended it early, if it did. A conversation the

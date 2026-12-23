@@ -152,15 +152,15 @@ fn could_stop(request: &ObservationEvent, event: &ObservationEvent) -> bool {
         Reply => {
             (event.round != request.round
                 || compatible(request.turn_id.as_deref(), event.turn_id.as_deref()))
-                && matches!(
-                    event.actor,
-                    ObservationActor::User | ObservationActor::Unknown
-                )
+                && (answers_for_the_user(event) || event.actor == ObservationActor::Unknown)
                 && compatible(
                     request.interaction_id.as_deref(),
                     event.interaction_id.as_deref(),
                 )
-                && matches!(event.outcome, None | Some(Approved | Rejected | Unknown))
+                && matches!(
+                    event.outcome,
+                    None | Some(Approved | Rejected | Completed | Unknown)
+                )
         }
         _ => false,
     }
@@ -171,29 +171,38 @@ fn confirmed_stop(request: &ObservationEvent, event: &ObservationEvent) -> bool 
     match event.kind {
         ObservationKind::TurnEnd => matches!(event.outcome, Some(Completed | Succeeded)),
         ObservationKind::Reply => {
-            event.actor == ObservationActor::User
+            answers_for_the_user(event)
                 && request
                     .interaction_id
                     .as_deref()
                     .is_some_and(|id| !id.is_empty())
                 && request.interaction_id == event.interaction_id
-                && matches!(event.outcome, Some(Approved | Rejected))
+                && matches!(event.outcome, Some(Approved | Rejected | Completed))
         }
         _ => false,
     }
 }
 
+/// A responder simulates the user, so its reply is as good as theirs.
+fn answers_for_the_user(event: &ObservationEvent) -> bool {
+    matches!(
+        event.actor,
+        ObservationActor::User | ObservationActor::Responder
+    )
+}
+
+/// Whether one reply answers both: they are the same request recorded twice, or questions asked in
+/// one call.
 fn same_native_request(request: &ObservationEvent, other: &ObservationEvent) -> bool {
+    let same_id = |a: &Option<String>, b: &Option<String>| {
+        a.as_deref().is_some_and(|id| !id.is_empty()) && a == b
+    };
     request.round == other.round
         && request.source == other.source
         && request.kind == other.kind
         && request.session_id == other.session_id
         && request.turn_id == other.turn_id
         && request.block == other.block
-        && request
-            .source_id
-            .as_deref()
-            .is_some_and(|id| !id.is_empty())
-        && request.source_id == other.source_id
-        && request.text == other.text
+        && (same_id(&request.source_id, &other.source_id) && request.text == other.text
+            || same_id(&request.call_id, &other.call_id) && request.line == other.line)
 }

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 
@@ -11,7 +11,7 @@ use super::responder::ResponderRuntime;
 use super::{RoundExecution, RoundOutcome};
 use crate::adapters::capabilities::InteractionHost;
 use crate::adapters::claude_code::permission_host::{
-    DecisionReason, Exchange, HostFiles, HostPolicy, HostResponder, audit_round,
+    DecisionReason, Exchange, HostFiles, HostPolicy, HostResponder, audit_round, read_log,
 };
 use crate::adapters::cli_command::shell_quote_arg;
 use crate::adapters::descriptor::interaction::CONFIG_PLACEHOLDER;
@@ -84,9 +84,24 @@ impl<'a> Interaction<'a> {
 
     /// What was decided in `round`, or why the round cannot be trusted.
     pub(super) fn finish(&self, round: u32, transcript: &Path) -> anyhow::Result<RoundRequests> {
-        audit_round(transcript, &self.files.log(), round)
+        audit_round(transcript, self.files.log(), round)
             .map(|exchanges| RoundRequests::from_exchanges(&exchanges))
             .map_err(|problem| anyhow!("turn {round}: {problem}"))
+    }
+
+    /// What is known of a `round` that was cut off at `ended_ms`. A request that was open then is
+    /// part of the timeout, so nothing here says that the round cannot be trusted.
+    fn cut_off(&self, round: u32, ended_ms: i64) -> RoundRequests {
+        let exchanges = read_log(self.files.log()).unwrap_or_default();
+        let open_until = self.responder.is_some().then_some(ended_ms);
+        RoundRequests {
+            waited: exchanges
+                .iter()
+                .filter(|exchange| exchange.round == round)
+                .map(|exchange| waited(exchange, open_until))
+                .sum(),
+            ..RoundRequests::default()
+        }
     }
 }
 
@@ -99,6 +114,36 @@ pub(super) struct RoundRequests {
     pub(super) stopped: Option<ResponderOutcome>,
     /// How the last plan the agent presented was received.
     pub(super) plan: Option<PlanReview>,
+    /// How long the agent waited for the responder.
+    waited: Duration,
+}
+
+/// The part of a round that the agent worked. The rest, which it spent waiting for the responder,
+/// is added to the responder's time.
+pub(super) fn agent_time(
+    execution: &RoundExecution,
+    requests: &RoundRequests,
+    responder: Option<&ResponderRuntime<'_>>,
+) -> Duration {
+    if let Some(responder) = responder {
+        responder.add_time(requests.waited);
+    }
+    execution.duration.saturating_sub(requests.waited)
+}
+
+/// How long the agent waited for the responder to settle `exchange`. A request without a decision
+/// was put to the responder until `open_until`, if the eval has one.
+///
+/// Requests that Claude Code sends together overlap from its point of view. The host takes them up
+/// one at a time and logs each when it does, so these waits never overlap and can be added up.
+fn waited(exchange: &Exchange, open_until: Option<i64>) -> Duration {
+    let ended_ms = match &exchange.decision {
+        Some(decision) => decision.responder.as_ref().map(|_| decision.decided_ms),
+        None => open_until,
+    };
+    // The times are wall-clock times, which can be set back.
+    let elapsed_ms = ended_ms.map_or(0, |ended_ms| ended_ms - exchange.requested_ms);
+    Duration::from_millis(u64::try_from(elapsed_ms).unwrap_or(0))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +157,7 @@ impl RoundRequests {
     fn from_exchanges(exchanges: &[Exchange]) -> Self {
         let mut requests = Self::default();
         for exchange in exchanges {
+            requests.waited += waited(exchange, None);
             let Some(decision) = &exchange.decision else {
                 continue;
             };
@@ -229,9 +275,9 @@ pub(super) fn settle_round(
             });
         }
     };
-    // A request that was open when the time ran out is part of the timeout.
     if execution.outcome == RoundOutcome::TimedOut {
-        return Ok((execution, RoundRequests::default()));
+        let requests = interaction.cut_off(round, execution.ended_ms);
+        return Ok((execution, requests));
     }
     Ok((execution, interaction.finish(round, transcript)?))
 }
@@ -241,15 +287,17 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::adapters::claude_code::permission_host::LoggedDecision;
+    use crate::adapters::claude_code::permission_host::{LoggedDecision, ResponderNote};
 
     fn plan(text: &str, reason: DecisionReason) -> Exchange {
         Exchange {
             round: 1,
+            requested_ms: 0,
             tool_use_id: Some(text.into()),
             tool: Some("ExitPlanMode".into()),
             input: Some(json!({"plan": text})),
             decision: Some(LoggedDecision {
+                decided_ms: 0,
                 reason,
                 message: None,
                 responder: None,
@@ -293,6 +341,35 @@ mod tests {
             ]),
             approved("first"),
             "a request that was never reviewed takes nothing back"
+        );
+    }
+
+    #[test]
+    fn only_what_the_responder_took_counts_as_waiting_for_it() {
+        let exchange = |requested_ms, decided_ms: Option<i64>, asked_responder: bool| Exchange {
+            requested_ms,
+            decision: decided_ms.map(|decided_ms| LoggedDecision {
+                decided_ms,
+                reason: DecisionReason::ResponderAnswer,
+                message: None,
+                responder: asked_responder.then(|| ResponderNote {
+                    capture: "turn-1-request-1".into(),
+                    cause: None,
+                    rationale: None,
+                }),
+            }),
+            ..plan("", DecisionReason::ResponderAnswer)
+        };
+        let ms = |exchange: &Exchange, open_until| waited(exchange, open_until).as_millis();
+
+        assert_eq!(ms(&exchange(1_000, Some(4_000), true), None), 3_000);
+        assert_eq!(ms(&exchange(1_000, Some(4_000), false), Some(9_000)), 0);
+        assert_eq!(ms(&exchange(1_000, None, false), Some(9_000)), 8_000);
+        assert_eq!(ms(&exchange(1_000, None, false), None), 0);
+        assert_eq!(
+            ms(&exchange(4_000, Some(1_000), true), None),
+            0,
+            "a clock that was set back"
         );
     }
 

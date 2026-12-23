@@ -7,6 +7,7 @@ use std::fs;
 
 mod assertions;
 mod guard_provenance;
+mod planning;
 mod shadow;
 mod shadow_verification;
 mod timing;

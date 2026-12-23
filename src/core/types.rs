@@ -1108,11 +1108,16 @@ pub struct ConversationRecord {
     /// The round the dispatch was killed in, when it outran its deadline.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timed_out_in_round: Option<u32>,
-    /// Monotonic wall time spent inside the eval-agent harness subprocesses,
-    /// summed across the initial dispatch and every resumed round. Runner
-    /// bookkeeping and responder/judge subprocesses are outside this measure.
+    /// Wall time spent inside the eval-agent harness subprocesses, summed
+    /// across the initial dispatch and every resumed round. Runner bookkeeping
+    /// and responder/judge subprocesses are outside this measure, including
+    /// the time an agent waited inside its session for the responder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
+    /// Wall time spent on the responder, between rounds and inside them.
+    /// Absent when the eval has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub responder_ms: Option<i64>,
     pub events: Vec<ConversationEvent>,
     /// How the responder ended the conversation, when it was the responder that
     /// ended it. Absent for a scripted or one-shot task, for a timeout, and for

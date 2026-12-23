@@ -373,6 +373,7 @@
           }
         },
         "duration_ms": { "$ref": "#/definitions/stats" },
+        "responder_ms": { "$ref": "#/definitions/stats", "description": "Per-run time in milliseconds spent on the responder, which duration_ms leaves out. Present when the campaign has runs with a responder; n counts them." },
         "total_tokens": { "$ref": "#/definitions/stats" },
         "skill_invocation_n": { "type": "integer" },
         "skill_invocation_rate": { "type": ["number", "null"] },

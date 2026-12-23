@@ -26,6 +26,10 @@ pub struct TimingRecord {
     /// harness's transcript reports no breakdown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<UsageTotals>,
+    /// Milliseconds the runner measured for the responder, which `duration_ms` leaves out. Absent
+    /// when the eval has no responder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub responder_ms: Option<i64>,
 }
 
 impl TimingRecord {
@@ -57,6 +61,8 @@ struct TimingRecordWire {
     #[serde(default)]
     usage: Option<UsageTotals>,
     #[serde(default)]
+    responder_ms: Option<i64>,
+    #[serde(default)]
     source: Option<TimingSource>,
 }
 
@@ -75,6 +81,7 @@ impl From<TimingRecordWire> for TimingRecord {
             token_source,
             duration_source,
             usage: wire.usage,
+            responder_ms: wire.responder_ms,
         }
     }
 }

@@ -39,12 +39,17 @@
           "guard_attributed_count": {
             "type": "integer",
             "minimum": 0,
-            "description": "How many of this task's denials were the eval write guard's own blocks, which guard-denials.json already reports with resolved targets. Subtract from denial_count for the refusals aggregate warns about."
+            "description": "How many of this task's denials were the eval write guard's own blocks, which guard-denials.json already reports with resolved targets. Subtract this and the other attributed counts from denial_count for the refusals aggregate warns about."
           },
           "plan_mode_attributed_count": {
             "type": "integer",
             "minimum": 0,
             "description": "How many of this task's denials plan mode refused by design."
+          },
+          "interaction_attributed_count": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many of this task's denials were questions or plans that the eval's own interaction policy declined. Absent when none were."
           },
           "denials": {
             "type": "array",
@@ -85,6 +90,10 @@
         "plan_mode_attributed": {
           "type": "boolean",
           "description": "True when evidence places the refused write or patch in plan mode at invocation."
+        },
+        "interaction_attributed": {
+          "type": "boolean",
+          "description": "True when the eval's own interaction policy declined this question or plan. Absent otherwise, including for a hook's denial of the same tool."
         }
       }
     }

@@ -14,6 +14,8 @@ use tempfile::TempDir;
 
 use crate::helpers::*;
 
+mod records;
+
 /// What Claude Code 2.1.354 sent its host in one session: a handshake, a question, a plan and the
 /// plan's revision.
 const CAPTURED: &str = include_str!("../fixtures/claude-code/permission-host-2.1.354.jsonl");
@@ -23,6 +25,7 @@ const STUB: &str = r#"#!/bin/sh
 rounds=$1; label=$2; outputs=$3; prompt_path=$4; shift 5
 case "$prompt_path" in
   */prompt.txt)
+    if [ -f "$rounds/responder.delay" ]; then sleep "$(cat "$rounds/responder.delay")"; fi
     cat "$rounds/verdict-$(basename "$outputs").json" > verdict.json
     exit 0
     ;;
@@ -40,6 +43,7 @@ if [ -n "$config" ]; then
   set -- $(sed -n '/"args": \[/,/\]/p' "$config" | sed -n 's/^ *"\(.*\)",\{0,1\}$/\1/p')
   "$host" "$@" < "$rounds/$label.requests" > "$outputs/host-replies.jsonl" || exit 48
 fi
+if [ -f "$rounds/$label.hang" ]; then exec sleep 60; fi
 cat "$rounds/$label.events" > "$outputs/claude-events.jsonl"
 "#;
 
@@ -464,6 +468,13 @@ fn a_refused_plan_stops_a_plan_mode_run() {
     assert_eq!(conversation["stopped_before_followup"], 1);
     assert!(conversation["plan"].is_null());
     assert!(!campaign.outputs().join("plan.md").exists());
+
+    campaign.ingest().success();
+    let warnings = campaign.aggregate().join("\n");
+    assert!(
+        !warnings.contains("never reached implementation"),
+        "stopping here is what the eval is for: {warnings}"
+    );
 }
 
 /// Every round starts its own host, and all of them share what the eval grants.
@@ -785,16 +796,14 @@ fn only_the_eval_that_opts_in_is_interactive_and_both_its_arms_are() {
     assert_eq!(dispatch["capture_capabilities"].get("interactive"), None);
 }
 
-/// The runner records a plan's presentation and approval only when it takes part in them, so an
-/// assertion that needs either could not pass here.
+/// A plan reviewed inside the session is as good as one the runner approves, whether or not the
+/// eval starts in plan mode.
 #[test]
-fn a_planning_check_that_needs_the_runners_approval_is_refused() {
-    let run = |fields: Value| {
+fn a_planning_check_can_rely_on_a_plan_reviewed_inside_the_session() {
+    let run = |outcome: &str, fields: Value| {
         let mut eval = json!({
-            "plan_mode": true,
             "assertions": [{
-                "id": "approved", "type": "planning_check",
-                "any_of": [{"outcome": "plan_presented"}]
+                "id": "reviewed", "type": "planning_check", "any_of": [{"outcome": outcome}]
             }]
         });
         eval.as_object_mut()
@@ -804,10 +813,14 @@ fn a_planning_check_that_needs_the_runners_approval_is_refused() {
         let (skill_dir, cwd) = setup(tmp.path(), &suite(eval));
         run_command(&skill_dir, &cwd, "claude-code").assert()
     };
-    run(json!({"interaction": {}}))
-        .failure()
-        .stderr(contains("'greeting'").and(contains("plan_presented")));
-    run(json!({})).success();
+    for outcome in ["plan_presented", "plan_approved"] {
+        run(outcome, json!({"plan_mode": true, "interaction": {}})).success();
+        run(outcome, json!({"interaction": {}})).success();
+        run(outcome, json!({"plan_mode": true})).success();
+        run(outcome, json!({}))
+            .failure()
+            .stderr(contains("'greeting'").and(contains(outcome)));
+    }
 }
 
 #[test]

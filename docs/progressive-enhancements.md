@@ -538,7 +538,9 @@ own, and so is the protocol that answers them while a session runs.
 *What it unlocks:* evals that declare `interaction`: scripted answers to questions, a policy for
 presented plans, and a responder that is consulted in the middle of a turn. A plan approved this way
 continues in act mode in the same round, and `conversation.json` records the signal
-`exit_plan_mode`.
+`exit_plan_mode`. The host's log is also the source of the `reply`, `plan_presented` and
+`plan_approved` observations, of the denials that `permission-denials.json` attributes to the
+policy, and of the time an agent waited for the responder.
 
 *Fallback:* none. `run` rejects an interactive eval when the harness has no `[interaction]` table or
 its templates cannot carry the arguments. Every other eval's commands are the same with or without

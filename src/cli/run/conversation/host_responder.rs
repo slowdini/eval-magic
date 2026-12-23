@@ -1,5 +1,6 @@
 //! Consulting the responder from inside a session, on behalf of the permission host.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,7 @@ pub(crate) fn consult_in_session(responder: &HostResponder, consult: &Consult) -
             let left = u64::try_from(deadline.saturating_sub(now_ms())).unwrap_or(0);
             Instant::now() + Duration::from_millis(left)
         }),
+        time: Cell::default(),
     };
     let said: Vec<String> = responder
         .prior_replies
