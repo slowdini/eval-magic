@@ -68,11 +68,31 @@ fn is_plain_text_of(source: &Path, text: &str) -> bool {
     let Some((frontmatter, body)) = after_opening.split_once("\n---\n") else {
         return false;
     };
-    let declares_hooks = frontmatter
+    has_no_hooks(frontmatter) && body.trim() == text.trim()
+}
+
+/// Whether the frontmatter visibly has no `hooks` key. YAML can write a key in many ways, so this
+/// accepts only plain keys that start their line. Once the first one does, an indented line belongs
+/// to the key above it.
+fn has_no_hooks(frontmatter: &str) -> bool {
+    let is_indented = |line: &str| line.starts_with([' ', '\t']);
+    let mut lines = frontmatter
         .lines()
-        .filter_map(|line| line.split_once(':'))
-        .any(|(key, _)| key.trim_end().trim_matches(['"', '\'']) == "hooks");
-    !declares_hooks && body.trim() == text.trim()
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+        .peekable();
+    lines.peek().is_none_or(|first| !is_indented(first))
+        && lines.all(|line| {
+            is_indented(line)
+                || line.starts_with("- ")
+                || line
+                    .split_once(':')
+                    .is_some_and(|(key, _)| is_plain_key(key) && key != "hooks")
+        })
+}
+
+fn is_plain_key(key: &str) -> bool {
+    key.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
 #[cfg(test)]
@@ -159,15 +179,28 @@ mod tests {
 
     #[test]
     fn a_skill_that_declares_hooks_is_unproven() {
-        for hooks in ["hooks:\n  PostToolUse: []\n", "\"hooks\": {}\n"] {
-            let file = FRONTMATTER.replace("name:", &format!("{hooks}name:"));
-            let load = Load::of(&format!("{file}{BODY}"), BODY);
-            assert!(!load.only_loaded("careful-edits"), "{hooks}");
+        for frontmatter in [
+            "name: careful-edits\nhooks:\n  PostToolUse: []\n",
+            "\"hooks\": {}\nname: careful-edits\n",
+            "  name: careful-edits\n  hooks: {}\n",
+            "# Indented\n\n  name: careful-edits\n  hooks: {}\n",
+            "{name: careful-edits, hooks: {}}\n",
+            "name: careful-edits\n\"h\\x6foks\": {}\n",
+            "name: careful-edits\n? hooks\n: {}\n",
+            "name: careful-edits\n!!str hooks: {}\n",
+        ] {
+            let load = Load::of(&format!("---\n{frontmatter}---\n{BODY}"), BODY);
+            assert!(!load.only_loaded("careful-edits"), "{frontmatter}");
         }
-        let mention = FRONTMATTER.replace("Edit with care.", "Writes hooks: carefully.");
-        assert!(Load::of(&format!("{mention}{BODY}"), BODY).only_loaded("careful-edits"));
         let open = format!("---\nname: careful-edits\n{BODY}");
         assert!(!Load::of(&open, BODY).only_loaded("careful-edits"));
+    }
+
+    #[test]
+    fn frontmatter_that_only_mentions_hooks_shows_a_plain_load() {
+        let frontmatter = "# hooks: none\nname: careful-edits\ndescription: >-\n  Edit with care.\n\n  hooks: carefully.\nwhen_to_use: Writes hooks: carefully.\nallowed-tools:\n- Read\n- Edit\nmetadata:\n  hooks: none\n";
+        let load = Load::of(&format!("---\n{frontmatter}---\n{BODY}"), BODY);
+        assert!(load.only_loaded("careful-edits"));
     }
 
     /// `context: fork` runs a subagent that can use every tool it was given.

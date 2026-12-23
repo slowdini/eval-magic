@@ -467,6 +467,9 @@ file, and `project_effects.rs` asks it. `ToolSearch` only returns tool definitio
 | Run a subagent (`context: fork`) | The result reads `Skill "<name>" completed (forked execution).` or `launched (forked execution, running in the background)`. |
 | Register hooks (`hooks:`) | Nothing. The frontmatter is not part of the loaded text. |
 
+The frontmatter counts as free of `hooks` only when each of its top-level keys is unquoted and starts
+its line. An indented or flow mapping (`{name: x}`) is valid YAML and leaves the call unresolved.
+
 An ordinary load has the result `Launching skill: <name>`. A user message with `isSynthetic: true`
 follows it, with the line `Base directory for this skill: <directory>`, a blank line and the body of
 `<directory>/SKILL.md`. In captures from `claude` 2.1.354 the text equalled the file's body in all 10
