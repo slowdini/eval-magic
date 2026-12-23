@@ -10,7 +10,7 @@ use std::path::Path;
 use super::command_policy::literal_shell_scripts;
 use super::mutation_targets::classify_write_segments;
 use super::policy::BashClassification;
-use super::shell_targets::{ShellToken, classify_output_targets, lex_shell};
+use super::shell_targets::{ShellToken, ShellWord, classify_output_targets, lex_shell};
 
 /// Relative targets resolve against the filesystem root: a run record carries no
 /// task-environment root, so `src/lib.rs` is reported as `/src/lib.rs`.
@@ -75,43 +75,12 @@ fn scalar_targets(command: &str, allow_wrapper: bool) -> Option<Vec<String>> {
     {
         return None;
     }
-    if allow_wrapper
-        && let [
-            ShellToken::Word(shell),
-            ShellToken::Word(flag),
-            ShellToken::Word(script),
-        ] = lexed.tokens.as_slice()
-        && matches!(flag.value.as_str(), "-c" | "-lc" | "-cl")
-        && matches!(
-            shell.value.as_str(),
-            "sh" | "bash"
-                | "zsh"
-                | "/bin/sh"
-                | "/bin/bash"
-                | "/bin/zsh"
-                | "/usr/bin/sh"
-                | "/usr/bin/bash"
-                | "/usr/bin/zsh"
-        )
-    {
-        return scalar_targets(&script.value, false);
+    if allow_wrapper && let Some(script) = wrapped_script(&lexed.tokens) {
+        return scalar_targets(script, false);
     }
     let words = lexed.command_segments().next()?;
     let executable = words.first()?.value.as_str();
-    let read_or_wait = matches!(
-        executable,
-        "cat"
-            | "head"
-            | "tail"
-            | "ls"
-            | "pwd"
-            | "sleep"
-            | "echo"
-            | "printf"
-            | ":"
-            | "true"
-            | "false"
-    );
+    let read_or_wait = only_reads_or_waits(executable);
     if !read_or_wait
         && !matches!(words.as_slice(), [_, target] if
             matches!(executable, "touch" | "mkdir" | "rm" | "tee") && !target.value.starts_with('-')
@@ -126,10 +95,7 @@ fn scalar_targets(command: &str, allow_wrapper: bool) -> Option<Vec<String>> {
             let Some(ShellToken::Word(word)) = lexed.tokens.get(index + 1) else {
                 return None;
             };
-            if !matches!(
-                word.value.as_str(),
-                "/dev/null" | "/dev/stdout" | "/dev/stderr"
-            ) {
+            if !is_stream_device(word) {
                 targets.push(word.value.clone());
             }
         }
@@ -138,6 +104,59 @@ fn scalar_targets(command: &str, allow_wrapper: bool) -> Option<Vec<String>> {
         targets.push(words[1].value.clone());
     }
     Some(targets)
+}
+
+/// The script of a command that is nothing but `<shell> -c <script>`.
+pub(super) fn wrapped_script(tokens: &[ShellToken]) -> Option<&str> {
+    let [
+        ShellToken::Word(shell),
+        ShellToken::Word(flag),
+        ShellToken::Word(script),
+    ] = tokens
+    else {
+        return None;
+    };
+    let literal = !shell.dynamic && !flag.dynamic && !script.dynamic;
+    (literal
+        && matches!(flag.value.as_str(), "-c" | "-lc" | "-cl")
+        && matches!(
+            shell.value.as_str(),
+            "sh" | "bash"
+                | "zsh"
+                | "/bin/sh"
+                | "/bin/bash"
+                | "/bin/zsh"
+                | "/usr/bin/sh"
+                | "/usr/bin/bash"
+                | "/usr/bin/zsh"
+        ))
+    .then_some(script.value.as_str())
+}
+
+/// Commands that write nothing but their output streams, whatever their arguments are.
+pub(super) fn only_reads_or_waits(executable: &str) -> bool {
+    matches!(
+        executable,
+        "cat"
+            | "head"
+            | "tail"
+            | "ls"
+            | "pwd"
+            | "sleep"
+            | "echo"
+            | "printf"
+            | ":"
+            | "true"
+            | "false"
+    )
+}
+
+/// Whether a redirection to this word opens no file on disk.
+pub(super) fn is_stream_device(target: &ShellWord) -> bool {
+    matches!(
+        target.value.as_str(),
+        "/dev/null" | "/dev/stdout" | "/dev/stderr"
+    )
 }
 
 #[cfg(test)]

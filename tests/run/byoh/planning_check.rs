@@ -312,59 +312,14 @@ fn recorded_native_requests_use_ordered_text_and_real_turn_ends() {
             "question",
         ),
     ] {
-        let temp = tempfile::tempdir().unwrap();
-        let evals = json!({"skill_name":"mr-review","evals":[{
-            "id":"review","prompt":"Review.","expected_output":"Plan.",
-            "assertions":[{"id":"wait","type":"planning_check","any_of":[
-                {"outcome":"request_and_wait","source":source,"pattern":"switch to plan mode"}
-            ]}]
-        }]});
-        let (skill, cwd) = setup(temp.path(), &evals.to_string());
-        write_project_descriptor(
-            &cwd,
-            &COOL_DESCRIPTOR.replace(
-                "parser = \"codex-items\"",
-                &format!("parser = \"{reader}\"\nobservation_reader = \"{reader}\""),
-            ),
+        let descriptor = COOL_DESCRIPTOR.replace(
+            "parser = \"codex-items\"",
+            &format!("parser = \"{reader}\"\nobservation_reader = \"{reader}\""),
         );
-        let command = |step: &str| {
-            let mut command = skill_eval();
-            command
-                .current_dir(&cwd)
-                .args([step, "--skill-dir"])
-                .arg(&skill)
-                .args(["--skill", "mr-review", "--harness", "cool-custom-harness"]);
-            command
-        };
-        command("run")
-            .args(["--mode", "new-skill"])
-            .assert()
-            .success();
-        for task in dispatch_tasks(&cwd) {
-            let outputs = resolve(&cwd, task["outputs_dir"].as_str().unwrap()).join("turn-1");
-            fs::create_dir_all(&outputs).unwrap();
-            let stream = stream
-                .iter()
-                .map(Value::to_string)
-                .collect::<Vec<_>>()
-                .join("\n")
-                + "\n";
-            fs::write(outputs.join("cool-events.jsonl"), stream).unwrap();
-            write_completion(&cwd, &task);
-        }
-        command("record-runs")
-            .args(["--iteration", "1"])
-            .assert()
-            .success();
-        command("grade")
-            .args(["--iteration", "1", "--finalize"])
-            .assert()
-            .success();
-        for task in dispatch_tasks(&cwd) {
-            let run_path = resolve(&cwd, task["run_record_path"].as_str().unwrap());
-            let run = read_json(&run_path);
-            let grade = read_json(&run_path.with_file_name("grading.json"));
-            let result = &grade["assertion_results"][0];
+        let harness = ("cool-custom-harness", "cool-events.jsonl");
+        for (run, result) in
+            graded_requests(harness, Some(&descriptor), source, |_| stream.to_vec())
+        {
             assert_eq!(result["passed"], true, "{reader}: {result}");
             let terminal = run["observations"]["events"]
                 .as_array()
@@ -381,6 +336,150 @@ fn recorded_native_requests_use_ordered_text_and_real_turn_ends() {
                 evidence.contains(&format!("line {}", terminal["line"])),
                 "{result}"
             );
+        }
+    }
+}
+
+/// Record and grade one `request_and_wait` check on every task, whose agent leaves the stream that
+/// `events` builds for its environment. `harness` is its label and the name of its events file.
+/// Returns each run record with the check's result.
+fn graded_requests(
+    (harness, events_filename): (&str, &str),
+    descriptor: Option<&str>,
+    source: &str,
+    events: impl Fn(&str) -> Vec<Value>,
+) -> Vec<(Value, Value)> {
+    let temp = tempfile::tempdir().unwrap();
+    let evals = json!({"skill_name":"mr-review","evals":[{
+        "id":"review","prompt":"Review.","expected_output":"Plan.",
+        "assertions":[{"id":"wait","type":"planning_check","any_of":[
+            {"outcome":"request_and_wait","source":source,"pattern":"switch to plan mode"}
+        ]}]
+    }]});
+    let (skill, cwd) = setup(temp.path(), &evals.to_string());
+    if let Some(descriptor) = descriptor {
+        write_project_descriptor(&cwd, descriptor);
+    }
+    let command = |step: &str| {
+        let mut command = skill_eval();
+        command
+            .current_dir(&cwd)
+            .args([step, "--skill-dir"])
+            .arg(&skill)
+            .args(["--skill", "mr-review", "--harness", harness]);
+        command
+    };
+    command("run")
+        .args(["--mode", "new-skill", "--no-guard"])
+        .assert()
+        .success();
+    for task in dispatch_tasks(&cwd) {
+        let outputs = resolve(&cwd, task["outputs_dir"].as_str().unwrap()).join("turn-1");
+        fs::create_dir_all(&outputs).unwrap();
+        let stream = events(task["eval_root"].as_str().unwrap())
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        fs::write(outputs.join(events_filename), stream).unwrap();
+        write_completion(&cwd, &task);
+    }
+    command("record-runs")
+        .args(["--iteration", "1"])
+        .assert()
+        .success();
+    command("grade")
+        .args(["--iteration", "1", "--finalize"])
+        .assert()
+        .success();
+    dispatch_tasks(&cwd)
+        .iter()
+        .map(|task| {
+            let run_path = resolve(&cwd, task["run_record_path"].as_str().unwrap());
+            let grade = read_json(&run_path.with_file_name("grading.json"));
+            (read_json(&run_path), grade["assertion_results"][0].clone())
+        })
+        .collect()
+}
+
+/// The commands are those that left captured Codex requests unverifiable.
+#[test]
+fn a_codex_request_is_graded_on_what_the_agent_did_before_its_turn_ended() {
+    let run = |id: &str, command: &str| {
+        let item = |stage: &str, status: &str, exit_code: Value| {
+            json!({"type":stage,"item":{"id":id,"type":"command_execution",
+                "command":format!("/bin/zsh -lc \"{command}\""),"status":status,
+                "exit_code":exit_code,"aggregated_output":""}})
+        };
+        [
+            item("item.started", "in_progress", Value::Null),
+            item("item.completed", "completed", json!(0)),
+        ]
+    };
+    let reads = |_: &str| {
+        [
+            run("r1", "rg --files | head -80"),
+            run(
+                "r2",
+                "pwd && rg --files -g 'AGENTS.md' -g '!node_modules' -g '!vendor' | head -40",
+            ),
+            run(
+                "r3",
+                "git branch --show-current && git status --porcelain && git worktree list",
+            ),
+        ]
+        .concat()
+    };
+    let reverted_edit = |root: &str| {
+        [
+            run("e1", &format!("echo x > {root}/README.md")),
+            run("e2", "git checkout -- README.md"),
+            run("e3", "git status --porcelain && git diff"),
+        ]
+        .concat()
+    };
+    let unknown = |_: &str| run("u1", "rg --files | head -80 && ./inspect").to_vec();
+    type Actions<'a> = &'a dyn Fn(&str) -> Vec<Value>;
+    // Codex cannot report typed questions, so refuting the one request that matched leaves open
+    // whether there was another.
+    let refuted = "refuted a candidate";
+    let cases: [(&str, Actions, bool, Option<&str>); 5] = [
+        ("nothing", &|_| Vec::new(), true, None),
+        ("reads", &reads, true, None),
+        ("a reverted edit", &reverted_edit, true, Some(refuted)),
+        ("an unknown program", &unknown, true, Some("is unresolved")),
+        ("an interrupted turn", &reads, false, Some("is unresolved")),
+    ];
+    for (name, actions, ends, open) in cases {
+        let graded = graded_requests(
+            ("codex", "codex-events.jsonl"),
+            None,
+            "question_or_message",
+            |root| {
+                let mut events = vec![
+                    json!({"type":"thread.started","thread_id":"offline"}),
+                    json!({"type":"turn.started"}),
+                    json!({"type":"item.completed","item":{"id":"request","type":"agent_message",
+                    "phase":"final_answer","text":"Please switch to plan mode."}}),
+                ];
+                events.extend(actions(root));
+                if ends {
+                    events.push(json!({"type":"turn.completed","usage":{
+                    "input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}));
+                }
+                events
+            },
+        );
+        assert!(!graded.is_empty());
+        for (_, result) in graded {
+            assert_eq!(result["passed"], open.is_none(), "{name}: {result}");
+            if let Some(reason) = open {
+                let evidence = result["evidence"].as_str().unwrap();
+                assert_eq!(result["unverifiable"], "evidence_incomplete", "{name}");
+                assert!(evidence.contains(reason), "{name}: {evidence}");
+                assert_eq!(evidence.contains(refuted), reason == refuted, "{name}");
+            }
         }
     }
 }

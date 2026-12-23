@@ -128,8 +128,10 @@ a session" in `eval-magic docs conversations`.
 The first five outcomes accept `before_project_change: true` to require clean project history
 through the matched observation, including earlier rounds. For `agent_entered`, the boundary
 is the confirmed change into plan mode. A proven edit rules out later matches even if the edit
-was reverted. Incomplete ordering or project-effect coverage can leave the result unverifiable.
-The default is `false`.
+was reverted. Reading files, inspecting the project and loading a skill leave the history clean, but
+a command or skill that might have changed the project leaves the result unverifiable. See
+"Read-only actions" in `eval-magic docs conversations`. Incomplete ordering can also leave it
+unverifiable. The default is `false`.
 
 A `request_and_wait` route always requires clean project history. It accepts the following fields:
 
@@ -141,7 +143,8 @@ A `request_and_wait` route always requires clean project history. It accepts the
 
 A wait ends at the earlier of a uniquely linked explicit reply and the normal end of the request's
 turn. The reply comes from the user or the eval's `responder`, and it can be an answer, an approval
-or a rejection. One reply settles every question of the same call. Reads and waits are allowed.
+or a rejection. One reply settles every question of the same call. Read-only actions and waits are
+allowed.
 Acknowledgments, unrelated responses, final-answer prose, and an interrupted stream leave the wait
 open. An observed project edit before the end of a covered interval rules out the route. Missing
 evidence that could hide a clean stop or an alternative request leaves the result unverifiable.

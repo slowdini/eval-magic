@@ -8,6 +8,7 @@ use std::{
 use serde_json::{Map, Value};
 
 use crate::adapters::capabilities::ObservationReader;
+use crate::adapters::claude_code::skill_load::only_loaded_text;
 use crate::adapters::observations::{
     LocatedObservation, ObservationGap, PositionedInput, RoundObservations,
 };
@@ -20,7 +21,7 @@ use crate::core::{
     ObservationScope::{self, Other, Plan, Project},
 };
 use crate::sandbox::{
-    command_arg,
+    command_arg, is_read_only_command,
     policy::{resolve_path, tool_write_paths},
     scalar_shell_targets,
 };
@@ -60,7 +61,11 @@ fn classify_effect(action: &ActionEvidence<'_>, root: Option<&Path>) -> ProjectE
             tool_write_paths(role, args)
         }
         (Some(ToolRole::Shell), Some(args)) => {
-            let Some(targets) = command_arg(args).and_then(scalar_shell_targets) else {
+            let command = command_arg(args);
+            if command.is_some_and(is_read_only_command) {
+                return Vec::new();
+            }
+            let Some(targets) = command.and_then(scalar_shell_targets) else {
                 return vec![if action.outcome == Denied {
                     (unknown.0, Denied)
                 } else {
@@ -317,14 +322,6 @@ fn action_evidence<'a>(
             (args, cwd)
         }
         ObservationReader::ClaudeStreamJson => {
-            if role.is_none()
-                && matches!(
-                    name,
-                    Some("EnterPlanMode" | "ExitPlanMode" | "AskUserQuestion")
-                )
-            {
-                role = Some(ToolRole::Read);
-            }
             let args = start.zip(start_record).and_then(|(event, record)| {
                 let block = event.event.block? as usize;
                 record
@@ -333,6 +330,9 @@ fn action_evidence<'a>(
                     .get(block)?
                     .get("input")
             });
+            if role.is_none() && claude_call_only_reads(name, args, input, end, outcome) {
+                role = Some(ToolRole::Read);
+            }
             let cwd = args
                 .and_then(|args| args.get("cwd"))
                 .or_else(|| start_record.and_then(|record| record.get("cwd")))
@@ -359,6 +359,28 @@ fn action_evidence<'a>(
         outcome,
         file_change,
         verified_plan,
+    }
+}
+
+/// Claude Code tools that have no role in the descriptor and leave the project alone. `Skill` is
+/// not among them by name, because a skill can run commands while it loads.
+fn claude_call_only_reads(
+    name: Option<&str>,
+    args: Option<&Value>,
+    input: &PositionedInput,
+    end: Option<&LocatedObservation>,
+    outcome: ObservationOutcome,
+) -> bool {
+    match name {
+        Some("EnterPlanMode" | "ExitPlanMode" | "AskUserQuestion" | "ToolSearch") => true,
+        Some("Skill") if outcome == Succeeded => {
+            let skill = args.and_then(|args| args.get("skill")?.as_str());
+            let result = end.and_then(|end| end.event.line.zip(end.event.block));
+            skill
+                .zip(result)
+                .is_some_and(|(skill, result)| only_loaded_text(input, skill, result))
+        }
+        _ => false,
     }
 }
 
@@ -430,6 +452,26 @@ mod tests {
             ("cat /task/f", None, Failed, vec![]),
             ("sleep 1", None, Succeeded, vec![]),
             ("/usr/bin/zsh -lc 'cat /task/f'", None, Succeeded, vec![]),
+            (
+                "/bin/zsh -lc 'rg --files | head -80'",
+                None,
+                Succeeded,
+                vec![],
+            ),
+            ("git status --short; cat /task/f", None, Failed, vec![]),
+            ("ls && cat /task/f 2>/dev/null", None, Denied, vec![]),
+            (
+                "ls && touch /task/f",
+                Some("/task"),
+                Succeeded,
+                vec![(Unknown, ObservationOutcome::Unknown)],
+            ),
+            (
+                "find /task -name '*.tmp' -delete",
+                Some("/task"),
+                Succeeded,
+                vec![(Unknown, ObservationOutcome::Unknown)],
+            ),
             (
                 "/usr/bin/zsh -lc 'echo x > /task/f'",
                 None,

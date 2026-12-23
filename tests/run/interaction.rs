@@ -14,6 +14,7 @@ use tempfile::TempDir;
 
 use crate::helpers::*;
 
+mod project_history;
 mod records;
 
 /// What Claude Code 2.1.354 sent its host in one session: a handshake, a question, a plan and the
