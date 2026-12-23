@@ -112,7 +112,7 @@ impl ObservationGap {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LocatedObservation {
     pub event: ObservationEvent,
     /// Index into the primary summary's round-local event array, including messages.

@@ -7,6 +7,7 @@
 //!
 //! Loading the plan these tasks come from belongs to [`super::drive`].
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, Write};
@@ -29,11 +30,12 @@ use crate::core::{
     DispatchRole, PlanRecord, PlanSignal, ResponderOutcome, ResponderStopCause, RunnerTurn,
     SessionMode, ShellOutcome, TurnOrigin,
 };
+use crate::sandbox::now_ms;
 use crate::validation::{SchemaName, validate_against_schema};
 
 use super::dispatch::DispatchTask;
 pub(crate) use host_responder::consult_in_session;
-use interaction::{Interaction, PlanReview, host_responder, settle_round};
+use interaction::{Interaction, PlanReview, agent_time, host_responder, settle_round};
 use plan_files::{CreatedPlanFiles, capture_plan_round};
 use plan_phase::{PLAN_APPROVAL_PROMPT, PlanDecision, PresentedPlan};
 use responder::{Consultation, Moment, ResponderRuntime};
@@ -399,6 +401,7 @@ fn run_rounds(
                     .ok_or_else(|| anyhow!("responder task is missing responder_dir"))?,
             ),
             deadline,
+            time: Cell::default(),
         }),
         None => None,
     };
@@ -414,7 +417,7 @@ fn run_rounds(
         })
         .transpose()?;
 
-    let mut harness_duration = Duration::ZERO;
+    let mut agent_duration = Duration::ZERO;
     let mut events = vec![ConversationEvent::UserMessage {
         ordinal: 0,
         round: 1,
@@ -481,7 +484,15 @@ fn run_rounds(
         1,
         &first_outputs.join(&events_filename),
     )?;
-    harness_duration = harness_duration.saturating_add(first_execution.duration);
+    let responder_ms = || {
+        let responder = responder_runtime.as_ref();
+        responder.map(|responder| duration_millis(responder.time()))
+    };
+    agent_duration = agent_duration.saturating_add(agent_time(
+        &first_execution,
+        &requests,
+        responder_runtime.as_ref(),
+    ));
     if first_execution.outcome == RoundOutcome::TimedOut {
         // Turn 1 never answered, so there is no session to resume.
         return write_conversation(
@@ -492,7 +503,8 @@ fn run_rounds(
                 stop_reason: None,
                 stopped_before_followup: None,
                 timed_out_in_round: Some(1),
-                duration_ms: Some(duration_millis(harness_duration)),
+                duration_ms: Some(duration_millis(agent_duration)),
+                responder_ms: responder_ms(),
                 events,
                 responder_outcome: None,
                 plan: None,
@@ -732,7 +744,11 @@ fn run_rounds(
             &round_outputs.join(&events_filename),
         )?;
         requests = round_requests;
-        harness_duration = harness_duration.saturating_add(execution.duration);
+        agent_duration = agent_duration.saturating_add(agent_time(
+            &execution,
+            &requests,
+            responder_runtime.as_ref(),
+        ));
         let parsed = parse_round(adapter, &round_outputs, &events_filename, round);
         if execution.outcome == RoundOutcome::TimedOut {
             timed_out_in_round = Some(round);
@@ -774,7 +790,8 @@ fn run_rounds(
             stop_reason: timed_out_in_round.map_or(stop_reason, |_| None),
             stopped_before_followup: timed_out_in_round.map_or(stopped_before_followup, |_| None),
             timed_out_in_round,
-            duration_ms: Some(duration_millis(harness_duration)),
+            duration_ms: Some(duration_millis(agent_duration)),
+            responder_ms: responder_ms(),
             events,
             // A timeout outranks the responder's verdict for the same reason it
             // outranks a gate stop: the round it judged never finished.
@@ -984,11 +1001,13 @@ fn execute_round(
     let shell_result =
         run_in_posix_shell_with_stdin(command, eval_root, agent_env, remaining, stdin);
     let duration = started.elapsed();
+    let ended_ms = now_ms();
     let outcome = shell_result.map_err(|message| anyhow!("turn {round}: {message}"))?;
     match outcome {
         ShellOutcome::Exited(status) if status.success() => Ok(RoundExecution {
             outcome: RoundOutcome::Completed,
             duration,
+            ended_ms,
         }),
         ShellOutcome::Exited(status) => {
             bail!("harness command for turn {round} exited with {status}")
@@ -996,6 +1015,7 @@ fn execute_round(
         ShellOutcome::TimedOut => Ok(RoundExecution {
             outcome: RoundOutcome::TimedOut,
             duration,
+            ended_ms,
         }),
     }
 }
@@ -1004,6 +1024,8 @@ fn execute_round(
 struct RoundExecution {
     outcome: RoundOutcome,
     duration: Duration,
+    /// When the process ended, in Unix milliseconds.
+    ended_ms: i64,
 }
 
 /// How one round's harness command ended, once a nonzero exit has been ruled

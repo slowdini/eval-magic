@@ -28,26 +28,37 @@ const SCRIPTED_TIMEOUT: Duration = Duration::from_secs(30);
 /// a busy machine.
 const CONSULT_MARGIN: Duration = Duration::from_secs(35);
 
+const DIR: &str = "interaction";
+
+/// The decision log of the task in `cell`.
+pub(super) fn log_path(cell: &Path) -> PathBuf {
+    cell.join(DIR).join("decisions.jsonl")
+}
+
 /// The host files of one task.
 #[derive(Debug)]
 pub(crate) struct HostFiles {
     dir: PathBuf,
+    log: PathBuf,
 }
 
 impl HostFiles {
     /// Start over in `cell`. An earlier attempt's log would use up answers this one needs.
     pub(crate) fn start(cell: &Path) -> io::Result<Self> {
-        let dir = cell.join("interaction");
+        let dir = cell.join(DIR);
         match fs::remove_dir_all(&dir) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
         fs::create_dir_all(&dir)?;
-        Ok(Self { dir })
+        Ok(Self {
+            dir,
+            log: log_path(cell),
+        })
     }
 
-    pub(crate) fn log(&self) -> PathBuf {
-        self.dir.join("decisions.jsonl")
+    pub(crate) fn log(&self) -> &Path {
+        &self.log
     }
 
     /// Write what `policy.round` needs and return the MCP configuration's path. `program` is the

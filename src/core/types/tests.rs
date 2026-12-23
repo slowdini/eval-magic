@@ -359,6 +359,7 @@ fn conversation_record_omits_plan_fields_outside_plan_mode() {
         stopped_before_followup: None,
         timed_out_in_round: None,
         duration_ms: None,
+        responder_ms: None,
         events: vec![ConversationEvent::UserMessage {
             ordinal: 0,
             round: 1,

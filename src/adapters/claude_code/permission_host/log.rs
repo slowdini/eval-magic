@@ -16,7 +16,6 @@ use super::consult::ResponderNote;
 use super::policy::{
     Decision, DecisionReason, History, Outcome, PLAN_TOOL, PermissionRequest, users_words,
 };
-use crate::sandbox::install::iso_millis;
 use crate::sandbox::now_ms;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,7 +31,8 @@ enum Behavior {
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 enum LogRecord {
     Request {
-        timestamp: String,
+        #[serde(with = "iso_time")]
+        timestamp: i64,
         round: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool_use_id: Option<String>,
@@ -46,7 +46,8 @@ enum LogRecord {
         input: Option<Value>,
     },
     Decision {
-        timestamp: String,
+        #[serde(with = "iso_time")]
+        timestamp: i64,
         round: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool_use_id: Option<String>,
@@ -62,10 +63,29 @@ enum LogRecord {
     },
 }
 
-/// One request the host received, with its decision if it got that far.
+/// Unix milliseconds, written as an ISO 8601 time.
+mod iso_time {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    use crate::sandbox::install::iso_millis;
+
+    pub(super) fn serialize<S: Serializer>(ms: &i64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&iso_millis(*ms))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+        chrono::DateTime::parse_from_rfc3339(&String::deserialize(deserializer)?)
+            .map(|time| time.timestamp_millis())
+            .map_err(D::Error::custom)
+    }
+}
+
+/// One request the host received, with its decision if it got that far. Times are Unix
+/// milliseconds.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Exchange {
     pub(crate) round: u32,
+    pub(crate) requested_ms: i64,
     pub(crate) tool_use_id: Option<String>,
     pub(crate) tool: Option<String>,
     /// Kept for questions and plans only.
@@ -75,6 +95,7 @@ pub(crate) struct Exchange {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoggedDecision {
+    pub(crate) decided_ms: i64,
     pub(crate) reason: DecisionReason,
     /// What the agent was told. Absent for an approval.
     pub(crate) message: Option<String>,
@@ -143,7 +164,7 @@ impl DecisionLog {
             .unwrap_or_default();
         input_keys.sort();
         self.append(&LogRecord::Request {
-            timestamp: iso_millis(now_ms()),
+            timestamp: now_ms(),
             round,
             tool_use_id: request.tool_use_id.clone(),
             tool: request.tool.clone(),
@@ -164,7 +185,7 @@ impl DecisionLog {
             Outcome::Deny(message) => (Behavior::Deny, Some(message.clone())),
         };
         self.append(&LogRecord::Decision {
-            timestamp: iso_millis(now_ms()),
+            timestamp: now_ms(),
             round,
             tool_use_id: request.tool_use_id.clone(),
             behavior,
@@ -219,6 +240,7 @@ pub(crate) fn read(path: &Path) -> Result<Vec<Exchange>, PermissionHostError> {
             })?;
         match record {
             LogRecord::Request {
+                timestamp,
                 round,
                 tool_use_id,
                 tool,
@@ -226,12 +248,14 @@ pub(crate) fn read(path: &Path) -> Result<Vec<Exchange>, PermissionHostError> {
                 ..
             } => exchanges.push(Exchange {
                 round,
+                requested_ms: timestamp,
                 tool_use_id,
                 tool,
                 input,
                 decision: None,
             }),
             LogRecord::Decision {
+                timestamp,
                 round,
                 tool_use_id,
                 reason,
@@ -251,6 +275,7 @@ pub(crate) fn read(path: &Path) -> Result<Vec<Exchange>, PermissionHostError> {
                         line: line_number,
                     })?;
                 request.decision = Some(LoggedDecision {
+                    decided_ms: timestamp,
                     reason,
                     message,
                     responder,
@@ -469,6 +494,13 @@ mod tests {
             (
                 format!("{intact}{{\"event\":\"other\"}}\n"),
                 "decisions.jsonl:3",
+            ),
+            (
+                format!(
+                    "{}\n",
+                    json!({"event": "request", "timestamp": "today", "round": 1, "input_keys": []})
+                ),
+                "decisions.jsonl:1",
             ),
             (
                 format!("{intact}{}\n", intact.lines().last().unwrap()),

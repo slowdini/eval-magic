@@ -200,6 +200,12 @@ fn docs_conversations_keeps_the_plan_mode_contract() {
         .stdout(contains("plan_source"))
         .stdout(contains("plan_approval"))
         .stdout(contains("plan_mode_attributed"))
+        // What an interactive eval records, and what it can be compared with.
+        .stdout(contains("interaction_attributed"))
+        .stdout(contains("responder_ms"))
+        .stdout(contains(
+            "Do not compare interactive results with one-shot results.",
+        ))
         .stdout(contains("plan.md"));
 }
 

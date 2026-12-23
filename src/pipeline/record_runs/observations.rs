@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::{fs, path::Path};
 
 use crate::adapters::capabilities::TranscriptParser;
+use crate::adapters::claude_code::permission_host::{InteractionLog, LOGGED_KINDS};
 use crate::adapters::observations::{
     ObservationGap, ObservationSupport, RoundLaunchFacts, RoundObservations, read_positioned_jsonl,
 };
@@ -142,6 +143,7 @@ impl ObservedRound {
                     denial,
                     round: Some(round),
                     planning_write: false,
+                    turned_down_by_policy: false,
                 })
                 .collect();
             return read;
@@ -270,6 +272,15 @@ impl ObservedRound {
         self.native
             .events
             .sort_by_key(|item| (item.event.line, item.event.block));
+    }
+
+    /// Add what an interactive eval's policy received and decided in this round.
+    pub(super) fn attach_interaction(&mut self, log: &InteractionLog) {
+        self.support.kinds.extend(LOGGED_KINDS);
+        log.observe(self.round, &mut self.native);
+        for captured in &mut self.denials {
+            captured.turned_down_by_policy = log.turned_down(self.round, &captured.denial);
+        }
     }
 
     /// Keep native event order. Summary fallbacks carry no physical position, and therefore

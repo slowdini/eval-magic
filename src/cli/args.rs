@@ -208,7 +208,9 @@ pub(crate) enum Commands {
     /// act-mode round and needs no capability. An `interaction` case lets the agent
     /// ask questions and present plans inside its session and answers them there,
     /// with no extra round. It needs the `interaction` capability, and each request
-    /// left to a `responder` adds one small responder dispatch. Each `llm_judge` or
+    /// left to a `responder` adds one small responder dispatch. The setting gives the
+    /// agent tools it otherwise lacks, so do not compare its results with those of
+    /// one-shot runs. Each `llm_judge` or
     /// `rubric_judge` assertion creates its effective sample count of judge tasks
     /// per condition and repetition. Review the printed run summary and obtain
     /// confirmation before spending model usage. `--dry-run`
@@ -286,9 +288,10 @@ pub(crate) enum Commands {
     ///
     /// Reads `dispatch.json`, executes each task in its own private environment,
     /// and writes the task's `conversation.json` completion artifact. Its
-    /// `duration_ms` is monotonic time inside eval-agent harness subprocesses,
-    /// summed across resumed rounds; responder consultations, judges, queueing,
-    /// and runner bookkeeping are excluded. A task that already has an artifact
+    /// `duration_ms` is time inside eval-agent harness subprocesses, summed across
+    /// resumed rounds; responder consultations, judges, queueing, and runner
+    /// bookkeeping are excluded. The consultations, including those an agent waits
+    /// for inside its session, are `responder_ms`. A task that already has an artifact
     /// is skipped, so rerunning after a failure retries only what did not finish;
     /// `--overwrite` redispatches regardless, deleting the old artifact first.
     ///
@@ -320,7 +323,8 @@ pub(crate) enum Commands {
     /// A task whose eval declares `interaction` gets answers to its questions and
     /// plans while a round runs. Every request and decision is recorded in the run's
     /// `interaction/decisions.jsonl`. A round with a request that was never decided
-    /// fails the task, and a rerun starts it over.
+    /// fails the task, and a rerun starts it over. `ingest` adds the replies and plan
+    /// reviews to the run record. See `eval-magic docs conversations`.
     ///
     /// Subject prompt delivery comes from the preparation snapshot. The default
     /// is a file reference. A harness descriptor can opt into supplying the
@@ -538,8 +542,9 @@ pub(crate) enum Commands {
     /// capped at 300 bytes (see `eval-magic docs guard`). `aggregate` lifts one
     /// validity warning per affected task from
     /// that file. Entries carry the round and available native call ID. A
-    /// refusal attributed to the guard or a confirmed planning write or patch
-    /// stays in the report outside the harness warning count. Harness shell refusals
+    /// refusal attributed to the guard, a confirmed planning write or patch, or a
+    /// question or plan that the eval's `interaction` policy declined stays in the
+    /// report outside the harness warning count. Harness shell refusals
     /// and refusals with unresolved mode attribution remain in that count.
     /// Report availability depends on the harness's denial reader.
     ///
@@ -712,7 +717,7 @@ pub(crate) enum Commands {
     /// results, the delta,
     /// `validity_warnings` (including incomplete timing sample counts, one per
     /// task in `guard-denials.json`, and one per task in
-    /// `permission-denials.json` whose refusals were not the guard's own, plus
+    /// `permission-denials.json` with refusals of the harness's own, plus
     /// grouped findings in schema-v3 `plugin-shadow.json` (v2 and legacy
     /// unversioned reports remain readable). Findings distinguish
     /// `operator-environment` sources from `codebase-sourced` project skills.
@@ -731,6 +736,13 @@ pub(crate) enum Commands {
     /// is omitted for compatible older iterations that predate metric capture.
     /// Source-mixing warnings are evaluated separately for token and duration
     /// metrics, so consistently split provenance is not treated as a mismatch.
+    /// `responder_ms`, present when runs had a `responder`, is the time spent on it,
+    /// which `duration_ms` and its delta leave out.
+    ///
+    /// Compare the results of an eval that declares `interaction` only with runs that
+    /// had the same setting, never with one-shot runs. A run that its `refuse` policy
+    /// stopped while planning ended as intended and raises no warning, unless other
+    /// runs of the same eval went on to implement. See `eval-magic docs conversations`.
     ///
     /// A campaign with `rubric_judge` assertions also reports each condition's
     /// per-run `rubric_score` and `rubric_unverifiable` counts, the score's

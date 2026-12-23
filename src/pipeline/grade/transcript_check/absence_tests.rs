@@ -45,6 +45,7 @@ fn conversation(
         stopped_before_followup: None,
         timed_out_in_round: None,
         duration_ms: None,
+        responder_ms: None,
         events,
         responder_outcome: None,
         plan: None,

@@ -108,6 +108,7 @@ pub(super) fn attributed_denials(
                 denial,
                 round: Some(round),
                 planning_write,
+                turned_down_by_policy: false,
             }
         })
         .collect()

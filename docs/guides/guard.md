@@ -351,7 +351,8 @@ recorded up to its first line.
 
 Denial records include the dispatch round and, when reported, the native call ID.
 Guard blocks are attributed to the guard for warning counts. A write or patch refusal is
-attributed to plan mode when observations establish planning at invocation. Unresolved
+attributed to plan mode when observations establish planning at invocation. A question or plan
+that the eval's `interaction` policy declined is attributed to that policy. Unresolved
 refusals and harness shell refusals stay in the harness count. See
 `eval-magic docs conversations`.
 

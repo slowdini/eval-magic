@@ -262,8 +262,9 @@ the attempt's `actor`. To confirm agent entry through flat mappings, also select
 Select draft or revision text from records that report a completed write. Keep plan
 presentation and affirmative approval in their own mappings. For bounded checks, supply
 ordered project effects. A `request_and_wait` route needs an attributed question or
-explicitly allowed assistant prose, and either a normal `turn_end` or an explicit user
-`reply` with `actor`, `outcome`, and the matching question's `interaction_id`.
+explicitly allowed assistant prose, and either a normal `turn_end` or an explicit `reply`.
+The reply needs the `actor` `user` or `responder`, the `outcome` `completed`, `approved` or
+`rejected`, and the matching question's `interaction_id`.
 
 An `initial_mode` mapping can also select switch control from the launch report:
 

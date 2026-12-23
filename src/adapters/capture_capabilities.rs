@@ -33,6 +33,9 @@ const CLAUDE_PROTOCOL_EXCLUSIONS: &[&str] = &[
 /// third.
 const CLAUDE_HOST_TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode"];
 
+/// The source of what only the permission host knows: what was decided, and by whom.
+const INTERACTION_LOG: &str = "interaction log";
+
 static BUILT_INS: LazyLock<BTreeMap<String, HarnessDescriptor>> = LazyLock::new(|| {
     EMBEDDED_DESCRIPTORS
         .iter()
@@ -497,10 +500,10 @@ fn fallback_signal(
     use ObservationKind::*;
     let row = SignalCapability::new;
     match kind {
-        PlanPresented | PlanApproved if interactive => row(
-            Unavailable,
-            "runner plan record",
-            "the runner takes no part in a plan reviewed inside the session",
+        PlanPresented | PlanApproved | Reply if interactive => row(
+            Direct,
+            INTERACTION_LOG,
+            "when the interaction policy reviews a question or plan inside the session",
         ),
         UserMessage => row(
             Direct,
@@ -552,7 +555,7 @@ mod tests {
     };
     use crate::adapters::registry::{HarnessInfo, harness_info};
     use crate::core::ObservationKind::{
-        ModeChange, PlanApproved, PlanPresented, Question, TransitionAttempt, Wait,
+        ModeChange, PlanApproved, PlanPresented, Question, Reply, TransitionAttempt, Wait,
     };
 
     const PROTOCOL_OVERLAY: &str = r#"label = "claude-code"
@@ -583,14 +586,12 @@ cd <eval-root> && exec claude -p --setting-sources project,local --input-format 
             assert!(roster.enter_plan_mode_offered);
             assert_eq!(roster.offered_tools, ["AskUserQuestion", "ExitPlanMode"]);
             assert!(roster.excluded_tools.is_empty());
-            for kind in [PlanPresented, PlanApproved] {
-                assert_eq!(
-                    launch.signals[&kind].support,
-                    CaptureSupport::Unavailable,
-                    "{kind:?}"
-                );
-            }
             let one_shot = stock.for_task(false).unwrap().for_phase(resumed);
+            for kind in [PlanPresented, PlanApproved, Reply] {
+                assert_eq!(launch.signals[&kind].support, CaptureSupport::Direct);
+                assert_eq!(launch.signals[&kind].source, "interaction log", "{kind:?}");
+                assert_ne!(one_shot.signals[&kind].source, "interaction log");
+            }
             assert_eq!(one_shot.profile, LaunchProfile::BuiltIn);
             assert_eq!(launch.signals[&Question], one_shot.signals[&Question]);
         }

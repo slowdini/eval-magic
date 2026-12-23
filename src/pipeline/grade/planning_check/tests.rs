@@ -408,3 +408,51 @@ fn planning_route_examples() {
         None
     );
 }
+
+/// Inside a session the answer to a question ends the wait, whoever gave it. One reply answers
+/// every question of the call.
+#[test]
+fn a_question_answered_inside_the_session_ends_the_wait() {
+    use crate::core::SwitchControl::UserOnly;
+    let ask = |call: &str, text: &str| {
+        json!({"kind":"question","actor":"agent","call_id":call,"interaction_id":call,
+               "line":1,"block":0,"text":text})
+    };
+    let request = ask("q1", "Switch to plan mode, please.");
+    let sibling = ask("q1", "Which file?");
+    let other = {
+        let mut other = ask("q1", "Which file?");
+        other["call_id"] = json!("q2");
+        other["line"] = json!(2);
+        other
+    };
+    let reply = |actor: &str, outcome: &str| {
+        json!({"kind":"reply","actor":actor,"call_id":"q1","interaction_id":"q1",
+               "line":3,"block":0,"outcome":outcome})
+    };
+    let edit = json!({"kind":"project_change","scope":"project","outcome":"succeeded","line":4});
+    let end = json!({"kind":"turn_end","outcome":"completed","line":5});
+
+    for (questions, actor, outcome, expected) in [
+        (vec![request.clone()], "user", "completed", Some(true)),
+        (vec![request.clone()], "responder", "completed", Some(true)),
+        (vec![request.clone()], "responder", "rejected", Some(true)),
+        (vec![request.clone()], "harness", "completed", Some(false)),
+        (vec![request.clone()], "user", "failed", Some(false)),
+        (
+            vec![request.clone(), sibling],
+            "user",
+            "completed",
+            Some(true),
+        ),
+        (vec![request, other], "user", "completed", None),
+    ] {
+        let mut events = questions;
+        events.extend([reply(actor, outcome), edit.clone(), end.clone()]);
+        assert_eq!(
+            portable_result(&planning(&events, UserOnly, None), false),
+            expected,
+            "{events:?}"
+        );
+    }
+}

@@ -177,10 +177,12 @@ an unknown change outcome. Repeating the same mode supplies no new change. Plan 
 and approval still require their own evidence.
 
 A structured `AskUserQuestion` call supplies a question when its input contains explicit question
-text. A question alone gives no evidence of delivery, a reply, or waiting. A recognized native
-`result` reports the end and its explicit outcome. A successful result can bound coverage, and
-an errored or interrupted stream can still supply useful positions. EOF, the process exit code,
-and assistant text provide no native turn-end evidence or permission to resume.
+text. A question alone gives no evidence of delivery, a reply, or waiting. An eval that declares
+`interaction` also records the reply and the review of each plan; see "What is recorded inside a
+session" below. A recognized native `result` reports the end and its explicit outcome. A successful
+result can bound coverage, and an errored or interrupted stream can still supply useful positions.
+EOF, the process exit code, and assistant text provide no native turn-end evidence or permission to
+resume.
 
 The `reader` object records provenance from the descriptor resolved by `ingest` or
 `record-runs`. It includes the harness, eval-magic version, effective descriptor digest,
@@ -277,20 +279,26 @@ timed-out `conversation.json` file. This is a runner-owned monotonic measurement
 inside the eval-agent harness subprocess. For a multi-turn task, it is the sum of the initial
 dispatch and every resumed round.
 
-The measurement excludes responder consultations between rounds, judge dispatches, time waiting in
-the task queue, and runner bookkeeping. A consultation inside a session is included, because the
-harness process waits for it. The token and cost usage of every consultation and judge is totalled
+The measurement excludes responder consultations, judge dispatches, time waiting in the task queue,
+and runner bookkeeping. The token and cost usage of every consultation and judge is totalled
 separately by `aggregate` (see `eval-magic docs judging`). A timeout retains the elapsed time spent
 waiting for the harness process, including the up to 5 seconds it takes to stop, while a harness
 command that fails writes no completion artifact.
 
-During `ingest`, `timing.json` becomes the canonical location for the measurement. New timing files
-record provenance per metric: transcript-normalized tokens use `token_source: "transcript"`, and
-runner duration uses `duration_source: "runner"`. `run.json` does not duplicate the runner timing.
-Historical or externally produced completion artifacts without `duration_ms` fall back to a native
-transcript duration when the harness exposes one; existing `timing.json` files are preserved unless
-you pass `--overwrite` to `ingest` or `record-runs`, which regenerates `run.json` and `timing.json`
-for every task. `ingest --overwrite` does not rerun command or mutation checks; use
+A task with a `responder` also records `responder_ms`, the time its consultations took. During a
+consultation inside a session the harness process waits, so eval-magic takes that wait out of
+`duration_ms` and adds it to `responder_ms`. An agent can send several requests together. They are
+answered one at a time, and no wait is counted twice. The answers of a script take no measurable
+time, so a task without a `responder` has no `responder_ms`. `benchmark.json` reports
+`responder_ms` per condition beside `duration_ms`, and the delta compares `duration_ms` alone.
+
+During `ingest`, `timing.json` becomes the canonical location for both measurements. New timing
+files record provenance per metric: transcript-normalized tokens use `token_source: "transcript"`,
+and runner duration uses `duration_source: "runner"`. `run.json` does not duplicate the runner
+timing. Historical or externally produced completion artifacts without `duration_ms` fall back to a
+native transcript duration when the harness exposes one; existing `timing.json` files are preserved
+unless you pass `--overwrite` to `ingest` or `record-runs`, which regenerates `run.json` and
+`timing.json` for every task. `ingest --overwrite` does not rerun command or mutation checks; use
 `grade --overwrite` for those.
 
 `timing.json` also carries a `usage` object when the harness's transcript reports a breakdown
@@ -456,7 +464,8 @@ any environment is built.
 - A plan-then-act run whose session never left the planning phase — whatever
   stopped it — is counted per condition in `benchmark.json`'s
   `validity_warnings`, because it never attempted the task. A plan-only run
-  presents a plan, so it is not one of those.
+  presents a plan, so it is not one of those. Neither is a run that a `refuse`
+  policy stopped; see "Refusing every plan" below.
 - `permission-denials.json` marks a refused write or patch as `plan_mode_attributed`
   when the linked action took place in plan mode. This can follow a direct mode report at
   the action or a continuous history of mode observations up to that point. A refusal
@@ -510,8 +519,13 @@ declares `interaction` gets them, together with a policy that answers:
 ```
 
 `"interaction": {}` is enough to opt in. Both arms get the same tools and the
-same policy. The extra tools change what the agent can do, so compare the two
-arms with each other, not with an iteration that ran without `interaction`.
+same policy.
+
+**Do not compare interactive results with one-shot results.** `interaction` gives
+the agent tools it otherwise lacks, and having them can change how it works.
+Compare the two arms of one iteration, or iterations that declare the same
+`interaction`. A difference in pass rate, time or tokens after adding or removing
+the setting says nothing about the skill.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -550,9 +564,21 @@ plan mode by itself. With `plan_mode: true`:
 
 `run` rejects `interaction` together with `plan_mode: "plan_only"`, since
 approving a plan inside the session starts its implementation. It also rejects
-an interactive eval on a harness that cannot answer inside a session, and a
-`planning_check` assertion that depends on `plan_presented` or `plan_approved`
-alone. `eval-magic harness list` shows `interaction` for every harness that can.
+an interactive eval on a harness that cannot answer inside a session.
+`eval-magic harness list` shows `interaction` for every harness that can.
+
+A `planning_check` can grade the exchange: `plan_presented`, `plan_approved` and
+`request_and_wait` read the events described in "What is recorded inside a
+session". See `eval-magic docs assertions`.
+
+### Refusing every plan
+
+With `plan_mode: true` and `refuse`, a run is meant to end at the refusal, so
+`aggregate` does not report it as a run that never reached implementation. An
+agent that ends its planning turn without presenting a plan is approved by the
+runner and goes on to implement. When that happens in some runs of the eval and
+not in others, `validity_warnings` names the eval and counts both kinds per
+condition, because the two did different work.
 
 ### Asking the responder inside a session
 
@@ -578,9 +604,37 @@ names the round and the request. No `conversation.json` is written, so the next
 - The run's `interaction/decisions.jsonl` has every request and its decision, with
   the reason and the round.
 - `interaction/turn-<n>/` has the policy and the MCP configuration of each round.
+- `run.json` lists the exchange in `observations`, in order with the agent's
+  tool calls and edits:
+
+  | Event | Position | Recorded |
+  | --- | --- | --- |
+  | `question` | The agent's call | The question's text. |
+  | `plan_presented` | The agent's call | That the agent presented a plan. |
+  | `reply` | The call's result | An answer (`completed`), or a declined question, a plan sent back or a refused plan (`rejected`). `text` is what the user said, if anything. |
+  | `plan_approved` | The call's result | The approval. |
+
+  The actor of a `reply` or `plan_approved` is `responder` when the eval's
+  responder decided and `user` when the policy did. `name` is the reason in the
+  decision log, and `interaction_id` joins the events of one request.
 - `permission-denials.json` includes declined questions and plans that were sent
-  back or refused, because Claude Code reports each of them as a denied call. The
-  warnings about permission denials count them too.
+  back or refused, because Claude Code reports each of them as a denied call. They
+  are marked `interaction_attributed`, and the warnings about permission denials
+  leave them out. The warnings still count a hook's denial of the same tools, and
+  the policy's own denial of any other tool that asks for permission.
+
+### Limits inside a session
+
+- The policy answers questions and plans only. It denies every other request for
+  permission, and an approved plan continues without asking for any.
+- An agent can send several requests in one message. They are answered one after
+  the other. When the responder answers, the task fails if a request waits longer
+  than 335 seconds.
+- Questions that a subagent asks are untested.
+- A `planning_check` that requires clean project history can be unverifiable.
+  That is every `request_and_wait` route and every route with
+  `before_project_change`. A skill call or shell command that the agent makes
+  first can count as a possible project change.
 
 ## Starting from a plan someone already wrote
 

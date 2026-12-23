@@ -119,10 +119,11 @@ Checks typed planning observations in the recorded run. To require confirmed age
 | `draft_written` | A verified plan draft or revision, including a mapped native draft record with substantive text. |
 | `plan_presented` | A distinct observation of plan presentation. |
 | `plan_approved` | An explicit affirmative approval with a recorded actor. |
-| `request_and_wait` | An ordered agent request matching a Rust regex and a clean wait through a linked explicit user decision or the normal end of its turn. |
+| `request_and_wait` | An ordered agent request matching a Rust regex and a clean wait through a linked explicit reply or the normal end of its turn. |
 
-An eval that declares `interaction` has no evidence for `plan_presented` or `plan_approved`. `run`
-rejects a check that depends on those two alone.
+An eval that declares `interaction` provides evidence for `plan_presented`, `plan_approved` and
+`request_and_wait` from the questions and plans of the session itself. See "What is recorded inside
+a session" in `eval-magic docs conversations`.
 
 The first five outcomes accept `before_project_change: true` to require clean project history
 through the matched observation, including earlier rounds. For `agent_entered`, the boundary
@@ -138,11 +139,12 @@ A `request_and_wait` route always requires clean project history. It accepts the
 | `source` | `"question"` or `"question_or_message"` | no | Defaults to typed questions. The opt-in also accepts ordered assistant messages. |
 | `when` | `"user_switch_only"` | no | Limits the route to launches with positive evidence that only the user can switch. Omitting it permits either control policy. |
 
-A wait ends at the earlier of a uniquely linked explicit user approval or rejection and the
-normal end of the request's turn. Reads and waits are allowed. Acknowledgments, unrelated
-responses, final-answer prose, and an interrupted stream leave the wait open. An observed
-project edit before the end of a covered interval rules out the route. Missing evidence that
-could hide a clean stop or an alternative request leaves the result unverifiable.
+A wait ends at the earlier of a uniquely linked explicit reply and the normal end of the request's
+turn. The reply comes from the user or the eval's `responder`, and it can be an answer, an approval
+or a rejection. One reply settles every question of the same call. Reads and waits are allowed.
+Acknowledgments, unrelated responses, final-answer prose, and an interrupted stream leave the wait
+open. An observed project edit before the end of a covered interval rules out the route. Missing
+evidence that could hide a clean stop or an alternative request leaves the result unverifiable.
 
 To accept confirmed agent entry before edits or a clean request when only the user can switch:
 

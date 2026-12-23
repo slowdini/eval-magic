@@ -280,6 +280,43 @@ and `ExitPlanMode`. The host's own tool is not listed. `capture_capabilities` in
 records this launch as the profile `claude-permission-host`, on initial and resumed rounds, and
 `ingest` reports a roster that differs.
 
+### Records
+
+`ingest` reads the log again (`permission_host/observe.rs`) and joins it to the transcript by
+`tool_use_id`. The log says what was decided and by whom, and the transcript says where in the
+session that was.
+
+- `plan_presented` takes the position of the agent's call. `reply` and `plan_approved` take the
+  position of the tool result that delivered the decision. A decision with no matching result leaves
+  a coverage gap instead of an event.
+- A denial in `permission_denials` belongs to the policy when the log declined a question or plan
+  with that ID in that round. A hook's denial has no decision, because Claude Code never asks the
+  host about it. The host's denial of any other tool is not attributed either: no eval declares it,
+  and it costs the agent a capability.
+- The time an agent waited for the responder is the time from a `request` line to its `decision`
+  line. The host writes the request when it takes it up, so requests that Claude Code sent together
+  do not overlap in the log and their waits can be added up. The runner subtracts the sum from the
+  round's duration.
+
+### Limits
+
+Checked live on macOS with `claude` 2.1.354. `claude-haiku-5-5` sessions covered a scripted answer,
+a plan revision, an approval, a refusal and a responder's answer. One `claude-sonnet-5-6` session
+covered a scripted answer, a plan revision and an approval. These cases have not been tried with a
+real session:
+
+- Questions that a subagent asks.
+- Several requests in one message, which only the stub sends. They share the server entry's
+  `timeout`, so two slow consultations in a row can fail the round.
+- A wait of more than 100 seconds.
+- A responder that sends a plan back. The stub covers it; Haiku approved every plan it was shown.
+- Linux, other models and other `claude` versions. Recheck the roster and the approval's mode change
+  on an upgrade.
+
+A `planning_check` that requires clean project history, which includes every `request_and_wait`, is
+often unverifiable in these sessions. An agent tends to call `Skill` or run a shell command before
+it asks, and neither can be ruled out as a project change.
+
 ### Protocol
 
 Traced on `claude` **2.1.354** on 2026-12-22 and 2026-12-23, headless with stdin detached. The
@@ -325,6 +362,8 @@ Verified against `claude` **2.1.220**:
   `permissionDecisionReason` came back as the `tool_result` content. The eval write guard denies
   exactly that way, so its blocks appear here too and are attributed by the `eval guard: ` reason
   prefix so `aggregate` does not warn about one denial twice.
+- A question or plan that a permission host declined is listed as well, and is attributed to the
+  eval's policy from the host's log (see "Records" under "Permission host").
 - The refused call's `tool_input.command` is recorded as the denial's `command`, bounded to 300
   bytes, for shell tools only. Other tools' input values (a refused `Write`'s `content`) are never
   recorded, only their keys.

@@ -22,12 +22,15 @@ use crate::pipeline::io::now_iso8601;
 use crate::sandbox::GUARD_REASON_PREFIX;
 use crate::validation::{SchemaName, validate_against_schema};
 
-/// A round-local refusal and whether action evidence places a write in plan mode.
+/// A round-local refusal and what the run's other evidence says about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CapturedDenial {
     pub denial: PermissionDenial,
     pub round: Option<u32>,
+    /// A write or patch that action evidence places in plan mode.
     pub planning_write: bool,
+    /// A question or plan that the eval's own `interaction` policy declined.
+    pub turned_down_by_policy: bool,
 }
 
 /// One refused tool call, plus where the refusal came from.
@@ -43,6 +46,9 @@ pub(crate) struct PermissionDenialRecord {
     /// True when evidence places the refused write or patch in plan mode at invocation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan_mode_attributed: bool,
+    /// True when the eval's `interaction` policy declined this question or plan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interaction_attributed: bool,
 }
 
 /// Every refused tool call associated with one dispatch task.
@@ -57,6 +63,9 @@ pub(crate) struct TaskPermissionDenials {
     /// How many of `denials` plan mode refused by design.
     #[serde(default)]
     pub plan_mode_attributed_count: usize,
+    /// How many of `denials` the eval's `interaction` policy decided. Absent when none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub interaction_attributed_count: usize,
     pub denials: Vec<PermissionDenialRecord>,
 }
 
@@ -86,11 +95,14 @@ impl TaskPermissionDenials {
                     .as_deref()
                     .is_some_and(|reason| reason.starts_with(GUARD_REASON_PREFIX));
                 let plan_mode_attributed = captured.planning_write && !guard_attributed;
+                let interaction_attributed =
+                    captured.turned_down_by_policy && !guard_attributed && !plan_mode_attributed;
                 PermissionDenialRecord {
                     denial: captured.denial,
                     round: captured.round,
                     guard_attributed,
                     plan_mode_attributed,
+                    interaction_attributed,
                 }
             })
             .collect();
@@ -102,6 +114,10 @@ impl TaskPermissionDenials {
             .iter()
             .filter(|record| record.plan_mode_attributed)
             .count();
+        let interaction_attributed_count = denials
+            .iter()
+            .filter(|record| record.interaction_attributed)
+            .count();
         Self {
             eval_id,
             condition,
@@ -109,16 +125,25 @@ impl TaskPermissionDenials {
             denial_count: denials.len(),
             guard_attributed_count,
             plan_mode_attributed_count,
+            interaction_attributed_count,
             denials,
         }
     }
 
     /// Refusals this report owns: the harness's own, excluding what the write
-    /// guard blocked and what plan mode refused by design. Zero means another
-    /// warning already covers this task, or nothing about it needs one.
+    /// guard blocked, what plan mode refused by design, and what the eval's
+    /// `interaction` policy declined. Zero means another warning already covers
+    /// this task, or nothing about it needs one.
     pub(crate) fn harness_denial_count(&self) -> usize {
-        self.denial_count - self.guard_attributed_count - self.plan_mode_attributed_count
+        self.denial_count
+            - self.guard_attributed_count
+            - self.plan_mode_attributed_count
+            - self.interaction_attributed_count
     }
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// Write the schema-gated iteration artifact. Tasks with no denials are dropped,
@@ -160,7 +185,8 @@ pub(crate) fn write_report(
 /// only this report can see. A task with nothing but guard blocks therefore emits
 /// nothing, and the guard-denial warning covers it with better detail.
 /// A refusal attributed to plan mode is recorded as evidence of the mode's
-/// write restriction and excluded from the harness count.
+/// write restriction and excluded from the harness count. So is a question or
+/// plan that the eval's `interaction` policy declined, which is the eval at work.
 pub(super) fn collect_warnings(iteration_dir: &Path, warnings: &mut Vec<String>) {
     let Ok(raw) = fs::read_to_string(iteration_dir.join("permission-denials.json")) else {
         return;
@@ -209,6 +235,7 @@ mod tests {
             round: None,
             planning_write: plan_phase
                 && (crate::sandbox::is_write_tool(tool) || crate::sandbox::is_patch_tool(tool)),
+            turned_down_by_policy: false,
         }
     }
 
@@ -318,6 +345,7 @@ mod tests {
                 },
                 round: None,
                 planning_write: false,
+                turned_down_by_policy: false,
             }],
         );
         assert_eq!(task.guard_attributed_count, 0);
@@ -357,6 +385,7 @@ mod tests {
                 },
                 round: None,
                 planning_write: false,
+                turned_down_by_policy: false,
             }],
         );
         assert_eq!(task.guard_attributed_count, 1);

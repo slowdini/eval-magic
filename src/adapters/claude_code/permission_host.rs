@@ -19,14 +19,18 @@ mod audit;
 mod consult;
 mod launch;
 mod log;
+mod observe;
 mod policy;
 
 pub(crate) use audit::audit_round;
+#[cfg(test)]
+pub(crate) use consult::ResponderNote;
 pub(crate) use consult::{Ask, CONSULT_TIMEOUT, Consult, Consulted, ResponderReply};
 pub(crate) use launch::HostFiles;
 #[cfg(test)]
 pub(crate) use log::LoggedDecision;
-pub(crate) use log::{DecisionLog, Exchange};
+pub(crate) use log::{DecisionLog, Exchange, read as read_log};
+pub(crate) use observe::{InteractionLog, LOGGED_KINDS};
 pub(crate) use policy::{DecisionReason, HostPolicy, HostResponder};
 use policy::{Outcome, PermissionRequest, Step};
 

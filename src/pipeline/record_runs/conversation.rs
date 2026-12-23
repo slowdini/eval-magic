@@ -4,6 +4,7 @@ use super::*;
 use std::io::Write;
 
 use crate::adapters::capture_capabilities::codex_patch_uses_task_root;
+use crate::adapters::claude_code::permission_host::InteractionLog;
 use crate::adapters::transcript::TranscriptEvent;
 use crate::adapters::{HarnessAdapter, TokenUsageAggregation};
 use crate::core::capture_attempt::{CaptureAttempt, CaptureRound, PlanCapture};
@@ -101,6 +102,7 @@ pub(super) fn evidence_for_task(
     );
     let mut conversation = completion.clone();
     conversation.duration_ms = None;
+    conversation.responder_ms = None;
     conversation.events = evidence.events;
     TaskEvidence {
         summary: evidence.summary,
@@ -306,6 +308,11 @@ fn assemble<'a>(
         |descriptor| descriptor.tools.vocabulary(),
     );
     let root = task.eval_root.as_deref().map(Path::new);
+    let interaction = task
+        .interaction
+        .as_ref()
+        .and_then(|_| Path::new(&task.run_record_path).parent())
+        .map(InteractionLog::of_cell);
 
     for input in rounds {
         let round = input.number;
@@ -355,6 +362,9 @@ fn assemble<'a>(
         let (mut observed, summary) =
             input.read(adapter, partial, &effects, captured.map(|(round, _)| round));
         observed.attach_draft(captured);
+        if let Some(log) = &interaction {
+            observed.attach_interaction(log);
+        }
         let Some(summary) = summary else {
             complete = false;
             observed.append(&mut observations, &events[round_start..], &[], plan);

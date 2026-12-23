@@ -8,11 +8,12 @@
 //! answer — and no reply that fails validation is delivered, because a reply
 //! nobody vouched for silently changes what the agent was asked to do.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::adapters::claude_code::permission_host::CONSULT_TIMEOUT;
 use crate::core::{
@@ -91,9 +92,21 @@ pub(super) struct ResponderRuntime<'a> {
     /// The cell's audit directory, with one capture per consultation.
     pub(super) capture_dir: &'a Path,
     pub(super) deadline: Option<Instant>,
+    /// What [`Self::time`] returns.
+    pub(super) time: Cell<Duration>,
 }
 
 impl ResponderRuntime<'_> {
+    /// How long this task has waited for the responder so far.
+    pub(super) fn time(&self) -> Duration {
+        self.time.get()
+    }
+
+    /// Count time that was spent on a consultation held elsewhere.
+    pub(super) fn add_time(&self, waited: Duration) {
+        self.time.set(self.time.get().saturating_add(waited));
+    }
+
     /// Ask the responder what the user says, keeping the exchange in the
     /// directory `capture` names. Every failure is a named cause rather than an
     /// error: the run stops mid-task, which is a recorded result, not a broken
@@ -122,7 +135,9 @@ impl ResponderRuntime<'_> {
             }
             None => CONSULT_TIMEOUT,
         };
+        let started = Instant::now();
         let process = run_in_posix_shell(&command, scratch.path(), self.agent_env, Some(budget));
+        self.add_time(started.elapsed());
         // Keep a verdict for audit even on failure. Only a successful process can
         // supply the next user turn, and only through its own scratch file.
         let verdict_path = capture.join(verdict::VERDICT_FILE);

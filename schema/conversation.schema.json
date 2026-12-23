@@ -31,7 +31,12 @@
     "duration_ms": {
       "type": "integer",
       "minimum": 0,
-      "description": "Monotonic wall time in milliseconds spent inside eval-agent harness subprocesses, summed across the initial dispatch and every resumed round. Excludes responder consultations, judge dispatches, queue time, and runner bookkeeping."
+      "description": "Wall time in milliseconds spent inside eval-agent harness subprocesses, summed across the initial dispatch and every resumed round. Excludes responder consultations, including the time an agent waited for one inside its session, judge dispatches, queue time, and runner bookkeeping."
+    },
+    "responder_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Wall time in milliseconds spent on the responder, between rounds and inside them. Absent when the eval has no responder."
     },
     "events": {
       "type": "array",

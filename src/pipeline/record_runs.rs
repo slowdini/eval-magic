@@ -539,6 +539,7 @@ fn timing_for_task(
         token_source,
         duration_source,
         usage: complete_summary.and_then(|summary| summary.usage),
+        responder_ms: completion.responder_ms,
     })
 }
 
