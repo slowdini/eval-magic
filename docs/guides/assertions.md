@@ -605,9 +605,10 @@ The expected exit code wins: a check with `expect_exit_code: 127` that exits 127
 other, and `validate` rejects an `unverifiable_exit_code` equal to `expect_exit_code`.
 
 `timeout_seconds` defaults to 1800 and bounds each command run, so each `matrix` cell has its own
-limit. When it expires the runner kills the whole process group: the shell and everything it
-started, so a test runner the command launched does not keep running. The result records no exit
-code, and keeps the stdout and stderr written before the kill, each cut to 2 KiB.
+limit. When it expires the runner stops the whole process group, which is the shell and everything
+it started, so a test runner the command launched does not keep running. The group gets SIGTERM, then
+SIGKILL if any of it is left after 5 seconds. The result records no exit code, and keeps the stdout
+and stderr written until the command ended, each cut to 2 KiB.
 
 For a `matrix` check, each cell carries its own `unverifiable` value, and every cell still runs. The
 check as a whole is unverifiable only when no cell failed on its own: if any cell ran and did not

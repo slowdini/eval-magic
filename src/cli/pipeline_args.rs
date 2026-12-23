@@ -45,9 +45,10 @@ pub struct DispatchArgs {
     /// in the plan by default.
     #[arg(long = "task-index")]
     pub task_index: Vec<usize>,
-    /// Kill a task that runs longer than this many seconds and record it as
-    /// timed out, so one hung dispatch cannot stall the campaign. `0` disables
-    /// the deadline entirely.
+    /// Stop a task that runs longer than this many seconds and record it as
+    /// timed out, so one hung dispatch cannot stall the campaign. The harness and
+    /// the processes it started get SIGTERM, then SIGKILL if any are left after 5
+    /// seconds. `0` disables the deadline entirely.
     #[arg(long, default_value_t = 1800, value_name = "SECONDS")]
     pub timeout: u64,
     /// How many tasks to dispatch at once. Each task owns a private environment,

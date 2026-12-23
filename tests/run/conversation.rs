@@ -13,6 +13,7 @@ mod partial;
 mod project_effects;
 mod responder;
 mod responder_guards;
+mod termination;
 mod timing;
 
 #[test]

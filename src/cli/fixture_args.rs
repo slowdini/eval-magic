@@ -43,6 +43,10 @@ pub struct FixtureArgs {
     /// Append a fixed started marker before sleeping.
     #[arg(long, value_name = "FILE")]
     pub append_started: Option<PathBuf>,
+    /// Write this process's ID to a file before sleeping, so a test can ask whether the
+    /// process is still alive.
+    #[arg(long, value_name = "FILE")]
+    pub write_pid: Option<PathBuf>,
     /// Copy stdin to a file until EOF.
     #[arg(long, value_name = "FILE")]
     pub capture_stdin: Option<PathBuf>,

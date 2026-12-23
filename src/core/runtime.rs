@@ -9,12 +9,12 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use super::process_group::run_in_process_group;
 
 /// Git's repository-local environment variables: the set
 /// `git rev-parse --local-env-vars` prints. Git exports them to hooks run from a
@@ -178,50 +178,15 @@ pub(crate) fn posix_shell() -> Result<&'static Path, &'static str> {
 pub(crate) enum ShellOutcome {
     /// The child finished on its own, with this status.
     Exited(ExitStatus),
-    /// The child outran its deadline and was killed.
+    /// The child outran its deadline and was stopped, along with everything it started.
     TimedOut,
-}
-
-/// How often a timed child is re-checked. Short enough that a deadline is
-/// honored promptly, long enough that waiting on a half-hour dispatch costs
-/// nothing measurable.
-const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
-
-/// Wait for `child`, or kill it once `timeout` elapses. `kill` runs on expiry; the child is
-/// then reaped and reported as `TimedOut`. Without a timeout this simply waits.
-fn wait_with_deadline(
-    child: &mut Child,
-    timeout: Option<Duration>,
-    kill: impl FnOnce(&mut Child),
-) -> Result<ShellOutcome, String> {
-    let Some(timeout) = timeout else {
-        return child
-            .wait()
-            .map(ShellOutcome::Exited)
-            .map_err(|error| error.to_string());
-    };
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(ShellOutcome::Exited(status)),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    kill(child);
-                    let _ = child.wait();
-                    return Ok(ShellOutcome::TimedOut);
-                }
-                sleep(CHILD_POLL_INTERVAL);
-            }
-            Err(error) => return Err(error.to_string()),
-        }
-    }
 }
 
 /// Run `command` through the resolved POSIX shell with `cwd` as the child's
 /// working directory and `env` layered onto the inherited environment. With a
-/// `timeout`, a child that outruns it is killed and reported as
-/// [`ShellOutcome::TimedOut`] rather than blocking the caller; without one, the
-/// call blocks until the child exits.
+/// `timeout`, a child that outruns it is stopped with everything it started and
+/// reported as [`ShellOutcome::TimedOut`] rather than blocking the caller;
+/// without one, the call blocks until the child exits.
 ///
 /// Both the working directory and the environment travel through the spawn
 /// rather than through process-global state, which is what lets several
@@ -253,16 +218,12 @@ pub(crate) fn run_in_posix_shell_with_stdin(
     // The recipe runs agents and checks inside a task repository, so the
     // caller's own repository routing must not reach it; `env` is applied after.
     clear_git_environment(&mut process);
-    let mut child = process
+    process
         .envs(env)
         .stdin(stdin.map_or_else(Stdio::null, Stdio::from))
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("failed to start {}: {error}", shell.display()))?;
-    wait_with_deadline(&mut child, timeout, |child| {
-        let _ = child.kill();
-    })
+        .stderr(Stdio::null());
+    run_in_process_group(&mut process, timeout)
 }
 
 /// What a captured run produced: how it ended and everything it wrote to either stream.
@@ -277,11 +238,10 @@ pub(crate) struct CapturedRun {
 /// it writes.
 ///
 /// stdin is `null`. stdout and stderr go to unlinked temporary files, not pipes, so a
-/// grandchild that outlives the shell cannot hold a pipe open and stall the read. The child
-/// leads its own process group, and a timeout kills that whole group, so a test runner the
-/// command started dies with it. Output written before the kill is returned along with
-/// [`ShellOutcome::TimedOut`]. Every I/O failure is reported as a message; the caller decides
-/// whether that is a setup error.
+/// grandchild that outlives the shell cannot hold a pipe open and stall the read. A timeout
+/// stops a test runner the command started too, and the output written until then is returned
+/// along with [`ShellOutcome::TimedOut`]. Every I/O failure is reported as a message; the caller
+/// decides whether that is a setup error.
 pub(crate) fn run_captured_in_posix_shell(
     command: &str,
     cwd: &Path,
@@ -311,28 +271,11 @@ pub(crate) fn run_captured_command(
             .map_err(|error| format!("could not share a capture file with the command: {error}"))
     };
 
-    let mut child = process
+    process
         .stdin(Stdio::null())
         .stdout(Stdio::from(duplicate(&stdout_file)?))
-        .stderr(Stdio::from(duplicate(&stderr_file)?))
-        .process_group(0)
-        .spawn()
-        .map_err(|error| {
-            format!(
-                "failed to start {}: {error}",
-                Path::new(process.get_program()).display()
-            )
-        })?;
-    let terminate = |child: &mut Child| {
-        if let Ok(shell) = posix_shell() {
-            kill_process_group(shell, child.id());
-        }
-        let _ = child.kill();
-    };
-    let outcome = wait_with_deadline(&mut child, timeout, terminate).inspect_err(|_| {
-        terminate(&mut child);
-        let _ = child.wait();
-    })?;
+        .stderr(Stdio::from(duplicate(&stderr_file)?));
+    let outcome = run_in_process_group(process, timeout)?;
 
     let read_back = |file: &mut std::fs::File, what: &str| {
         let mut bytes = Vec::new();
@@ -346,17 +289,6 @@ pub(crate) fn run_captured_command(
         stdout: read_back(&mut stdout_file, "stdout")?,
         stderr: read_back(&mut stderr_file, "stderr")?,
     })
-}
-
-/// SIGKILL every process in the group `pgid` leads. Best effort: the group may already be gone.
-fn kill_process_group(shell: &Path, pgid: u32) {
-    let _ = Command::new(shell)
-        .arg("-c")
-        .arg(format!("kill -s KILL -- -{pgid}"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
 }
 
 /// Announce that `test` is being skipped, `reason` explaining what the host
@@ -406,10 +338,28 @@ pub(crate) fn test_binary_path() -> std::path::PathBuf {
         })
 }
 
+/// Build a `__fixture` command line for `sh -c`. Quoting every argument keeps
+/// paths with spaces and literal fixture values intact.
+#[cfg(test)]
+pub(super) fn fixture(args: &[&str]) -> String {
+    let exe = test_binary_path();
+    assert!(
+        exe.is_file(),
+        "the __fixture command needs the eval-magic binary at {}; \
+         run `cargo test`, which builds bins, or `cargo build` first",
+        exe.display()
+    );
+    let mut command = format!("\"{}\" __fixture", exe.display());
+    for arg in args {
+        command.push_str(&format!(" \"{arg}\""));
+    }
+    command
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::*;
 
@@ -517,23 +467,6 @@ mod tests {
             std::env::var_os("EVAL_MAGIC_REQUIRE_POSIX_TOOLS").is_some()
                 || report_skip("demo", "a demo capability")
         );
-    }
-
-    /// Build a `__fixture` command line for `sh -c`. Quoting every argument keeps
-    /// paths with spaces and literal fixture values intact.
-    fn fixture(args: &[&str]) -> String {
-        let exe = super::test_binary_path();
-        assert!(
-            exe.is_file(),
-            "the __fixture command needs the eval-magic binary at {}; \
-             run `cargo test`, which builds bins, or `cargo build` first",
-            exe.display()
-        );
-        let mut command = format!("\"{}\" __fixture", exe.display());
-        for arg in args {
-            command.push_str(&format!(" \"{arg}\""));
-        }
-        command
     }
 
     /// The child's own exit status reaches the caller, so a dispatch can tell a

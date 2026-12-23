@@ -67,7 +67,13 @@ fn path_with_standins() -> std::ffi::OsString {
 }
 
 pub fn skill_eval() -> Command {
-    let mut cmd = Command::cargo_bin("eval-magic").expect("binary `eval-magic` should build");
+    Command::from_std(skill_eval_process())
+}
+
+/// [`skill_eval`] as a plain process command, for a test that has to act on the running binary
+/// rather than only on its result.
+pub fn skill_eval_process() -> std::process::Command {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_eval-magic"));
     // A test must never run a real harness CLI (real tokens, the developer's login); see the guard
     // test `dispatch_without_a_stub_reaches_the_harness_standin_not_the_real_cli`.
     cmd.env("PATH", path_with_standins());
