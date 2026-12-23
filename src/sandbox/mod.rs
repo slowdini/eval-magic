@@ -25,6 +25,7 @@ pub(crate) mod guard_profiles;
 pub mod install;
 mod mutation_targets;
 pub mod policy;
+mod read_only_command;
 mod shell_targets;
 mod shell_writes;
 mod wrappers;
@@ -44,6 +45,7 @@ pub use policy::{
     is_under_through_links, is_worktree_tool, is_write_tool, mcp_tool_allowed, path_arg,
 };
 pub(crate) use policy::{lexically_absolute, resolve_path};
+pub(crate) use read_only_command::is_read_only_command;
 pub(crate) use shell_targets::{
     command_reads_literal_path, command_reads_staged_path, literal_words,
 };

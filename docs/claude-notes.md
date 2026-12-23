@@ -16,6 +16,7 @@ descriptor references:
 | `stream_json.rs` | `claude-stream-json` summary/denial reader + surface compatibility reference |
 | `transcript.rs` | JSONL record shapes + shared tool-call extractors |
 | `plugin_shadow.rs` | plugin-shadow detection + isolation banner (`claude-plugins`) |
+| `skill_load.rs` | whether a `Skill` call did anything besides loading text |
 | `permission_host.rs` | the hidden `permission-host` MCP server; its policy and log are in `permission_host/` |
 
 The write guard has no per-harness code: the descriptor's `[guard]` block (hook file, matcher,
@@ -314,8 +315,10 @@ real session:
   on an upgrade.
 
 A `planning_check` that requires clean project history, which includes every `request_and_wait`, is
-often unverifiable in these sessions. An agent tends to call `Skill` or run a shell command before
-it asks, and neither can be ruled out as a project change.
+unverifiable when the agent first ran a command or loaded a skill that might have changed the
+project. `is_read_only_command` (`src/sandbox/read_only_command.rs`) decides that for commands, and
+"Skill calls" below explains it for skills. An agent that runs a script or a test before it asks
+still leaves the check unverifiable.
 
 ### Protocol
 
@@ -450,6 +453,29 @@ tool resolves the staged directory name directly: the frontmatter `name:` is **n
 stages the skill under its real directory name, which is what the Skill tool resolves and what the
 native skill listing shows, so the prompt needs no identifier sentence. The conspicuous slug is the
 default because a real name can collide with a live copy.
+
+## Skill calls
+
+`Skill` has no role in the descriptor, because a skill can change the project while it loads. A
+`read` role would clear those loads too. `skill_load.rs` decides from the stream and the skill's own
+file, and `project_effects.rs` asks it. `ToolSearch` only returns tool definitions, so
+`project_effects.rs` clears it by name.
+
+| What a skill can do as it loads | What the stream shows |
+|---|---|
+| Run shell commands (`` !`command` `` or a `` ```! `` block) | No sign of the command. Its output replaces it in the loaded text, which then differs from `SKILL.md`. |
+| Run a subagent (`context: fork`) | The result reads `Skill "<name>" completed (forked execution).` or `launched (forked execution, running in the background)`. |
+| Register hooks (`hooks:`) | Nothing. The frontmatter is not part of the loaded text. |
+
+The frontmatter counts as free of `hooks` only when each of its top-level keys is unquoted and starts
+its line. An indented or flow mapping (`{name: x}`) is valid YAML and leaves the call unresolved.
+
+An ordinary load has the result `Launching skill: <name>`. A user message with `isSynthetic: true`
+follows it, with the line `Base directory for this skill: <directory>`, a blank line and the body of
+`<directory>/SKILL.md`. In captures from `claude` 2.1.354 the text equalled the file's body in all 10
+loads, for staged skills and plugin skills. The table comes from the skills documentation and the
+strings in the 2.1.354 binary, and no session has exercised those loads. Recheck the result and the
+header line on an upgrade: if either changes, every `Skill` call becomes unresolved.
 
 ## Isolating from installed plugins
 

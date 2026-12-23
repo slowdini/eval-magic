@@ -238,6 +238,39 @@ An explicit denial before execution establishes that action had no effect. Read-
 waits may occur within a fully covered interval. Check the round's coverage before inferring
 anything from an empty list of effects.
 
+### Read-only actions
+
+These actions have no project effect:
+
+- A call to a tool that the harness descriptor lists as `read`.
+- A shell command in which every part only reads. The parts can be joined with `|`, `;`, `&&` or
+  `||`, and the whole can be wrapped in one `sh -c`, `bash -c` or `zsh -c`.
+- Claude Code's `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode` and `ToolSearch`.
+- A Claude Code `Skill` call that only loaded the skill's text.
+
+| Shell command | Uses that only read |
+|---|---|
+| `cat`, `head`, `tail`, `ls`, `pwd`, `grep`, `wc`, `echo`, `printf`, `sleep`, `true`, `false`, `:` | All. |
+| `find` | Those without an action that runs a command, deletes a file or writes one, such as `-exec`, `-delete` or `-fprint`. |
+| `rg` | Those without `--pre` or `--hostname-bin`. |
+| `git` | `status`, `ls-files`, `rev-parse`, `worktree list`, `log` and `diff` without `--output`, and `branch` with nothing but listing options. |
+
+Any other program leaves the effect of the whole command unknown. So does a redirection to a file, a
+heredoc, a command substitution, a variable other than `$?`, or a keyword such as `if` or `for`. A
+zero exit code or an empty final diff does not settle it. For example,
+`git status --short && cat a.txt | head` only reads, and `git status --short && ./check.sh` is
+unknown.
+
+A skill can run commands or start a subagent while it loads. A `Skill` call counts as read-only when
+Claude Code reports an ordinary launch, the text it loaded equals the body of the skill's `SKILL.md`,
+and that file declares no `hooks`. `ingest` and `record-runs` read the file from the directory that
+the transcript names, so the effect is unknown if the skill was changed or removed after the run. It
+is also unknown when Claude Code altered the text: for a skill called with arguments, one that uses
+substitutions such as `$ARGUMENTS`, or one loaded a second time.
+
+A transcript does not show programs that a hook or Git's configuration starts, or that Git may
+refresh its own index during `git status`. None of these is recorded as a project change.
+
 ## Interrupted attempts
 
 Dispatch records a private `capture-attempt.json` beside each cell's run record. It names the
@@ -631,10 +664,11 @@ names the round and the request. No `conversation.json` is written, so the next
   the other. When the responder answers, the task fails if a request waits longer
   than 335 seconds.
 - Questions that a subagent asks are untested.
-- A `planning_check` that requires clean project history can be unverifiable.
-  That is every `request_and_wait` route and every route with
-  `before_project_change`. A skill call or shell command that the agent makes
-  first can count as a possible project change.
+- A `planning_check` that requires clean project history is unverifiable when the
+  agent first runs a command or loads a skill that might have changed the project.
+  That applies to every `request_and_wait` route and every route with
+  `before_project_change`. "Read-only actions" above lists what leaves the history
+  clean.
 
 ## Starting from a plan someone already wrote
 

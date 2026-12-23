@@ -11,6 +11,7 @@
 pub(crate) mod observations;
 pub(crate) mod permission_host;
 pub mod plugin_shadow;
+pub(crate) mod skill_load;
 pub mod stream_json;
 pub mod transcript;
 
