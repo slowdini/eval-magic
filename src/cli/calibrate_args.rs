@@ -34,7 +34,7 @@ pub(crate) struct CalibrateArgs {
     /// With `--dry-run`, no valid verdict is removed and none is counted as reused.
     #[arg(long)]
     pub overwrite: bool,
-    /// Kill a judge call that runs longer than this many seconds and count its verdict as
+    /// Stop a judge call that runs longer than this many seconds and count its verdict as
     /// missing, so one hung judge cannot stall the batch. `0` disables the deadline entirely.
     #[arg(long, default_value_t = 1800, value_name = "SECONDS")]
     pub timeout: u64,

@@ -35,6 +35,10 @@ hook-entry and `hookSpecificOutput` verdict templates) is rendered by the generi
   planning phase of a `plan_mode` eval uses `--permission-mode plan`. See below.
 - Scripted follow-ups use `claude -p --resume <SESSION_ID>` from the same env; the initial
   `system.session_id` supplies the id. Verified against `claude --help` on 2026-07-24.
+- The Bash tool runs each command in a **process group of its own**, so a signal to the dispatch's
+  group does not reach it. `claude` stops those commands itself on SIGTERM, in about 0.6 s, and
+  SIGKILL would orphan them. `src/core/process_group.rs` therefore sends SIGTERM first. Verified on
+  `claude` 2.1.354 on 2026-12-22, at a `--timeout` deadline and on Ctrl-C.
 
 ## Lean judge and responder dispatch
 

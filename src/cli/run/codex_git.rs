@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::{RunError, dispatch::DispatchTask, drive::DispatchEnvelope};
 use crate::adapters::{cli_command::shell_quote_arg, registry};
-use crate::core::{GuardPolicyConfig, Harness, fs::checked_path};
+use crate::core::{GuardPolicyConfig, Harness, STOP_GRACE, fs::checked_path};
 use crate::sandbox::{self, GUARD_MARKER};
 
 pub(super) use checkout::{Identity, identity, privatize_objects};
@@ -101,8 +101,11 @@ pub(super) fn stage_marker(
     Ok(())
 }
 
+/// When to stop a turn so that the agent never runs without a live guard: a harness can take
+/// [`STOP_GRACE`] to exit, so the turn has to end that long before the guard expires.
 fn turn_deadline(deadline: Option<Instant>, expiry: Instant) -> Option<Instant> {
-    Some(deadline.map_or(expiry, |end| end.min(expiry)))
+    let last_stop = expiry.checked_sub(STOP_GRACE).unwrap_or(expiry);
+    Some(deadline.map_or(last_stop, |end| end.min(last_stop)))
 }
 
 /// Apply permissions last so neither template rendering nor prompt substitution
@@ -262,15 +265,13 @@ mod tests {
     }
 
     #[test]
-    fn codex_git_turn_ends_by_guard_expiry_even_without_a_timeout() {
+    fn codex_git_turn_is_over_by_guard_expiry_even_without_a_timeout() {
         let now = std::time::Instant::now();
         let expiry = now + Duration::from_secs(10);
-        assert_eq!(turn_deadline(None, expiry), Some(expiry));
+        let last_stop = expiry - STOP_GRACE;
+        assert_eq!(turn_deadline(None, expiry), Some(last_stop));
         assert_eq!(turn_deadline(Some(now), expiry), Some(now));
-        assert_eq!(
-            turn_deadline(Some(expiry + Duration::from_secs(1)), expiry),
-            Some(expiry)
-        );
+        assert_eq!(turn_deadline(Some(expiry), expiry), Some(last_stop));
     }
 
     #[test]

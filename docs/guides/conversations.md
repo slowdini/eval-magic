@@ -249,6 +249,20 @@ If a warning says planning evidence was withheld, the retained `run.json` belong
 attempt. Its bytes remain available for inspection. Finish the dispatch and run
 `ingest --overwrite` to record the new run and emit judge tasks for that evidence.
 
+## Timeouts and interrupts
+
+Each harness command runs in its own process group. When a task outruns `dispatch --timeout`,
+eval-magic sends SIGTERM to that group, waits up to 5 seconds for it to exit, and sends SIGKILL to
+whatever is left. The wait lets a harness stop the tools it runs in process groups of their own,
+which eval-magic cannot signal. Responder consultations and judges are stopped the same way at their
+deadlines.
+
+Interrupting eval-magic with Ctrl-C, or ending it with SIGTERM, SIGHUP or SIGQUIT, stops every
+running harness in the same way before eval-magic exits. No further task starts, and an interrupted
+task gets no `conversation.json`, so the next `dispatch` retries it. A signal that was ignored when
+eval-magic started stays ignored: `nohup eval-magic dispatch` keeps running after its terminal
+closes.
+
 ## Dispatch timing
 
 Every task driven by `eval-magic dispatch` records `duration_ms` in its completed, stopped, or
@@ -258,8 +272,9 @@ dispatch and every resumed round.
 
 The measurement excludes responder consultations, judge dispatches, time waiting in the task
 queue, and runner bookkeeping. Their token and cost usage is totalled separately by `aggregate`
-(see `eval-magic docs judging`). A timeout retains the elapsed time spent waiting for the killed
-harness process, while a harness command that fails writes no completion artifact.
+(see `eval-magic docs judging`). A timeout retains the elapsed time spent waiting for the
+harness process, including the up to 5 seconds it takes to stop, while a harness command that fails
+writes no completion artifact.
 
 During `ingest`, `timing.json` becomes the canonical location for the measurement. New timing files
 record provenance per metric: transcript-normalized tokens use `token_source: "transcript"`, and

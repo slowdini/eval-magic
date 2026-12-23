@@ -178,10 +178,10 @@ fn condition_of(target: &EnvTarget) -> &'static str {
 /// How long the write guard must stay armed so it outlives preparation.
 ///
 /// The guard marker expires, and an expired marker disarms the guard. Preparation sits between
-/// installing it and dispatching, so the lifetime grows by every declared command's timeout, an
-/// upper bound since each command is killed at its timeout. `None` when nothing is declared,
-/// which keeps the default lifetime. The marker is a tracked file in the baseline, so it is
-/// extended at install rather than rewritten after the phase.
+/// installing it and dispatching, so the lifetime grows by every declared command's timeout. That
+/// bounds what preparation uses up, give or take the seconds a timed-out command takes to stop.
+/// `None` when nothing is declared, which keeps the default lifetime. The marker is a tracked file
+/// in the baseline, so it is extended at install rather than rewritten after the phase.
 pub(super) fn guard_ttl(r: &Resolved, targets: &[EnvTarget]) -> Option<Duration> {
     let evals: Vec<&Eval> = targets
         .iter()

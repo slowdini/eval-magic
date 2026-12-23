@@ -145,6 +145,11 @@ The runner-ready descriptor has two requirements:
    transcript reader that normalizes a non-empty final response. Use `[transcript.extract]` for a
    flat JSONL stream or a named parser for a supported non-flat shape.
 
+The runner starts the command in its own process group, with stdin, stdout and stderr detached from
+the terminal, so the CLI must not prompt there. At the `--timeout` deadline, or when eval-magic is
+interrupted, the group gets SIGTERM, then SIGKILL if any of it is left after 5 seconds. A CLI that
+runs tools in process groups of their own has to stop them on SIGTERM; the runner cannot reach them.
+
 Every runner-ready descriptor gets dispatch duration without another field. The runner measures
 monotonic time inside the harness subprocess and stores it in `conversation.json`; resumed rounds
 are summed. `ingest` carries that value into `timing.json` as `duration_source: "runner"`, while

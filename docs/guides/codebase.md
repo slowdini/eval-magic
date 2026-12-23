@@ -305,7 +305,7 @@ starts, so both arms begin with the project ready.
 Declared at the top level, `setup` is the default for every eval. Declared on an eval, it replaces
 that default completely. `command` and `timeout_seconds` follow the rules given for `baseline_check`
 below: POSIX shell text, a timeout of at least 1 second that defaults to 600, and the command and
-its child processes killed at the deadline. `setup` runs first in each environment, from the
+its child processes stopped at the deadline. `setup` runs first in each environment, from the
 environment root and outside the write guard, with the same environment variables as
 `baseline_check`. It runs once per environment, for both arms and every repetition, so `--runs 10`
 runs it 20 times. It is not `command_check`'s `setup_files`, which injects held-out files at grading
@@ -373,7 +373,8 @@ Declared at the top level, the check is the default for every eval. Declared on 
 that default completely. An eval cannot switch an inherited default off; give it a different
 command. `command` is POSIX shell text, run with `sh -c`, and as trusted as a `command_check`
 command. `timeout_seconds` is an integer of at least 1 and defaults to 600. At the deadline the
-command and its child processes are killed, and the check counts as failed.
+command and its child processes get SIGTERM, then SIGKILL if any are left after 5 seconds, and the
+check counts as failed.
 
 **When it runs.** After the baseline commit and the ignore files are written, and after the
 environment's `setup` and `starting_state` when declared, before dispatch, one environment at a

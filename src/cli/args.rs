@@ -288,9 +288,13 @@ pub(crate) enum Commands {
     ///
     /// A task that fails is recorded and the batch continues — one bad dispatch
     /// does not abandon the campaign. The command exits nonzero if any task
-    /// failed. A timeout writes a typed `timed_out` completion artifact with its
-    /// elapsed harness time. A conversation that stops at a scripted gate is
-    /// valid eval data, not a failure.
+    /// failed. A timeout stops the harness and writes a typed `timed_out`
+    /// completion artifact with its elapsed harness time. A conversation that
+    /// stops at a scripted gate is valid eval data, not a failure.
+    ///
+    /// Interrupting `dispatch`, for example with Ctrl-C, stops every running
+    /// harness before the command exits, which can take 5 seconds. The tasks it
+    /// cut short get no completion artifact, so a rerun retries them.
     ///
     /// A multi-turn task — one declaring scripted `turns`, or a `responder` that
     /// derives them — resumes the same native session for every turn it

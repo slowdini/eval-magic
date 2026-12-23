@@ -40,6 +40,9 @@ fn execute_fixture(
     if let Some(path) = &args.append_started {
         write_to(path, "started\n", true)?;
     }
+    if let Some(path) = &args.write_pid {
+        write_to(path, &process::id().to_string(), false)?;
+    }
     if let Some(path) = &args.capture_stdin {
         let mut file = fs::File::create(path)
             .with_context(|| format!("creating stdin capture {}", path.display()))?;
@@ -228,6 +231,21 @@ mod tests {
             started.elapsed() >= std::time::Duration::from_millis(120),
             "expected the fixture to sleep at least 120ms, took {:?}",
             started.elapsed()
+        );
+    }
+
+    /// The ID a termination test polls is the fixture's own, not its shell's.
+    #[test]
+    fn write_pid_records_the_fixture_process() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let target = tmp.path().join("fixture.pid");
+        run(&FixtureArgs {
+            write_pid: Some(target.clone()),
+            ..args()
+        });
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            std::process::id().to_string()
         );
     }
 

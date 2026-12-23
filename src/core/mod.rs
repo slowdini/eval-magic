@@ -6,6 +6,7 @@
 //! - [`capabilities`] — per-harness run-option capabilities
 //! - [`git`]          — git spawned with the operator's configuration held off
 //! - [`layout`]       — every on-disk name derived from a skill, an iteration or a condition
+//! - `process_group`  — child processes that stop as a whole, at a deadline or on an interrupt
 //! - [`runtime`]      — runtime helpers (plain git spawning, POSIX shell discovery)
 //! - [`timing`]       — run timing measurements and per-metric provenance
 //! - [`usage`]        — token and cost figures a dispatch reported
@@ -22,6 +23,7 @@ pub mod grading;
 pub mod layout;
 pub mod observations;
 pub mod path_globs;
+mod process_group;
 pub mod runtime;
 pub mod timing;
 pub mod tree_profiles;
@@ -35,6 +37,7 @@ pub use context::{ContextError, DetectInput, Harness, RunContext, detect_run_con
 pub use git::BASELINE_REF;
 pub(crate) use git::IsolatedGit;
 pub use observations::*;
+pub(crate) use process_group::STOP_GRACE;
 pub(crate) use runtime::{
     CapturedRun, POSIX_TOOLING_REQUIREMENT, ShellOutcome, posix_shell, run_captured_in_posix_shell,
     run_in_posix_shell, validate_agent_environment_entry,
