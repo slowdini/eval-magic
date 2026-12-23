@@ -4,6 +4,8 @@
 //! Flags are intentionally permissive (mostly optional); each handler tightens
 //! them to what it actually requires (see the handlers in [`super::commands`]).
 
+use std::path::PathBuf;
+
 use clap::{Args, Parser, Subcommand};
 
 pub(crate) use super::fixture_args::FixtureArgs;
@@ -897,5 +899,19 @@ pub(crate) enum Commands {
         /// Path to the guard marker file. Defaults to the harness's
         /// `<skills_dir>/.write-guard.json` under the cwd.
         marker: Option<String>,
+    },
+    /// (internal) MCP server that answers Claude Code's questions and plan
+    /// approvals from a policy file — started by `claude`, not by users; hidden
+    /// from help.
+    #[command(hide = true, name = "permission-host")]
+    PermissionHost {
+        /// JSON file with the scripted answers, the plan policy and the reply
+        /// limit.
+        #[arg(long)]
+        policy: PathBuf,
+        /// JSONL file each request and decision is appended to. A host started
+        /// again with the same file continues where the last one stopped.
+        #[arg(long)]
+        log: PathBuf,
     },
 }
