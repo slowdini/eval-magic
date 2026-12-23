@@ -42,6 +42,12 @@ fn signal_group(leader: &Child, signal: i32) {
 /// process group and with the default action for every signal. The suite itself may run with some
 /// of them ignored, as a shell does for a background job, and a child would inherit that.
 fn spawn_foreground_job(command: &mut Command) -> Child {
+    spawn_job_ignoring(&[], command)
+}
+
+/// [`spawn_foreground_job`] with the signals in `ignored` ignored from the start, which `exec`
+/// preserves.
+fn spawn_job_ignoring(ignored: &'static [i32], command: &mut Command) -> Child {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -52,7 +58,12 @@ fn spawn_foreground_job(command: &mut Command) -> Child {
     unsafe {
         command.pre_exec(|| {
             for signal in STOP_SIGNALS {
-                libc::signal(signal, libc::SIG_DFL);
+                let action = if ignored.contains(&signal) {
+                    libc::SIG_IGN
+                } else {
+                    libc::SIG_DFL
+                };
+                libc::signal(signal, action);
             }
             Ok(())
         })
@@ -239,21 +250,12 @@ fn interrupting_dispatch_stops_the_harness_and_records_nothing() {
 #[test]
 fn a_hangup_ignored_at_startup_does_not_stop_dispatch() {
     let campaign = HungCampaign::prepare();
-    let binary = skill_eval_process();
-    let mut command = Command::new("sh");
-    command
-        .arg("-c")
-        .arg("trap '' HUP; exec \"$0\" \"$@\"")
-        .arg(binary.get_program())
-        .args(campaign.dispatch_args())
-        .current_dir(&campaign.cwd);
-    for (name, value) in binary.get_envs() {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
-    let mut dispatch = spawn_foreground_job(&mut command);
+    let mut dispatch = spawn_job_ignoring(
+        &[libc::SIGHUP],
+        skill_eval_process()
+            .current_dir(&campaign.cwd)
+            .args(campaign.dispatch_args()),
+    );
     let harness = recorded_pid(&campaign.pid_file());
 
     signal_group(&dispatch, libc::SIGHUP);
