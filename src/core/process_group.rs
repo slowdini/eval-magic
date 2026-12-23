@@ -224,6 +224,20 @@ mod tests {
         process
     }
 
+    /// Whether the process with this ID disappears within `limit`. A killed process keeps its ID
+    /// until it is reaped, and on macOS its group can count as empty before that.
+    fn disappears_within(limit: Duration, pid: libc::pid_t) -> bool {
+        let deadline = Instant::now() + limit;
+        // SAFETY: `kill` takes two integers and touches no memory of this process.
+        while unsafe { libc::kill(pid, 0) == 0 } {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+        true
+    }
+
     /// The stop request comes before the kill, so a harness can stop tools that run outside its
     /// group. One that exits on request is not made to wait out the grace period.
     #[test]
@@ -284,12 +298,12 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        // SAFETY: `kill` takes two integers and touches no memory of this process.
-        let survived = unsafe { libc::kill(pid, 0) == 0 };
-        if survived {
-            // SAFETY: as above.
+        // Far less than the command would still sleep, so one that was not killed is caught.
+        let stopped = disappears_within(Duration::from_secs(10), pid);
+        if !stopped {
+            // SAFETY: `kill` takes two integers and touches no memory of this process.
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
-        assert!(!survived, "the command outlived its timeout");
+        assert!(stopped, "the command outlived its timeout");
     }
 }
