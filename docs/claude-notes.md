@@ -290,9 +290,9 @@ session that was.
   position of the tool result that delivered the decision. A decision with no matching result leaves
   a coverage gap instead of an event.
 - A denial in `permission_denials` belongs to the policy when the log declined a question or plan
-  with that ID in that round. A hook's denial has no decision, because Claude Code never asks the
-  host about it. The host's denial of any other tool is not attributed either: no eval declares it,
-  and it costs the agent a capability.
+  with that ID in that round and holds no other request with it. A hook's denial has no decision,
+  because Claude Code never asks the host about it. The host's denial of any other tool is not
+  attributed either: no eval declares it, and it costs the agent a capability.
 - The time an agent waited for the responder is the time from a `request` line to its `decision`
   line. The host writes the request when it takes it up, so requests that Claude Code sent together
   do not overlap in the log and their waits can be added up. The runner subtracts the sum from the

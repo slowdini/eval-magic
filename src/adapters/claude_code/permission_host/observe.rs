@@ -51,17 +51,22 @@ impl InteractionLog {
     }
 
     /// Whether the policy itself declined this question or plan in `round`. A hook denies a call
-    /// before the host hears of it, so such a denial is not in the log.
+    /// before the host hears of it, so such a denial is not in the log. A repeated ID vouches for
+    /// neither denial: only one of them can be the policy's, and nothing says which.
     pub(crate) fn turned_down(&self, round: u32, denial: &PermissionDenial) -> bool {
-        self.0.iter().flatten().any(|exchange| {
-            exchange.round == round
-                && exchange.tool_use_id.is_some()
-                && exchange.tool_use_id == denial.call_id
-                && exchange.tool.as_deref() == Some(denial.tool.as_str())
-                && exchange.decision.as_ref().is_some_and(|decision| {
-                    reviewed(decision.reason) == Some(ObservationOutcome::Rejected)
-                })
-        })
+        let Some(id) = &denial.call_id else {
+            return false;
+        };
+        let mut requests = self.0.iter().flatten().filter(|exchange| {
+            exchange.round == round && exchange.tool_use_id.as_ref() == Some(id)
+        });
+        let (Some(exchange), None) = (requests.next(), requests.next()) else {
+            return false;
+        };
+        exchange.tool.as_deref() == Some(denial.tool.as_str())
+            && exchange.decision.as_ref().is_some_and(|decision| {
+                reviewed(decision.reason) == Some(ObservationOutcome::Rejected)
+            })
     }
 }
 
@@ -436,6 +441,35 @@ mod tests {
         let everything = LOGGED_KINDS.map(|kind| (kind, None));
         assert_eq!(gaps(&observed(&asked, None)), everything);
         assert_eq!(gaps(&observed(&asked, Some(&[json!({})]))), everything);
+    }
+
+    /// Two denials with one ID cannot be told apart, and the host's denial of a repeated request is
+    /// not the policy's.
+    #[test]
+    fn a_denial_is_the_policys_only_if_its_id_was_requested_once() {
+        let refused = [
+            request("p1", "ExitPlanMode"),
+            decision("p1", "deny", "plan_refused", json!({"message": "No."})),
+        ];
+        let repeated = [
+            request("p1", "ExitPlanMode"),
+            decision("p1", "deny", "duplicate_request", json!({"message": "No."})),
+        ];
+        let denial = PermissionDenial {
+            tool: "ExitPlanMode".into(),
+            call_id: Some("p1".into()),
+            reason: None,
+            input_keys: vec!["plan".into()],
+            command: None,
+        };
+        let turned_down = |log: &[Value]| {
+            let cell = TempDir::new().unwrap();
+            write_lines(&cell.path().join("interaction/decisions.jsonl"), log);
+            InteractionLog::of_cell(cell.path()).turned_down(1, &denial)
+        };
+
+        assert!(turned_down(&refused));
+        assert!(!turned_down(&[refused, repeated].concat()));
     }
 
     #[test]
