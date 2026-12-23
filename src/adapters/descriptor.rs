@@ -23,7 +23,9 @@ use crate::validation::{SchemaName, ValidationError, validate_against_schema};
 use super::capabilities::{ShadowPreflight, SlugCapability};
 use super::harness::TokenUsageAggregation;
 
+pub(crate) mod interaction;
 pub mod layers;
+pub use interaction::InteractionSection;
 pub use transcript_section::TranscriptSection;
 mod transcript_section;
 mod validation;
@@ -90,6 +92,9 @@ pub struct HarnessDescriptor {
     /// Native plan mode: the per-round arguments the `{mode_args}` slot takes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan_mode: Option<PlanModeSection>,
+    /// Questions and plan approvals in the middle of a session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interaction: Option<InteractionSection>,
 }
 
 impl HarnessDescriptor {

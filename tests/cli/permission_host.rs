@@ -27,7 +27,14 @@ struct Host {
 }
 
 impl Host {
-    fn new(policy: Value) -> Self {
+    /// A host for round 1 of an eval that declares `interaction`.
+    fn new(interaction: Value) -> Self {
+        Self::with_policy(json!({
+            "interaction": interaction, "act_mode": "bypassPermissions", "round": 1
+        }))
+    }
+
+    fn with_policy(policy: Value) -> Self {
         let dir = TempDir::new().unwrap();
         fs::write(dir.path().join("policy.json"), policy.to_string()).unwrap();
         Self { dir }
@@ -121,6 +128,14 @@ fn deny(message: &str) -> Value {
     json!({"behavior": "deny", "message": message})
 }
 
+/// An approval also puts the session in the mode its later rounds run in. Without that, a session
+/// that started in plan mode has every write after the approval denied.
+fn approve() -> Value {
+    json!({"behavior": "allow", "updatedPermissions": [
+        {"type": "setMode", "mode": "bypassPermissions", "destination": "session"}
+    ]})
+}
+
 fn decision(id: &str, behavior: &str, reason: &str) -> (String, String, String) {
     (id.into(), behavior.into(), reason.into())
 }
@@ -170,7 +185,7 @@ fn a_captured_session_is_answered_revised_and_approved() {
                     "The user has not approved this plan and asked for a revision: Also print a second line."
                 )
             ),
-            (json!(4), json!({"behavior": "allow"})),
+            (json!(4), approve()),
         ]
     );
 
@@ -212,10 +227,7 @@ fn a_restarted_host_does_not_ask_for_a_second_revision() {
     let handshake = captured_lines(0..HANDSHAKE_LINES - 1);
     let replies = host.serve(&format!("{handshake}{}", captured_lines(end - 1..end)));
 
-    assert_eq!(
-        verdict(replies.last().unwrap()),
-        json!({"behavior": "allow"})
-    );
+    assert_eq!(verdict(replies.last().unwrap()), approve());
     assert_eq!(
         host.decisions().last().unwrap(),
         &decision(SECOND_PLAN_ID, "allow", "plan_approved")
@@ -353,9 +365,13 @@ fn a_host_that_cannot_use_its_files_exits_with_an_error_and_no_reply() {
             .stderr(contains(expected));
     };
 
-    let invalid = Host::new(json!({"answers": [], "plan": {"type": "approve"}}));
-    fails(&invalid, "invalid permission policy policy.json");
-    assert!(!invalid.log_path().exists());
+    for invalid in [
+        Host::with_policy(json!({"interaction": {}})),
+        Host::new(json!({"plan": {"type": "ask_responder"}})),
+    ] {
+        fails(&invalid, "invalid permission policy policy.json");
+        assert!(!invalid.log_path().exists());
+    }
 
     let missing = Host::new(revise_once(8));
     fs::remove_file(missing.dir.path().join("policy.json")).unwrap();

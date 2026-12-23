@@ -230,7 +230,8 @@ fn capabilities_resolve_builtin_and_byoh_without_launch() {
             contains("tool_call  direct  codex-items  requires a matched native item start and completion")
                 .and(contains("question  text-only"))
                 .and(contains("acknowledgment  unavailable"))
-                .and(contains("turn_end  direct  codex-items")),
+                .and(contains("turn_end  direct  codex-items"))
+                .and(contains("interactive").not()),
         );
     skill_eval()
         .current_dir(tmp.path())
@@ -242,7 +243,14 @@ fn capabilities_resolve_builtin_and_byoh_without_launch() {
                 .and(contains(
                     "plan_revision  direct  claude-stream-json  requires a verified write",
                 ))
-                .and(contains("an attributable verified draft")),
+                .and(contains("an attributable verified draft"))
+                .and(contains(
+                    "interactive initial  runner=act, plan  delivery=file  subject switch=agent",
+                ))
+                .and(contains("interactive resume  runner=act, plan"))
+                .and(contains(
+                    "permission host adds AskUserQuestion, ExitPlanMode",
+                )),
         );
 
     let file = tmp.path().join("flat.toml");

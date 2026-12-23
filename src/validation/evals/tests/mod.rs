@@ -24,5 +24,6 @@ mod config;
 mod conversation;
 mod diff_scope;
 mod files_commit;
+mod interaction;
 mod judges_and_weights;
 mod transcript_checks;

@@ -192,7 +192,8 @@ fn report_warns_about_each_unusable_verdict_and_repeats_no_plan_warning() {
 
     let report = report_calibration(&plan, meta()).unwrap();
 
-    let is_plan_warning = |warning: &String| warning.contains("is multi-turn or plan-mode");
+    let is_plan_warning =
+        |warning: &String| warning.contains("is multi-turn, plan-mode or interactive");
     assert!(plan.warnings.iter().any(is_plan_warning), "{plan:?}");
     assert!(
         !report.warnings.iter().any(is_plan_warning),

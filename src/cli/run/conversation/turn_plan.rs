@@ -28,6 +28,31 @@ pub(super) enum TurnPlan<'a> {
     Responder(&'a ResponderPolicy),
 }
 
+/// The consultation a responder-driven task may hold after a round.
+pub(super) struct Consulting<'a> {
+    pub(super) runtime: Option<&'a ResponderRuntime<'a>>,
+    /// The 1-based index of the follow-up being decided, which names the
+    /// consultation's capture directory.
+    pub(super) followup: u32,
+    pub(super) consultation: Consultation<'a>,
+    /// The follow-ups the responder has already produced. Replies given inside
+    /// a session are not among them: they have a bound of their own, and saying
+    /// "yes" to a question does not make a later "yes" a repetition.
+    pub(super) synthesized: &'a [String],
+}
+
+impl Consulting<'_> {
+    pub(super) fn verdict(&self) -> Result<Verdict, ResponderStopCause> {
+        self.runtime
+            .expect("a responder plan resolved its runtime alongside the plan itself")
+            .consult(
+                &format!("turn-{}", self.followup),
+                &self.consultation,
+                self.synthesized.last().map(String::as_str),
+            )
+    }
+}
+
 /// What the plan wants to happen after a round.
 pub(super) enum NextTurn {
     /// The conversation is finished — a script ran out, or the responder
@@ -78,20 +103,15 @@ impl<'a> TurnPlan<'a> {
     ///
     /// `act_delivered` counts the follow-ups delivered in act mode, which is
     /// what indexes a script; a plan-mode session's approval turn is not one of
-    /// them. `followup` is the 1-based index of the follow-up being decided,
-    /// which names the responder's consultation directory.
-    /// `preceding_assistant` is every assistant message of the round joined,
-    /// which is what a scripted gate has always been evaluated against.
-    /// `final_message` is just the round's last message — the one a user would
-    /// actually be answering — and is what the responder reads.
+    /// them. `preceding_assistant` is every assistant message of the round
+    /// joined, which is what a scripted gate has always been evaluated against.
+    /// The consultation carries just the round's last message — the one a user
+    /// would actually be answering.
     pub(super) fn next_turn(
         &self,
         act_delivered: u32,
-        followup: u32,
         preceding_assistant: &str,
-        consultation: &Consultation<'_>,
-        runtime: Option<&ResponderRuntime<'_>>,
-        previous_reply: Option<&str>,
+        consulting: &Consulting<'_>,
     ) -> anyhow::Result<NextTurn> {
         match self {
             Self::OneShot => Ok(NextTurn::Done { responder: None }),
@@ -111,15 +131,12 @@ impl<'a> TurnPlan<'a> {
                 })
             }
             Self::Responder(policy) => {
-                let runtime = runtime
-                    .expect("a responder plan resolved its runtime alongside the plan itself");
-                let verdict = runtime.consult(followup, consultation, previous_reply);
-                // The bound counts every reply the responder has synthesized,
-                // in the planning phase as much as afterwards.
+                // The bound counts every follow-up the responder has
+                // synthesized, in the planning phase as much as afterwards.
                 Ok(next_from_verdict(
                     policy,
-                    consultation.prior_replies.len() as u32,
-                    verdict,
+                    consulting.synthesized.len() as u32,
+                    consulting.verdict(),
                 ))
             }
         }

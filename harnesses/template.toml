@@ -42,10 +42,12 @@ label = "{label}"
 ## generic handoff guidance.
 ##
 ## Two placeholder families:
-##   {model_arg} / {guard_args} / {mode_args} are machine slots eval-magic fills — {model_arg}
-##   renders the [model] flag + requested model (empty when absent); {guard_args} splices
-##   guard-only args (guarded built-ins only); {mode_args} splices the [plan_mode] arguments
-##   for the round's session mode (only with a [plan_mode] table).
+##   {model_arg} / {guard_args} / {mode_args} / {interaction_args} are machine slots eval-magic
+##   fills — {model_arg} renders the [model] flag + requested model (empty when absent);
+##   {guard_args} splices guard-only args (guarded built-ins only); {mode_args} splices the
+##   [plan_mode] arguments for the round's session mode (only with a [plan_mode] table);
+##   {interaction_args} splices the [interaction] arguments in an interactive eval's rounds and is
+##   empty everywhere else (only with an [interaction] table).
 ##   <eval-root>, <dispatch_prompt_path>, <outputs_dir> are prose placeholders whoever
 ##   dispatches fills per task (the runbook explains each).
 ## Two hard requirements: the command runs from the task's <eval-root> (the env dir is the
@@ -258,6 +260,21 @@ label = "{label}"
 ## VERIFY: run one headless turn in the planning mode and confirm edits are refused; resume it
 ## with the act arguments and confirm that same session edits. See `eval-magic harness show
 ## claude-code` for a plan_file example and `eval-magic docs conversations` for the eval side.
+
+## -------------------------------------------------------------------------------------------
+## [interaction] — questions and plan approvals in the middle of a session, for evals that declare
+## `interaction`. host names the program that answers them. "claude-permission-tool" is the only
+## one: an MCP server for Claude Code's --permission-prompt-tool, so this table is for harnesses
+## that start Claude Code. launch_args is spliced at {interaction_args}, and <interaction_config>
+## inside it stands for the MCP configuration generated for the round. Put another flag after it,
+## because --mcp-config takes every value up to the next flag.
+## `eval-magic run` refuses an interactive eval unless the agent's first-round template and
+## [conversation].resume_exec_template carry {interaction_args} and [plan_mode].act_args names the
+## --permission-mode an approved plan continues in. See `eval-magic harness show claude-code` for a
+## working table and `eval-magic docs conversations` for the eval side.
+# [interaction]
+# host = "claude-permission-tool"
+# launch_args = " --mcp-config <interaction_config> --permission-prompt-tool mcp__eval-magic__decide"
 
 ## -------------------------------------------------------------------------------------------
 ## [model] — the CLI flag that selects a model. Without it, --agent-model / --judge-model are

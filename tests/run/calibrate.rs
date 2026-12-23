@@ -588,7 +588,7 @@ fn calibrate_prints_a_plan_warning_once() {
 
     let assert = calibrate(&cwd, &skill_dir, &[]).success();
     let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
-    let warning = "eval 'review-loop' is multi-turn or plan-mode";
+    let warning = "eval 'review-loop' is multi-turn, plan-mode or interactive";
     assert_eq!(stderr.matches(warning).count(), 1, "{stderr}");
     assert!(stderr.contains(&format!("⚠ {warning}")), "{stderr}");
 }

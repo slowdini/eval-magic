@@ -25,18 +25,23 @@ use crate::core::capture_attempt::{CaptureAttempt, CaptureTask};
 use crate::core::fs::{artifact_path, write_json_atomic};
 use crate::core::runtime::run_in_posix_shell_with_stdin;
 use crate::core::{
-    ConversationEvent, ConversationRecord, ConversationStatus, ConversationStopReason, PlanRecord,
-    ResponderOutcome, ResponderStopCause, RunnerTurn, SessionMode, ShellOutcome, TurnOrigin,
+    ConversationEvent, ConversationRecord, ConversationStatus, ConversationStopReason,
+    DispatchRole, PlanRecord, PlanSignal, ResponderOutcome, ResponderStopCause, RunnerTurn,
+    SessionMode, ShellOutcome, TurnOrigin,
 };
 use crate::validation::{SchemaName, validate_against_schema};
 
 use super::dispatch::DispatchTask;
+pub(crate) use host_responder::consult_in_session;
+use interaction::{Interaction, PlanReview, host_responder, settle_round};
 use plan_files::{CreatedPlanFiles, capture_plan_round};
 use plan_phase::{PLAN_APPROVAL_PROMPT, PlanDecision, PresentedPlan};
-use responder::{Consultation, ResponderRuntime};
-use turn_plan::{NextTurn, TurnPlan};
+use responder::{Consultation, Moment, ResponderRuntime};
+use turn_plan::{Consulting, NextTurn, TurnPlan};
 
 mod draft;
+mod host_responder;
+mod interaction;
 mod plan_files;
 mod plan_phase;
 mod responder;
@@ -126,6 +131,13 @@ impl TaskOutcome {
                 "stopped before turn {before_followup} — the planning phase ended without a plan \
                  to approve"
             ),
+            Self::Stopped {
+                before_followup,
+                reason: Some(ConversationStopReason::PlanNotApproved),
+                ..
+            } => {
+                format!("stopped before turn {before_followup} — the agent's plan was not approved")
+            }
             Self::Stopped {
                 before_followup,
                 reason: Some(ConversationStopReason::ResponderCannotAnswer),
@@ -296,8 +308,9 @@ fn run_rounds(
     } else {
         SessionMode::Act
     };
+    let interactive = task.interaction.is_some();
     let initial_template = adapter
-        .initial_subject_command(mode, guard, agent_model, agent_env)
+        .initial_subject_command(mode, interactive, guard, agent_model, agent_env)
         .ok_or_else(|| match mode {
             SessionMode::Plan => anyhow!("harness declares no plan-mode dispatch command"),
             SessionMode::Act => anyhow!("harness declares no initial dispatch command"),
@@ -306,13 +319,20 @@ fn run_rounds(
     let resume_templates = if needs_resume {
         Some(ResumeTemplates {
             act: adapter
-                .cli_resume_command_in_mode(SessionMode::Act, guard, agent_model, agent_env)
+                .resume_subject_command(
+                    SessionMode::Act,
+                    interactive,
+                    guard,
+                    agent_model,
+                    agent_env,
+                )
                 .ok_or_else(|| anyhow!("harness declares no native conversation resume command"))?,
             plan: starts_planning
                 .then(|| {
                     adapter
-                        .cli_resume_command_in_mode(
+                        .resume_subject_command(
                             SessionMode::Plan,
+                            interactive,
                             guard,
                             agent_model,
                             agent_env,
@@ -358,11 +378,20 @@ fn run_rounds(
         })?;
     }
 
-    let responder_runtime = match &plan {
-        TurnPlan::Responder(_) => Some(ResponderRuntime {
+    // Guard arguments are deliberately off, for the reason a judge's are: this
+    // dispatch runs outside every guarded task env.
+    let responder_command = match &plan {
+        TurnPlan::Responder(_) => Some(
+            adapter
+                .cli_exec_command_for_role(DispatchRole::Responder, responder_model, agent_env)
+                .ok_or_else(|| anyhow!("harness declares no responder dispatch command"))?,
+        ),
+        TurnPlan::OneShot | TurnPlan::Scripted(_) => None,
+    };
+    let responder_runtime = match &responder_command {
+        Some(command) => Some(ResponderRuntime {
             iteration_dir,
-            adapter,
-            model: responder_model,
+            command,
             agent_env,
             capture_dir: Path::new(
                 task.responder_dir
@@ -371,8 +400,19 @@ fn run_rounds(
             ),
             deadline,
         }),
-        TurnPlan::OneShot | TurnPlan::Scripted(_) => None,
+        None => None,
     };
+    let interaction = task
+        .interaction
+        .as_ref()
+        .map(|policy| {
+            let responder = responder_runtime
+                .as_ref()
+                .map(|runtime| host_responder(runtime, &task.user_prompt))
+                .transpose()?;
+            Interaction::start(adapter, policy, cell, responder)
+        })
+        .transpose()?;
 
     let mut harness_duration = Duration::ZERO;
     let mut events = vec![ConversationEvent::UserMessage {
@@ -397,6 +437,10 @@ fn run_rounds(
         .host_abort_stderr
         .map(|source| (source.filename, source.marker));
     let first_outputs = base_outputs.join("turn-1");
+    let initial_template = match &interaction {
+        Some(interaction) => interaction.prepare(1, &[], &initial_template)?,
+        None => initial_template,
+    };
     let initial_command = render_command(
         &initial_template,
         eval_root,
@@ -431,7 +475,12 @@ fn run_rounds(
         &first_outputs,
         first_execution.as_ref().ok(),
     )?;
-    let first_execution = first_execution?;
+    let (first_execution, mut requests) = settle_round(
+        first_execution,
+        interaction.as_ref(),
+        1,
+        &first_outputs.join(&events_filename),
+    )?;
     harness_duration = harness_duration.saturating_add(first_execution.duration);
     if first_execution.outcome == RoundOutcome::TimedOut {
         // Turn 1 never answered, so there is no session to resume.
@@ -485,36 +534,68 @@ fn run_rounds(
     let mut stopped_before_followup = None;
     let mut timed_out_in_round = None;
     let mut responder_outcome: Option<ResponderOutcome> = None;
-    // Every reply the responder has produced, in order: the prompt for the next
-    // consultation, and the repeat guard's memory.
+    // Every follow-up the responder has produced, in order: its `max_turns`
+    // count and the repeat guard's memory.
     let mut responder_replies: Vec<String> = Vec::new();
+    // Everything the user has said after the prompt, inside a session or as a
+    // responder's follow-up: what the next consultation is shown.
+    let mut said: Vec<String> = Vec::new();
 
     loop {
         let followup = delivered_followups.saturating_add(1);
-        let consultation = Consultation {
-            task_prompt: &task.user_prompt,
-            prior_replies: &responder_replies,
-            final_message: &final_message,
-            planning: mode == SessionMode::Plan,
+        said.append(&mut requests.replies);
+        if let Some(outcome) = requests.stopped.take() {
+            stop_reason = Some(ConversationStopReason::ResponderCannotAnswer);
+            stopped_before_followup = Some(followup);
+            responder_outcome = Some(outcome);
+            break;
+        }
+        if mode == SessionMode::Plan {
+            match requests.plan.take() {
+                // The session went on in act mode by itself, so what follows
+                // this round is what follows any act-mode round.
+                Some(PlanReview::Approved(text)) => {
+                    let plan_path = base_outputs.join("plan.md");
+                    write_atomic(&plan_path, text)?;
+                    plan_record = Some(PlanRecord {
+                        presented_in_round: last_round,
+                        approved_in_round: Some(last_round),
+                        signal: PlanSignal::ExitPlanMode,
+                        artifact_path: Some(artifact_path(&plan_path)),
+                    });
+                    mode = SessionMode::Act;
+                }
+                Some(PlanReview::NotApproved) => {
+                    stop_reason = Some(ConversationStopReason::PlanNotApproved);
+                    stopped_before_followup = Some(followup);
+                    break;
+                }
+                // The agent ended its turn instead of presenting a plan, or a
+                // revised one. Its closing message is then the plan, as it is
+                // without an interaction policy.
+                Some(PlanReview::SentBack) | None => {}
+            }
+        }
+        let consulting = Consulting {
+            runtime: responder_runtime.as_ref(),
+            followup,
+            consultation: Consultation {
+                task_prompt: &task.user_prompt,
+                prior_replies: &said,
+                message: &final_message,
+                moment: match mode {
+                    SessionMode::Plan => Moment::PlanningTurn,
+                    SessionMode::Act => Moment::Turn,
+                },
+            },
+            synthesized: &responder_replies,
         };
-        let previous_reply = responder_replies.last().map(String::as_str);
         let (prompt, origin, next_mode) = if mode == SessionMode::Plan {
             let responder = match &plan {
-                TurnPlan::Responder(policy) => Some((
-                    *policy,
-                    responder_runtime
-                        .as_ref()
-                        .expect("a responder plan resolved its runtime alongside the plan itself"),
-                )),
+                TurnPlan::Responder(policy) => Some(*policy),
                 TurnPlan::OneShot | TurnPlan::Scripted(_) => None,
             };
-            match plan_phase::decide(
-                presented.take(),
-                responder,
-                followup,
-                &consultation,
-                previous_reply,
-            ) {
+            match plan_phase::decide(presented.take(), responder, &consulting) {
                 PlanDecision::Approve(approved) => {
                     let plan_path = base_outputs.join("plan.md");
                     write_atomic(&plan_path, approved.text.clone())?;
@@ -540,6 +621,7 @@ fn run_rounds(
                 }
                 PlanDecision::Answer { text, origin } => {
                     responder_replies.push(text.clone());
+                    said.push(text.clone());
                     (text, Some(origin), SessionMode::Plan)
                 }
                 PlanDecision::Stop { reason, responder } => {
@@ -552,11 +634,8 @@ fn run_rounds(
         } else {
             let next = plan.next_turn(
                 delivered_followups.saturating_sub(plan_phase_followups),
-                followup,
                 &preceding_assistant,
-                &consultation,
-                responder_runtime.as_ref(),
-                previous_reply,
+                &consulting,
             )?;
             match next {
                 NextTurn::Done { responder } => {
@@ -572,6 +651,7 @@ fn run_rounds(
                 NextTurn::Deliver { text, origin } => {
                     if origin.is_some() {
                         responder_replies.push(text.clone());
+                        said.push(text.clone());
                     }
                     (text, origin, SessionMode::Act)
                 }
@@ -603,8 +683,12 @@ fn run_rounds(
                 .as_deref()
                 .expect("a plan-mode task resolved its plan-mode resume template above"),
         };
+        let resume_template = match &interaction {
+            Some(interaction) => interaction.prepare(round, &said, resume_template)?,
+            None => resume_template.to_string(),
+        };
         let command = render_command(
-            resume_template,
+            &resume_template,
             eval_root,
             &task.dispatch_prompt_path,
             &round_outputs,
@@ -641,7 +725,13 @@ fn run_rounds(
             &round_outputs,
             execution.as_ref().ok(),
         )?;
-        let execution = execution?;
+        let (execution, round_requests) = settle_round(
+            execution,
+            interaction.as_ref(),
+            round,
+            &round_outputs.join(&events_filename),
+        )?;
+        requests = round_requests;
         harness_duration = harness_duration.saturating_add(execution.duration);
         let parsed = parse_round(adapter, &round_outputs, &events_filename, round);
         if execution.outcome == RoundOutcome::TimedOut {

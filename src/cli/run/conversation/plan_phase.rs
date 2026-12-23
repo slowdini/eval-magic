@@ -17,8 +17,7 @@ use crate::core::{
 };
 use crate::sandbox::{is_write_tool, path_arg, resolve_path};
 
-use super::responder::{Consultation, ResponderRuntime};
-use super::turn_plan::{NextTurn, next_from_verdict};
+use super::turn_plan::{Consulting, NextTurn, next_from_verdict};
 
 /// What the runner says to approve a plan. Fixed, so the transition from
 /// planning to implementation is identical in every run and both arms.
@@ -200,31 +199,33 @@ fn apply_edit(content: &mut String, edit: &Value) -> Option<()> {
 /// to approve and the run stops.
 pub(super) fn decide(
     presented: Option<PresentedPlan>,
-    responder: Option<(&ResponderPolicy, &ResponderRuntime<'_>)>,
-    followup: u32,
-    consultation: &Consultation<'_>,
-    previous_reply: Option<&str>,
+    responder: Option<&ResponderPolicy>,
+    consulting: &Consulting<'_>,
 ) -> PlanDecision {
+    let final_message = || consulting.consultation.message.to_string();
     if let Some(presented) = presented {
         return PlanDecision::Approve(presented);
     }
-    let Some((policy, runtime)) = responder else {
+    let Some(policy) = responder else {
         // Nothing else can say the plan is ready, so the round's closing
         // message is it. The dispatch prompt asked the agent for exactly that,
         // which is what makes this a signal rather than a guess.
         return PlanDecision::Approve(PresentedPlan {
-            text: consultation.final_message.to_string(),
+            text: final_message(),
             signal: PlanSignal::FinalMessage,
         });
     };
-    let verdict = runtime.consult(followup, consultation, previous_reply);
-    match next_from_verdict(policy, consultation.prior_replies.len() as u32, verdict) {
+    match next_from_verdict(
+        policy,
+        consulting.synthesized.len() as u32,
+        consulting.verdict(),
+    ) {
         // A planning `done` approves the plan rather than ending the
         // conversation, so its outcome is deliberately not carried onto the
         // record: `plan.signal` names the responder as the approver, and the
         // consultation itself stays on disk under `responder/turn-<n>/`.
         NextTurn::Done { .. } => PlanDecision::Approve(PresentedPlan {
-            text: consultation.final_message.to_string(),
+            text: final_message(),
             signal: PlanSignal::Responder,
         }),
         NextTurn::Stop { reason, responder } => PlanDecision::Stop { reason, responder },
@@ -241,6 +242,7 @@ mod tests {
 
     use serde_json::json;
 
+    use super::super::responder::{Consultation, Moment};
     use super::*;
     use crate::adapters::TranscriptSummary;
     use crate::adapters::descriptor::PlanFileSection;
@@ -536,19 +538,29 @@ mod tests {
         assert!(plan_file_written(&summary, &plan_file(), home, Path::new("/env")).is_none());
     }
 
+    /// A planning round of an eval without a responder.
+    fn planning_round(final_message: &str) -> Consulting<'_> {
+        Consulting {
+            runtime: None,
+            followup: 1,
+            consultation: Consultation {
+                task_prompt: "Add caching.",
+                prior_replies: &[],
+                message: final_message,
+                moment: Moment::PlanningTurn,
+            },
+            synthesized: &[],
+        }
+    }
+
     /// The last rung of the ladder. With no plan file to read and no responder
     /// to ask, the planning round's final message *is* the plan — the dispatch
     /// prompt told the agent to end the turn with it — so the run gets an
     /// inspectable `plan.md` instead of stopping empty-handed.
     #[test]
     fn without_a_plan_file_or_responder_the_final_message_is_the_plan() {
-        let consultation = Consultation {
-            task_prompt: "Add caching.",
-            prior_replies: &[],
-            final_message: "1. Add an LRU.\n2. Test it.\n",
-            planning: true,
-        };
-        let PlanDecision::Approve(approved) = decide(None, None, 1, &consultation, None) else {
+        let round = planning_round("1. Add an LRU.\n2. Test it.\n");
+        let PlanDecision::Approve(approved) = decide(None, None, &round) else {
             panic!("the final message stands in for a plan file the harness never writes");
         };
         assert_eq!(approved.text, "1. Add an LRU.\n2. Test it.\n");
@@ -557,18 +569,12 @@ mod tests {
 
     #[test]
     fn a_presented_plan_is_approved_without_consulting_anyone() {
-        let consultation = Consultation {
-            task_prompt: "Add caching.",
-            prior_replies: &[],
-            final_message: "Here is the plan.",
-            planning: true,
-        };
+        let round = planning_round("Here is the plan.");
         let presented = PresentedPlan {
             text: "1. Fix it\n".into(),
             signal: PlanSignal::PlanFile,
         };
-        let PlanDecision::Approve(approved) = decide(Some(presented), None, 1, &consultation, None)
-        else {
+        let PlanDecision::Approve(approved) = decide(Some(presented), None, &round) else {
             panic!("a presented plan is approved");
         };
         assert_eq!(approved.text, "1. Fix it\n");

@@ -125,6 +125,17 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
              and stop once the plan is presented, with outputs/plan.md as the output"
         );
     }
+    let interactive = r
+        .selected_evals
+        .iter()
+        .filter(|eval| eval.interaction.is_some())
+        .count();
+    if interactive > 0 {
+        println!(
+            "  interactive: {interactive} eval(s) answer the agent's questions and review its \
+             plans inside the session"
+        );
+    }
     if r.selected_evals.len() != r.total_evals {
         let (flag, ids) = match (opts.only, opts.skip) {
             (Some(ids), _) => ("--only", ids),

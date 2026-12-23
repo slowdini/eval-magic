@@ -180,6 +180,10 @@
           "default": false,
           "description": "Start the session in the harness's native plan mode. The agent explores read-only and presents a plan; the runner saves it as outputs/plan.md. `true` (or \"plan_then_act\") then approves the plan in the same session with one fixed message and continues in act mode, where turns or a responder proceed as usual; \"plan_only\" stops there, making the plan the run's whole output. The plan is recognized from the harness's own plan file, else a responder's `done` verdict, else the planning round's final message — the dispatch prompt asks every planning round to close with its complete plan. Requires a harness whose descriptor declares [plan_mode] (`eval-magic harness list` shows plan-mode). See `eval-magic docs conversations`."
         },
+        "interaction": {
+          "$ref": "#/definitions/interaction",
+          "description": "Opt in to questions and plan approvals in the middle of a session, which headless runs otherwise do not offer the agent. Both arms get the same tools and the same answers. `{}` is a valid opt-in: it approves every plan and declines every question the eval's responder, if any, does not answer. Not allowed with plan_mode \"plan_only\". Requires a harness whose descriptor declares [interaction] (`eval-magic harness list` shows interaction). See `eval-magic docs conversations`."
+        },
         "expected_output": {
           "type": "string",
           "minLength": 1,
@@ -302,6 +306,63 @@
           "type": "integer",
           "minimum": 1,
           "description": "Maximum follow-up turns the responder may synthesize; the opening prompt is not one of them. Defaults to 8. Reaching it is recorded as a stopped conversation, not a failure."
+        }
+      }
+    },
+    "interaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answers": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/interactionAnswer" },
+          "description": "Answers to the agent's questions, given out in order: the first question request gets the first answer. A request that no answer is left for, or whose question_matches does not match, goes to the eval's responder when it declares one and is declined otherwise."
+        },
+        "plan": {
+          "type": "object",
+          "required": ["type"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": ["approve", "revise_once", "refuse", "ask_responder"],
+              "description": "What happens to a plan the agent presents. 'approve' (the default) approves it and the agent starts implementing. 'revise_once' sends the first plan back with `feedback` and approves the next one, whether or not it changed. 'refuse' never approves one. 'ask_responder' has the eval's responder approve it or send it back, and requires responder."
+            },
+            "feedback": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What the agent is told when 'revise_once' sends the first plan back. Required for 'revise_once' and not allowed otherwise."
+            }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "type": { "const": "revise_once" } }, "required": ["type"] },
+              "then": { "required": ["feedback"] },
+              "else": { "not": { "required": ["feedback"] } }
+            }
+          ]
+        },
+        "max_replies": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum answers and plan revision requests the agent receives during its sessions, over the whole task. Defaults to 8. Approving or refusing a plan does not count, and neither do follow-ups between rounds, which a responder's max_turns bounds."
+        }
+      }
+    },
+    "interactionAnswer": {
+      "type": "object",
+      "required": ["reply"],
+      "additionalProperties": false,
+      "properties": {
+        "reply": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the user says in answer to the whole question request, which can hold several questions."
+        },
+        "question_matches": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional Rust regex the request's question text must match for this answer to be given. The answer stays next in line when it does not match."
         }
       }
     },

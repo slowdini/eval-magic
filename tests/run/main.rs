@@ -37,6 +37,7 @@ mod git_isolation;
 mod grouping;
 mod guard_policy;
 mod ignore_files;
+mod interaction;
 mod judges;
 mod lifecycle;
 mod multi_skill;

@@ -1,7 +1,8 @@
 //! The decision log: one JSON line per request and one per decision.
 //!
 //! It is the host's only state. Claude Code starts the host again when it exits during a session,
-//! and a resumed round starts another, so what earlier hosts granted has to come from here.
+//! and a resumed round starts another, so what earlier hosts granted has to come from here. The
+//! runner reads the same file after each round, through [`read`].
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -11,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::PermissionHostError;
-use super::policy::{Decision, DecisionReason, History, Outcome, PermissionRequest};
+use super::consult::ResponderNote;
+use super::policy::{
+    Decision, DecisionReason, History, Outcome, PLAN_TOOL, PermissionRequest, users_words,
+};
 use crate::sandbox::install::iso_millis;
 use crate::sandbox::now_ms;
 
@@ -29,6 +33,7 @@ enum Behavior {
 enum LogRecord {
     Request {
         timestamp: String,
+        round: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool_use_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42,6 +47,7 @@ enum LogRecord {
     },
     Decision {
         timestamp: String,
+        round: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool_use_id: Option<String>,
         behavior: Behavior,
@@ -50,7 +56,46 @@ enum LogRecord {
         /// an approval, which carries no text of the host's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
+        /// How the responder came to the decision. Absent when it was not asked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        responder: Option<ResponderNote>,
     },
+}
+
+/// One request the host received, with its decision if it got that far.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Exchange {
+    pub(crate) round: u32,
+    pub(crate) tool_use_id: Option<String>,
+    pub(crate) tool: Option<String>,
+    /// Kept for questions and plans only.
+    pub(crate) input: Option<Value>,
+    pub(crate) decision: Option<LoggedDecision>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LoggedDecision {
+    pub(crate) reason: DecisionReason,
+    /// What the agent was told. Absent for an approval.
+    pub(crate) message: Option<String>,
+    pub(crate) responder: Option<ResponderNote>,
+}
+
+impl Exchange {
+    /// The plan that was presented, if this was one.
+    pub(crate) fn plan(&self) -> Option<&str> {
+        if self.tool.as_deref() != Some(PLAN_TOOL) {
+            return None;
+        }
+        self.input.as_ref()?.get("plan")?.as_str()
+    }
+}
+
+impl LoggedDecision {
+    /// What the user said to the agent: an answer or the feedback on a plan.
+    pub(crate) fn users_words(&self) -> Option<&str> {
+        users_words(self.reason, self.message.as_deref())
+    }
 }
 
 /// An open log and what the decisions in it used up.
@@ -75,11 +120,10 @@ impl DecisionLog {
             .append(true)
             .open(path)
             .map_err(failed)?;
-        let contents = fs::read_to_string(path).map_err(failed)?;
         Ok(Self {
             path: path.to_path_buf(),
             file,
-            history: replay(path, &contents)?,
+            history: replay(&read(path)?),
         })
     }
 
@@ -89,6 +133,7 @@ impl DecisionLog {
 
     pub(super) fn record_request(
         &mut self,
+        round: u32,
         request: &PermissionRequest,
     ) -> Result<(), PermissionHostError> {
         let mut input_keys: Vec<String> = request
@@ -99,6 +144,7 @@ impl DecisionLog {
         input_keys.sort();
         self.append(&LogRecord::Request {
             timestamp: iso_millis(now_ms()),
+            round,
             tool_use_id: request.tool_use_id.clone(),
             tool: request.tool.clone(),
             input_keys,
@@ -108,6 +154,7 @@ impl DecisionLog {
 
     pub(super) fn record_decision(
         &mut self,
+        round: u32,
         request: &PermissionRequest,
         decision: &Decision,
     ) -> Result<(), PermissionHostError> {
@@ -118,13 +165,20 @@ impl DecisionLog {
         };
         self.append(&LogRecord::Decision {
             timestamp: iso_millis(now_ms()),
+            round,
             tool_use_id: request.tool_use_id.clone(),
             behavior,
             reason: decision.reason,
-            message,
+            message: message.clone(),
+            responder: decision.responder.clone(),
         })?;
-        self.history
-            .record(request.tool_use_id.as_deref(), decision.reason);
+        self.history.record(
+            round,
+            request.tool_use_id.as_deref(),
+            decision.reason,
+            message.as_deref(),
+            decision.responder.is_some(),
+        );
         Ok(())
     }
 
@@ -142,31 +196,86 @@ impl DecisionLog {
     }
 }
 
-/// Rebuild what the logged decisions used up.
-fn replay(path: &Path, contents: &str) -> Result<History, PermissionHostError> {
+/// Every request in the log at `path`, in order. The host answers one at a time, so a decision
+/// belongs to the request before it.
+pub(crate) fn read(path: &Path) -> Result<Vec<Exchange>, PermissionHostError> {
+    let contents = fs::read_to_string(path).map_err(|source| PermissionHostError::Log {
+        path: path.to_path_buf(),
+        source,
+    })?;
     if !contents.is_empty() && !contents.ends_with('\n') {
         return Err(PermissionHostError::IncompleteLog {
             path: path.to_path_buf(),
         });
     }
-    let mut history = History::default();
+    let mut exchanges: Vec<Exchange> = Vec::new();
     for (index, line) in contents.lines().enumerate() {
+        let line_number = index + 1;
         let record =
             serde_json::from_str(line).map_err(|source| PermissionHostError::CorruptLog {
                 path: path.to_path_buf(),
-                line: index + 1,
+                line: line_number,
                 source,
             })?;
-        if let LogRecord::Decision {
-            tool_use_id,
-            reason,
-            ..
-        } = record
-        {
-            history.record(tool_use_id.as_deref(), reason);
+        match record {
+            LogRecord::Request {
+                round,
+                tool_use_id,
+                tool,
+                input,
+                ..
+            } => exchanges.push(Exchange {
+                round,
+                tool_use_id,
+                tool,
+                input,
+                decision: None,
+            }),
+            LogRecord::Decision {
+                round,
+                tool_use_id,
+                reason,
+                message,
+                responder,
+                ..
+            } => {
+                let request = exchanges
+                    .last_mut()
+                    .filter(|request| {
+                        request.decision.is_none()
+                            && request.round == round
+                            && request.tool_use_id == tool_use_id
+                    })
+                    .ok_or(PermissionHostError::UnmatchedDecision {
+                        path: path.to_path_buf(),
+                        line: line_number,
+                    })?;
+                request.decision = Some(LoggedDecision {
+                    reason,
+                    message,
+                    responder,
+                });
+            }
         }
     }
-    Ok(history)
+    Ok(exchanges)
+}
+
+/// Rebuild what the logged decisions used up.
+fn replay(exchanges: &[Exchange]) -> History {
+    let mut history = History::default();
+    for exchange in exchanges {
+        if let Some(decision) = &exchange.decision {
+            history.record(
+                exchange.round,
+                exchange.tool_use_id.as_deref(),
+                decision.reason,
+                decision.message.as_deref(),
+                decision.responder.is_some(),
+            );
+        }
+    }
+    history
 }
 
 #[cfg(test)]
@@ -174,14 +283,18 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::super::policy::{HostPolicy, decide};
+    use super::super::policy::{HostPolicy, Step, decide};
     use super::*;
+    use crate::core::ResponderStopCause;
 
     fn revise_once() -> HostPolicy {
         serde_json::from_value(json!({
-            "answers": [{"reply": "French."}, {"reply": "Formal."}],
-            "plan": {"type": "revise_once", "feedback": "Add a second line."},
-            "max_replies": 8
+            "interaction": {
+                "answers": [{"reply": "French."}, {"reply": "Formal."}],
+                "plan": {"type": "revise_once", "feedback": "Add a second line."}
+            },
+            "act_mode": "bypassPermissions",
+            "round": 1
         }))
         .unwrap()
     }
@@ -206,9 +319,11 @@ mod tests {
 
     /// Log and decide one request the way the host does.
     fn handle(log: &mut DecisionLog, request: &PermissionRequest) -> DecisionReason {
-        log.record_request(request).unwrap();
-        let decision = decide(&revise_once(), &log.history, request);
-        log.record_decision(request, &decision).unwrap();
+        log.record_request(1, request).unwrap();
+        let Step::Decided(decision) = decide(&revise_once(), &log.history, request) else {
+            panic!("this policy has no responder");
+        };
+        log.record_decision(1, request, &decision).unwrap();
         decision.reason
     }
 
@@ -238,17 +353,17 @@ mod tests {
         assert_eq!(
             lines(&path),
             [
-                json!({"event": "request", "tool_use_id": "q1", "tool": "AskUserQuestion",
+                json!({"event": "request", "round": 1, "tool_use_id": "q1", "tool": "AskUserQuestion",
                     "input_keys": ["questions"], "input": {"questions": [{"question": "Which one?"}]}}),
-                json!({"event": "decision", "tool_use_id": "q1", "behavior": "allow",
+                json!({"event": "decision", "round": 1, "tool_use_id": "q1", "behavior": "allow",
                     "reason": "scripted_answer", "message": "French."}),
-                json!({"event": "request", "tool_use_id": "p1", "tool": "ExitPlanMode",
+                json!({"event": "request", "round": 1, "tool_use_id": "p1", "tool": "ExitPlanMode",
                     "input_keys": ["plan"], "input": {"plan": "1. Write hello.py"}}),
-                json!({"event": "decision", "tool_use_id": "p1", "behavior": "deny",
+                json!({"event": "decision", "round": 1, "tool_use_id": "p1", "behavior": "deny",
                     "reason": "plan_revision_requested", "message": "The user has not approved this plan and asked for a revision: Add a second line."}),
-                json!({"event": "request", "tool_use_id": "p2", "tool": "ExitPlanMode",
+                json!({"event": "request", "round": 1, "tool_use_id": "p2", "tool": "ExitPlanMode",
                     "input_keys": ["plan"], "input": {"plan": "1. Write hello.py"}}),
-                json!({"event": "decision", "tool_use_id": "p2", "behavior": "allow",
+                json!({"event": "decision", "round": 1, "tool_use_id": "p2", "behavior": "allow",
                     "reason": "plan_approved"}),
             ]
         );
@@ -270,7 +385,7 @@ mod tests {
 
         assert_eq!(
             lines(&path)[0],
-            json!({"event": "request", "tool_use_id": "w1", "tool": "Write",
+            json!({"event": "request", "round": 1, "tool_use_id": "w1", "tool": "Write",
                 "input_keys": ["content", "file_path"]})
         );
         assert!(!fs::read_to_string(&path).unwrap().contains("secret"));
@@ -286,8 +401,8 @@ mod tests {
         assert_eq!(
             lines(&path),
             [
-                json!({"event": "request", "input_keys": []}),
-                json!({"event": "decision", "behavior": "deny", "reason": "malformed_request",
+                json!({"event": "request", "round": 1, "input_keys": []}),
+                json!({"event": "decision", "round": 1, "behavior": "deny", "reason": "malformed_request",
                     "message": "The user denied permission for this tool call."}),
             ]
         );
@@ -331,7 +446,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("decisions.jsonl");
         let mut first = DecisionLog::open(&path).unwrap();
-        first.record_request(&plan("p1")).unwrap();
+        first.record_request(1, &plan("p1")).unwrap();
         drop(first);
 
         let mut second = DecisionLog::open(&path).unwrap();
@@ -353,6 +468,10 @@ mod tests {
             (format!("{intact}not json\n"), "decisions.jsonl:3"),
             (
                 format!("{intact}{{\"event\":\"other\"}}\n"),
+                "decisions.jsonl:3",
+            ),
+            (
+                format!("{intact}{}\n", intact.lines().last().unwrap()),
                 "decisions.jsonl:3",
             ),
             (intact.trim_end().to_string(), "incomplete"),
@@ -378,5 +497,64 @@ mod tests {
 
         let error = DecisionLog::open(&path).unwrap_err().to_string();
         assert!(error.contains(&path.display().to_string()), "{error}");
+    }
+
+    /// What the responder said has to survive a restart too: the next consultation shows it, and a
+    /// responder that failed is not asked again.
+    #[test]
+    fn a_consultation_reads_back_as_it_was_logged() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("decisions.jsonl");
+        let mut log = DecisionLog::open(&path).unwrap();
+        let note = |capture: &str, cause| ResponderNote {
+            capture: capture.into(),
+            cause,
+            rationale: Some("because".into()),
+        };
+        let decisions = [
+            Decision {
+                reason: DecisionReason::ResponderAnswer,
+                outcome: Outcome::Answer("French.".into()),
+                responder: Some(note("turn-2-request-1", None)),
+            },
+            Decision {
+                reason: DecisionReason::ResponderCannotAnswer,
+                outcome: Outcome::Deny("Declined.".into()),
+                responder: Some(note("turn-2-request-2", Some(ResponderStopCause::Declined))),
+            },
+        ];
+        for (id, decision) in ["q1", "q2"].iter().zip(&decisions) {
+            log.record_request(2, &question(id)).unwrap();
+            log.record_decision(2, &question(id), decision).unwrap();
+        }
+
+        let exchanges = read(&path).unwrap();
+        assert_eq!(
+            exchanges
+                .iter()
+                .map(|exchange| (exchange.round, exchange.decision.as_ref().unwrap()))
+                .map(|(round, decision)| (round, decision.reason, decision.responder.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (2, decisions[0].reason, decisions[0].responder.clone()),
+                (2, decisions[1].reason, decisions[1].responder.clone()),
+            ]
+        );
+        assert_eq!(
+            exchanges[0].input,
+            Some(json!({"questions": [{"question": "Which one?"}]}))
+        );
+
+        let reopened = DecisionLog::open(&path).unwrap();
+        assert_eq!(reopened.history().replies, [(2, "French.".to_string())]);
+        assert_eq!(reopened.history().consultations, 2);
+        assert_eq!(
+            decide(&revise_once(), reopened.history(), &question("q3")),
+            Step::Decided(Decision {
+                reason: DecisionReason::ResponderCannotAnswer,
+                outcome: Outcome::Deny("The user declined to answer this question.".into()),
+                responder: None,
+            })
+        );
     }
 }

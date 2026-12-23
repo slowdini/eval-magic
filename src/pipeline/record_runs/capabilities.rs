@@ -105,6 +105,9 @@ fn compare_roster(
         }
     };
     compare("EnterPlanMode", expected.enter_plan_mode_offered);
+    for tool in &expected.offered_tools {
+        compare(tool, true);
+    }
     for tool in &expected.excluded_tools {
         compare(tool, false);
     }

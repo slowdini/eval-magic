@@ -128,7 +128,9 @@ combine LLM judgment with runner-owned command checks, transcript checks, and fi
 Multi-turn evals resume one native harness session so follow-up answers remain part of the same
 conversation, whether the turns are scripted or derived by a responder. An eval can start in the
 harness's native plan mode — implementing the plan once approved, or stopping with the plan as its
-output — or be handed a plan written beforehand to carry out (`eval-magic docs conversations`).
+output — or be handed a plan written beforehand to carry out. On Claude Code, an eval can also
+answer the agent's questions and review its plans inside the session
+(`eval-magic docs conversations`).
 
 Most harness features are declared in TOML descriptors. See the current registry and resolved data
 instead of relying on a static compatibility table:

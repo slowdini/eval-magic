@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use crate::core::path_globs::compile_path_globs;
 use crate::core::{
-    Assertion, DeliverWhen, Eval, EvalsConfig, MustFollow, MustPrecede, MutationChange,
-    SkillTrigger, TranscriptExpectation,
+    Assertion, DeliverWhen, Eval, EvalsConfig, InteractionPolicy, MustFollow, MustPrecede,
+    MutationChange, SkillTrigger, TranscriptExpectation,
 };
 use crate::sandbox::command_policy::validate_policy_syntax;
 use crate::sandbox::guard_profiles::has_profile;
@@ -100,6 +100,13 @@ pub fn validate_evals_config(config: &Value, source: &str) -> Result<EvalsConfig
                     ),
                 });
             }
+        }
+
+        if let Some(Err(problem)) = ev.interaction.as_ref().map(InteractionPolicy::validate) {
+            return Err(ValidationError::InvalidConfig {
+                path: source.to_string(),
+                message: format!("eval '{}', interaction: {problem}", ev.id),
+            });
         }
 
         // Everything the agent can see in its environment from the start: the committed
@@ -541,12 +548,14 @@ fn validate_turn_source_declarations(config: &Value, source: &str) -> Result<(),
     Ok(())
 }
 
-/// Reject the three ways an eval's plan declarations can be self-contradictory:
+/// Reject the ways an eval's plan declarations can be self-contradictory:
 /// a `plan_mode` the schema does not recognize, a `plan_source` beside a
-/// `plan_mode` (a run either writes its own plan or is handed one), and a
+/// `plan_mode` (a run either writes its own plan or is handed one), a
 /// plan-only eval that also scripts follow-up turns — that session ends the
 /// moment the plan is presented, so every scripted turn would be dropped
-/// without a word. Each is reported by name rather than left to the schema.
+/// without a word — or that opts in to `interaction`, and an `interaction` whose
+/// plans go to a responder the eval does not have. Each is reported by name
+/// rather than left to the schema.
 fn validate_plan_declarations(config: &Value, source: &str) -> Result<(), ValidationError> {
     let evals = config.get("evals").and_then(Value::as_array);
     for (index, eval) in evals.into_iter().flatten().enumerate() {
@@ -590,6 +599,26 @@ fn validate_plan_declarations(config: &Value, source: &str) -> Result<(), Valida
                 "eval '{}': declares both 'plan_mode: plan_only' and 'turns'; a plan-only run \
                  ends once the plan is presented, so no scripted turn could be delivered. Use \
                  'plan_mode: true' to implement the plan, or drop the turns",
+                id()
+            )));
+        }
+        let Some(interaction) = eval.get("interaction") else {
+            continue;
+        };
+        if plan_only {
+            return Err(invalid(format!(
+                "eval '{}': declares both 'plan_mode: plan_only' and 'interaction'; approving a \
+                 plan during the session starts its implementation, which a plan-only run never \
+                 reaches. Use 'plan_mode: true', or drop the interaction",
+                id()
+            )));
+        }
+        if interaction.pointer("/plan/type").and_then(Value::as_str) == Some("ask_responder")
+            && eval.get("responder").is_none()
+        {
+            return Err(invalid(format!(
+                "eval '{}': interaction.plan is 'ask_responder' but the eval declares no \
+                 'responder' to review the plan",
                 id()
             )));
         }

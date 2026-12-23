@@ -13,10 +13,12 @@ use serde::{Deserialize, Serialize};
 // Preserve the established `core::types::*` artifact API while focused
 // implementations live in sibling modules.
 mod command_check;
+mod interaction;
 mod planning_check;
 pub use super::grading::*;
 pub use super::timing::{TimingRecord, TimingSource};
 pub use command_check::{AssertionCommandCheck, ResultTree};
+pub use interaction::{InteractionAnswer, InteractionPolicy, PlanPolicy};
 pub use planning_check::{
     AssertionPlanningCheck, PlanningRoute, RequestSource, RequestWhen, RouteRequirements,
 };
@@ -405,6 +407,11 @@ pub struct Eval {
     /// uncommitted. Per eval only; it is never injected from the config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starting_state: Option<StartingState>,
+    /// Lets the agent ask questions and present plans mid-session, and decides who answers.
+    /// Appended last so an eval that declares none serializes exactly as it did before the field
+    /// existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction: Option<InteractionPolicy>,
 }
 
 /// The git state an eval's environments start in, applied after the baseline commit and any
@@ -1124,8 +1131,10 @@ pub struct ConversationRecord {
 pub struct PlanRecord {
     /// The plan-phase round whose output was taken as the plan.
     pub presented_in_round: u32,
-    /// The round the runner's fixed approval opened in act mode. Absent on a
-    /// plan-only run, which presents its plan and stops without one.
+    /// The first round that worked in act mode: the one the runner's fixed
+    /// approval opened, or the presenting round itself when the plan was
+    /// approved inside the session. Absent on a plan-only run, which presents
+    /// its plan and stops without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_in_round: Option<u32>,
     pub signal: PlanSignal,
@@ -1148,6 +1157,9 @@ pub enum PlanSignal {
     /// Neither of the above was available, so the planning round's final
     /// message was taken as the plan.
     FinalMessage,
+    /// The agent presented the plan inside its session and an `interaction`
+    /// policy approved it there, so no runner message opened the act phase.
+    ExitPlanMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1180,6 +1192,9 @@ pub enum ConversationStopReason {
     /// the planning round's final message became the last plan signal: a
     /// planning phase now always has a plan to record, so nothing produces this.
     PlanNotPresented,
+    /// An interactive plan-mode session ended its planning phase with a plan the
+    /// eval's `interaction` policy did not approve.
+    PlanNotApproved,
 }
 
 /// One globally ordered event across every delivered conversation round.

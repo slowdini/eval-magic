@@ -18,7 +18,8 @@ use crate::adapters::{CliManifestContext, adapter_for};
 use crate::core::fs::artifact_path;
 use crate::core::{
     AvailableSkill, BootstrapScope, CodebaseRecord, ConditionSkill, Eval, GuardPolicyConfig,
-    Harness, POSIX_TOOLING_REQUIREMENT, PlanMode, ResponderPolicy, ScriptedTurn, SkillSource,
+    Harness, InteractionPolicy, POSIX_TOOLING_REQUIREMENT, PlanMode, ResponderPolicy, ScriptedTurn,
+    SkillSource,
 };
 
 use super::RunError;
@@ -89,6 +90,10 @@ pub struct DispatchTask {
     /// outside the iteration and leaves its prompt, verdict and harness logs here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub responder_dir: Option<String>,
+    /// Who answers the agent inside its session, when the eval declares it. The
+    /// presence of this field is what starts a permission host for each round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction: Option<InteractionPolicy>,
     /// Fully expanded command policy used by the live guard and post-run audit.
     #[serde(default)]
     pub guard_policy: GuardPolicyConfig,
@@ -160,6 +165,8 @@ pub struct DispatchTaskOpts<'a> {
     pub skill_source: Option<&'a SkillSource>,
     /// The responder policy this eval declares, if any.
     pub responder: Option<&'a ResponderPolicy>,
+    /// The eval's `interaction` declaration, if any.
+    pub interaction: Option<&'a InteractionPolicy>,
     /// Omit the eval framing, overlay list and staged identifier (`run --neutral-prompt`).
     pub neutral_prompt: bool,
 }
@@ -253,7 +260,11 @@ pub fn build_dispatch_task(opts: &DispatchTaskOpts) -> Result<DispatchTask, RunE
     // A planning round cannot write, so the act-mode licence and the scratch
     // guidance would both be false there; the plan-mode block replaces them.
     if opts.plan_mode.starts_in_plan_mode() {
-        super::plan_prompt::push_instructions(&mut task_lines, opts.plan_mode);
+        super::plan_prompt::push_instructions(
+            &mut task_lines,
+            opts.plan_mode,
+            opts.interaction.is_some(),
+        );
     } else {
         task_lines.push(
             "- Work normally on the task: you may edit existing files and create new files inside the task environment."
@@ -314,6 +325,7 @@ pub fn build_dispatch_task(opts: &DispatchTaskOpts) -> Result<DispatchTask, RunE
         responder_dir: opts
             .responder
             .map(|_| artifact_path(&cond_dir.join("responder"))),
+        interaction: opts.interaction.cloned(),
         guard_policy: GuardPolicyConfig::default(),
         plan_mode: opts.plan_mode,
         plan_source: opts.plan_source.map(str::to_string),
@@ -554,6 +566,7 @@ mod tests {
                 baseline_check: None,
                 setup: None,
                 starting_state: None,
+                interaction: None,
             })
             .collect()
     }

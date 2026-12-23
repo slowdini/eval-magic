@@ -213,3 +213,64 @@ fn launch_differences_use_observed_round_facts() {
         "Finished"
     );
 }
+
+/// An interactive round is compared with the interactive launch, whose roster and MCP server would
+/// both be surprises on any other.
+#[test]
+fn an_interactive_task_is_compared_with_the_interactive_launch() {
+    let root = TempDir::new().unwrap();
+    let iter = dirs(&root);
+    let paths = write_iteration(
+        &iter,
+        &[FixtureTask {
+            eval_id: "feature",
+            condition: "with_skill",
+        }],
+    );
+    let dispatch_path = iter.join("dispatch.json");
+    let mut dispatch: Value = serde_json::from_slice(&fs::read(&dispatch_path).unwrap()).unwrap();
+    let info = harness_info()
+        .find(|info| info.label == "claude-code")
+        .unwrap();
+    dispatch["capture_capabilities"] = json!(CaptureCapabilities::resolve(&info));
+    let mut ingest = |interaction: Option<Value>, tools: Value| {
+        dispatch["tasks"][0]["interaction"] = json!(interaction);
+        fs::write(&dispatch_path, dispatch.to_string()).unwrap();
+        let init = json!({
+            "type": "system", "subtype": "init", "session_id": "session",
+            "permissionMode": "bypassPermissions", "tools": tools, "skills": [], "plugins": [],
+            "mcp_servers": [{"name": "eval-magic", "status": "connected", "source": "dynamic"}]
+        });
+        let result = json!({
+            "type": "result", "subtype": "success", "result": "Done.", "session_id": "session"
+        });
+        write_transcript_file(
+            &paths[0].outputs_dir,
+            "claude-events.jsonl",
+            format!("{init}\n{result}\n"),
+        );
+        record_runs(&iter, 1, Harness::resolve("claude-code").unwrap(), true).unwrap()
+    };
+    let with_host = json!(["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "Read"]);
+
+    let expected = ingest(Some(json!({})), with_host.clone());
+    assert!(expected.warnings.is_empty(), "{:?}", expected.warnings);
+    assert_eq!(expected.mcp_server_warning(), None);
+
+    let missing = ingest(Some(json!({})), json!(["EnterPlanMode", "ExitPlanMode"]));
+    assert_eq!(
+        missing.warnings,
+        [
+            "feature/with_skill round 1 initial: AskUserQuestion expected offered, observed \
+          missing (init line 1)"
+        ]
+    );
+
+    let one_shot = ingest(None, with_host);
+    assert!(
+        one_shot.warnings[0].contains("EnterPlanMode expected absent"),
+        "{:?}",
+        one_shot.warnings
+    );
+    assert!(one_shot.mcp_server_warning().is_some());
+}

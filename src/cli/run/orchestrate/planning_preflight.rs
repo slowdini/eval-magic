@@ -17,10 +17,17 @@ pub(super) struct PreparedCapture {
     pub frozen: Value,
     pub capabilities: CaptureCapabilities,
     selector_gaps: BTreeSet<ObservationKind>,
+    /// Why this launch cannot run interactive evals. `None` when it can.
+    pub interaction_gap: Option<String>,
 }
 
 impl PreparedCapture {
-    pub(super) fn resolve(ctx: &RunContext, opts: &RunOptions<'_>) -> Result<Self, RunError> {
+    /// `interactive` is whether a selected eval has an `interaction` setting.
+    pub(super) fn resolve(
+        ctx: &RunContext,
+        opts: &RunOptions<'_>,
+        interactive: bool,
+    ) -> Result<Self, RunError> {
         let info = harness_info()
             .find(|info| info.label == ctx.harness.name())
             .expect("the selected harness is registered");
@@ -30,7 +37,10 @@ impl PreparedCapture {
         }
         let mut effective: HarnessDescriptor = serde_json::from_value(frozen.clone())?;
         effective.dispatch.env.clone_from(&opts.agent_env);
-        let capabilities = CaptureCapabilities::resolve_effective(&info, &effective);
+        let mut capabilities = CaptureCapabilities::resolve_effective(&info, &effective);
+        if !interactive {
+            capabilities = capabilities.without_interactive();
+        }
         let selector_gaps = effective
             .transcript
             .iter()
@@ -40,6 +50,7 @@ impl PreparedCapture {
             frozen,
             capabilities,
             selector_gaps,
+            interaction_gap: effective.interaction_support().err(),
         })
     }
 }
@@ -54,6 +65,10 @@ pub(super) fn planning_preflight(
         let may_resume = eval.plan_mode.implements_the_plan()
             || eval.responder.is_some()
             || eval.turns.as_ref().is_some_and(|turns| !turns.is_empty());
+        let launches = capture
+            .capabilities
+            .for_task(eval.interaction.is_some())
+            .expect("an interactive eval is refused where no host can answer it");
         for assertion in eval.assertions.iter().flatten() {
             let Assertion::PlanningCheck(check) = assertion else {
                 continue;
@@ -64,7 +79,7 @@ pub(super) fn planning_preflight(
             let mut issues = Vec::new();
             for resumed in std::iter::once(false).chain(may_resume.then_some(true)) {
                 let phase = if resumed { "resume" } else { "initial" };
-                let launch = capture.capabilities.for_phase(resumed);
+                let launch = launches.for_phase(resumed);
                 for route in &check.any_of {
                     let required = route.requirements();
                     use ObservationKind::{ProjectChange, Reply, TurnEnd};

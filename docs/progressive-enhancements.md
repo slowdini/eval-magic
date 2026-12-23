@@ -274,14 +274,16 @@ when the harness declares one, else `[dispatch].exec_template`. Every harness th
 template gets it for free, and none can be "missing" it.
 
 That portability is not a happy accident, it is forced. A dispatch runs headless with stdin
-detached, so a harness-native question tool has no channel to be answered on; the runner can only
-send free text as the next user turn. Text is therefore the only mechanism that fits, and it is the
-one every transcript parser already normalizes into `final_text`.
+detached, so the runner can only send free text as the next user turn. Text is the one mechanism
+every harness has, and every transcript parser already normalizes it into `final_text`. Answering a
+harness-native question tool takes a channel into the running session, which is an enhancement of
+its own (see "Answers inside a session").
 
 Each consultation runs without guard arguments. Its `<eval-root>` is a temporary directory under
 `<workspace>/.responders/<scope>/` holding only `prompt.txt`. Like a judge, the responder writes
 `verdict.json` beside its prompt. The runner copies that verdict back to the run's
-`responder/turn-N/` directory, where `<outputs_dir>` captures the harness logs.
+`responder/turn-N/` directory, or `responder/turn-N-request-K/` for a consultation inside a session,
+where `<outputs_dir>` captures the harness logs.
 
 *Fallback:* none. `run` rejects selected multi-turn evals — scripted or responder-driven — when the
 harness omits this capability; silently starting a fresh session would make the answer meaningless.
@@ -528,6 +530,31 @@ slot with no table to fill it.
 *Capability:* `plan-mode` in `harness list`. Antigravity, Claude Code, and OpenCode declare it;
 Codex `exec` has no plan-mode flag and Cline cannot resume a session, so neither does.
 
+### Answers inside a session
+
+*Why harness-specific:* the tools an agent asks questions and presents plans with are the harness's
+own, and so is the protocol that answers them while a session runs.
+
+*What it unlocks:* evals that declare `interaction`: scripted answers to questions, a policy for
+presented plans, and a responder that is consulted in the middle of a turn. A plan approved this way
+continues in act mode in the same round, and `conversation.json` records the signal
+`exit_plan_mode`.
+
+*Fallback:* none. `run` rejects an interactive eval when the harness has no `[interaction]` table or
+its templates cannot carry the arguments. Every other eval's commands are the same with or without
+the table.
+
+*Descriptor fields:* the `[interaction]` table. `host` names the capability, and `launch_args` fills
+the `{interaction_args}` slot of the first-round template and `conversation.resume_exec_template`.
+`<interaction_config>` in `launch_args` is the configuration generated for the round. The mode an
+approved plan continues in comes from `[plan_mode].act_args`. Validation rejects a slot without a
+table. A table without a slot loads, because an overlay can replace a template, and is reported when
+an interactive eval is run.
+
+*Capability:* `claude-permission-tool` (`src/adapters/claude_code/permission_host.rs`), the only
+host. `harness list` shows `interaction`. Each round of an interactive eval has to account for every
+request the agent made, or the task fails: an unanswered question does not show in the exit code.
+
 ### Dispatch commands
 
 *Why harness-specific:* the command line the runner spawns is the harness's CLI.
@@ -541,7 +568,8 @@ surfaces before a workspace is built.
 *Descriptor fields:* the `[dispatch]` table — `env`, `exec_template`, `judge_exec_template`,
 `responder_exec_template`, `next_steps_template`, `manifest_template`, `guard_args`, `model_note`.
 Templates carry `{model_arg}`/`{guard_args}` slots the renderer fills for eval-agent dispatches,
-plus `{mode_args}` when a `[plan_mode]` table backs it. A judge or responder dispatch runs its own
+plus `{mode_args}` when a `[plan_mode]` table backs it and `{interaction_args}` when an
+`[interaction]` table does. A judge or responder dispatch runs its own
 role template when the descriptor declares one and `exec_template` otherwise, always with
 `guard_args` deliberately empty, because judges and responders run outside every guarded task env.
 A judge's `<eval-root>` is its own working directory, made for that one task: copies of the task's

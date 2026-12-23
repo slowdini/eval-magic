@@ -202,34 +202,23 @@ assumed away (see "Permission denials" below).
 ## Permission host
 
 `eval-magic permission-host --policy <FILE> --log <FILE>` is a hidden MCP server that answers the
-questions and plan approvals a headless session cannot. No dispatch starts it. To use it, launch
-`claude -p` with an `--mcp-config` that names it and point the permission prompt at its one tool:
+questions and plan approvals a headless session cannot. Each round of an eval that declares
+`interaction` starts one, through the descriptor's `[interaction].launch_args`. No other command
+carries those arguments. The eval side is `docs/guides/conversations.md` → "Questions and plan
+approvals inside a session".
 
-```bash
-claude -p "<PROMPT>" --permission-mode plan \
-  --mcp-config mcp.json --strict-mcp-config \
-  --permission-prompt-tool mcp__host__decide
-```
+The runner (`src/cli/run/conversation/interaction.rs`) writes these files in the run's directory in
+the iteration, outside the agent's environment, and starts over when a task is retried:
 
-```json
-{"mcpServers": {"host": {"command": "eval-magic",
-  "args": ["permission-host", "--policy", "policy.json", "--log", "decisions.jsonl"]}}}
-```
-
-The policy decides everything before the session starts. Only `question_matches` is optional, and
-`plan.type` is `approve`, `revise_once` or `refuse`:
-
-```json
-{
-  "answers": [{"reply": "French please.", "question_matches": "(?i)language|french"}],
-  "plan": {"type": "revise_once", "feedback": "Also print a second line."},
-  "max_replies": 8
-}
-```
+| File | Content |
+|---|---|
+| `interaction/decisions.jsonl` | One log for all rounds. |
+| `interaction/turn-<n>/policy.json` | The eval's `interaction`, the act mode, the round number and, when the eval has a responder, what consulting it takes (`HostPolicy`). |
+| `interaction/turn-<n>/mcp.json` | The server entry: this `eval-magic` binary with `--policy` and `--log`, and a `timeout`. |
 
 - **Answers go out in order**, one per `AskUserQuestion` request even when it holds several
-  questions. `question_matches` runs against all of their text. A mismatch declines the question and
-  keeps the answer for a later one.
+  questions. `question_matches` runs against all of their text. A mismatch keeps the answer for a
+  later question.
 - **`max_replies` counts answers and revision requests**, not approvals or refusals. When it blocks
   a revision, the plan is refused: `revise_once` never approves a plan it has not sent back.
 - **`revise_once` does not check that the plan changed.** It approves the next plan presented, so
@@ -237,20 +226,59 @@ The policy decides everything before the session starts. Only `question_matches`
 - **Every other tool is denied**, as is a request with no `tool_use_id`, no question or plan text,
   or an ID that already has a decision.
 
+### Responder
+
+The host consults the eval's responder itself (`conversation/host_responder.rs`), with the prompt,
+checks and time limit of a consultation between rounds. It handles one request at a time. The host
+runs in the harness's process group and stops its own children on SIGTERM, so a `dispatch` timeout
+reaches the responder too.
+
+The host inherits the environment of the session that started it, including the `CLAUDE*` variables
+Claude Code sets for its children. The consultation unsets the ones the runner did not have, so that
+it does not depend on whether it happens inside a session.
+
 ### Decision log
 
-Each request appends a `request` line and then a `decision` line, joined by `tool_use_id`. The
-decision has the `behavior`, a `reason` (`DecisionReason` in `permission_host/policy.rs`) and the
-text the agent received. A request keeps its whole `input` for questions and plans only; other tools
-keep just their input keys, as the guard's denial log does.
+Each request appends a `request` line and then a `decision` line, joined by `tool_use_id`, both with
+the round. The decision has the `behavior`, a `reason` (`DecisionReason` in
+`permission_host/policy.rs`), the text the agent received and, after a consultation, its capture
+directory. A request keeps its whole `input` for questions and plans only; other tools keep just
+their input keys, as the guard's denial log does.
 
 The log is the host's only state. `claude` starts the host again when it exits mid-session, so the
 host rebuilds its counts from the log, and a restart cannot reuse an answer or ask for a second
 revision. The decision is written before the reply. If the log cannot be written or read back, the
 host exits nonzero without replying.
 
-**A session whose host died still ends in `success`** with an empty `permission_denials`. The only
-trace is a `request` line with no `decision`, or no line at all.
+### Round check
+
+**A session whose host failed still ends in `success`** with exit 0 and an empty
+`permission_denials`, so `permission_host/audit.rs` compares each finished round's transcript with
+the log. What `claude` 2.1.354 does in each case:
+
+| Failure | Trace |
+|---|---|
+| The host cannot start | `init` lists the server as `failed`, and `claude` exits 1 at the first question or plan. |
+| The host dies during a request | Tool result `<tool_use_error>Error calling tool (AskUserQuestion): Connection closed`. |
+| The host hangs | The same prefix with `timed out after <N>s` or `sent no response or progress for <N>s`, once the server entry's `timeout` has passed. |
+
+The `timeout` is 30 s for scripted decisions and 335 s when the responder can be asked, which is its
+300 s limit plus time to stop it. `claude` sends the questions of one message at once, so a second
+one waits while its time already runs. Consultations that together take longer than the timeout fail
+the round.
+
+A call without a decision is not always a failure. `claude` rejects some calls before they reach the
+host, and the audit accepts the ones observed: invalid input (`InputValidationError`), `You are not
+in plan mode`, `The user was not shown your plan`, and any call listed in `permission_denials`,
+which is where a `PreToolUse` hook's denial ends up. Any other call without a decision fails the
+round.
+
+### Tool roster
+
+With `--permission-prompt-tool`, `init` offers three more tools: `AskUserQuestion`, `EnterPlanMode`
+and `ExitPlanMode`. The host's own tool is not listed. `capture_capabilities` in `dispatch.json`
+records this launch as the profile `claude-permission-host`, on initial and resumed rounds, and
+`ingest` reports a roster that differs.
 
 ### Protocol
 
@@ -260,13 +288,20 @@ captured requests are `tests/fixtures/claude-code/permission-host-2.1.354.jsonl`
 - The transport is newline-delimited JSON-RPC 2.0 over stdio. `claude` sends `server/discover`
   first, from a newer MCP revision, and falls back to `initialize` (protocol `2025-11-25`) on the
   host's `-32601`. After a restart it sends `tools/call` without another `tools/list`.
-- A decision is one text block that holds `{"behavior": "allow"}` or
+- A decision is one text block that holds an object with `"behavior": "allow"`, or
   `{"behavior": "deny", "message": "…"}`. `claude` rejects it when `structuredContent` is present.
 - A question is answered by allowing it with `updatedInput`: the original input plus `"answers": {}`
   and `"response": "<REPLY>"`. The agent reads `The user responded: <REPLY>`.
-- A bare `{"behavior": "allow"}` approves a plan, and the agent receives the full plan text back.
-  Returning the input as `updatedInput` is avoided because Claude Code's documentation limits it to
-  about 40 KB. Versions 2.1.86 through 2.1.206 required the field.
+- An approval adds `"updatedPermissions": [{"type": "setMode", "mode": "bypassPermissions",
+  "destination": "session"}]`. Without it, a session started with `--permission-mode plan`
+  continues in `default` mode, where it asks the host before it writes and the host denies it. The
+  same happens when the launch lacks `--allow-dangerously-skip-permissions`. The mode change works
+  after `--permission-mode plan`, after the agent's own `EnterPlanMode`, and in a resumed planning
+  round.
+  Claude Code documents `updatedPermissions` for hooks and the Agent SDK, not for this tool.
+- The agent receives the full plan text back with an approval. Returning the input as `updatedInput`
+  is avoided because Claude Code's documentation limits it to about 40 KB. Versions 2.1.86 through
+  2.1.206 required the field.
 - A denial reaches the agent as a tool error, and a denied plan is listed in `permission_denials`.
   **The text has to say that it comes from the user.** With the feedback alone, `claude-haiku-5-5`
   presented the same plan again in 5 of 5 sessions; with "The user has not approved this plan and

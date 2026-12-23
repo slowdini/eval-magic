@@ -27,19 +27,20 @@
 //! task's ordered rounds, and [`prompt_read`] decides whether a
 //! dispatch ever received its instructions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use crate::adapters::capture_capabilities::CaptureCapabilities;
+use crate::adapters::claude_code::permission_host;
 use crate::adapters::{TranscriptSummary, adapter_for, descriptor::HarnessDescriptor};
 use crate::core::capture_attempt::{CaptureAttempt, CaptureTask};
 use crate::core::fs::{write_json, write_json_atomic};
 use crate::core::{
-    CodebaseRecord, ConditionSkill, ConversationRecord, Harness, RunRecord, SkillSource,
-    TimingRecord, TimingSource,
+    CodebaseRecord, ConditionSkill, ConversationRecord, Harness, InteractionPolicy, RunRecord,
+    SkillSource, TimingRecord, TimingSource,
 };
 use crate::pipeline::error::PipelineError;
 use crate::pipeline::permission_denials::{self, CapturedDenial, TaskPermissionDenials};
@@ -101,6 +102,9 @@ struct DispatchTask {
     #[serde(default)]
     codebase: Option<CodebaseRecord>,
     skill_source: Option<SkillSource>,
+    /// The eval's `interaction` setting. Its presence says how the task was launched.
+    #[serde(default)]
+    interaction: Option<InteractionPolicy>,
 }
 
 /// Subject output roots from the prepared dispatch, keyed by the exact run record path.
@@ -304,6 +308,7 @@ pub fn record_runs(
     let support = adapter.observation_support();
     let mut denial_tasks: Vec<TaskPermissionDenials> = Vec::new();
     let mut surface_tasks: Vec<TaskSessionSurface> = Vec::new();
+    let mut mcp_server_names = BTreeSet::new();
     for task in &tasks {
         let run_record_path = Path::new(&task.run_record_path);
         let cell = run_record_path.parent().ok_or_else(|| {
@@ -321,12 +326,16 @@ pub fn record_runs(
                 cell.display()
             )));
         }
+        let expected = dispatch
+            .capture_capabilities
+            .as_ref()
+            .and_then(|capabilities| capabilities.for_task(task.interaction.is_some()));
         let partial = PartialCapture {
             cell,
             attempt: attempt.as_ref(),
             reader: observation_reader.as_ref(),
             overwrite,
-            expected: dispatch.capture_capabilities.as_ref(),
+            expected,
             frozen: frozen.as_ref(),
         };
         let completion = conversation::for_task(task)?;
@@ -368,13 +377,26 @@ pub fn record_runs(
         // never becomes a graded data point still carries evidence about which
         // live sources its dispatches could see.
         if reports_surface {
-            surface_tasks.push(TaskSessionSurface {
+            let surface = TaskSessionSurface {
                 eval_id: task.eval_id.clone(),
                 condition: task.condition.clone(),
                 run_index: task.run_index,
                 group: task.group.clone(),
                 rounds: session_surfaces_for_task(harness, task, &completion),
-            });
+            };
+            // The permission host is recorded with the other servers, but it is part of how an
+            // interactive eval is launched, and it offers the agent no tool.
+            let mut callable = surface
+                .callable_mcp_servers()
+                .filter(|server| {
+                    task.interaction.is_none() || server.name != permission_host::SERVER
+                })
+                .peekable();
+            if callable.peek().is_some() {
+                result.dispatches_with_mcp_servers += 1;
+            }
+            mcp_server_names.extend(callable.map(|server| server.name.clone()));
+            surface_tasks.push(surface);
         }
 
         if run_record_path.exists() && !overwrite {
@@ -415,12 +437,7 @@ pub fn record_runs(
             };
 
             let identity = CaptureTask::new(&task.eval_id, &task.condition, task.run_index);
-            capabilities::annotate(
-                dispatch.capture_capabilities.as_ref(),
-                &mut evidence.observations,
-                &support,
-                &identity,
-            );
+            capabilities::annotate(expected, &mut evidence.observations, &support, &identity);
             let record = RunRecord {
                 eval_id: task.eval_id.clone(),
                 condition: task.condition.clone(),
@@ -491,15 +508,7 @@ pub fn record_runs(
         let report = session_surface::write_report(iteration_dir, iteration, surface_tasks)?;
         result.dispatches_with_surface = report.tasks_with_evidence;
         result.dispatches_without_surface = report.tasks_without_evidence;
-        let mut names = std::collections::BTreeSet::new();
-        for task in &report.tasks {
-            let mut callable = task.callable_mcp_servers().peekable();
-            if callable.peek().is_some() {
-                result.dispatches_with_mcp_servers += 1;
-            }
-            names.extend(callable.map(|server| server.name.clone()));
-        }
-        result.mcp_server_names = names.into_iter().collect();
+        result.mcp_server_names = mcp_server_names.into_iter().collect();
         // Resolve the preflight's findings now that there is evidence to resolve
         // them against, so the verdict is persisted rather than recomputed.
         shadow_verification::verify_iteration(iteration_dir)?;

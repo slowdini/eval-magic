@@ -129,7 +129,7 @@ evidence, after the dispatch they grade.
 
 So `grade` splits the file. `assertions` and `skill_should_trigger` come from the live
 `<skill>/evals/evals.json` (or `<evals-dir>/evals.json`), matched per eval id. Everything the run was defined by — `prompt`,
-`files`, `turns`, `plan_mode`, `codebase`, `guard`, `runs` — stays as the run captured it. An eval added after
+`files`, `turns`, `plan_mode`, `interaction`, `codebase`, `guard`, `runs` — stays as the run captured it. An eval added after
 the run is different: this iteration never dispatched it, so `grade` warns and grades only the
 evals the iteration holds.
 
@@ -756,7 +756,7 @@ from a different place in a run's directory:
 |---|---|---|
 | `agent` | The run, however many rounds it took | `timing.json` |
 | `judge` | One `judge-responses/<verdict>/` capture, including the skill-invocation meta judge | The capture's events log |
-| `responder` | One `responder/turn-<n>/` capture | The capture's events log |
+| `responder` | One capture under `responder/` | The capture's events log |
 
 The `<verdict>.json` files beside the judge captures are verdicts, not dispatches, and add nothing.
 

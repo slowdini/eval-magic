@@ -195,8 +195,17 @@ fn run_capabilities(name: &str) -> anyhow::Result<()> {
     let capabilities = CaptureCapabilities::resolve(&info);
     println!("Harness {} ({})", info.label, layer_chain(&info));
 
-    for (phase, resumed) in [("initial", false), ("resume", true)] {
-        let launch = capabilities.for_phase(resumed);
+    let launches = [false, true].into_iter().flat_map(|interactive| {
+        let prefix = if interactive { "interactive " } else { "" };
+        capabilities
+            .for_task(interactive)
+            .into_iter()
+            .flat_map(move |phases| {
+                [("initial", false), ("resume", true)]
+                    .map(|(phase, resumed)| (format!("{prefix}{phase}"), phases.for_phase(resumed)))
+            })
+    });
+    for (phase, launch) in launches {
         let modes = if launch.runner_modes.is_empty() {
             "unavailable".to_owned()
         } else {
@@ -227,6 +236,9 @@ fn run_capabilities(name: &str) -> anyhow::Result<()> {
                 "EnterPlanMode {presence} (observed on Claude Code {})",
                 roster.observed_version
             );
+            if !roster.offered_tools.is_empty() {
+                println!("permission host adds {}", roster.offered_tools.join(", "));
+            }
             if !roster.excluded_tools.is_empty() {
                 println!(
                     "stdio permission prompts with excluded tools {}",
@@ -524,6 +536,9 @@ fn declared_enhancements(descriptor: &HarnessDescriptor) -> String {
     }
     if descriptor.plan_mode.is_some() {
         list.push("plan-mode");
+    }
+    if descriptor.interaction_support().is_ok() {
+        list.push("interaction");
     }
     if descriptor.model.is_some() {
         list.push("model-flag");
