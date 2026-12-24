@@ -1,0 +1,248 @@
+//! Private driver for a single Codex app-server turn. The conversation
+//! runner owns the attempt, opening text, deadline, and process group.
+
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+
+use crate::core::capture_attempt::CaptureAttempt;
+
+mod events;
+mod transport;
+
+use transport::Client;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RoundConfig {
+    pub cell: PathBuf,
+    pub attempt_id: String,
+    pub round: u32,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub session_id: Option<String>,
+    pub prompt: String,
+    pub deadline_ms: Option<i64>,
+}
+
+impl RoundConfig {
+    fn check_attempt(&self) -> Result<()> {
+        let attempt = CaptureAttempt::read(&self.cell)?.context("no active capture attempt")?;
+        let round = attempt.rounds.last().context("no active capture round")?;
+        ensure!(
+            attempt.attempt_id == self.attempt_id
+                && round.number() == Some(self.round)
+                && !round.completed
+                && self.session_id == round.expected_session,
+            "stale Codex round or unexpected session"
+        );
+        ensure!(
+            (self.round == 1 && self.session_id.is_none())
+                || (self.round > 1 && self.session_id.as_ref().is_some_and(|v| !v.is_empty())),
+            "invalid Codex resume session"
+        );
+        Ok(())
+    }
+
+    fn thread(&self, client: &mut Client) -> Result<Value> {
+        // Codex 0.177.4 can persist project trust when workspace-write is
+        // requested for a Git checkout. Scope an untrusted override to this
+        // thread, including on resume, and keep task-local config inactive.
+        let workspace = self.cwd.canonicalize()?;
+        let cwd = workspace.to_str().context("invalid Codex workspace path")?;
+        let mut params = json!({
+            "cwd":cwd,
+            "approvalPolicy":"never",
+            "sandbox":"workspace-write",
+            "config":{"projects":{(cwd):{"trust_level":"untrusted"}}}
+        });
+        if let Some(model) = &self.model {
+            params["model"] = json!(model);
+        }
+        let method = if let Some(session) = &self.session_id {
+            params["threadId"] = json!(session);
+            params["excludeTurns"] = json!(true);
+            "thread/resume"
+        } else {
+            "thread/start"
+        };
+        let result = client.rpc(method, params)?;
+        let thread = events::id(&result["thread"]["id"])?;
+        ensure!(
+            self.session_id.as_deref().is_none_or(|id| thread == id),
+            "unexpected Codex thread"
+        );
+        let model = events::id(&result["model"])?;
+        ensure!(
+            self.model.as_deref().is_none_or(|m| m == model),
+            "unexpected Codex model"
+        );
+        for path in [&result["cwd"], &result["thread"]["cwd"]] {
+            let cwd = Path::new(path.as_str().context("missing Codex cwd")?);
+            ensure!(
+                cwd.is_absolute() && cwd.canonicalize()? == workspace,
+                "unexpected Codex workspace"
+            );
+        }
+        let sandbox = &result["sandbox"];
+        ensure!(
+            result["approvalPolicy"] == "never"
+                && sandbox["type"] == "workspaceWrite"
+                && sandbox.get("networkAccess").is_none_or(|v| v == false)
+                && sandbox
+                    .get("writableRoots")
+                    .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty)),
+            "unexpected Codex sandbox or approval policy"
+        );
+        Ok(json!({"id":thread,"cwd":self.cwd,"model":model}))
+    }
+}
+
+pub(crate) fn run(config: &RoundConfig, output: impl Write) -> Result<()> {
+    transport::watch_shutdown()?;
+    let budget = config.deadline_ms.map_or(1_800_000, |end| {
+        end.saturating_sub(crate::sandbox::now_ms())
+    });
+    let deadline = Instant::now()
+        .checked_add(Duration::from_millis(budget.max(0) as u64))
+        .context("invalid Codex round deadline")?;
+    let mut command = Command::new("codex");
+    command.args(["app-server", "--stdio"]);
+    execute(config, command, deadline, output)
+}
+
+fn execute(
+    config: &RoundConfig,
+    mut command: Command,
+    deadline: Instant,
+    mut output: impl Write,
+) -> Result<()> {
+    ensure!(
+        config.cell.is_absolute() && config.cwd.is_absolute(),
+        "Codex round paths must be absolute"
+    );
+    config.check_attempt()?;
+    command.current_dir(&config.cwd);
+    let mut client = Client::spawn(command, deadline)?;
+    client.rpc(
+        "initialize",
+        json!({"clientInfo":{"name":"eval_magic","version":env!("CARGO_PKG_VERSION")},
+        "capabilities":{"experimentalApi":true}}),
+    )?;
+    client.send(json!({"method":"initialized","params":{}}))?;
+    let thread_info = config.thread(&mut client)?;
+    let thread = events::id(&thread_info["id"])?;
+    config.check_attempt()?;
+    capture(
+        &mut output,
+        &json!({"method":"thread/started","params":{
+        "thread":thread_info,"attemptId":config.attempt_id,"round":config.round}}),
+    )?;
+
+    let result = client.rpc(
+        "turn/start",
+        json!({"threadId":thread,"input":[{"type":"text","text":config.prompt}]}),
+    )?;
+    let turn = events::id(&result["turn"]["id"])?;
+    let outcome = drive(&mut client, config, thread, turn, &result, &mut output);
+    if outcome.is_err() {
+        client.interrupt(thread, turn);
+    }
+    let status = outcome?;
+    ensure!(
+        status == "completed",
+        "Codex turn did not complete ({status})"
+    );
+    Ok(())
+}
+
+fn capture(output: &mut impl Write, message: &Value) -> Result<()> {
+    serde_json::to_writer(&mut *output, message)?;
+    writeln!(output)?;
+    output.flush()?;
+    Ok(())
+}
+
+fn drive(
+    client: &mut Client,
+    config: &RoundConfig,
+    thread: &str,
+    turn: &str,
+    result: &Value,
+    output: &mut impl Write,
+) -> Result<String> {
+    ensure!(
+        result["turn"]["status"] == "inProgress",
+        "invalid Codex turn/start response"
+    );
+    let mut requests = HashSet::new();
+    let mut started = false;
+    let mut next_check = Instant::now();
+    loop {
+        if Instant::now() >= next_check {
+            config.check_attempt()?;
+            next_check = Instant::now() + Duration::from_secs(1);
+        }
+        let Some(envelope) = client.poll()? else {
+            continue;
+        };
+        let Some(event) = events::project(
+            &envelope,
+            thread,
+            turn,
+            !started && config.session_id.is_some(),
+        )?
+        else {
+            continue;
+        };
+        let method = events::id(&event["method"])?;
+        let status = &event["params"]["turn"]["status"];
+        match method {
+            "turn/started" => {
+                ensure!(!started && status == "inProgress", "invalid Codex start");
+                started = true;
+            }
+            "turn/completed" => {
+                ensure!(started, "Codex turn ended before start");
+                config.check_attempt()?;
+                let terminal = status.as_str().context("missing Codex terminal status")?;
+                ensure!(
+                    matches!(terminal, "completed" | "failed" | "interrupted"),
+                    "invalid Codex terminal status"
+                );
+                capture(output, &event)?;
+                return Ok(terminal.to_owned());
+            }
+            _ => {}
+        }
+        capture(output, &event)?;
+        if let Some(id) = event.get("id") {
+            ensure!(
+                requests.len() < 256 && requests.insert(id.clone()),
+                "repeated or excessive Codex requests"
+            );
+            let reply = match method {
+                "item/fileChange/requestApproval" | "item/commandExecution/requestApproval" => {
+                    json!({"decision":"decline"})
+                }
+                "item/permissions/requestApproval" => json!({"permissions":{},"scope":"turn"}),
+                _ => bail!("unsupported Codex server request"),
+            };
+            config.check_attempt()?;
+            client.send(json!({"id":id,"result":reply}))?;
+            capture(
+                output,
+                &json!({"method":"evalMagic/serverReplySent","params":{
+                "threadId":thread,"turnId":turn,"requestId":id,"decision":"decline"}}),
+            )?;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

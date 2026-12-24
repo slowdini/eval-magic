@@ -69,8 +69,7 @@ pub fn run() -> anyhow::Result<()> {
              target instead"
         );
     }
-    // The hidden guard hooks and the permission host are started by a harness
-    // during a dispatched session, the hooks on every PreToolUse. None needs a
+    // The hidden hooks and round helpers run inside a dispatched session. None needs a
     // user's descriptors — skip layered discovery so a broken one can't add
     // noise, latency or a failure there (the lazy registry fallback serves
     // them embedded-only).
@@ -80,6 +79,7 @@ pub fn run() -> anyhow::Result<()> {
             Commands::Guard { .. }
                 | Commands::GuardCodex { .. }
                 | Commands::GuardHook { .. }
+                | Commands::CodexRound { .. }
                 | Commands::PermissionHost { .. }
         )
     );
@@ -135,6 +135,7 @@ fn dispatch(command: Option<Commands>, harness_file: Option<&str>) -> anyhow::Re
         Commands::Guard { check, marker } => run_guard(marker, check),
         Commands::GuardCodex { marker } => run_guard_codex(marker),
         Commands::GuardHook { harness, marker } => run_guard_hook(&harness, marker, false),
+        Commands::CodexRound { config } => run_codex_round(&config),
         Commands::PermissionHost { policy, log } => run_permission_host(&policy, &log),
         Commands::Fixture(args) => run_fixture(args),
         Commands::RecordRuns(args) => run_record_runs(args),

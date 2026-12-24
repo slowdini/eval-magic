@@ -2,11 +2,12 @@
 //!
 //! The declarative half of this harness lives in `harnesses/codex.toml`
 //! (including the write-guard data rendered by the generic engine in
-//! [`crate::adapters::guard`]); this module tree keeps only the code-backed
-//! capabilities the descriptor references: `item.completed` event-stream and
+//! [`crate::adapters::guard`]); this module tree also handles the private turn driver
+//! ([`app_server`]), `item.completed` event-stream and
 //! paired-stderr denial parsing ([`transcript`]), plus live-skill shadow
 //! detection ([`skill_shadow`]).
 
+pub(crate) mod app_server;
 pub(crate) mod observations;
 pub mod skill_shadow;
 pub mod transcript;

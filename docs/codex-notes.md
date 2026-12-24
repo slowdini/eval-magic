@@ -7,12 +7,13 @@
 ## Code map
 
 The declarative half (label, dirs, phrases, command templates, banner) is the descriptor file
-`harnesses/codex.toml`; `src/adapters/codex/` keeps only the code capabilities the descriptor
-references:
+`harnesses/codex.toml`. The Rust adapter under `src/adapters/codex/` implements these capabilities
+and the private round driver.
 
 | File | What's in it |
 |------|--------------|
 | `harnesses/codex.toml` | the descriptor — every declarative value + capability references |
+| `app_server.rs` | single-turn app-server client, scoped transport and capture projection |
 | `transcript.rs` | `codex-items` compatibility/reference summary parser + paired-stderr denial reader |
 | `skill_shadow.rs` | repo/user/admin/plugin skill collision scan (`codex-skills`) + reporting |
 
@@ -49,6 +50,37 @@ alias.
   the sandbox flag into a `{mode_args}` slot with `plan_args = " --sandbox read-only"` and
   `act_args = " --sandbox workspace-write"` would opt in, at the cost of an agent that is never told
   it is planning.
+
+## Private app-server round
+
+The hidden `codex-round --config FILE` command runs one turn over private stdio. The normal
+dispatch templates still use `codex exec`. The caller supplies the active cell, attempt ID,
+round, absolute workspace, opening text, optional model and absolute deadline in milliseconds.
+A follow-up also requires the session ID recorded for that round. The driver checks the attempt
+before launch, before sending input, during the turn and before publishing a terminal event.
+A plain text input preserves the caller's initial file-reference instruction or later user text.
+
+The driver verifies the returned workspace, model when requested, `never` approval policy and
+workspace-write sandbox before sending the prompt. Both start and resume supply a thread-local
+`untrusted` project override. This keeps task-local configuration inactive and prevents Codex
+from adding the checkout to the operator's trusted projects when enabling workspace writes.
+
+Resume uses `excludeTurns`. Codex 0.177.4
+can still emit the previous turn's usage at resume. Only the current turn's counters enter the
+capture. Unrelated approvals are declined. Unsupported requests end the round.
+
+Stdout contains one filtered event per line. A synthetic `thread/started` binds the verified
+thread to the attempt and round. Native notifications retain their event order and identifiers.
+A denial sent to the server has an `evalMagic/serverReplySent` record. The projection drops
+echoed input, account data and raw configuration. Command output and diffs can still contain
+sensitive workspace data. Stderr remains separate. EOF, a malformed frame, interruption or a
+failed turn leaves the available prefix. Only a matching `turn/completed` with status
+`completed` succeeds.
+
+The driver stays in the dispatch process group. It caps an RPC at 60 seconds and a frame at
+8 MiB. While waiting for the turn ID it buffers up to 64 events and 8 MiB in total. The private
+command defaults to a 30-minute bound if the caller supplies no deadline. Tests use
+`__fixture --stdio-replay` with scripted responses, without launching Codex.
 
 ## Model flag
 
