@@ -212,6 +212,31 @@ fn app_capture_marks_every_signal_incomplete_from_an_unsuccessful_terminal() {
 }
 
 #[test]
+fn app_capture_preserves_dynamic_tool_failures_even_when_the_call_completed() {
+    for (status, success, outcome) in [
+        ("completed", false, Failed),
+        ("completed", true, Succeeded),
+        ("failed", true, Failed),
+    ] {
+        let call =
+            json!({"type":"dynamicToolCall","id":"call","tool":"lookup","status":"inProgress"});
+        let mut result = call.clone();
+        result["status"] = json!(status);
+        result["success"] = json!(success);
+        let file = capture(&[
+            item("started", call),
+            item("completed", result),
+            end("completed"),
+        ]);
+        let native = read(file.path());
+        assert!(native.gaps.is_empty());
+        let result = &native.events[1].event;
+        assert_eq!(result.kind, ToolResult);
+        assert_eq!(result.outcome, Some(outcome));
+    }
+}
+
+#[test]
 fn app_capture_uses_last_thread_total_and_carries_patch_targets() {
     let change = json!({"type":"fileChange","id":"patch","status":"completed","changes":[
         {"kind":{"type":"update","move_path":"b"},"path":"a"}]});
@@ -228,6 +253,11 @@ fn app_capture_uses_last_thread_total_and_carries_patch_targets() {
     let first = &summary.tool_invocations[0].args.as_ref().unwrap()["changes"][0];
     assert_eq!(first["kind"], "update");
     assert_eq!(first["move_path"], "b");
+    let actions = read(file.path()).action_input.unwrap();
+    for line in [4, 5] {
+        let row = actions.records.iter().find(|r| r.line == line).unwrap();
+        assert_eq!(row.object["item"]["cwd"], "/task");
+    }
 }
 
 #[test]

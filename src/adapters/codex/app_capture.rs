@@ -148,6 +148,7 @@ struct Projection {
     extra: RoundObservations,
     denials: Vec<PermissionDenial>,
     thread: Option<String>,
+    thread_cwd: Option<String>,
     turn: Option<String>,
     usage: Option<Value>,
     duration_ms: Option<i64>,
@@ -183,6 +184,7 @@ impl Projection {
             extra: RoundObservations::default(),
             denials: Vec::new(),
             thread: None,
+            thread_cwd: None,
             turn: None,
             usage: None,
             duration_ms: None,
@@ -271,6 +273,9 @@ impl Projection {
                 return Err(Uncorrelated);
             }
             self.thread = Some(text(&p["thread"]["id"]).ok_or(Malformed)?.into());
+            self.thread_cwd = text(&p["thread"]["cwd"])
+                .filter(|cwd| Path::new(cwd).is_absolute())
+                .map(str::to_owned);
             self.project(line, json!({"type":"thread.started"}));
             return Ok(());
         }
@@ -467,6 +472,18 @@ impl Projection {
         let mut projected = item.clone();
         let fields = projected.as_object_mut().ok_or(Malformed)?;
         fields.insert("type".into(), json!(name));
+        // A dynamic tool can finish normally and still report a failed operation.
+        if completed && kind == "dynamicToolCall" && item["success"].as_bool() == Some(false) {
+            fields.insert("status".into(), json!("failed"));
+        }
+        // File changes carry paths relative to the thread's workspace. Commands can run
+        // elsewhere and must supply their own working directory.
+        if kind == "fileChange"
+            && item["cwd"].is_null()
+            && let Some(cwd) = &self.thread_cwd
+        {
+            fields.insert("cwd".into(), json!(cwd));
+        }
         for (wire, key) in [
             ("aggregatedOutput", "aggregated_output"),
             ("exitCode", "exit_code"),
