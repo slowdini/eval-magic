@@ -922,6 +922,13 @@ pub(crate) enum Commands {
         /// `<skills_dir>/.write-guard.json` under the cwd.
         marker: Option<String>,
     },
+    /// (internal) Run one Codex app-server turn for the conversation driver.
+    #[command(hide = true)]
+    CodexRound {
+        /// Runner-owned JSON input for this attempt and round.
+        #[arg(long)]
+        config: PathBuf,
+    },
     /// (internal) MCP server that answers Claude Code's questions and plan
     /// approvals from a policy file — started by `claude`, not by users; hidden
     /// from help.

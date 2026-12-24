@@ -11,6 +11,7 @@ mod helpers;
 
 mod aggregate;
 mod basics;
+mod codex_round;
 mod command_check;
 mod compare;
 mod docs;

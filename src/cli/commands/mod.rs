@@ -5,6 +5,7 @@
 //! [`super`] (`crate::cli`).
 
 mod calibrate;
+mod codex_round;
 mod compare;
 mod docs;
 mod fixture;
@@ -18,6 +19,7 @@ mod validate;
 mod workspace;
 
 pub(crate) use calibrate::run_calibrate;
+pub(crate) use codex_round::run_codex_round;
 pub(crate) use compare::run_compare;
 pub(crate) use docs::run_docs;
 pub(crate) use fixture::run_fixture;

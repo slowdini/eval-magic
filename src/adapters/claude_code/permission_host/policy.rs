@@ -1,19 +1,14 @@
-//! What the host answers.
-//!
-//! [`decide`] is pure: the same policy, history and request always give the same step. The history
-//! comes from the log, so a restarted host decides as the first one would have. Only a request the
-//! eval leaves to its responder needs more, and [`settle`] turns the responder's reply into the
-//! decision.
+//! Translate Claude Code permission requests and decisions to and from the shared policy.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::consult::{Ask, Consulted, ResponderNote, ResponderReply};
-use crate::core::{InteractionAnswer, InteractionPolicy, PlanPolicy, ResponderStopCause};
+use crate::adapters::interaction::{
+    self, Decision, DecisionReason, History, Outcome, Request, ResponderConfig, Step,
+};
+use crate::core::{InteractionPolicy, PlanPolicy};
 
 /// The tool Claude Code uses to ask the user multiple-choice questions.
 pub(super) const QUESTION_TOOL: &str = "AskUserQuestion";
@@ -50,17 +45,8 @@ pub(crate) struct HostPolicy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct HostResponder {
-    /// The responder's dispatch command, with its path placeholders open.
-    pub(crate) command: String,
-    pub(crate) iteration_dir: PathBuf,
-    /// Holds one capture directory per consultation.
-    pub(crate) capture_dir: PathBuf,
-    pub(crate) task_prompt: String,
-    /// What the user said before this round.
-    pub(crate) prior_replies: Vec<String>,
-    /// When the task's time runs out, in Unix milliseconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) deadline_ms: Option<i64>,
+    #[serde(flatten)]
+    pub(crate) config: ResponderConfig,
     /// The `CLAUDE*` variables the runner itself had. The others came from the session that
     /// started the host, and the responder is not part of that session.
     pub(crate) claude_env: BTreeSet<String>,
@@ -106,81 +92,20 @@ impl PermissionRequest {
     pub(super) fn is_interactive(&self) -> bool {
         matches!(self.tool.as_deref(), Some(QUESTION_TOOL | PLAN_TOOL))
     }
-}
 
-/// Why a request was decided the way it was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum DecisionReason {
-    ScriptedAnswer,
-    ResponderAnswer,
-    QuestionMismatch,
-    NoScriptedAnswer,
-    PlanApproved,
-    PlanRevisionRequested,
-    PlanRefused,
-    ReplyLimitReached,
-    /// The responder gave no usable reply to this request or to an earlier one.
-    ResponderCannotAnswer,
-    UnsupportedTool,
-    DuplicateRequest,
-    MalformedRequest,
-}
-
-/// What goes back to the agent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Outcome {
-    /// Allow the question, with this reply as the user's response.
-    Answer(String),
-    /// Allow the call as the agent made it.
-    Approve,
-    /// Deny the call, with this message.
-    Deny(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Decision {
-    pub(super) reason: DecisionReason,
-    pub(super) outcome: Outcome,
-    /// How the responder came to it, when the responder was asked.
-    pub(super) responder: Option<ResponderNote>,
-}
-
-impl Decision {
-    fn answer(reason: DecisionReason, reply: String) -> Self {
-        Self {
-            reason,
-            outcome: Outcome::Answer(reply),
-            responder: None,
-        }
-    }
-
-    fn approve() -> Self {
-        Self {
-            reason: DecisionReason::PlanApproved,
-            outcome: Outcome::Approve,
-            responder: None,
-        }
-    }
-
-    fn revise(feedback: &str) -> Self {
-        Self {
-            reason: DecisionReason::PlanRevisionRequested,
-            outcome: Outcome::Deny(format!("{REVISION_REQUESTED} {feedback}")),
-            responder: None,
-        }
-    }
-
-    fn deny(reason: DecisionReason, tool: Option<&str>) -> Self {
-        let message = match tool {
-            Some(QUESTION_TOOL) => QUESTION_DECLINED,
-            Some(PLAN_TOOL) => PLAN_NOT_APPROVED,
-            _ => PERMISSION_DENIED,
-        };
-        Self {
-            reason,
-            outcome: Outcome::Deny(message.to_string()),
-            responder: None,
+    /// What the host tells Claude Code and records as the decision message.
+    pub(super) fn message(&self, outcome: &Outcome) -> Option<String> {
+        match outcome {
+            Outcome::Answer(_) | Outcome::Approve => outcome.words().map(str::to_owned),
+            Outcome::Revise(feedback) => Some(format!("{REVISION_REQUESTED} {feedback}")),
+            Outcome::Decline => Some(
+                match self.tool.as_deref() {
+                    Some(QUESTION_TOOL) => QUESTION_DECLINED,
+                    Some(PLAN_TOOL) => PLAN_NOT_APPROVED,
+                    _ => PERMISSION_DENIED,
+                }
+                .to_owned(),
+            ),
         }
     }
 }
@@ -197,179 +122,47 @@ pub(super) fn users_words(reason: DecisionReason, message: Option<&str>) -> Opti
     }
 }
 
-/// What earlier decisions used up.
-#[derive(Debug, Default)]
-pub(crate) struct History {
-    scripted_answers: usize,
-    revisions: u32,
-    decided: BTreeSet<String>,
-    /// What the user said, with the round it was said in.
-    pub(super) replies: Vec<(u32, String)>,
-    /// How often the responder was asked.
-    pub(super) consultations: u32,
-    responder_failed: bool,
-    /// The responder wanted a plan revised when no replies were left. Asking it about the next
-    /// plan could not help, and an agent that keeps presenting one would keep costing money.
-    unrevisable: bool,
-}
-
-impl History {
-    pub(super) fn record(
-        &mut self,
-        round: u32,
-        tool_use_id: Option<&str>,
-        reason: DecisionReason,
-        message: Option<&str>,
-        consulted: bool,
-    ) {
-        match reason {
-            DecisionReason::ScriptedAnswer => self.scripted_answers += 1,
-            DecisionReason::PlanRevisionRequested => self.revisions += 1,
-            DecisionReason::ResponderCannotAnswer => self.responder_failed = true,
-            DecisionReason::ReplyLimitReached => self.unrevisable |= consulted,
-            _ => {}
-        }
-        if let Some(words) = users_words(reason, message) {
-            self.replies.push((round, words.to_string()));
-        }
-        if consulted {
-            self.consultations += 1;
-        }
-        if let Some(id) = tool_use_id {
-            self.decided.insert(id.to_string());
-        }
-    }
-}
-
-/// What to do with a request: answer it as decided, or ask the responder first.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum Step {
-    Decided(Decision),
-    Consult(Ask),
-}
-
-/// Decide one request, or name what the responder has to decide. Anything the policy does not
-/// grant is denied.
+/// Only the two interactive tools may reach the policy. Keep the original rejection reason
+/// when a repeated ID comes with an invalid input or a different tool.
 pub(super) fn decide(policy: &HostPolicy, history: &History, request: &PermissionRequest) -> Step {
     use DecisionReason::*;
 
-    let interaction = &policy.interaction;
-    let tool = request.tool.as_deref();
-    let deny = |reason| Step::Decided(Decision::deny(reason, tool));
-    let (Some(id), Some(tool)) = (request.tool_use_id.as_deref(), tool) else {
+    let deny = |reason| Step::Decided(Decision::decline(reason));
+    let (Some(id), Some(tool)) = (request.tool_use_id.as_deref(), request.tool.as_deref()) else {
         return deny(MalformedRequest);
     };
-    if history.decided.contains(id) {
-        return deny(DuplicateRequest);
-    }
-    match tool {
+    let invalid = |reason| {
+        deny(if history.has_decided(id) {
+            DuplicateRequest
+        } else {
+            reason
+        })
+    };
+    let normalized = match tool {
         QUESTION_TOOL => {
-            let Some(questions) = question_text(&request.input) else {
-                return deny(MalformedRequest);
+            let Some(text) = question_text(&request.input) else {
+                return invalid(MalformedRequest);
             };
-            if history.responder_failed {
-                return deny(ResponderCannotAnswer);
-            }
-            let next = interaction.answers.get(history.scripted_answers);
-            let scripted = next.filter(|answer| fits(answer, &questions));
-            if scripted.is_none() && policy.responder.is_none() {
-                return deny(match next {
-                    Some(_) => QuestionMismatch,
-                    None => NoScriptedAnswer,
-                });
-            }
-            if limit_reached(policy, history) {
-                return deny(ReplyLimitReached);
-            }
-            match scripted {
-                Some(answer) => {
-                    Step::Decided(Decision::answer(ScriptedAnswer, answer.reply.clone()))
-                }
-                None => Step::Consult(Ask::question(&request.input)),
+            Request::Question {
+                text,
+                prompt: question_prompt(&request.input),
             }
         }
         PLAN_TOOL => {
             let Some(plan) = plan_text(&request.input) else {
-                return deny(MalformedRequest);
+                return invalid(MalformedRequest);
             };
-            if history.responder_failed {
-                return deny(ResponderCannotAnswer);
-            }
-            match &interaction.plan {
-                PlanPolicy::Refuse {} => deny(PlanRefused),
-                PlanPolicy::ReviseOnce { feedback } if history.revisions == 0 => {
-                    if limit_reached(policy, history) {
-                        deny(ReplyLimitReached)
-                    } else {
-                        Step::Decided(Decision::revise(feedback))
-                    }
-                }
-                PlanPolicy::Approve {} | PlanPolicy::ReviseOnce { .. } => {
-                    Step::Decided(Decision::approve())
-                }
-                PlanPolicy::AskResponder {} if history.unrevisable => deny(ReplyLimitReached),
-                PlanPolicy::AskResponder {} => Step::Consult(Ask::Plan(plan.to_string())),
-            }
+            Request::Plan(plan.to_owned())
         }
-        _ => deny(UnsupportedTool),
-    }
-}
-
-/// Turn what the responder said about `ask` into the decision. `capture` names where the
-/// consultation was kept.
-pub(super) fn settle(
-    policy: &HostPolicy,
-    history: &History,
-    ask: &Ask,
-    consulted: Consulted,
-    capture: String,
-) -> Decision {
-    let Consulted { reply, rationale } = consulted;
-    let tool = match ask {
-        Ask::Question(_) => QUESTION_TOOL,
-        Ask::Plan(_) => PLAN_TOOL,
+        _ => return invalid(UnsupportedTool),
     };
-    let (decision, cause) = match (ask, reply) {
-        (Ask::Question(_), Ok(ResponderReply::Say(reply))) => (
-            Decision::answer(DecisionReason::ResponderAnswer, reply),
-            None,
-        ),
-        (Ask::Plan(_), Ok(ResponderReply::Approve)) => (Decision::approve(), None),
-        (Ask::Plan(_), Ok(ResponderReply::Say(_))) if limit_reached(policy, history) => (
-            Decision::deny(DecisionReason::ReplyLimitReached, Some(tool)),
-            None,
-        ),
-        (Ask::Plan(_), Ok(ResponderReply::Say(feedback))) => (Decision::revise(&feedback), None),
-        // Approval answers no question.
-        (Ask::Question(_), Ok(ResponderReply::Approve)) => (
-            Decision::deny(DecisionReason::ResponderCannotAnswer, Some(tool)),
-            Some(ResponderStopCause::MalformedVerdict),
-        ),
-        (_, Err(cause)) => (
-            Decision::deny(DecisionReason::ResponderCannotAnswer, Some(tool)),
-            Some(cause),
-        ),
-    };
-    Decision {
-        responder: Some(ResponderNote {
-            capture,
-            cause,
-            rationale,
-        }),
-        ..decision
-    }
-}
-
-fn limit_reached(policy: &HostPolicy, history: &History) -> bool {
-    history.replies.len() >= policy.interaction.max_replies() as usize
-}
-
-/// Whether `answer` may be given to `questions`. [`HostPolicy::validate`] has checked the regex.
-fn fits(answer: &InteractionAnswer, questions: &str) -> bool {
-    answer
-        .question_matches
-        .as_ref()
-        .is_none_or(|pattern| Regex::new(pattern).is_ok_and(|pattern| pattern.is_match(questions)))
+    interaction::decide(
+        &policy.interaction,
+        policy.responder.is_some(),
+        history,
+        id,
+        normalized,
+    )
 }
 
 /// Every question in the request, one per line. `None` when there are none or one has no text.
@@ -392,6 +185,43 @@ fn plan_text(input: &Value) -> Option<&str> {
         .get("plan")
         .and_then(Value::as_str)
         .filter(|plan| !plan.trim().is_empty())
+}
+
+/// The questions of an `AskUserQuestion` input, each with the options it offers.
+fn question_prompt(input: &Value) -> String {
+    fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+    }
+    fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+        value
+            .get(key)
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+    let questions: Vec<String> = list(input, "questions")
+        .iter()
+        .enumerate()
+        .map(|(index, question)| {
+            let mut lines = vec![format!("{}. {}", index + 1, text(question, "question"))];
+            if question.get("multiSelect") == Some(&Value::Bool(true)) {
+                lines[0].push_str(" (more than one option may be picked)");
+            }
+            lines.extend(list(question, "options").iter().map(|option| {
+                let label = text(option, "label");
+                match text(option, "description") {
+                    "" => format!("   - {label}"),
+                    description => format!("   - {label}: {description}"),
+                }
+            }));
+            lines.join("\n")
+        })
+        .collect();
+    questions.join("\n")
 }
 
 #[cfg(test)]

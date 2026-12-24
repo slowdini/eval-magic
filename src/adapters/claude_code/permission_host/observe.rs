@@ -8,9 +8,9 @@ use std::path::Path;
 
 use super::launch::log_path;
 use super::log::{Exchange, LoggedDecision, read};
-use super::policy::DecisionReason;
 use crate::adapters::PermissionDenial;
 use crate::adapters::capture_capabilities::serialized_name;
+use crate::adapters::interaction::DecisionReason;
 use crate::adapters::observations::{LocatedObservation, ObservationGap, RoundObservations};
 use crate::core::{
     CoverageGapReason, ObservationActor, ObservationKind, ObservationOutcome, ObservationScope,

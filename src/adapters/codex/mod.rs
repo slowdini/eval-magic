@@ -2,15 +2,15 @@
 //!
 //! The declarative half of this harness lives in `harnesses/codex.toml`
 //! (including the write-guard data rendered by the generic engine in
-//! [`crate::adapters::guard`]); this module tree keeps only the code-backed
-//! capabilities the descriptor references, including CLI and filtered app-server
-//! readers, paired stderr denial parsing and live-skill shadow detection.
+//! [`crate::adapters::guard`]). This module owns the private turn driver ([`app_server`]),
+//! its filtered transcript reader ([`app_capture`]), CLI transcript and stderr denial
+//! parsing ([`transcript`]), and live-skill shadow detection ([`skill_shadow`]).
 
+pub(crate) mod app_capture;
+pub(crate) mod app_server;
 pub(crate) mod observations;
 pub mod skill_shadow;
 pub mod transcript;
-
-pub(crate) mod app_capture;
 
 #[cfg(test)]
 mod tests {

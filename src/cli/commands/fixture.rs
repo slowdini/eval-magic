@@ -10,7 +10,7 @@
 //! process without a shell script.
 
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 
@@ -46,8 +46,19 @@ fn execute_fixture(
     if let Some(path) = &args.capture_stdin {
         let mut file = fs::File::create(path)
             .with_context(|| format!("creating stdin capture {}", path.display()))?;
-        io::copy(&mut io::stdin().lock(), &mut file)
-            .with_context(|| format!("capturing stdin to {}", path.display()))?;
+        if let Some(script) = &args.stdio_replay {
+            let responses: Vec<String> = serde_json::from_slice(&fs::read(script)?)?;
+            let mut lines = io::stdin().lock().lines();
+            for response in responses {
+                let line = lines.next().context("expected another line of stdin")??;
+                writeln!(file, "{line}")?;
+                out.write_all(response.as_bytes())?;
+                out.flush()?;
+            }
+        } else {
+            io::copy(&mut io::stdin().lock(), &mut file)
+                .with_context(|| format!("capturing stdin to {}", path.display()))?;
+        }
     }
     if let Some(millis) = args.sleep_ms {
         std::thread::sleep(std::time::Duration::from_millis(millis));
