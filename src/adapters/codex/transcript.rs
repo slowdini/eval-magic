@@ -210,10 +210,20 @@ fn parse_millis(s: &str) -> Option<i64> {
 
 /// Parse a Codex event stream into a full [`TranscriptSummary`].
 pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummary> {
-    Ok(summarize(&read_jsonl::<Value>(jsonl_path)?))
+    let records = read_jsonl::<Value>(jsonl_path)?;
+    let usage = records
+        .iter()
+        .filter(|record| record["type"] == "turn.completed")
+        .filter_map(|record| record.get("usage"));
+    Ok(summarize(&records, usage))
 }
 
-pub(super) fn summarize(records: &[Value]) -> TranscriptSummary {
+/// The CLI reports usage per completed turn. App-server reports cumulative thread snapshots.
+/// Each reader selects the figures to count before applying the same token accounting.
+pub(super) fn summarize<'a>(
+    records: &[Value],
+    snapshots: impl IntoIterator<Item = &'a Value>,
+) -> TranscriptSummary {
     let mut first_ts: Option<i64> = None;
     let mut last_ts: Option<i64> = None;
     let mut timestamp_count = 0usize;
@@ -247,11 +257,10 @@ pub(super) fn summarize(records: &[Value]) -> TranscriptSummary {
         {
             final_text = Some(text.to_string());
         }
+    }
 
-        if rtype == Some("turn.completed")
-            && let Some(usage) = record.get("usage").and_then(Value::as_object)
-            && (usage.contains_key("input_tokens") || usage.contains_key("output_tokens"))
-        {
+    for usage in snapshots.into_iter().filter_map(Value::as_object) {
+        if usage.contains_key("input_tokens") || usage.contains_key("output_tokens") {
             let get = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
             let blended = get("input_tokens")
                 .saturating_add(get("output_tokens"))
@@ -260,20 +269,16 @@ pub(super) fn summarize(records: &[Value]) -> TranscriptSummary {
             total_tokens = Some(total_tokens.unwrap_or(0) + blended);
         }
 
-        if rtype == Some("turn.completed")
-            && let Some(usage) = record.get("usage").and_then(Value::as_object)
-        {
-            let figure = |key: &str| usage.get(key).and_then(Value::as_i64);
-            let cached = figure("cached_input_tokens");
-            // Codex reports `input_tokens` with the cached tokens inside it.
-            usage_total.add(&UsageTotals {
-                input_tokens: figure("input_tokens")
-                    .map(|input| input.saturating_sub(cached.unwrap_or(0)).max(0)),
-                cache_read_tokens: cached,
-                output_tokens: figure("output_tokens"),
-                ..Default::default()
-            });
-        }
+        let figure = |key: &str| usage.get(key).and_then(Value::as_i64);
+        let cached = figure("cached_input_tokens");
+        // Codex reports `input_tokens` with the cached tokens inside it.
+        usage_total.add(&UsageTotals {
+            input_tokens: figure("input_tokens")
+                .map(|input| input.saturating_sub(cached.unwrap_or(0)).max(0)),
+            cache_read_tokens: cached,
+            output_tokens: figure("output_tokens"),
+            ..Default::default()
+        });
     }
 
     let duration_ms = match (first_ts, last_ts) {

@@ -161,12 +161,58 @@ fn app_capture_distinguishes_questions_from_progress_and_cancellation_from_deliv
     );
 }
 
+fn usage(n: i64) -> Value {
+    json!({"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"v",
+        "tokenUsage":{"total":{"inputTokens":n,"cachedInputTokens":5,"outputTokens":5}}}})
+}
+
+#[test]
+fn app_capture_keeps_the_latest_usage_even_without_successful_completion() {
+    for status in [Some("interrupted"), Some("failed"), None] {
+        let mut rows = vec![usage(40), usage(72)];
+        if let Some(status) = status {
+            let mut terminal = end(status);
+            terminal["params"]["turn"]["durationMs"] = json!(89);
+            rows.push(terminal);
+        }
+        let file = capture(&rows);
+        let summary = parser().parse_full(file.path()).unwrap();
+        assert_eq!(summary.total_tokens, Some(72), "{status:?}");
+        let usage = summary.usage.unwrap();
+        assert_eq!(usage.input_tokens, Some(67));
+        assert_eq!(usage.cache_read_tokens, Some(5));
+        assert_eq!(usage.output_tokens, Some(5));
+        assert_eq!(summary.duration_ms, status.map(|_| 89));
+    }
+}
+
+#[test]
+fn app_capture_marks_every_signal_incomplete_from_an_unsuccessful_terminal() {
+    for (status, outcome) in [("failed", Failed), ("interrupted", Interrupted)] {
+        let file = capture(&[question("first"), end(status)]);
+        let native = read(file.path());
+        assert!(native.terminal_seen);
+        assert!(
+            native
+                .events
+                .iter()
+                .any(|entry| entry.event.kind == Question && entry.event.line == Some(3))
+        );
+        let last = &native.events.last().unwrap().event;
+        assert_eq!((last.kind, last.outcome), (TurnEnd, Some(outcome)));
+        for kind in parser().observation_support().kinds {
+            let gap = native
+                .gaps
+                .get(&kind)
+                .unwrap_or_else(|| panic!("no gap for {kind:?} on {status}"));
+            assert_eq!(gap.reason, crate::core::CoverageGapReason::Interrupted);
+            assert_eq!(gap.line, Some(4));
+        }
+    }
+}
+
 #[test]
 fn app_capture_uses_last_thread_total_and_carries_patch_targets() {
-    let usage = |n| {
-        json!({"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"v",
-        "tokenUsage":{"total":{"inputTokens":n,"cachedInputTokens":5,"outputTokens":5}}}})
-    };
     let change = json!({"type":"fileChange","id":"patch","status":"completed","changes":[
         {"kind":{"type":"update","move_path":"b"},"path":"a"}]});
     let file = capture(&[
@@ -236,6 +282,7 @@ fn app_capture_live_fixture_pairs_overlapping_commands_by_id_in_source_order() {
     let summary = parser().parse_full(&path).unwrap();
     assert_eq!(summary.final_text.as_deref(), Some("Done."));
     assert_eq!(summary.total_tokens, Some(60));
+    assert_eq!(summary.duration_ms, Some(2233));
 }
 
 #[test]

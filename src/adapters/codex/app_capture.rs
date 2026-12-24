@@ -57,7 +57,10 @@ pub(crate) fn summary(path: &Path) -> io::Result<TranscriptSummary> {
         .into_iter()
         .map(|r| Value::Object(r.object))
         .collect::<Vec<_>>();
-    Ok(transcript::summarize(&records))
+    // Thread totals are cumulative. The last snapshot survives a failed or truncated turn.
+    let mut summary = transcript::summarize(&records, capture.usage.as_ref());
+    summary.duration_ms = capture.duration_ms;
+    Ok(summary)
 }
 
 pub(crate) fn denials(path: &Path) -> io::Result<Vec<PermissionDenial>> {
@@ -147,6 +150,7 @@ struct Projection {
     thread: Option<String>,
     turn: Option<String>,
     usage: Option<Value>,
+    duration_ms: Option<i64>,
     ended: bool,
     interrupted: bool,
     requests: BTreeSet<String>,
@@ -181,6 +185,7 @@ impl Projection {
             thread: None,
             turn: None,
             usage: None,
+            duration_ms: None,
             ended: false,
             interrupted: false,
             requests: BTreeSet::new(),
@@ -310,15 +315,15 @@ impl Projection {
         match method {
             "turn/completed" => {
                 let terminal = match text(&p["turn"]["status"]) {
-                    Some("completed") => {
-                        json!({"type":"turn.completed","usage":self.usage.take().unwrap_or(json!({}))})
-                    }
+                    Some("completed") => json!({"type":"turn.completed"}),
                     Some(status @ ("failed" | "interrupted")) => {
                         self.interrupted = status == "interrupted";
+                        self.gap(KINDS, CoverageGapReason::Interrupted, line);
                         json!({"type":"turn.failed"})
                     }
                     _ => return Err(Malformed),
                 };
+                self.duration_ms = p["turn"]["durationMs"].as_i64().filter(|&ms| ms >= 0);
                 self.ended = true;
                 self.project(line, terminal);
             }
