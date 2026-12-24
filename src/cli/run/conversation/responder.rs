@@ -15,7 +15,7 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::adapters::claude_code::permission_host::CONSULT_TIMEOUT;
+use crate::adapters::interaction::CONSULT_TIMEOUT;
 use crate::core::{
     DispatchRole, ResponderStopCause, ShellOutcome, layout, run_in_posix_shell, verdict,
 };

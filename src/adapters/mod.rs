@@ -34,6 +34,7 @@ pub mod descriptor_adapter;
 pub mod extract;
 pub(crate) mod guard;
 pub mod harness;
+pub(crate) mod interaction;
 pub mod observations;
 pub mod opencode;
 pub mod registry;

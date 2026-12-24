@@ -122,8 +122,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::super::log::DecisionLog;
-    use super::super::policy::{HostPolicy, PermissionRequest, Step, decide};
+    use super::super::policy::{HostPolicy, PermissionRequest, decide};
     use super::*;
+    use crate::adapters::interaction::Step;
 
     fn transcript(events: &[Value]) -> (TempDir, std::path::PathBuf) {
         let dir = TempDir::new().unwrap();

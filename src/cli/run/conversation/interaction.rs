@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 
@@ -11,13 +11,13 @@ use super::responder::ResponderRuntime;
 use super::{RoundExecution, RoundOutcome};
 use crate::adapters::capabilities::InteractionHost;
 use crate::adapters::claude_code::permission_host::{
-    DecisionReason, Exchange, HostFiles, HostPolicy, HostResponder, audit_round, read_log,
+    Exchange, HostFiles, HostPolicy, HostResponder, audit_round, read_log,
 };
 use crate::adapters::cli_command::shell_quote_arg;
 use crate::adapters::descriptor::interaction::CONFIG_PLACEHOLDER;
 use crate::adapters::descriptor_adapter::DescriptorAdapter;
+use crate::adapters::interaction::DecisionReason;
 use crate::core::{InteractionPolicy, ResponderEnding, ResponderOutcome};
-use crate::sandbox::now_ms;
 
 /// Variables with this prefix belong to a Claude Code session or configure one.
 const CLAUDE_ENV: &str = "CLAUDE";
@@ -67,9 +67,9 @@ impl<'a> Interaction<'a> {
             interaction: self.policy.clone(),
             act_mode: self.act_mode.clone(),
             round,
-            responder: self.responder.clone().map(|responder| HostResponder {
-                prior_replies: said.to_vec(),
-                ..responder
+            responder: self.responder.clone().map(|mut responder| {
+                responder.config.prior_replies = said.to_vec();
+                responder
             }),
         };
         let config = self
@@ -204,15 +204,7 @@ pub(super) fn host_responder(
     task_prompt: &str,
 ) -> anyhow::Result<HostResponder> {
     Ok(HostResponder {
-        command: runtime.command.to_string(),
-        iteration_dir: std::path::absolute(runtime.iteration_dir)?,
-        capture_dir: std::path::absolute(runtime.capture_dir)?,
-        task_prompt: task_prompt.to_string(),
-        prior_replies: Vec::new(),
-        deadline_ms: runtime.deadline.map(|deadline| {
-            let left = deadline.saturating_duration_since(Instant::now());
-            now_ms().saturating_add(i64::try_from(left.as_millis()).unwrap_or(i64::MAX))
-        }),
+        config: super::host_responder::responder_config(runtime, task_prompt)?,
         claude_env: claude_env(
             std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()),
             runtime.agent_env,
@@ -231,10 +223,21 @@ fn claude_env(
         .collect()
 }
 
+impl HostResponder {
+    /// The permission host inherits the Claude Code session's environment.
+    pub(crate) fn prepare_command(&mut self) {
+        self.config.command = outside_the_session(
+            &self.config.command,
+            std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()),
+            &self.claude_env,
+        );
+    }
+}
+
 /// Run `command` without the variables of the session around the host. The responder is a separate
 /// user, and a consultation should not depend on whether it happens inside a session or between
 /// rounds.
-pub(super) fn outside_the_session(
+fn outside_the_session(
     command: &str,
     inherited: impl Iterator<Item = String>,
     claude_env: &BTreeSet<String>,
@@ -287,7 +290,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::adapters::claude_code::permission_host::{LoggedDecision, ResponderNote};
+    use crate::adapters::claude_code::permission_host::LoggedDecision;
+    use crate::adapters::interaction::ResponderNote;
 
     fn plan(text: &str, reason: DecisionReason) -> Exchange {
         Exchange {

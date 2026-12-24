@@ -1,6 +1,8 @@
 use serde_json::json;
 
 use super::*;
+use crate::adapters::interaction::{Consulted, ResponderNote, ResponderReply, settle};
+use crate::core::{InteractionAnswer, ResponderStopCause};
 
 fn policy(interaction: Value) -> HostPolicy {
     serde_json::from_value(json!({
@@ -13,12 +15,14 @@ fn policy(interaction: Value) -> HostPolicy {
 fn with_responder(interaction: Value) -> HostPolicy {
     HostPolicy {
         responder: Some(HostResponder {
-            command: "respond".into(),
-            iteration_dir: "/iteration".into(),
-            capture_dir: "/captures".into(),
-            task_prompt: "Write a greeting.".into(),
-            prior_replies: Vec::new(),
-            deadline_ms: None,
+            config: ResponderConfig {
+                command: "respond".into(),
+                iteration_dir: "/iteration".into(),
+                capture_dir: "/captures".into(),
+                task_prompt: "Write a greeting.".into(),
+                prior_replies: Vec::new(),
+                deadline_ms: None,
+            },
             claude_env: BTreeSet::new(),
         }),
         ..policy(interaction)
@@ -40,8 +44,15 @@ fn request(id: &str, tool: &str, input: Value) -> PermissionRequest {
     )
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Told {
+    reason: DecisionReason,
+    message: Option<String>,
+    responder: Option<ResponderNote>,
+}
+
 /// Decide every request in turn, carrying the history forward as the host does.
-fn session(policy: &HostPolicy, requests: &[PermissionRequest]) -> Vec<Decision> {
+fn session(policy: &HostPolicy, requests: &[PermissionRequest]) -> Vec<Told> {
     consulting(policy, requests, &[])
 }
 
@@ -49,7 +60,7 @@ type Said = Result<ResponderReply, ResponderStopCause>;
 
 /// [`session`], with a responder that says `said` in order. Every reply has to be used, so a
 /// request that reaches the responder too rarely or too often fails the test.
-fn consulting(policy: &HostPolicy, requests: &[PermissionRequest], said: &[Said]) -> Vec<Decision> {
+fn consulting(policy: &HostPolicy, requests: &[PermissionRequest], said: &[Said]) -> Vec<Told> {
     let mut history = History::default();
     let mut said = said.iter().cloned();
     let decisions = requests
@@ -62,21 +73,28 @@ fn consulting(policy: &HostPolicy, requests: &[PermissionRequest], said: &[Said]
                         reply: said.next().expect("the responder was asked too often"),
                         rationale: None,
                     };
-                    settle(policy, &history, &ask, consulted, "capture".into())
+                    settle(
+                        &policy.interaction,
+                        &history,
+                        &ask,
+                        consulted,
+                        "capture".into(),
+                    )
                 }
             };
-            let message = match &decision.outcome {
-                Outcome::Answer(text) | Outcome::Deny(text) => Some(text.as_str()),
-                Outcome::Approve => None,
-            };
+            let message = request.message(&decision.outcome);
             history.record(
                 1,
                 request.tool_use_id.as_deref(),
                 decision.reason,
-                message,
+                users_words(decision.reason, message.as_deref()),
                 decision.responder.is_some(),
             );
-            decision
+            Told {
+                reason: decision.reason,
+                message,
+                responder: decision.responder,
+            }
         })
         .collect();
     assert_eq!(said.count(), 0, "the responder was asked too rarely");
@@ -88,31 +106,38 @@ fn say(text: &str) -> Said {
 }
 
 /// The reasons and the text the agent received, for tests about who decided.
-fn told(decisions: &[Decision]) -> Vec<(DecisionReason, &str)> {
+fn told(decisions: &[Told]) -> Vec<(DecisionReason, &str)> {
     decisions
         .iter()
         .map(|decision| {
-            let text = match &decision.outcome {
-                Outcome::Answer(text) | Outcome::Deny(text) => text.as_str(),
-                Outcome::Approve => "",
-            };
-            (decision.reason, text)
+            (
+                decision.reason,
+                decision.message.as_deref().unwrap_or_default(),
+            )
         })
         .collect()
 }
 
-fn answered(reply: &str) -> Decision {
-    Decision::answer(DecisionReason::ScriptedAnswer, reply.into())
+fn answered(reply: &str) -> Told {
+    Told {
+        reason: DecisionReason::ScriptedAnswer,
+        message: Some(reply.to_owned()),
+        responder: None,
+    }
 }
 
-fn approved() -> Decision {
-    Decision::approve()
+fn approved() -> Told {
+    Told {
+        reason: DecisionReason::PlanApproved,
+        message: None,
+        responder: None,
+    }
 }
 
-fn denied(reason: DecisionReason, message: &str) -> Decision {
-    Decision {
+fn denied(reason: DecisionReason, message: &str) -> Told {
+    Told {
         reason,
-        outcome: Outcome::Deny(message.into()),
+        message: Some(message.to_owned()),
         responder: None,
     }
 }
@@ -325,12 +350,16 @@ fn a_repeated_id_is_denied_and_uses_nothing_up() {
             &[
                 question("q1", &["Which language?"]),
                 question("q1", &["Which language?"]),
+                question("q1", &[]),
+                request("q1", "Write", json!({})),
                 question("q2", &["Which tone?"]),
             ]
         ),
         [
             answered("French."),
             denied(DecisionReason::DuplicateRequest, QUESTION_DECLINED),
+            denied(DecisionReason::DuplicateRequest, QUESTION_DECLINED),
+            denied(DecisionReason::DuplicateRequest, PERMISSION_DENIED),
             answered("Formal."),
         ]
     );
@@ -559,4 +588,39 @@ fn a_policy_with_a_missing_unknown_or_unusable_field_is_rejected() {
             "expected {expected:?} in {error:?}"
         );
     }
+}
+
+#[test]
+fn the_host_reads_and_writes_the_flat_responder_policy_and_rejects_extra_fields() {
+    let mut original = json!({
+        "command": "respond",
+        "iteration_dir": "/iteration",
+        "capture_dir": "/captures",
+        "task_prompt": "Write a greeting.",
+        "prior_replies": ["In French."],
+        "deadline_ms": 12345,
+        "claude_env": ["CLAUDE_ENV"]
+    });
+    let parsed: HostResponder = serde_json::from_value(original.clone()).unwrap();
+    assert_eq!(serde_json::to_value(parsed).unwrap(), original);
+    original["extra"] = json!(false);
+    assert!(serde_json::from_value::<HostResponder>(original).is_err());
+}
+
+#[test]
+fn a_question_is_shown_with_its_options() {
+    let input = json!({"questions": [
+        {"question": "Which language?", "header": "Language", "multiSelect": false,
+            "options": [
+                {"label": "English (Recommended)", "description": "Print Hello."},
+                {"label": "French"}
+            ]},
+        {"question": "Which files?", "multiSelect": true, "options": [{"label": "a.py"}]}
+    ]});
+
+    assert_eq!(
+        question_prompt(&input),
+        "1. Which language?\n   - English (Recommended): Print Hello.\n   - French\n\
+         2. Which files? (more than one option may be picked)\n   - a.py"
+    );
 }

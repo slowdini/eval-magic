@@ -2,9 +2,8 @@
 //!
 //! `claude --permission-prompt-tool mcp__<server>__decide` sends each request it would otherwise
 //! ask a user about to this server's one tool, including questions (`AskUserQuestion`) and plan
-//! approvals (`ExitPlanMode`), which headless sessions cannot otherwise answer. [`policy`] decides
-//! them, with the eval's responder where [`consult`] says so, and [`log`] records them; everything
-//! specific to MCP is in this file.
+//! approvals (`ExitPlanMode`), which headless sessions cannot otherwise answer. [`policy`] translates
+//! them for the shared interaction policy and [`log`] records them. This module handles MCP.
 //!
 //! The protocol is newline-delimited JSON-RPC 2.0 over stdio, one request at a time in the order
 //! received. `docs/claude-notes.md` records the behavior this was traced against.
@@ -16,23 +15,22 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 mod audit;
-mod consult;
 mod launch;
 mod log;
 mod observe;
 mod policy;
 
-pub(crate) use audit::audit_round;
 #[cfg(test)]
-pub(crate) use consult::ResponderNote;
-pub(crate) use consult::{Ask, CONSULT_TIMEOUT, Consult, Consulted, ResponderReply};
+use crate::adapters::interaction::ResponderReply;
+use crate::adapters::interaction::{Consult, Consulted, Outcome, Step, settle};
+pub(crate) use audit::audit_round;
 pub(crate) use launch::HostFiles;
 #[cfg(test)]
 pub(crate) use log::LoggedDecision;
 pub(crate) use log::{DecisionLog, Exchange, read as read_log};
 pub(crate) use observe::{InteractionLog, LOGGED_KINDS};
-pub(crate) use policy::{DecisionReason, HostPolicy, HostResponder};
-use policy::{Outcome, PermissionRequest, Step};
+use policy::PermissionRequest;
+pub(crate) use policy::{HostPolicy, HostResponder};
 
 /// Why the host stopped. Each one ends it without a reply to the request at hand, so nothing is
 /// granted that the log does not show.
@@ -178,18 +176,15 @@ fn decide_and_log(
     let decision = match policy::decide(policy, history, &request) {
         Step::Decided(decision) => decision,
         Step::Consult(ask) => {
-            let consult = Consult {
-                ask,
-                capture: format!("turn-{round}-request-{}", history.consultations + 1),
-                said_this_round: history
-                    .replies
-                    .iter()
-                    .filter(|(said_in, _)| *said_in == round)
-                    .map(|(_, reply)| reply.clone())
-                    .collect(),
-            };
+            let consult = history.consult(round, ask);
             let consulted = ask_responder(&consult);
-            policy::settle(policy, history, &consult.ask, consulted, consult.capture)
+            settle(
+                &policy.interaction,
+                history,
+                &consult.ask,
+                consulted,
+                consult.capture,
+            )
         }
     };
     log.record_decision(round, &request, &decision)?;
@@ -209,7 +204,9 @@ fn decide_and_log(
                 {"type": "setMode", "mode": policy.act_mode, "destination": "session"}
             ]
         }),
-        Outcome::Deny(message) => json!({"behavior": "deny", "message": message}),
+        Outcome::Decline | Outcome::Revise(_) => {
+            json!({"behavior": "deny", "message": request.message(&decision.outcome)})
+        }
     })
 }
 
