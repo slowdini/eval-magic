@@ -50,6 +50,10 @@ pub struct FixtureArgs {
     /// Copy stdin to a file until EOF.
     #[arg(long, value_name = "FILE")]
     pub capture_stdin: Option<PathBuf>,
+    /// Respond to each line of captured stdin with the next string from a
+    /// JSON array, then close the stream after the last response.
+    #[arg(long, requires = "capture_stdin", value_name = "FILE")]
+    pub stdio_replay: Option<PathBuf>,
     /// Sleep this many milliseconds before producing output or checking requirements.
     #[arg(long = "sleep-ms")]
     pub sleep_ms: Option<u64>,
