@@ -7,10 +7,20 @@
 //! paired-stderr denial parsing ([`transcript`]), plus live-skill shadow
 //! detection ([`skill_shadow`]).
 
+use std::sync::LazyLock;
+
+use serde_json::Value;
+
 pub(crate) mod app_server;
+pub(crate) mod guard;
 pub(crate) mod observations;
 pub mod skill_shadow;
 pub mod transcript;
+
+pub(crate) static BUILTIN: LazyLock<Value> = LazyLock::new(|| {
+    toml::from_str(include_str!("../../../harnesses/codex.toml"))
+        .expect("built-in Codex descriptor")
+});
 
 #[cfg(test)]
 mod tests {

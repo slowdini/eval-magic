@@ -10,9 +10,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
-use crate::core::capture_attempt::CaptureAttempt;
+use super::guard;
+use crate::core::{GuardPolicyConfig, capture_attempt::CaptureAttempt};
 
 mod events;
+mod hooks;
 mod transport;
 
 use transport::Client;
@@ -28,6 +30,7 @@ pub(crate) struct RoundConfig {
     pub session_id: Option<String>,
     pub prompt: String,
     pub deadline_ms: Option<i64>,
+    pub guard_policy: Option<GuardPolicyConfig>,
 }
 
 impl RoundConfig {
@@ -47,6 +50,19 @@ impl RoundConfig {
             "invalid Codex resume session"
         );
         Ok(())
+    }
+
+    fn server_command(&self) -> Result<Command> {
+        let mut command = Command::new("codex");
+        if self.guard_policy.is_some() {
+            command.args(["-c", &guard::hook_setting(&self.guard_entry()?)?]);
+        }
+        command.args(["app-server", "--stdio"]);
+        Ok(command)
+    }
+
+    fn guard_entry(&self) -> Result<Value> {
+        guard::hook_entry(&self.cwd, &std::env::current_exe()?)
     }
 
     fn thread(&self, client: &mut Client) -> Result<Value> {
@@ -70,6 +86,14 @@ impl RoundConfig {
             "thread/resume"
         } else {
             "thread/start"
+        };
+        let scoped_hook = if self.guard_policy.is_some() {
+            let listing = client.rpc("hooks/list", json!({"cwds":[cwd]}))?;
+            let hook = hooks::ScopedHook::discover(&workspace, self.guard_entry()?, &listing)?;
+            params["config"]["hooks"] = hook.config();
+            Some(hook)
+        } else {
+            None
         };
         let result = client.rpc(method, params)?;
         let thread = events::id(&result["thread"]["id"])?;
@@ -99,6 +123,10 @@ impl RoundConfig {
                     .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty)),
             "unexpected Codex sandbox or approval policy"
         );
+        if let Some(hook) = scoped_hook {
+            let loaded = client.rpc("hooks/list", json!({"threadId":thread}))?;
+            hook.verify_loaded(&loaded)?;
+        }
         Ok(json!({"id":thread,"cwd":self.cwd,"model":model}))
     }
 }
@@ -111,9 +139,7 @@ pub(crate) fn run(config: &RoundConfig, output: impl Write) -> Result<()> {
     let deadline = Instant::now()
         .checked_add(Duration::from_millis(budget.max(0) as u64))
         .context("invalid Codex round deadline")?;
-    let mut command = Command::new("codex");
-    command.args(["app-server", "--stdio"]);
-    execute(config, command, deadline, output)
+    execute(config, config.server_command()?, deadline, output)
 }
 
 fn execute(
@@ -128,6 +154,11 @@ fn execute(
     );
     config.check_attempt()?;
     command.current_dir(&config.cwd);
+    let deadline = if let Some(policy) = &config.guard_policy {
+        guard::turn_deadline(&config.cwd, policy, Some(deadline))?
+    } else {
+        deadline
+    };
     let mut client = Client::spawn(command, deadline)?;
     client.rpc(
         "initialize",
@@ -137,6 +168,10 @@ fn execute(
     client.send(json!({"method":"initialized","params":{}}))?;
     let thread_info = config.thread(&mut client)?;
     let thread = events::id(&thread_info["id"])?;
+    if let Some(policy) = &config.guard_policy {
+        // Startup may have run operator hooks. Recheck the marker before any prompt.
+        client.cap_deadline(guard::turn_deadline(&config.cwd, policy, None)?);
+    }
     config.check_attempt()?;
     capture(
         &mut output,

@@ -69,6 +69,10 @@ pub(super) struct Client {
 }
 
 impl Client {
+    pub(super) fn cap_deadline(&mut self, deadline: Instant) {
+        self.deadline = self.deadline.min(deadline);
+    }
+
     pub(super) fn spawn(mut command: Command, deadline: Instant) -> Result<Self> {
         check(deadline)?;
         crate::core::clear_git_environment(&mut command);
