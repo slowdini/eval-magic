@@ -14,12 +14,23 @@ references:
 |------|--------------|
 | `harnesses/codex.toml` | the descriptor — every declarative value + capability references |
 | `transcript.rs` | `codex-items` compatibility/reference summary parser + paired-stderr denial reader |
+| `app_capture.rs` | `codex-app-server` parser for one filtered turn, with native questions and action intervals |
 | `skill_shadow.rs` | repo/user/admin/plugin skill collision scan (`codex-skills`) + reporting |
 
 The write guard has no per-harness code: the descriptor's `[guard]` block (hook file, matcher,
 hook-entry and `{"decision": "block"}` verdict templates) is rendered by the generic engine in
 `src/adapters/guard.rs`; the hidden `guard-codex` subcommand is its frozen hook entry-point
 alias.
+
+## Filtered app-server evidence
+
+`tests/fixtures/codex/app-server-0.177.4.jsonl` records a real macOS client against a
+scripted loopback Responses provider. The thread ID, turn ID and cwd are placeholders.
+Two identical questions surround a write. The reads on lines 6 and 7 start in the same
+millisecond and finish in reverse order. The reader joins by item ID and keeps line
+order. It projects only the message and tool records needed by the CLI summary and
+project-effect classifier. Native questions, waits and plan proposals retain their own
+positions. Each turn contributes its final cumulative usage snapshot.
 
 ## Dispatch (`codex exec`)
 

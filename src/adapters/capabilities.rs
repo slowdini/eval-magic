@@ -111,6 +111,8 @@ pub enum TranscriptParser {
     ClaudeStreamJson,
     /// `cline --json` `agent_event`/`run_result` NDJSON.
     ClineJson,
+    /// Filtered, single-turn capture from the Codex app-server client.
+    CodexAppServer,
     /// `codex exec --json` `item.completed` events.
     CodexItems,
     /// `opencode run --format json` `tool_use`/`text`/`step_finish` events.
@@ -128,6 +130,7 @@ impl TranscriptParser {
                 super::claude_code::stream_json::parse_claude_stream_json(path)
             }
             TranscriptParser::ClineJson => super::cline::transcript::parse_cline_events(path),
+            Self::CodexAppServer => Ok(self.parse_full(path)?.tool_invocations),
             TranscriptParser::CodexItems => super::codex::transcript::parse_codex_events(path),
             TranscriptParser::OpencodeEvents => {
                 super::opencode::transcript::parse_opencode_events(path)
@@ -145,6 +148,7 @@ impl TranscriptParser {
                 super::claude_code::stream_json::parse_claude_stream_json_full(path)
             }
             TranscriptParser::ClineJson => super::cline::transcript::parse_cline_events_full(path),
+            Self::CodexAppServer => super::codex::app_capture::summary(path),
             TranscriptParser::CodexItems => super::codex::transcript::parse_codex_events_full(path),
             TranscriptParser::OpencodeEvents => {
                 super::opencode::transcript::parse_opencode_events_full(path)
@@ -155,6 +159,7 @@ impl TranscriptParser {
     pub(crate) fn observation_support(self) -> ObservationSupport {
         match self {
             Self::ClaudeStreamJson => super::claude_code::observations::support(),
+            Self::CodexAppServer => super::codex::app_capture::support(),
             _ => ObservationSupport::default(),
         }
     }
@@ -168,6 +173,7 @@ impl TranscriptParser {
             Self::ClaudeStreamJson => {
                 super::claude_code::observations::primary_positions(input, round)
             }
+            Self::CodexAppServer => super::codex::app_capture::read(input, round),
             _ => RoundObservations::default(),
         }
     }
@@ -181,6 +187,7 @@ impl TranscriptParser {
             TranscriptParser::AntigravityStreamJson
                 | TranscriptParser::ClaudeStreamJson
                 | TranscriptParser::ClineJson
+                | Self::CodexAppServer
                 | TranscriptParser::CodexItems
                 | TranscriptParser::OpencodeEvents
         )
@@ -201,6 +208,7 @@ impl TranscriptParser {
             TranscriptParser::ClineJson => {
                 super::cline::transcript::parse_cline_permission_denials(path)
             }
+            Self::CodexAppServer => super::codex::app_capture::denials(path),
             TranscriptParser::CodexItems => {
                 super::codex::transcript::parse_codex_permission_denials(path)
             }
@@ -230,6 +238,7 @@ impl TranscriptParser {
             }
             TranscriptParser::AntigravityStreamJson
             | TranscriptParser::ClineJson
+            | Self::CodexAppServer
             | TranscriptParser::CodexItems
             | TranscriptParser::OpencodeEvents => Ok(None),
         }
@@ -245,6 +254,7 @@ impl TranscriptParser {
             }
             TranscriptParser::AntigravityStreamJson
             | TranscriptParser::ClineJson
+            | Self::CodexAppServer
             | TranscriptParser::CodexItems
             | TranscriptParser::OpencodeEvents => Ok(Vec::new()),
         }

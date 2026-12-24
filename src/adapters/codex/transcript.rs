@@ -35,7 +35,11 @@ const ARG_OMIT_KEYS: [&str; 7] = [
     "error",
 ];
 
-fn permission_denial(tool: &str, reason: &str, command: Option<&str>) -> PermissionDenial {
+pub(super) fn permission_denial(
+    tool: &str,
+    reason: &str,
+    command: Option<&str>,
+) -> PermissionDenial {
     PermissionDenial {
         call_id: None,
         tool: tool.into(),
@@ -54,7 +58,7 @@ fn exec_command_text(line: &str) -> Option<&str> {
     Some(command)
 }
 
-fn parse_permission_denial_line(line: &str) -> Option<PermissionDenial> {
+pub(super) fn parse_permission_denial_line(line: &str) -> Option<PermissionDenial> {
     if !line.contains(" ERROR codex_core::tools::router: error=") {
         return None;
     }
@@ -175,6 +179,13 @@ pub fn parse_codex_events(jsonl_path: &Path) -> io::Result<Vec<ToolInvocation>> 
 
 /// Parse permission denials from the stderr capture beside a Codex event stream.
 pub fn parse_codex_permission_denials(jsonl_path: &Path) -> io::Result<Vec<PermissionDenial>> {
+    read_denials(jsonl_path, parse_permission_denial_line)
+}
+
+pub(super) fn read_denials(
+    jsonl_path: &Path,
+    parse: impl Fn(&str) -> Option<PermissionDenial>,
+) -> io::Result<Vec<PermissionDenial>> {
     let Some(filename) = jsonl_path.file_name().and_then(|name| name.to_str()) else {
         return Ok(Vec::new());
     };
@@ -188,10 +199,7 @@ pub fn parse_codex_permission_denials(jsonl_path: &Path) -> io::Result<Vec<Permi
         Err(error) => return Err(error),
     };
 
-    Ok(stderr
-        .lines()
-        .filter_map(parse_permission_denial_line)
-        .collect())
+    Ok(stderr.lines().filter_map(parse).collect())
 }
 
 fn parse_millis(s: &str) -> Option<i64> {
@@ -202,8 +210,10 @@ fn parse_millis(s: &str) -> Option<i64> {
 
 /// Parse a Codex event stream into a full [`TranscriptSummary`].
 pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummary> {
-    let records = read_jsonl::<Value>(jsonl_path)?;
+    Ok(summarize(&read_jsonl::<Value>(jsonl_path)?))
+}
 
+pub(super) fn summarize(records: &[Value]) -> TranscriptSummary {
     let mut first_ts: Option<i64> = None;
     let mut last_ts: Option<i64> = None;
     let mut timestamp_count = 0usize;
@@ -217,7 +227,7 @@ pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
             .map(str::to_string)
     });
 
-    for record in &records {
+    for record in records {
         if let Some(ts_str) = record.get("timestamp").and_then(Value::as_str)
             && let Some(ts) = parse_millis(ts_str)
         {
@@ -271,17 +281,17 @@ pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
         _ => None,
     };
 
-    Ok(TranscriptSummary {
+    TranscriptSummary {
         tool_outcomes: Default::default(),
         tool_result_boundaries: Default::default(),
-        tool_invocations: extract_invocations(&records),
-        events: extract_events(&records),
+        tool_invocations: extract_invocations(records),
+        events: extract_events(records),
         session_id,
         total_tokens,
         usage: usage_total.non_empty(),
         duration_ms,
         final_text,
-    })
+    }
 }
 
 #[cfg(test)]

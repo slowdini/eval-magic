@@ -291,6 +291,20 @@ For a compatible Codex CLI JSONL stream, select `observation_reader = "codex-ite
 `turn_end`. The built-in Codex descriptor selects it explicitly. See
 `eval-magic docs conversations` for the evidence it can capture.
 
+### Read a filtered Codex app-server capture
+
+For a harness that writes the runner’s single-turn app-server format, set
+`parser = "codex-app-server"` under `[transcript]`. Omit `observation_reader`. The
+parser reads a `thread/started` header with the attempt ID and round, followed by
+notifications for one thread and turn. It cannot read raw RPC traffic, saved thread
+history or `codex exec --json`. Selecting a parser only changes how existing files are read.
+
+Completed async questions, blocking requests, proposed plans, tool starts and outcomes
+retain their JSONL positions. A sleep records the requested duration. A resolution
+alone proves neither a reply nor an acknowledgment. A missing or interrupted turn end
+leaves a gap. For resumed threads use `token_usage_aggregation = "last"` in
+`[conversation]` to count cumulative usage once.
+
 ## Observe correlated Claude events
 
 A descriptor with a Claude stream-json capture can select the passive reader alongside either

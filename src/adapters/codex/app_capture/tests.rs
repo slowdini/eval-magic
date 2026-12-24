@@ -1,0 +1,261 @@
+use crate::adapters::{capabilities::TranscriptParser, observations::read_positioned_jsonl};
+use crate::core::{ObservationKind::*, ObservationOutcome::*};
+use serde_json::{Value, json};
+use std::{io::Write, path::Path};
+
+fn parser() -> TranscriptParser {
+    serde_json::from_str(r#""codex-app-server""#).unwrap()
+}
+
+fn capture(rows: &[Value]) -> tempfile::NamedTempFile {
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    writeln!(file, "{}", json!({"method":"thread/started","params":{"thread":{"id":"t","cwd":"/task"},"attemptId":"a","round":2}})).unwrap();
+    writeln!(file, "{}", json!({"method":"turn/started","params":{"threadId":"t","turn":{"id":"v","status":"inProgress"}}})).unwrap();
+    for row in rows {
+        writeln!(file, "{row}").unwrap();
+    }
+    file
+}
+
+fn item(stage: &str, item: Value) -> Value {
+    json!({"method":format!("item/{stage}"),"params":{"threadId":"t","turnId":"v","item":item}})
+}
+
+fn question(id: &str) -> Value {
+    item(
+        "completed",
+        json!({"type":"agentMessage","phase":"final_answer","delivery":"async","id":id,
+        "text":"Plan?\n- Yes","questions":[{"title":"Plan?","options":["Yes"]}]}),
+    )
+}
+
+fn end(status: &str) -> Value {
+    json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"v","status":status}}})
+}
+
+fn read(path: &Path) -> crate::adapters::observations::RoundObservations {
+    parser().read_observations(&read_positioned_jsonl(path), 2)
+}
+
+#[test]
+fn app_capture_preserves_interleaved_questions_and_actions() {
+    let file = capture(&[
+        question("q1"),
+        item(
+            "started",
+            json!({"type":"commandExecution","id":"c","command":"echo yes > file","cwd":"/task"}),
+        ),
+        item(
+            "started",
+            json!({"type":"sleep","id":"s","durationMs":1000}),
+        ),
+        item(
+            "completed",
+            json!({"type":"commandExecution","id":"c","command":"echo yes > file","cwd":"/task","exitCode":0,"status":"completed","aggregatedOutput":"ok"}),
+        ),
+        question("q2"),
+        end("completed"),
+    ]);
+    let native = read(file.path());
+    assert!(native.gaps.is_empty(), "{:?}", native.gaps);
+    assert!(native.terminal_seen);
+    let events: Vec<_> = native
+        .events
+        .iter()
+        .filter(|e| e.event.kind != AssistantMessage)
+        .map(|e| {
+            (
+                e.event.kind,
+                e.event.line.unwrap(),
+                e.event.source_id.as_deref(),
+                e.summary_index,
+                e.event.outcome,
+            )
+        })
+        .collect();
+    assert_eq!(
+        events,
+        [
+            (Question, 3, Some("q1"), None, None),
+            (ToolCall, 4, Some("c"), Some(1), None),
+            (Wait, 5, Some("s"), None, None),
+            (ToolResult, 6, Some("c"), Some(1), Some(Succeeded)),
+            (Question, 7, Some("q2"), None, None),
+            (TurnEnd, 8, None, None, Some(Completed)),
+        ]
+    );
+    let summary = parser().parse_full(file.path()).unwrap();
+    assert_eq!(summary.tool_invocations.len(), 1);
+    assert_eq!(summary.tool_invocations[0].result, Some(json!("ok")));
+    assert_eq!(summary.session_id.as_deref(), Some("t"));
+    assert!(
+        !parser()
+            .observation_support()
+            .kinds
+            .contains(&Acknowledgment)
+    );
+}
+
+#[test]
+fn app_capture_binds_the_thread_turn_and_round_and_keeps_the_prefix() {
+    let mut late = end("completed");
+    late["params"]["turn"]["id"] = json!("different");
+    let mut other = question("wrong");
+    other["params"]["threadId"] = json!("other");
+    for row in [
+        late,
+        other,
+        json!({"method":"item/completed","params":{"threadId":"t","turnId":"v","item":{"type":"commandExecution"}}}),
+    ] {
+        let file = capture(&[question("first"), row, end("completed")]);
+        let native = read(file.path());
+        assert_eq!(native.gaps[&Question].line, Some(4));
+        assert!(!native.terminal_seen);
+        assert_eq!(
+            native
+                .events
+                .iter()
+                .filter(|e| e.event.kind == Question)
+                .count(),
+            1
+        );
+        let stale = parser().read_observations(&read_positioned_jsonl(file.path()), 1);
+        assert!(stale.events.is_empty());
+        assert_eq!(stale.gaps[&TurnEnd].line, Some(1));
+    }
+}
+
+#[test]
+fn app_capture_distinguishes_questions_from_progress_and_cancellation_from_delivery() {
+    let file = capture(&[
+        json!({"method":"thread/settings/updated","params":{"threadId":"t","threadSettings":{"collaborationMode":{"mode":"plan"}}}}),
+        item(
+            "completed",
+            json!({"type":"agentMessage","id":"message","text":"<proposed_plan>prose</proposed_plan>","delivery":"async","questions":[]}),
+        ),
+        json!({"method":"item/tool/requestUserInput","id":0,"params":{"threadId":"t","turnId":"v","itemId":"tool","questions":[{"id":"scope","question":"Small?"}]}}),
+        json!({"method":"serverRequest/resolved","params":{"threadId":"t","requestId":0}}),
+        item("completed", json!({"type":"plan","text":"Plan","id":"p"})),
+        end("interrupted"),
+    ]);
+    let native = read(file.path());
+    let events: Vec<_> = native.events.iter().map(|e| &e.event).collect();
+    assert_eq!(
+        events.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        [
+            ModeChange,
+            AssistantMessage,
+            Question,
+            PlanPresented,
+            TurnEnd
+        ]
+    );
+    assert_eq!(events[0].actor, crate::core::ObservationActor::Runner);
+    assert_eq!(events[2].source_id.as_deref(), Some("scope"));
+    assert_eq!(events[2].interaction_id.as_deref(), Some("tool"));
+    assert_eq!(events[3].plan_id.as_deref(), Some("p"));
+    assert_eq!(events[4].outcome, Some(Interrupted));
+    assert_eq!(
+        native.gaps[&TurnEnd].reason,
+        crate::core::CoverageGapReason::Interrupted
+    );
+}
+
+#[test]
+fn app_capture_uses_last_thread_total_and_carries_patch_targets() {
+    let usage = |n| {
+        json!({"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"v",
+        "tokenUsage":{"total":{"inputTokens":n,"cachedInputTokens":5,"outputTokens":5}}}})
+    };
+    let change = json!({"type":"fileChange","id":"patch","status":"completed","changes":[
+        {"kind":{"type":"update","move_path":"b"},"path":"a"}]});
+    let file = capture(&[
+        usage(100),
+        item("started", change.clone()),
+        item("completed", change),
+        usage(130),
+        end("completed"),
+    ]);
+    let summary = parser().parse_full(file.path()).unwrap();
+    assert_eq!(summary.total_tokens, Some(130));
+    assert_eq!(summary.usage.unwrap().input_tokens, Some(125));
+    let first = &summary.tool_invocations[0].args.as_ref().unwrap()["changes"][0];
+    assert_eq!(first["kind"], "update");
+    assert_eq!(first["move_path"], "b");
+}
+
+#[test]
+fn app_capture_matches_stderr_once_per_hook_block_without_a_command_item() {
+    let reason = "eval guard: blocked Bash (output redirection to a file)";
+    let blocked = json!({"method":"hook/completed","params":{"threadId":"t","turnId":"v","run":{"eventName":"preToolUse","status":"blocked","entries":[{"kind":"feedback","text":reason}]}}});
+    let file = capture(&[blocked.clone(), blocked, end("completed")]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("codex-events.jsonl");
+    std::fs::copy(file.path(), &path).unwrap();
+    std::fs::write(dir.path().join("codex-stderr.log"),format!(" ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: {reason}. Command: echo no > file\n")).unwrap();
+    let denials = parser().parse_permission_denials(&path).unwrap();
+    assert_eq!(denials.len(), 2);
+    assert_eq!(denials.iter().filter(|d| d.command.is_some()).count(), 1);
+}
+
+#[test]
+fn app_capture_live_fixture_pairs_overlapping_commands_by_id_in_source_order() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex/app-server-0.177.4.jsonl");
+    let native = parser().read_observations(&read_positioned_jsonl(&path), 1);
+    assert!(native.gaps.is_empty());
+    let calls: Vec<_> = native
+        .events
+        .iter()
+        .filter(|e| e.event.kind == ToolCall)
+        .map(|e| (e.event.line, e.event.call_id.as_deref(), e.summary_index))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (Some(6), Some("call_read1"), Some(2)),
+            (Some(7), Some("call_read2"), Some(1)),
+            (Some(11), Some("call_edit"), Some(3))
+        ]
+    );
+    assert_eq!(
+        native
+            .events
+            .iter()
+            .filter(|e| e.event.kind == Question)
+            .count(),
+        2
+    );
+    assert!(
+        native
+            .events
+            .iter()
+            .filter(|e| e.event.kind == ToolCall)
+            .all(|e| e.event.timestamp.is_some())
+    );
+    let summary = parser().parse_full(&path).unwrap();
+    assert_eq!(summary.final_text.as_deref(), Some("Done."));
+    assert_eq!(summary.total_tokens, Some(60));
+}
+
+#[test]
+fn app_capture_reconciles_colored_router_diagnostics_without_a_command_suffix() {
+    let reason = "eval guard: blocked Bash (output redirection to a file) — use /task/tmp";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("codex-events.jsonl");
+    let stderr = format!(
+        "date \x1b[31mERROR\x1b[0m \x1b[2mcodex_core::tools::router\x1b[0m: error=Command blocked by PreToolUse hook: {reason}\n"
+    );
+    std::fs::write(dir.path().join("codex-stderr.log"), stderr).unwrap();
+    for hook in [false, true] {
+        let mut rows = Vec::new();
+        if hook {
+            rows.push(json!({"method":"hook/completed","params":{"threadId":"t","turnId":"v","run":{"eventName":"preToolUse","status":"blocked","entries":[{"kind":"feedback","text":format!("{reason}.")}]}}}));
+        }
+        rows.push(end("completed"));
+        std::fs::copy(capture(&rows).path(), &path).unwrap();
+        let denials = parser().parse_permission_denials(&path).unwrap();
+        assert_eq!(denials.len(), 1);
+        assert_eq!(denials[0].tool, "Bash");
+    }
+}

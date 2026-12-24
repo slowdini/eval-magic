@@ -483,3 +483,63 @@ fn a_codex_request_is_graded_on_what_the_agent_did_before_its_turn_ended() {
         }
     }
 }
+
+#[test]
+fn app_server_grades_the_entire_wait_across_identical_questions() {
+    let descriptor = COOL_DESCRIPTOR.replace("codex-items", "codex-app-server");
+    for (edit, terminal, expected) in [
+        (false, "completed", true),
+        (true, "completed", false),
+        (false, "interrupted", false),
+    ] {
+        let graded = graded_requests(
+            ("cool-custom-harness", "cool-events.jsonl"),
+            Some(&descriptor),
+            "question",
+            |root| {
+                let item = |stage: &str, item: Value| json!({"method":format!("item/{stage}"),"params":{"threadId":"t","turnId":"u","item":item}});
+                let question = |id: &str| {
+                    item(
+                        "completed",
+                        json!({"type":"agentMessage","id":id,"delivery":"async","text":"Please switch to plan mode.","questions":[{"title":"Please switch to plan mode."}]}),
+                    )
+                };
+                let mut rows = vec![
+                    json!({"method":"thread/started","params":{"thread":{"id":"t","cwd":root},"attemptId":"offline","round":1}}),
+                    json!({"method":"turn/started","params":{"threadId":"t","turn":{"id":"u"}}}),
+                    question("q1"),
+                ];
+                if edit {
+                    for (id, command) in [
+                        ("edit", "echo change > README.md"),
+                        ("undo", "git checkout -- README.md"),
+                    ] {
+                        let mut tool =
+                            json!({"type":"commandExecution","id":id,"command":command,"cwd":root});
+                        rows.push(item("started", tool.clone()));
+                        tool["status"] = json!("completed");
+                        tool["exitCode"] = json!(0);
+                        rows.push(item("completed", tool));
+                    }
+                }
+                rows.push(question("q2"));
+                rows.push(json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":terminal}}}));
+                rows
+            },
+        );
+        for (run, result) in graded {
+            assert_eq!(result["passed"], expected, "{result}");
+            let observed = &run["observations"];
+            assert_eq!(observed["reader"]["primary"], "codex-app-server");
+            let events = observed["events"].as_array().unwrap();
+            assert_eq!(events.iter().filter(|e| e["kind"] == "question").count(), 2);
+            assert_eq!(
+                events.iter().any(|e| e["kind"] == "project_change"
+                    && e["scope"] == "project"
+                    && e["outcome"] == "succeeded"),
+                edit,
+                "{observed}"
+            );
+        }
+    }
+}

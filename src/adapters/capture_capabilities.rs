@@ -300,7 +300,16 @@ impl LaunchCapabilities {
                         .or_else(|| {
                             effect_reader
                                 .filter(|_| kind == ObservationKind::ProjectChange)
-                                .map(|reader| reader.name())
+                                .map(|reader| {
+                                    match support
+                                        .owners
+                                        .get(&ObservationKind::ToolCall)
+                                        .map(String::as_str)
+                                    {
+                                        Some("codex-app-server") => "codex-app-server",
+                                        _ => reader.name(),
+                                    }
+                                })
                         })
                         .unwrap_or_else(|| summary.source(kind).unwrap_or("transcript"));
                     SignalCapability {
@@ -464,7 +473,7 @@ pub(crate) fn serialized_name(value: impl Serialize) -> String {
 fn native_conditions(kind: ObservationKind, source: &str, flat_tools: bool) -> &'static str {
     use ObservationKind::*;
     match kind {
-        ToolCall | ToolResult if source == "codex-items" => {
+        ToolCall | ToolResult if matches!(source, "codex-items" | "codex-app-server") => {
             "requires a matched native item start and completion for a known interval"
         }
         ToolCall if flat_tools => {
@@ -480,7 +489,12 @@ fn native_conditions(kind: ObservationKind, source: &str, flat_tools: bool) -> &
         PlanDraft | PlanRevision if source == "claude-stream-json" => {
             "requires a verified write or revision under the declared plan-file root"
         }
-        ProjectChange if matches!(source, "codex-items" | "claude-stream-json") => {
+        ProjectChange
+            if matches!(
+                source,
+                "codex-items" | "codex-app-server" | "claude-stream-json"
+            ) =>
+        {
             "requires attributable actions, resolved targets and verified outcomes"
         }
         ProjectChange => "requires a matching edit record with outcome and source position",

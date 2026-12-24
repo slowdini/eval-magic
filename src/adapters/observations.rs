@@ -152,6 +152,11 @@ pub struct HostPermissionAbort {
 
 #[derive(Debug, Default)]
 pub struct RoundObservations {
+    /// A protocol wrapper can project native tool records onto an existing action layout.
+    /// The projection must preserve physical input line numbers.
+    pub action_input: Option<PositionedInput>,
+    /// Identity from a runner-authored capture header, when present.
+    pub capture_identity: Option<(String, u32)>,
     pub events: Vec<LocatedObservation>,
     pub gaps: BTreeMap<ObservationKind, ObservationGap>,
     /// Summary calls whose folded result is already represented by physical evidence,

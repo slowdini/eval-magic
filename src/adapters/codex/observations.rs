@@ -25,7 +25,6 @@ pub(crate) fn read(
     declarative: Option<&ExtractSpec>,
     primary: &RoundObservations,
 ) -> RoundObservations {
-    let mut output = RoundObservations::default();
     let native_message_field = declarative
         .and_then(|spec| spec.assistant_messages.as_ref())
         .is_some_and(|pick| pick.field == "item.text");
@@ -42,6 +41,28 @@ pub(crate) fn read(
         })
         .filter_map(|item| Some(((item.event.line?, item.event.kind), item)))
         .collect();
+    read_items(input, round, |line, kind, event| {
+        let anchor = anchors.get(&(line, kind))?;
+        match kind {
+            AssistantMessage if anchor.event.text == event.text => anchor.summary_index,
+            ToolCall if anchor.event.name == event.name => anchor.summary_index,
+            _ => None,
+        }
+    })
+}
+
+/// App-server projection emits one summary event for each completed message or tool.
+pub(super) fn read_projected(input: &PositionedInput, round: u32) -> RoundObservations {
+    let mut index = 0..;
+    read_items(input, round, |_, _, _| index.next())
+}
+
+fn read_items(
+    input: &PositionedInput,
+    round: u32,
+    mut anchor: impl FnMut(u32, ObservationKind, &ObservationEvent) -> Option<usize>,
+) -> RoundObservations {
+    let mut output = RoundObservations::default();
     let mut thread = None;
     let mut turn = None;
     let mut started = false;
@@ -170,10 +191,7 @@ pub(crate) fn read(
             {
                 gap(&mut output, &[AssistantMessage], Malformed, line);
             }
-            let index = anchors
-                .get(&(record.line, AssistantMessage))
-                .filter(|anchor| anchor.event.text == event.text)
-                .and_then(|anchor| anchor.summary_index);
+            let index = anchor(record.line, AssistantMessage, &event);
             (event, index)
         } else if super::transcript::is_tool_item(name) && !matches!(name, "plan" | "todo_list") {
             let mut event = if completed {
@@ -191,15 +209,9 @@ pub(crate) fn read(
             } else {
                 gap(&mut output, &[ToolCall, ToolResult], Malformed, line);
             }
+            // The start inherits the completion's index only after a unique join.
             let index = completed
-                .then(|| {
-                    // The primary selector identifies the completed item, even when there is no
-                    // coalesced output. The native start inherits this index only after a unique join.
-                    anchors
-                        .get(&(record.line, ToolCall))
-                        .filter(|anchor| anchor.event.name == event.name)
-                        .and_then(|anchor| anchor.summary_index)
-                })
+                .then(|| anchor(record.line, ToolCall, &event))
                 .flatten();
             if completed {
                 let outcome = tool_outcome(item).unwrap_or_else(|| {
