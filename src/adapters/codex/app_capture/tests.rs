@@ -390,3 +390,39 @@ fn a_missed_answer_names_the_round_and_question_and_invalidates_the_attempt() {
     );
     assert!(super::audit(file.path(), "old", 2).is_err());
 }
+
+#[test]
+fn timeout_counts_only_started_consultations_and_uses_decisions_once() {
+    let started = |id: &str, at: i64| {
+        json!({"method":"evalMagic/responderStarted","params":{
+            "threadId":"t","turnId":"v","itemId":id,"startedAtMs":at}})
+    };
+    let elapsed = |rows: &[Value]| {
+        let file = capture(rows);
+        super::partial_responder_time(file.path(), "a", 2, 100).as_millis()
+    };
+    let mut rows = vec![question("q1")];
+    assert_eq!(elapsed(&rows), 0);
+    rows.extend([started("q1", 75), question("q2")]);
+    assert_eq!(elapsed(&rows), 25);
+    rows.push(
+        json!({"method":"evalMagic/decision","params":{"threadId":"t","turnId":"v",
+        "clientUserMessageId":"c","record":{"id":"q1","round":2,
+            "reason":"responder_answer","reply":"Yes","responder":{"capture":"turn-2-request-1"},
+            "responder_ms":7}}}),
+    );
+    assert_eq!(elapsed(&rows), 7);
+    rows.push(started("q2", 90));
+    assert_eq!(elapsed(&rows), 17);
+    let file = capture(&rows);
+    assert_eq!(
+        super::partial_responder_time(file.path(), "other", 2, 100).as_millis(),
+        0
+    );
+    assert_eq!(
+        super::partial_responder_time(file.path(), "a", 1, 100).as_millis(),
+        0
+    );
+    assert_eq!(elapsed(&[question("q"), started("other", 75)]), 0);
+    assert_eq!(elapsed(&[question("q"), started("q", 101)]), 0);
+}

@@ -99,7 +99,7 @@ impl<'a> Interaction<'a> {
     fn cut_off(&self, round: u32, ended_ms: i64, transcript: &Path) -> RoundRequests {
         match self {
             Self::Claude(host) => host.cut_off(round, ended_ms),
-            Self::Codex(host) => host.cut_off(round, transcript),
+            Self::Codex(host) => host.cut_off(round, ended_ms, transcript),
         }
     }
 }

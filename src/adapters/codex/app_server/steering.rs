@@ -77,7 +77,15 @@ impl<'a> Steering<'a> {
                 .all(|s| s.accepted || Instant::now() < s.deadline),
             "Codex steering acknowledgement timed out"
         );
-        let Some(record) = worker.poll()? else {
+        let Some(record) = worker.poll(|id| {
+            capture(
+                output,
+                &json!({"method":"evalMagic/responderStarted","params":{
+                "threadId":self.thread,"turnId":self.turn,"itemId":id,
+                "startedAtMs":crate::sandbox::now_ms()}}),
+            )
+        })?
+        else {
             return Ok(());
         };
         self.config.check_attempt()?;

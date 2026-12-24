@@ -12,6 +12,7 @@ use crate::core::{
 use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 #[derive(Default)]
 pub(super) struct Deliveries {
@@ -19,9 +20,33 @@ pub(super) struct Deliveries {
     echoes: BTreeMap<String, Vec<(u32, String, String)>>,
     confirmations: BTreeSet<String>,
     pub(super) missed: Vec<String>,
+    active: Option<(String, i64)>,
 }
 
 impl Deliveries {
+    // The worker consults one responder at a time. Queued questions do not count.
+    pub(super) fn start(&mut self, p: &Value, requests: &BTreeSet<String>) -> Option<()> {
+        let id = text(&p["itemId"])?;
+        let started = p["startedAtMs"].as_i64().filter(|&ms| ms >= 0)?;
+        if self.active.is_some()
+            || !requests.contains(id)
+            || self.decisions.iter().any(|(r, _)| r.id == id)
+        {
+            return None;
+        }
+        self.active = Some((id.into(), started));
+        Some(())
+    }
+
+    /// Only a cutoff needs a wall-clock estimate. A settled decision already
+    /// carries the worker's monotonic measurement, even if steering failed.
+    pub(super) fn open_time(&self, ended_ms: i64) -> Duration {
+        let Some((_, started)) = self.active else {
+            return Duration::ZERO;
+        };
+        Duration::from_millis(u64::try_from(ended_ms.saturating_sub(started)).unwrap_or(0))
+    }
+
     pub(super) fn decision(
         &mut self,
         p: &Value,
@@ -51,6 +76,13 @@ impl Deliveries {
                 .is_some_and(|id| self.echoes.contains_key(id)),
             "echo before decision"
         );
+        if let Some((id, _)) = &self.active {
+            ensure!(
+                record.id == *id && record.responder.is_some(),
+                "wrong responder decision"
+            );
+            self.active = None;
+        }
         self.decisions.push((record, client));
         Ok(())
     }

@@ -122,8 +122,12 @@ impl Worker {
     }
 
     /// Return a decision immediately when scripted. A responder runs on a separate thread
-    /// and its decision is available on a later poll.
-    pub(crate) fn poll(&mut self) -> Result<Option<Record>> {
+    /// and its decision is available on a later poll. Persist the start before
+    /// spawning it, since a timeout can kill this process without running Drop.
+    pub(crate) fn poll(
+        &mut self,
+        on_start: impl FnOnce(&str) -> Result<()>,
+    ) -> Result<Option<Record>> {
         let (id, decision, responder_ms) = if let Some(active) = self.running.take() {
             if !active.thread.is_finished() {
                 self.running = Some(active);
@@ -155,6 +159,7 @@ impl Worker {
                 Step::Decided(decision) => (id, decision, 0),
                 Step::Consult(ask) => {
                     let consult = self.history.consult(self.round, ask);
+                    on_start(&id)?;
                     self.start(id, consult)?;
                     return Ok(None);
                 }
@@ -286,14 +291,14 @@ mod tests {
         worker.enqueue(&group("match")).unwrap();
         assert_eq!(worker.pending(), ["mismatch", "match"]);
         assert!(worker.enqueue(&group("match")).is_err());
-        let first = worker.poll().unwrap().unwrap();
+        let first = worker.poll(|_| Ok(())).unwrap().unwrap();
         assert_eq!(first.reason, DecisionReason::QuestionMismatch);
         assert_eq!(first.reply, None);
-        let second = worker.poll().unwrap().unwrap();
+        let second = worker.poll(|_| Ok(())).unwrap().unwrap();
         assert_eq!(second.reply.as_deref(), Some("French and formal."));
         assert_eq!(second.responder_ms, 0);
         assert!(worker.pending().is_empty());
-        assert_eq!(worker.poll().unwrap(), None);
+        assert_eq!(worker.poll(|_| Ok(())).unwrap(), None);
 
         let resumed = Session {
             prior: vec![first, second],
@@ -302,7 +307,7 @@ mod tests {
         let mut worker = Worker::new(serde_json::from_value(json!(resumed)).unwrap(), 2);
         assert!(worker.enqueue(&group("match")).is_err());
         worker.enqueue(&question("later")).unwrap();
-        let last = worker.poll().unwrap().unwrap();
+        let last = worker.poll(|_| Ok(())).unwrap().unwrap();
         assert_eq!(last.round, 2);
         assert_eq!(last.reason, DecisionReason::ReplyLimitReached);
         assert_eq!(last.reply, None);
@@ -345,7 +350,7 @@ mod tests {
         assert!(worker.pending().is_empty());
         worker.enqueue(&group("q")).unwrap();
         assert_eq!(
-            worker.poll().unwrap().unwrap().reason,
+            worker.poll(|_| Ok(())).unwrap().unwrap().reason,
             DecisionReason::ScriptedAnswer
         );
     }
@@ -388,15 +393,15 @@ mod tests {
         );
         let mut worker = Worker::new(session, 2);
         worker.enqueue(&question("a")).unwrap();
-        assert_eq!(worker.poll().unwrap(), None);
+        assert_eq!(worker.poll(|_| Ok(())).unwrap(), None);
         worker.enqueue(&group("b")).unwrap();
         assert_eq!(worker.pending(), ["a", "b"]);
-        let first = wait_for(|| worker.poll().unwrap());
+        let first = wait_for(|| worker.poll(|_| Ok(())).unwrap());
         assert_eq!(first.id, "a");
         assert!(first.responder_ms >= 20);
         assert_eq!(first.reply.as_deref(), Some("French."));
         assert_eq!(worker.pending(), ["b"]);
-        let second = wait_for(|| worker.poll().unwrap());
+        let second = wait_for(|| worker.poll(|_| Ok(())).unwrap());
         assert_eq!(second.id, "b");
         assert_eq!(second.reason, DecisionReason::ResponderAnswer);
         let capture = second.responder.unwrap().capture;
@@ -427,7 +432,7 @@ mod tests {
         let mut worker = Worker::new(session, 1);
         worker.enqueue(&question("a")).unwrap();
         worker.enqueue(&question("b")).unwrap();
-        assert_eq!(worker.poll().unwrap(), None);
+        assert_eq!(worker.poll(|_| Ok(())).unwrap(), None);
         wait_for(|| fs::read_to_string(&pid).ok()?.trim().parse::<u32>().ok());
         let start = Instant::now();
         drop(worker);

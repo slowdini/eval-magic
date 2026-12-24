@@ -38,6 +38,7 @@ pub(crate) fn partial_responder_time(
     path: &Path,
     attempt: &str,
     round: u32,
+    ended_ms: i64,
 ) -> std::time::Duration {
     let Ok(capture) = Projection::load(path) else {
         return std::time::Duration::ZERO;
@@ -50,7 +51,10 @@ pub(crate) fn partial_responder_time(
         .decisions
         .iter()
         .map(|(r, _)| std::time::Duration::from_millis(r.responder_ms))
-        .sum()
+        .fold(
+            capture.deliveries.open_time(ended_ms),
+            std::time::Duration::saturating_add,
+        )
 }
 
 const KINDS: &[ObservationKind] = &[
@@ -385,6 +389,10 @@ impl Projection {
                     .ok_or(Malformed)?;
                 self.questions(line, id, &p["questions"], Some(rpc), None);
             }
+            "evalMagic/responderStarted" => self
+                .deliveries
+                .start(p, &self.requests)
+                .ok_or(Uncorrelated)?,
             "evalMagic/decision" => self
                 .deliveries
                 .decision(
