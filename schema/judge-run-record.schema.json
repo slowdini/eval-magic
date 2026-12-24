@@ -394,7 +394,7 @@
         "signal"
       ],
       "additionalProperties": false,
-      "description": "How a plan-mode session moved from planning to implementation. Absent unless the eval declared plan_mode and a plan was presented.",
+      "description": "A plan presented during a planning phase. The phase can start with the session or on a delivered scripted Codex Plan turn.",
       "properties": {
         "presented_in_round": {
           "type": "integer",
@@ -404,7 +404,7 @@
         "approved_in_round": {
           "type": "integer",
           "minimum": 1,
-          "description": "The first round that worked in act mode: the one the runner's fixed approval opened, or the presenting round itself when an interaction policy approved the plan inside the session. Absent on a plan_only run, which presents its plan and stops without one."
+          "description": "The round that began implementation after the plan. The runner opens it with a fixed approval message, or the agent continues in the presenting round after in-session approval. Absent on a plan_only run, which presents its plan and stops without one."
         },
         "signal": {
           "type": "string",

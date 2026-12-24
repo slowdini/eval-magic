@@ -66,9 +66,12 @@ impl DescriptorAdapter {
     fn supports_subject_mode(&self, mode: SessionMode, interactive: bool) -> bool {
         mode == SessionMode::Act
             || self.has_plan_mode()
-            || (interactive
-                && self.descriptor.codex_interactive()
-                && self.descriptor.interaction_support().is_ok())
+            || (interactive && self.supports_scripted_plan())
+    }
+
+    /// Only the validated Codex app-server profile lets a user follow-up select Plan.
+    pub(crate) fn supports_scripted_plan(&self) -> bool {
+        self.descriptor.codex_interactive() && self.descriptor.interaction_support().is_ok()
     }
 
     /// The first subject round belongs to the runner because it can supply stdin and the files an

@@ -125,6 +125,14 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
              and stop once the plan is presented, with outputs/plan.md as the output"
         );
     }
+    let scripted = r
+        .selected_evals
+        .iter()
+        .filter(|eval| eval.has_scripted_plan())
+        .count();
+    if scripted > 0 {
+        println!("  plan mode: {scripted} eval(s) can enter Plan on a scripted follow-up");
+    }
     let interactive = r
         .selected_evals
         .iter()

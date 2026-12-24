@@ -64,8 +64,9 @@ impl PlanningRollup {
         }
     }
 
-    /// Count the run in `run_dir` if it started in plan mode. An unreadable record is the ingest
-    /// stage's problem, so it is not counted.
+    /// Count the run if a delivered user turn opened Plan, including a
+    /// follow-up. A skipped scripted turn leaves no such event. Ingest
+    /// reports unreadable records separately.
     pub(super) fn record(&mut self, eval_id: &str, condition: &str, run_dir: &Path) {
         let Some(record) = fs::read(run_dir.join("conversation.json"))
             .ok()
@@ -73,14 +74,16 @@ impl PlanningRollup {
         else {
             return;
         };
-        let started_planning = matches!(
-            record.events.first(),
-            Some(ConversationEvent::UserMessage {
-                mode: Some(SessionMode::Plan),
-                ..
-            })
-        );
-        if !started_planning {
+        let entered_plan = record.events.iter().any(|event| {
+            matches!(
+                event,
+                ConversationEvent::UserMessage {
+                    mode: Some(SessionMode::Plan),
+                    ..
+                }
+            )
+        });
+        if !entered_plan {
             return;
         }
         let implemented = record.plan.is_some();
@@ -132,9 +135,8 @@ impl PlanningRollup {
                 .join("; ");
             Some(format!(
                 "eval '{eval_id}' refuses every plan, but its `refuse` policy stopped only some \
-                 runs ({counts}) — the others ended their planning turn without presenting a \
-                 plan in the session, so the runner approved it and they went on. The two groups \
-                 did different work, so their gradings are not comparable."
+                 runs ({counts}). The other runs reached implementation. The two groups did \
+                 different work, so their gradings are not comparable."
             ))
         });
         never_implemented.chain(split).collect()

@@ -247,6 +247,19 @@
       "allOf": [
         {
           "not": { "required": ["turns", "responder"] }
+        },
+        {
+          "if": {
+            "required": ["turns"],
+            "properties": {
+              "turns": { "contains": { "type": "object", "required": ["mode"] } }
+            }
+          },
+          "then": {
+            "required": ["interaction"],
+            "properties": { "plan_mode": { "const": false } },
+            "not": { "required": ["plan_source"] }
+          }
         }
       ]
     },
@@ -385,6 +398,10 @@
           "type": "string",
           "minLength": 1,
           "description": "Optional Rust regex that must also match the preceding assistant response in agent_asks mode."
+        },
+        "mode": {
+          "const": "plan",
+          "description": "Select Plan for this turn only if its delivery conditions are met. Omit to leave the mode unchanged. Only one turn in an interactive Codex eval may select Plan. Requires a Default start and no plan_source."
         }
       },
       "allOf": [

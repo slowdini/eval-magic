@@ -219,6 +219,27 @@ pub fn command_dispatch(
     // Every worker builds its own adapter, so a bad descriptor must fail once,
     // here, rather than identically in each thread.
     let adapter = envelope.adapter(dispatch_path)?;
+    // A frozen task can be edited after run. Check all selected scripted
+    // switches before starting even the first session.
+    for task in selected.iter().map(|&i| &envelope.tasks[i]) {
+        let mut plans = task
+            .turns
+            .iter()
+            .flatten()
+            .filter(|turn| turn.mode.is_some());
+        if plans.next().is_some() {
+            anyhow::ensure!(
+                plans.next().is_none()
+                    && task.plan_mode.is_off()
+                    && task.plan_source.is_none()
+                    && task.interaction.is_some()
+                    && task.responder.is_none()
+                    && adapter.supports_scripted_plan(),
+                "eval '{}': a single scripted Plan turn requires interactive Codex, a Default start and no plan_source or responder",
+                task.eval_id
+            );
+        }
+    }
     if envelope.codex_git_writes || envelope.tasks.iter().any(|t| t.codex_git_dir.is_some()) {
         super::codex_git::check_plan(&envelope)?;
     }

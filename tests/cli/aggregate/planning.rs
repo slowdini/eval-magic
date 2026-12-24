@@ -130,3 +130,65 @@ fn a_run_that_the_refusal_did_not_stop_is_still_unfinished() {
         );
     }
 }
+
+#[test]
+fn aggregate_counts_approval_and_refusal_after_a_default_start() {
+    let initial =
+        json!({"type":"user_message", "ordinal":0, "round":1, "text":"Review.", "mode":"act"});
+    let plan = json!({"type":"user_message", "ordinal":1, "round":2, "text":"Please plan.", "mode":"plan"});
+    let refused = json!({
+        "status":"stopped", "delivered_followups":1, "stop_reason":"plan_not_approved",
+        "stopped_before_followup":2, "events":[initial, plan]
+    });
+    let approved = json!({
+        "status":"completed", "delivered_followups":2,
+        "events":[initial, plan, {
+            "type":"user_message", "ordinal":2, "round":3, "text":"Implement it now.",
+            "origin":{"runner":"plan_approval"}, "mode":"act"
+        }],
+        "plan":{"presented_in_round":2, "approved_in_round":3, "signal":"codex_plan"}
+    });
+    let warnings = planning_warnings(
+        json!({"type":"refuse"}),
+        [("with_skill", refused), ("without_skill", approved)],
+    );
+    let [warning] = &warnings[..] else {
+        panic!("expected the split between refused and approved plans: {warnings:?}");
+    };
+    assert!(
+        warning.contains("with_skill: 1 stopped, 0 implemented"),
+        "{warning}"
+    );
+    assert!(
+        warning.contains("without_skill: 0 stopped, 1 implemented"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn aggregate_counts_an_unfinished_later_plan_only_if_the_turn_was_delivered() {
+    let initial =
+        json!({"type":"user_message", "ordinal":0, "round":1, "text":"Review.", "mode":"act"});
+    let unfinished = json!({
+        "status":"timed_out", "delivered_followups":1, "timed_out_in_round":2,
+        "events":[initial, {
+            "type":"user_message", "ordinal":1, "round":2, "text":"Please plan.", "mode":"plan"
+        }]
+    });
+    let skipped = json!({
+        "status":"stopped", "delivered_followups":0, "stop_reason":"agent_did_not_ask",
+        "stopped_before_followup":1, "events":[initial]
+    });
+    let warnings = planning_warnings(
+        json!({"type":"approve"}),
+        [("with_skill", unfinished), ("without_skill", skipped)],
+    );
+    let [warning] = &warnings[..] else {
+        panic!("expected one unfinished plan: {warnings:?}");
+    };
+    assert!(
+        warning.contains("condition 'with_skill' had 1 plan-mode run(s)"),
+        "{warning}"
+    );
+    assert!(!warning.contains("without_skill"), "{warning}");
+}
