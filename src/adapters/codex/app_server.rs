@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::guard;
 use crate::core::{GuardPolicyConfig, capture_attempt::CaptureAttempt};
 
+mod blocking;
 mod events;
 mod hooks;
 mod steering;
@@ -37,6 +38,10 @@ pub(crate) struct RoundConfig {
     pub interaction: Option<super::questions::Session>,
     #[serde(default)]
     pub disable_plugins: bool,
+    #[serde(default)]
+    pub plan: bool,
+    #[serde(default)]
+    pub reset_to_default: bool,
 }
 
 impl RoundConfig {
@@ -74,7 +79,11 @@ impl RoundConfig {
         guard::hook_entry(&self.cwd, &std::env::current_exe()?)
     }
 
-    fn thread(&self, client: &mut Client) -> Result<Value> {
+    fn mode(&self) -> &'static str {
+        if self.plan { "plan" } else { "default" }
+    }
+
+    fn thread(&self, client: &mut Client) -> Result<(Value, Value)> {
         // Codex 0.177.4 can persist project trust when workspace-write is
         // requested for a Git checkout. Scope an untrusted override to this
         // thread, including on resume, and keep task-local config inactive.
@@ -136,7 +145,10 @@ impl RoundConfig {
             let loaded = client.rpc("hooks/list", json!({"threadId":thread}))?;
             hook.verify_loaded(&loaded)?;
         }
-        Ok(json!({"id":thread,"cwd":self.cwd,"model":model}))
+        Ok((
+            json!({"id":thread,"cwd":self.cwd,"model":model}),
+            result["reasoningEffort"].clone(),
+        ))
     }
 }
 
@@ -161,6 +173,10 @@ fn execute(
         config.cell.is_absolute() && config.cwd.is_absolute(),
         "Codex round paths must be absolute"
     );
+    ensure!(
+        !(config.plan && config.reset_to_default),
+        "conflicting Codex collaboration modes"
+    );
     config.check_attempt()?;
     command.current_dir(&config.cwd);
     let deadline = if let Some(policy) = &config.guard_policy {
@@ -175,7 +191,7 @@ fn execute(
         "capabilities":{"experimentalApi":true}}),
     )?;
     client.send(json!({"method":"initialized","params":{}}))?;
-    let thread_info = config.thread(&mut client)?;
+    let (thread_info, effort) = config.thread(&mut client)?;
     let thread = events::id(&thread_info["id"])?;
     if let Some(policy) = &config.guard_policy {
         // Startup may have run operator hooks. Recheck the marker before any prompt.
@@ -185,13 +201,17 @@ fn execute(
     capture(
         &mut output,
         &json!({"method":"thread/started","params":{
-        "thread":thread_info,"attemptId":config.attempt_id,"round":config.round}}),
+        "thread":thread_info,"attemptId":config.attempt_id,"round":config.round,"mode":config.mode()}}),
     )?;
 
-    let result = client.rpc(
-        "turn/start",
-        json!({"threadId":thread,"input":[{"type":"text","text":config.prompt}]}),
-    )?;
+    let mut params = json!({"threadId":thread,"input":[{"type":"text","text":config.prompt}]});
+    if config.plan || config.reset_to_default {
+        params["collaborationMode"] = json!({
+            "mode":config.mode(),
+            "settings":{"model":thread_info["model"],"reasoning_effort":effort,"developer_instructions":null}
+        });
+    }
+    let result = client.rpc("turn/start", params)?;
     let turn = events::id(&result["turn"]["id"])?;
     let mut steering = Steering::new(config, thread, turn);
     let outcome = drive(&mut client, &mut steering, &result, &mut output);
@@ -211,7 +231,7 @@ fn execute(
         status == "completed",
         "Codex turn did not complete ({status})"
     );
-    Ok(())
+    steering.review(&mut output, deadline)
 }
 
 fn capture(output: &mut impl Write, message: &Value) -> Result<()> {
@@ -235,6 +255,7 @@ fn drive(
         "invalid Codex turn/start response"
     );
     let mut requests = HashSet::new();
+    let mut resolved = HashSet::new();
     let mut started = false;
     let mut next_check = Instant::now();
     loop {
@@ -242,11 +263,19 @@ fn drive(
             config.check_attempt()?;
             next_check = Instant::now() + Duration::from_secs(1);
         }
-        if started {
-            steering.poll(client, output)?;
-        }
-        let Some(envelope) = client.poll()? else {
-            continue;
+        // Drain cancellations already on the pipe before issuing a response.
+        let envelope = if steering.awaiting_answer()
+            && let Some(event) = client.poll(false)?
+        {
+            event
+        } else {
+            if started {
+                steering.poll(client, output)?;
+            }
+            let Some(event) = client.poll(true)? else {
+                continue;
+            };
+            event
         };
         if envelope.get("method").is_none() {
             steering.response(&envelope, output)?;
@@ -264,6 +293,12 @@ fn drive(
         let method = events::id(&event["method"])?;
         let status = &event["params"]["turn"]["status"];
         match method {
+            "thread/settings/updated" => {
+                ensure!(
+                    event["params"]["threadSettings"]["collaborationMode"]["mode"] == config.mode(),
+                    "unexpected Codex collaboration mode"
+                );
+            }
             "turn/started" => {
                 ensure!(!started && status == "inProgress", "invalid Codex start");
                 started = true;
@@ -293,12 +328,24 @@ fn drive(
             // deliberately drops unknown keys and malformed optional values.
             steering.enqueue(&envelope["params"]["item"])?;
         }
+        if method == "serverRequest/resolved" {
+            let id = &event["params"]["requestId"];
+            ensure!(
+                requests.contains(id) && resolved.insert(id.clone()),
+                "unknown or repeated Codex resolution"
+            );
+            steering.resolve(id, output)?;
+        }
         if let Some(id) = event.get("id") {
             ensure!(
                 requests.len() < 256 && requests.insert(id.clone()),
                 "repeated or excessive Codex requests"
             );
             let reply = match method {
+                "item/tool/requestUserInput" => {
+                    steering.blocking_question(id, &envelope["params"])?;
+                    continue;
+                }
                 "item/fileChange/requestApproval" | "item/commandExecution/requestApproval" => {
                     json!({"decision":"decline"})
                 }

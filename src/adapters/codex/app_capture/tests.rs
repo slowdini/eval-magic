@@ -3,6 +3,8 @@ use crate::core::{ObservationKind::*, ObservationOutcome::*};
 use serde_json::{Value, json};
 use std::{io::Write, path::Path};
 
+mod blocking;
+
 fn parser() -> TranscriptParser {
     serde_json::from_str(r#""codex-app-server""#).unwrap()
 }
@@ -133,7 +135,7 @@ fn app_capture_distinguishes_questions_from_progress_and_cancellation_from_deliv
             "completed",
             json!({"type":"agentMessage","id":"message","text":"<proposed_plan>prose</proposed_plan>","delivery":"async","questions":[]}),
         ),
-        json!({"method":"item/tool/requestUserInput","id":0,"params":{"threadId":"t","turnId":"v","itemId":"tool","questions":[{"id":"scope","question":"Small?"}]}}),
+        json!({"method":"item/tool/requestUserInput","id":0,"params":{"threadId":"t","turnId":"v","itemId":"tool","isBlocking":true,"questions":[{"id":"scope","header":"Scope","question":"Small?"}]}}),
         json!({"method":"serverRequest/resolved","params":{"threadId":"t","requestId":0}}),
         item("completed", json!({"type":"plan","text":"Plan","id":"p"})),
         end("interrupted"),

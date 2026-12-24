@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use super::*;
 
 mod guarded;
+mod plan;
 mod steering;
 
 /// Exchange a line of client input for each scripted group of server messages.
@@ -77,6 +78,8 @@ impl Server {
             guard_policy: None,
             interaction: None,
             disable_plugins: false,
+            plan: false,
+            reset_to_default: false,
         };
         let script = vec![
             vec![json!({"id":1,"result":{}})],
@@ -183,7 +186,7 @@ fn starts_and_resumes_one_turn_without_replaying_or_leaking_history() {
         assert_eq!(
             lines(&server.output),
             vec![
-                json!({"method":"thread/started","params":{"attemptId":"attempt","round":round,
+                json!({"method":"thread/started","params":{"attemptId":"attempt","round":round,"mode":"default",
                 "thread":{"id":"thread","cwd":server.config.cwd,"model":"model"}}}),
                 turn("turn/started", "inProgress"),
                 event(

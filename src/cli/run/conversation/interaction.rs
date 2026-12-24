@@ -31,6 +31,7 @@ pub(super) enum Interaction<'a> {
 
 pub(super) struct Turn<'a> {
     pub number: u32,
+    pub plan: bool,
     pub said: &'a [String],
     pub session: Option<&'a str>,
     pub prompt: Option<&'a str>,
@@ -164,6 +165,8 @@ pub(super) struct RoundRequests {
     pub(super) stopped: Option<ResponderOutcome>,
     /// How the last plan the agent presented was received.
     pub(super) plan: Option<PlanReview>,
+    /// The policy decision on a completed native Codex proposal.
+    pub(super) native_plan: Option<super::PlanDecision>,
     /// How long the agent waited for the responder.
     pub(super) waited: Duration,
     /// Asynchronous consultations run alongside the agent.

@@ -132,7 +132,7 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
         .count();
     if interactive > 0 && ctx.harness.name() == "codex" {
         println!(
-            "  interactive: {interactive} eval(s) use Codex app-server for in-session questions"
+            "  interactive: {interactive} eval(s) use Codex app-server for questions and any Plan review"
         );
     } else if interactive > 0 {
         println!(

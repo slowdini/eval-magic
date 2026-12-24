@@ -7,6 +7,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
+use super::blocking::{Blocking, State};
 use super::{Client, RoundConfig, capture, transport::RPC_TIMEOUT};
 use crate::adapters::codex::questions::Worker;
 
@@ -28,7 +29,10 @@ pub(super) struct Steering<'a> {
     pub turn: &'a str,
     worker: Option<Worker>,
     pending: Vec<Pending>,
+    blocking: Vec<Blocking>,
     sequence: u64,
+    proposal: Option<Value>,
+    ambiguous: bool,
 }
 
 impl<'a> Steering<'a> {
@@ -42,7 +46,10 @@ impl<'a> Steering<'a> {
                 .clone()
                 .map(|s| Worker::new(s, config.round)),
             pending: Vec::new(),
+            blocking: Vec::new(),
             sequence: 0,
+            proposal: None,
+            ambiguous: false,
         }
     }
 
@@ -50,18 +57,95 @@ impl<'a> Steering<'a> {
         json!({"threadId":self.thread,"turnId":self.turn})
     }
 
+    /// Review exactly one completed native proposal after a normal terminal.
+    /// A plain message, a partial plan or multiple proposals cannot authorize work.
+    pub(super) fn review(&mut self, output: &mut impl Write, deadline: Instant) -> Result<()> {
+        let Some(worker) = self.worker.as_mut().filter(|_| self.config.plan) else {
+            return Ok(());
+        };
+        let Some(item) = self.proposal.as_ref().filter(|_| !self.ambiguous) else {
+            return Ok(());
+        };
+        worker.enqueue_plan(item)?;
+        let record = loop {
+            super::transport::check(deadline)?;
+            if let Some(decision) = worker.poll()? {
+                break decision;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        };
+        self.config.check_attempt()?;
+        let mut params = self.scope();
+        params["record"] = json!(record);
+        capture(
+            output,
+            &json!({"method":"evalMagic/planReview","params":params}),
+        )
+    }
+
     pub(super) fn enqueue(&mut self, item: &Value) -> Result<()> {
+        if self.config.plan && item["type"] == "plan" {
+            self.ambiguous |= self.proposal.is_some()
+                || item["text"].as_str().is_none_or(|s| s.trim().is_empty());
+            self.proposal = Some(item.clone());
+        }
         if let Some(worker) = &mut self.worker
             && item["type"] == "agentMessage"
             && item["delivery"] == "async"
             && item["questions"].as_array().is_some_and(|q| !q.is_empty())
         {
             ensure!(
-                worker.pending().len() + self.pending.len() < MAX_PENDING,
+                worker.pending().len() + self.pending.len() + self.blocking.len() < MAX_PENDING,
                 "too many pending Codex questions"
             );
             worker.enqueue(item)?;
         }
+        Ok(())
+    }
+
+    pub(super) fn blocking_question(&mut self, request_id: &Value, params: &Value) -> Result<()> {
+        let worker = self
+            .worker
+            .as_mut()
+            .context("no interaction policy for blocking question")?;
+        ensure!(
+            worker.pending().len() + self.pending.len() + self.blocking.len() < MAX_PENDING,
+            "too many pending Codex questions"
+        );
+        let questions = worker.enqueue_blocking(params)?;
+        self.blocking.push(Blocking {
+            request_id: request_id.clone(),
+            item: params["itemId"]
+                .as_str()
+                .context("missing Codex item ID")?
+                .to_owned(),
+            questions,
+            state: State::Waiting,
+        });
+        Ok(())
+    }
+
+    pub(super) fn awaiting_answer(&self) -> bool {
+        self.blocking.iter().any(|q| q.state == State::Waiting)
+    }
+
+    pub(super) fn resolve(&mut self, id: &Value, output: &mut impl Write) -> Result<()> {
+        let Some(index) = self.blocking.iter().position(|q| q.request_id == *id) else {
+            // An unrelated denied permission can resolve on the same thread.
+            return Ok(());
+        };
+        let question = &self.blocking[index];
+        ensure!(
+            question.state != State::Waiting,
+            "Codex cancelled a blocking question before response"
+        );
+        if question.state == State::Answered {
+            capture(
+                output,
+                &json!({"method":"evalMagic/delivered","params":question.params(self.scope())}),
+            )?;
+        }
+        self.blocking.remove(index);
         Ok(())
     }
 
@@ -82,6 +166,9 @@ impl<'a> Steering<'a> {
         };
         self.config.check_attempt()?;
         let mut decision = self.scope();
+        if let Some(question) = self.blocking.iter_mut().find(|q| q.item == record.id) {
+            return question.respond(decision, self.config, record, client, output);
+        }
         decision["record"] = json!(record);
         if let Some(reply) = record.reply {
             self.sequence += 1;
@@ -175,7 +262,16 @@ impl<'a> Steering<'a> {
             .as_ref()
             .map(Worker::pending)
             .unwrap_or_default();
+        for question in &self.blocking {
+            capture(
+                output,
+                &json!({"method":"evalMagic/missed","params":question.params(self.scope())}),
+            )?;
+        }
         for item in self.pending.iter().map(|s| &s.item).chain(waiting.iter()) {
+            if self.blocking.iter().any(|q| q.item == *item) {
+                continue;
+            }
             let mut params = self.scope();
             params["itemId"] = json!(item);
             capture(
@@ -183,6 +279,6 @@ impl<'a> Steering<'a> {
                 &json!({"method":"evalMagic/missed","params":params}),
             )?;
         }
-        Ok(!self.pending.is_empty() || !waiting.is_empty())
+        Ok(!self.pending.is_empty() || !waiting.is_empty() || !self.blocking.is_empty())
     }
 }

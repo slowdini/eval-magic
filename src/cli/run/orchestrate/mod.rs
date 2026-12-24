@@ -19,7 +19,7 @@ use crate::adapters::skill_shadow::ShadowSource;
 use crate::core::fs::artifact_path;
 use crate::core::{
     BootstrapScope, CodebaseRecord, CodebaseSource, CodebaseUse, Eval, GuardPolicyConfig, Mode,
-    RunContext, SourceKind, SourceRecord,
+    RunContext, SessionMode, SourceKind, SourceRecord,
 };
 use crate::source::ResolvedSource;
 
@@ -260,30 +260,6 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
         }
     }
 
-    // Plan mode is a native capability with no fallback, and the plan phase is
-    // driven by resuming the session, so it is gated here too. No responder is
-    // required: a harness that writes no plan file still closes its planning
-    // round with a final message, which the dispatch prompt asks to be the plan.
-    let plan_mode_evals: Vec<&str> = resolved
-        .selected_evals
-        .iter()
-        .filter(|eval| eval.plan_mode.starts_in_plan_mode())
-        .map(|eval| eval.id.as_str())
-        .collect();
-    if !plan_mode_evals.is_empty() {
-        let adapter = adapter_for(ctx.harness);
-        let label = adapter.label();
-        if !adapter.has_plan_mode() {
-            return Err(RunError::msg(format!(
-                "--harness {label} cannot run plan-mode evals ({}): its descriptor declares no \
-                 [plan_mode] table, so eval-magic cannot start their sessions in a native plan \
-                 mode (`eval-magic harness list` names the harnesses with the plan-mode \
-                 capability)",
-                plan_mode_evals.join(", ")
-            )));
-        }
-    }
-
     // The harness preflight enforces the runner-ready dispatch/transcript
     // contract, provides supported enhancements automatically (the write guard
     // auto-arms), and adjusts optional capabilities such as native staging.
@@ -310,6 +286,39 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
              interaction capability)",
             ctx.harness.name(),
             interactive_evals.join(", ")
+        )));
+    }
+    // Plan availability can differ between two tasks in the same iteration.
+    // The Codex app server accepts Plan turns, while codex exec does not.
+    let unsupported: Vec<_> = resolved
+        .selected_evals
+        .iter()
+        .filter(|eval| eval.plan_mode.starts_in_plan_mode())
+        .filter(|eval| {
+            !capture
+                .capabilities
+                .for_task(eval.interaction.is_some())
+                .is_some_and(|launches| {
+                    launches
+                        .for_phase(false)
+                        .runner_modes
+                        .contains(&SessionMode::Plan)
+                })
+        })
+        .map(|eval| eval.id.as_str())
+        .collect();
+    if !unsupported.is_empty() {
+        let label = ctx.harness.name();
+        let hint = if label == "codex" {
+            " Codex Plan turns require interaction on the built-in app-server profile."
+        } else {
+            ""
+        };
+        return Err(RunError::msg(format!(
+            "--harness {label} cannot run plan-mode evals ({}): this launch has no native \
+             [plan_mode] support (`eval-magic harness list` names the harnesses with the \
+             plan-mode capability).{hint}",
+            unsupported.join(", ")
         )));
     }
     for warning in planning_preflight::planning_preflight(

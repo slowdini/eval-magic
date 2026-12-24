@@ -9,6 +9,18 @@
 
 use crate::core::PlanMode;
 
+/// A native Codex proposal ends this Plan turn. The runner reviews it
+/// before sending the next turn and selecting its mode.
+pub(super) fn push_codex_instructions(lines: &mut Vec<String>) {
+    lines.push(
+        "- In Plan mode, read and explore the task environment, but do not edit files.".to_string(),
+    );
+    lines.push(
+        "- Ask any necessary questions first. End this turn with one complete plan in a <proposed_plan> block and wait for the user's decision."
+            .to_string(),
+    );
+}
+
 /// `interactive` is whether a plan the agent presents inside its session gets an
 /// answer there. It then has a real approval step to take, and is told to take
 /// it rather than to end its turn.

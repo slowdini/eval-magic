@@ -257,14 +257,18 @@ pub fn build_dispatch_task(opts: &DispatchTaskOpts) -> Result<DispatchTask, RunE
     }
     task_lines.push(String::new());
     task_lines.push("Instructions:".to_string());
-    // A planning round cannot write, so the act-mode licence and the scratch
-    // guidance would both be false there; the plan-mode block replaces them.
+    // Withhold the act-mode licence and scratch guidance in a planning
+    // round, even when the harness still allows workspace writes.
     if opts.plan_mode.starts_in_plan_mode() {
-        super::plan_prompt::push_instructions(
-            &mut task_lines,
-            opts.plan_mode,
-            opts.interaction.is_some(),
-        );
+        if opts.interaction.is_some() && harness.name() == "codex" {
+            super::plan_prompt::push_codex_instructions(&mut task_lines);
+        } else {
+            super::plan_prompt::push_instructions(
+                &mut task_lines,
+                opts.plan_mode,
+                opts.interaction.is_some(),
+            );
+        }
     } else {
         task_lines.push(
             "- Work normally on the task: you may edit existing files and create new files inside the task environment."

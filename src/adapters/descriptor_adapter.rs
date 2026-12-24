@@ -61,6 +61,16 @@ impl DescriptorAdapter {
         &self.descriptor
     }
 
+    /// Codex selects Plan through the app server. Its ordinary CLI template
+    /// remains act-only, including in a mixed iteration.
+    fn supports_subject_mode(&self, mode: SessionMode, interactive: bool) -> bool {
+        mode == SessionMode::Act
+            || self.has_plan_mode()
+            || (interactive
+                && self.descriptor.codex_interactive()
+                && self.descriptor.interaction_support().is_ok())
+    }
+
     /// The first subject round belongs to the runner because it can supply stdin and the files an
     /// `interactive` round needs.
     pub(crate) fn initial_subject_command(
@@ -71,7 +81,7 @@ impl DescriptorAdapter {
         agent_model: Option<&str>,
         agent_env: &BTreeMap<String, String>,
     ) -> Option<String> {
-        if mode == SessionMode::Plan && !self.has_plan_mode() {
+        if !self.supports_subject_mode(mode, interactive) {
             return None;
         }
         let dispatch = &self.descriptor.dispatch;
@@ -91,7 +101,7 @@ impl DescriptorAdapter {
         agent_model: Option<&str>,
         agent_env: &BTreeMap<String, String>,
     ) -> Option<String> {
-        if mode == SessionMode::Plan && !self.has_plan_mode() {
+        if !self.supports_subject_mode(mode, interactive) {
             return None;
         }
         let template = &self.descriptor.conversation.as_ref()?.resume_exec_template;

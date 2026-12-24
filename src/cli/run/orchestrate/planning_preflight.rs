@@ -86,14 +86,16 @@ pub(super) fn planning_preflight(
                     let support = |kind: ObservationKind| {
                         let signal = launch.signals.get(&kind);
                         if capture.selector_gaps.contains(&kind)
-                            || signal.is_some_and(|signal| {
-                                signal.source == "runner plan record"
-                                    && match kind {
-                                        ObservationKind::PlanApproved => {
-                                            !eval.plan_mode.implements_the_plan()
-                                        }
-                                        _ => !eval.plan_mode.starts_in_plan_mode(),
-                                    }
+                            || signal.is_some_and(|signal| match (signal.source.as_str(), kind) {
+                                (
+                                    "runner plan record" | "codex-app-server",
+                                    ObservationKind::PlanApproved,
+                                ) => !eval.plan_mode.implements_the_plan(),
+                                (
+                                    "runner plan record" | "codex-app-server",
+                                    ObservationKind::PlanPresented,
+                                ) => !eval.plan_mode.starts_in_plan_mode(),
+                                _ => false,
                             })
                         {
                             CaptureSupport::Unavailable

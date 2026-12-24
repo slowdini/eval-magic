@@ -138,15 +138,15 @@ impl Client {
 
     /// Poll once for a complete envelope. Timeouts give a pending host decision
     /// an opportunity to run without waiting for another server event.
-    pub(super) fn poll(&mut self) -> Result<Option<Value>> {
+    pub(super) fn poll(&mut self, wait_for_input: bool) -> Result<Option<Value>> {
         check(self.deadline)?;
         if let Some(early) = self.early.pop_front() {
             return Ok(Some(early));
         }
-        self.read(self.deadline)
+        self.read(self.deadline, wait_for_input)
     }
 
-    fn read(&mut self, deadline: Instant) -> Result<Option<Value>> {
+    fn read(&mut self, deadline: Instant, wait_for_input: bool) -> Result<Option<Value>> {
         check(deadline)?;
         let mut source = (&mut self.output).take((MAX_FRAME - self.frame.len()) as u64);
         match source.read_until(b'\n', &mut self.frame) {
@@ -163,7 +163,9 @@ impl Client {
                 Ok(Some(value))
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                wait(self.output.get_ref(), libc::POLLIN, deadline)?;
+                if wait_for_input {
+                    wait(self.output.get_ref(), libc::POLLIN, deadline)?;
+                }
                 Ok(None)
             }
             Err(e) => Err(e.into()),
@@ -183,7 +185,7 @@ impl Client {
         self.send(json!({"method":method,"id":self.id,"params":params}))?;
         let mut size = 0;
         loop {
-            let Some(mut envelope) = self.read(deadline)? else {
+            let Some(mut envelope) = self.read(deadline, true)? else {
                 continue;
             };
             if envelope.get("method").is_some() {
@@ -239,7 +241,7 @@ impl Client {
     }
 }
 
-fn check(deadline: Instant) -> Result<()> {
+pub(super) fn check(deadline: Instant) -> Result<()> {
     ensure!(
         Instant::now() < deadline,
         "Codex app-server deadline exceeded"

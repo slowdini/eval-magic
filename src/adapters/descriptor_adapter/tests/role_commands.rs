@@ -366,3 +366,30 @@ fn claude_interaction_arguments_reach_only_the_agents_interactive_rounds() {
         assert!(!command.contains("--mcp-config "), "{command}");
     }
 }
+
+#[test]
+fn codex_plan_mode_requires_the_stock_interactive_subject_on_both_launches() {
+    use crate::core::SessionMode::Plan;
+
+    let descriptor =
+        crate::adapters::registry::descriptor_value_for(Harness::resolve("codex").unwrap());
+    let mut adapter = super::super::DescriptorAdapter::from_descriptor(
+        serde_json::from_value(descriptor.clone()).unwrap(),
+    );
+    let env = empty_env();
+    assert!(
+        adapter
+            .cli_exec_command_in_mode(Plan, false, None, env)
+            .is_none()
+    );
+    let launches = |adapter: &super::super::DescriptorAdapter, interactive| {
+        [
+            adapter.initial_subject_command(Plan, interactive, false, None, env),
+            adapter.resume_subject_command(Plan, interactive, false, None, env),
+        ]
+    };
+    assert!(launches(&adapter, true).iter().all(Option::is_some));
+    assert!(launches(&adapter, false).iter().all(Option::is_none));
+    adapter.descriptor.dispatch.exec_template = Some("custom <eval-root>".into());
+    assert!(launches(&adapter, true).iter().all(Option::is_none));
+}

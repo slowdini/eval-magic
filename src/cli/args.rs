@@ -203,13 +203,13 @@ pub(crate) enum Commands {
     /// `max_turns` bound. A `plan_mode` case starts each session in the
     /// harness's native plan mode and adds one runner-authored approval turn
     /// before implementation; `plan_mode: "plan_only"` stops at the plan
-    /// instead, costing one round. Both need the `plan-mode` capability
-    /// (`eval-magic harness list`). A `plan_source` case costs one ordinary
+    /// instead, costing one round. Check `eval-magic harness list` for `plan-mode`.
+    /// Codex supports `plan_mode: true` only with `interaction` through app-server. A `plan_source` case costs one ordinary
     /// act-mode round and needs no capability. An `interaction` case lets the agent
-    /// ask questions inside its session. Claude Code can also present plans.
-    /// Interactive Codex uses app-server in Default mode with workspace-write.
-    /// Its async answers never change mode. Leave out `interaction.plan` and
-    /// `--codex-git-writes` for this launch. Each request
+    /// ask questions inside its session and present plans for policy review.
+    /// Codex stays in Default unless the suite selects Plan. Both modes keep
+    /// workspace-write. Use a planning check to catch edits before approval.
+    /// Omit `--codex-git-writes` and `plan_only` for interactive Codex. Each request
     /// left to a `responder` adds one small responder dispatch. The setting gives the
     /// agent tools it otherwise lacks, so do not compare its results with those of
     /// one-shot runs. Each `llm_judge` or
@@ -333,11 +333,17 @@ pub(crate) enum Commands {
     /// is a file reference. A harness descriptor can opt into supplying the
     /// prepared prompt on stdin for the first round. See `eval-magic docs byoh`.
     ///
+    /// In Codex Plan mode, a blocking question group needs one answer per ID.
+    /// Use a single reply string or a JSON array encoded in that string for
+    /// multiple questions. A completed native proposal is required for approval.
+    /// A revision resumes Plan. Approval starts Default on the same thread.
+    /// A refusal stops the run. See `eval-magic docs conversations`.
+    ///
     /// A `plan_mode` task runs its opening round in the harness's plan mode
     /// and saves the presented plan as `outputs/plan.md`. It then approves the
     /// plan with one fixed message and continues the same session in act mode,
     /// unless the eval declared `plan_mode: "plan_only"`, which stops there
-    /// with the plan as its output. The runner uses a verified plan file, a
+    /// with the plan as its output. Outside interactive review, the runner uses a verified plan file, a
     /// responder's verdict, or the planning round's final message, in that
     /// order. `conversation.json` records which. At task end, `dispatch`
     /// removes files under the plan directory when it can verify the task
