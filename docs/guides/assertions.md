@@ -121,8 +121,8 @@ Checks typed planning observations in the recorded run. To require confirmed age
 | `plan_approved` | An explicit affirmative approval with a recorded actor. |
 | `request_and_wait` | An ordered agent request matching a Rust regex and a clean wait through a linked explicit reply or the normal end of its turn. |
 
-An eval that declares `interaction` provides evidence for `plan_presented`, `plan_approved` and
-`request_and_wait` from the questions and plans of the session itself. See "What is recorded inside
+With `interaction`, Codex can establish `request_and_wait` through a structured question and
+its linked input echo. Claude Code can also provide `plan_presented` and `plan_approved`. See "What is recorded inside
 a session" in `eval-magic docs conversations`.
 
 The first five outcomes accept `before_project_change: true` to require clean project history

@@ -322,12 +322,16 @@ disk. Hook loading and process liveness require separate checks.
 
 ## Read the denial records
 
-By default, Codex must load project-local configuration and hook review must permit the hook.
+For interactive Codex tasks, preparation stages a marker. Dispatch checks the marker and the
+session hook before each turn, including resumed turns. It uses workspace-write with approvals
+set to never and leaves project hook files in place. `--no-guard` omits this hook.
+
+For ordinary tasks, Codex must load project-local configuration and hook review must permit the hook.
 The generated argument addresses hook review. With `run --codex-git-writes`, the runner
 stages the marker and supplies its hook directly on each agent launch. It leaves any existing
 `.codex/hooks.json` in place. See `eval-magic docs isolation` for a verification procedure.
 Dispatch warns once for a selected guarded
-Codex batch because hook loading and enforcement are unverified. An empty denial log
+Codex CLI batch because hook loading and enforcement are unverified. An empty denial log
 records no guard denial and is inconclusive about enforcement. An operating-system sandbox
 refusal is separate from a guard denial. A missing transcript item can leave the cause unknown.
 

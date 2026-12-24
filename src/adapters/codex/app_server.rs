@@ -15,11 +15,13 @@ use crate::core::{GuardPolicyConfig, capture_attempt::CaptureAttempt};
 
 mod events;
 mod hooks;
+mod steering;
 mod transport;
 
+use steering::Steering;
 use transport::Client;
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoundConfig {
     pub cell: PathBuf,
@@ -31,6 +33,10 @@ pub(crate) struct RoundConfig {
     pub prompt: String,
     pub deadline_ms: Option<i64>,
     pub guard_policy: Option<GuardPolicyConfig>,
+    #[serde(default)]
+    pub interaction: Option<super::questions::Session>,
+    #[serde(default)]
+    pub disable_plugins: bool,
 }
 
 impl RoundConfig {
@@ -54,6 +60,9 @@ impl RoundConfig {
 
     fn server_command(&self) -> Result<Command> {
         let mut command = Command::new("codex");
+        if self.disable_plugins {
+            command.args(["--disable", "plugins"]);
+        }
         if self.guard_policy.is_some() {
             command.args(["-c", &guard::hook_setting(&self.guard_entry()?)?]);
         }
@@ -184,11 +193,20 @@ fn execute(
         json!({"threadId":thread,"input":[{"type":"text","text":config.prompt}]}),
     )?;
     let turn = events::id(&result["turn"]["id"])?;
-    let outcome = drive(&mut client, config, thread, turn, &result, &mut output);
+    let mut steering = Steering::new(config, thread, turn);
+    let outcome = drive(&mut client, &mut steering, &result, &mut output);
     if outcome.is_err() {
         client.interrupt(thread, turn);
     }
-    let status = outcome?;
+    config.check_attempt()?;
+    let missed = steering.record_misses(&mut output)?;
+    let terminal = outcome?;
+    capture(&mut output, &terminal)?;
+    ensure!(
+        !missed,
+        "Codex turn ended without delivering an intended answer"
+    );
+    let status = &terminal["params"]["turn"]["status"];
     ensure!(
         status == "completed",
         "Codex turn did not complete ({status})"
@@ -205,12 +223,13 @@ fn capture(output: &mut impl Write, message: &Value) -> Result<()> {
 
 fn drive(
     client: &mut Client,
-    config: &RoundConfig,
-    thread: &str,
-    turn: &str,
+    steering: &mut Steering<'_>,
     result: &Value,
     output: &mut impl Write,
-) -> Result<String> {
+) -> Result<Value> {
+    let config = steering.config;
+    let thread = steering.thread;
+    let turn = steering.turn;
     ensure!(
         result["turn"]["status"] == "inProgress",
         "invalid Codex turn/start response"
@@ -223,9 +242,16 @@ fn drive(
             config.check_attempt()?;
             next_check = Instant::now() + Duration::from_secs(1);
         }
+        if started {
+            steering.poll(client, output)?;
+        }
         let Some(envelope) = client.poll()? else {
             continue;
         };
+        if envelope.get("method").is_none() {
+            steering.response(&envelope, output)?;
+            continue;
+        }
         let Some(event) = events::project(
             &envelope,
             thread,
@@ -250,12 +276,23 @@ fn drive(
                     matches!(terminal, "completed" | "failed" | "interrupted"),
                     "invalid Codex terminal status"
                 );
-                capture(output, &event)?;
-                return Ok(terminal.to_owned());
+                return Ok(event);
             }
             _ => {}
         }
+        let item = &event["params"]["item"];
+        if item["type"] == "userMessage" {
+            if method == "item/completed" {
+                steering.echo(&event, output)?;
+            }
+            continue;
+        }
         capture(output, &event)?;
+        if method == "item/completed" {
+            // Policy validation needs the original typed fields. Projection
+            // deliberately drops unknown keys and malformed optional values.
+            steering.enqueue(&envelope["params"]["item"])?;
+        }
         if let Some(id) = event.get("id") {
             ensure!(
                 requests.len() < 256 && requests.insert(id.clone()),

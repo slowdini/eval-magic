@@ -182,7 +182,7 @@
         },
         "interaction": {
           "$ref": "#/definitions/interaction",
-          "description": "Opt in to questions and plan approvals in the middle of a session, which headless runs otherwise do not offer the agent. Both arms get the same tools and the same answers. `{}` is a valid opt-in: it approves every plan and declines every question the eval's responder, if any, does not answer. Not allowed with plan_mode \"plan_only\". Requires a harness whose descriptor declares [interaction] (`eval-magic harness list` shows interaction). See `eval-magic docs conversations`."
+          "description": "Opt in to questions during the session. Codex uses app-server in Default mode and rejects an explicit plan policy. Claude Code can also request plan approval. Both arms get the same tools and the same answers. `{}` is a valid opt-in: it approves every plan and declines every question the eval's responder, if any, does not answer. Not allowed with plan_mode \"plan_only\". Requires a harness whose descriptor declares [interaction] (`eval-magic harness list` shows interaction). See `eval-magic docs conversations`."
         },
         "expected_output": {
           "type": "string",

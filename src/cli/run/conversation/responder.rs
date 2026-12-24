@@ -13,11 +13,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::adapters::interaction::CONSULT_TIMEOUT;
 use crate::core::{
-    DispatchRole, ResponderStopCause, ShellOutcome, layout, run_in_posix_shell, verdict,
+    DispatchRole, ResponderStopCause, ShellOutcome, layout, runtime::run_in_posix_shell_until,
+    verdict,
 };
 
 use super::render_dispatch_command;
@@ -117,6 +119,17 @@ impl ResponderRuntime<'_> {
         consultation: &Consultation<'_>,
         previous_reply: Option<&str>,
     ) -> Result<Verdict, ResponderStopCause> {
+        self.consult_until(capture, consultation, previous_reply, None)
+    }
+
+    /// An async answer is useful only while its question's turn is still open.
+    pub(super) fn consult_until(
+        &self,
+        capture: &str,
+        consultation: &Consultation<'_>,
+        previous_reply: Option<&str>,
+        cancelled: Option<&AtomicBool>,
+    ) -> Result<Verdict, ResponderStopCause> {
         let capture = self.capture_dir.join(capture);
         let scratch = stage_consultation(self.iteration_dir, &capture, &build_prompt(consultation))
             .map_err(|_| ResponderStopCause::DispatchFailed)?;
@@ -136,7 +149,14 @@ impl ResponderRuntime<'_> {
             None => CONSULT_TIMEOUT,
         };
         let started = Instant::now();
-        let process = run_in_posix_shell(&command, scratch.path(), self.agent_env, Some(budget));
+        let process = run_in_posix_shell_until(
+            &command,
+            scratch.path(),
+            self.agent_env,
+            Some(budget),
+            None,
+            cancelled,
+        );
         self.add_time(started.elapsed());
         // Keep a verdict for audit even on failure. Only a successful process can
         // supply the next user turn, and only through its own scratch file.

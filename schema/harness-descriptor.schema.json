@@ -555,14 +555,17 @@
     },
     "interaction": {
       "type": "object",
-      "required": ["host", "launch_args"],
+      "required": ["host"],
+      "if": { "properties": { "host": { "const": "claude-permission-tool" } } },
+      "then": { "required": ["launch_args"] },
+      "else": { "not": { "required": ["launch_args"] } },
       "additionalProperties": false,
-      "description": "How the harness lets the agent ask questions and present plans in the middle of a session, for evals that declare interaction. An interactive eval also needs an {interaction_args} slot in the first round's template and in conversation.resume_exec_template, and a --permission-mode in plan_mode.act_args; a descriptor without them still runs every other eval.",
+      "description": "How the harness lets the agent ask questions and present plans in the middle of a session, for evals that declare interaction. A Claude interactive eval also needs an {interaction_args} slot in the first round's template and in conversation.resume_exec_template, and a --permission-mode in plan_mode.act_args; a descriptor without them still runs every other eval.",
       "properties": {
         "host": {
           "type": "string",
-          "enum": ["claude-permission-tool"],
-          "description": "What answers the agent. 'claude-permission-tool' has Claude Code start `eval-magic permission-host` as an MCP server and send it every permission request."
+          "enum": ["claude-permission-tool", "codex-app-server"],
+          "description": "What answers the agent. 'claude-permission-tool' has Claude Code start `eval-magic permission-host` as an MCP server and send it every permission request. 'codex-app-server' selects the runner’s private Codex client for interactive subjects."
         },
         "launch_args": {
           "type": "string",

@@ -2,9 +2,11 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use super::responder::{Consultation, Moment, ResponderRuntime, Verdict};
+use crate::adapters::codex::questions::{Session, Worker};
 use crate::adapters::interaction::{Ask, Consult, Consulted, ResponderConfig, ResponderReply};
 use crate::core::ResponderStopCause;
 use crate::sandbox::now_ms;
@@ -27,12 +29,30 @@ pub(super) fn responder_config(
     })
 }
 
+impl Worker {
+    /// The app-server client already runs with the runner's environment overrides.
+    pub(crate) fn new(session: Session, round: u32) -> Self {
+        Self::with_consultant(session, round, |responder, consult, cancelled| {
+            consult_until(responder, consult, &BTreeMap::new(), Some(cancelled))
+        })
+    }
+}
+
 /// Consult the responder under the same limits as between rounds. Pass runner environment
 /// overrides separately so the policy file never needs their values.
 pub(crate) fn consult_in_session(
     responder: &ResponderConfig,
     consult: &Consult,
     agent_env: &BTreeMap<String, String>,
+) -> Consulted {
+    consult_until(responder, consult, agent_env, None)
+}
+
+fn consult_until(
+    responder: &ResponderConfig,
+    consult: &Consult,
+    agent_env: &BTreeMap<String, String>,
+    cancelled: Option<&AtomicBool>,
 ) -> Consulted {
     let runtime = ResponderRuntime {
         command: &responder.command,
@@ -61,7 +81,7 @@ pub(crate) fn consult_in_session(
         Moment::PresentedPlan => said.last().map(String::as_str),
         _ => None,
     };
-    let verdict = runtime.consult(
+    let verdict = runtime.consult_until(
         &consult.capture,
         &Consultation {
             task_prompt: &responder.task_prompt,
@@ -70,6 +90,7 @@ pub(crate) fn consult_in_session(
             moment,
         },
         previous,
+        cancelled,
     );
     let (reply, rationale) = match verdict {
         Ok(Verdict::Answer { reply, rationale }) => (Ok(ResponderReply::Say(reply)), rationale),

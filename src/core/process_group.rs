@@ -13,6 +13,7 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -69,30 +70,33 @@ impl ProcessGroup {
 }
 
 /// Run `process` as the leader of its own process group and wait for it. A child that outruns
-/// `timeout` is stopped along with its whole group and reported as [`ShellOutcome::TimedOut`];
-/// without a `timeout` this waits until the child exits.
+/// `timeout` is stopped along with its whole group and reported as [`ShellOutcome::TimedOut`].
+/// Cancellation stops the same group and returns an error.
 ///
 /// Stopping means SIGTERM, then SIGKILL for whatever is left after [`STOP_GRACE`]. A timed-out call
 /// can therefore return that much later than its deadline.
 pub(super) fn run_in_process_group(
     process: &mut Command,
     timeout: Option<Duration>,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<ShellOutcome, String> {
-    run_with_grace(process, timeout, STOP_GRACE)
+    run_with_grace(process, timeout, STOP_GRACE, cancelled)
 }
 
 fn run_with_grace(
     process: &mut Command,
     timeout: Option<Duration>,
     grace: Duration,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<ShellOutcome, String> {
+    check_cancellation(cancelled).map_err(|error| error.to_string())?;
     let (mut child, group) = spawn_group_leader(process).map_err(|error| {
         format!(
             "failed to start {}: {error}",
             Path::new(process.get_program()).display()
         )
     })?;
-    let outcome = wait_until_deadline(&mut child, timeout);
+    let outcome = wait_until_deadline(&mut child, timeout, cancelled);
     if !matches!(outcome, Ok(ShellOutcome::Exited(_))) {
         // An exited leader stays in its group until it is waited for.
         stop_groups(&[group], grace, || {
@@ -115,16 +119,31 @@ fn spawn_group_leader(process: &mut Command) -> io::Result<(Child, ProcessGroup)
     Ok((child, group))
 }
 
-fn wait_until_deadline(child: &mut Child, timeout: Option<Duration>) -> io::Result<ShellOutcome> {
-    let Some(timeout) = timeout else {
+fn check_cancellation(cancelled: Option<&AtomicBool>) -> io::Result<()> {
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "command cancelled",
+        ));
+    }
+    Ok(())
+}
+
+fn wait_until_deadline(
+    child: &mut Child,
+    timeout: Option<Duration>,
+    cancelled: Option<&AtomicBool>,
+) -> io::Result<ShellOutcome> {
+    if timeout.is_none() && cancelled.is_none() {
         return child.wait().map(ShellOutcome::Exited);
-    };
-    let deadline = Instant::now() + timeout;
+    }
+    let deadline = timeout.map(|timeout| Instant::now() + timeout);
     loop {
+        check_cancellation(cancelled)?;
         if let Some(status) = child.try_wait()? {
             return Ok(ShellOutcome::Exited(status));
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Ok(ShellOutcome::TimedOut);
         }
         thread::sleep(POLL_INTERVAL);
@@ -238,6 +257,33 @@ mod tests {
         true
     }
 
+    #[test]
+    fn cancellation_stops_the_shell_and_the_command_it_started() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let command = format!(
+            "{} && :",
+            fixture(&["--write-pid", "child.pid", "--sleep-ms", "30000"])
+        );
+        let pid = dir.path().join("child.pid");
+        let cancelled = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let run = scope.spawn(|| {
+                run_in_process_group(&mut shell(&command, dir.path()), None, Some(&cancelled))
+            });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !pid.metadata().is_ok_and(|file| file.len() > 0)
+                && !run.is_finished()
+                && Instant::now() < deadline
+            {
+                thread::sleep(POLL_INTERVAL);
+            }
+            cancelled.store(true, Ordering::Relaxed);
+            assert_eq!(run.join().unwrap().unwrap_err(), "command cancelled");
+        });
+        let child = std::fs::read_to_string(pid).unwrap().parse().unwrap();
+        assert!(disappears_within(Duration::from_secs(10), child));
+    }
+
     /// The stop request comes before the kill, so a harness can stop tools that run outside its
     /// group. One that exits on request is not made to wait out the grace period.
     #[test]
@@ -254,6 +300,7 @@ mod tests {
             &mut shell(&command, dir.path()),
             Some(TIMEOUT),
             Duration::from_secs(60),
+            None,
         )
         .expect("the shell starts");
 
@@ -280,7 +327,7 @@ mod tests {
         let grace = Duration::from_millis(300);
         let started = Instant::now();
 
-        let outcome = run_with_grace(&mut shell(&command, dir.path()), Some(TIMEOUT), grace)
+        let outcome = run_with_grace(&mut shell(&command, dir.path()), Some(TIMEOUT), grace, None)
             .expect("the shell starts");
 
         assert!(matches!(outcome, ShellOutcome::TimedOut), "{outcome:?}");

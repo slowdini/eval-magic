@@ -231,7 +231,10 @@ fn capabilities_resolve_builtin_and_byoh_without_launch() {
                 .and(contains("question  text-only"))
                 .and(contains("acknowledgment  unavailable"))
                 .and(contains("turn_end  direct  codex-items"))
-                .and(contains("interactive").not()),
+                .and(contains("interactive initial  runner=act  delivery=file  subject switch=user-only"))
+                .and(contains("interactive resume  runner=act"))
+                .and(contains("question  direct  codex-app-server"))
+                .and(contains("reply  direct  codex-app-server")),
         );
     skill_eval()
         .current_dir(tmp.path())

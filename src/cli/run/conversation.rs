@@ -35,12 +35,13 @@ use crate::validation::{SchemaName, validate_against_schema};
 
 use super::dispatch::DispatchTask;
 pub(crate) use host_responder::consult_in_session;
-use interaction::{Interaction, PlanReview, agent_time, host_responder, settle_round};
+use interaction::{Interaction, PlanReview, Turn, agent_time, host_responder, settle_round};
 use plan_files::{CreatedPlanFiles, capture_plan_round};
 use plan_phase::{PLAN_APPROVAL_PROMPT, PlanDecision, PresentedPlan};
 use responder::{Consultation, Moment, ResponderRuntime};
 use turn_plan::{Consulting, NextTurn, TurnPlan};
 
+mod codex;
 mod draft;
 mod host_responder;
 mod interaction;
@@ -413,10 +414,24 @@ fn run_rounds(
                 .as_ref()
                 .map(|runtime| host_responder(runtime, &task.user_prompt))
                 .transpose()?;
-            Interaction::start(adapter, policy, cell, responder)
+            Interaction::start(
+                adapter,
+                policy,
+                cell,
+                responder,
+                codex::Launch {
+                    task,
+                    settings,
+                    deadline,
+                    attempt: &attempt.attempt_id,
+                },
+            )
         })
         .transpose()?;
 
+    let app_reader = matches!(interaction, Some(Interaction::Codex(_)))
+        .then(|| adapter.descriptor().app_adapter());
+    let adapter = app_reader.as_ref().unwrap_or(adapter);
     let mut agent_duration = Duration::ZERO;
     let mut events = vec![ConversationEvent::UserMessage {
         ordinal: 0,
@@ -441,7 +456,15 @@ fn run_rounds(
         .map(|source| (source.filename, source.marker));
     let first_outputs = base_outputs.join("turn-1");
     let initial_template = match &interaction {
-        Some(interaction) => interaction.prepare(1, &[], &initial_template)?,
+        Some(interaction) => interaction.prepare(
+            Turn {
+                number: 1,
+                said: &[],
+                session: None,
+                prompt: None,
+            },
+            &initial_template,
+        )?,
         None => initial_template,
     };
     let initial_command = render_command(
@@ -696,7 +719,15 @@ fn run_rounds(
                 .expect("a plan-mode task resolved its plan-mode resume template above"),
         };
         let resume_template = match &interaction {
-            Some(interaction) => interaction.prepare(round, &said, resume_template)?,
+            Some(interaction) => interaction.prepare(
+                Turn {
+                    number: round,
+                    said: &said,
+                    session: session_id.as_deref(),
+                    prompt: Some(&prompt),
+                },
+                resume_template,
+            )?,
             None => resume_template.to_string(),
         };
         let command = render_command(

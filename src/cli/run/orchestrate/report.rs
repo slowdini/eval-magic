@@ -130,7 +130,11 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
         .iter()
         .filter(|eval| eval.interaction.is_some())
         .count();
-    if interactive > 0 {
+    if interactive > 0 && ctx.harness.name() == "codex" {
+        println!(
+            "  interactive: {interactive} eval(s) use Codex app-server for in-session questions"
+        );
+    } else if interactive > 0 {
         println!(
             "  interactive: {interactive} eval(s) answer the agent's questions and review its \
              plans inside the session"

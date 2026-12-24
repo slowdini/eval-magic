@@ -35,6 +35,7 @@ use crate::core::layout;
 /// its first message, and a segment would tell it which eval and arm it is in.
 const TASK_OUTPUTS_SUBDIR: &str = "task";
 
+mod guard;
 mod ignore;
 mod roster;
 
@@ -483,35 +484,8 @@ pub(super) fn post_build(
         skill_path_b: r.skill_path_b.as_deref(),
     });
 
-    // Every guarded task needs its own marker, including Codex agents
-    // whose hook comes from the launch command.
-    //
-    // The marker expires, and an expired marker disarms the guard. Preparation
-    // commands run between this install and dispatch, so the lifetime is extended
-    // by their timeouts here; the marker is a tracked file in the baseline and
-    // cannot be rewritten afterwards without showing up as an agent change.
     if opts.guard_armed() {
-        let adapter = adapter_for(ctx.harness);
-        let exe = std::env::current_exe()?;
-        let guard_ttl = super::env_prep::guard_ttl(r, &targets);
-        for target in &targets {
-            let policy = staged
-                .guard_policies
-                .get(&target.root)
-                .expect("every staged task environment has a guard policy");
-            if opts.codex_git_writes {
-                crate::adapters::codex::guard::stage_marker(&target.root, guard_ttl, policy)?;
-            } else {
-                adapter.install_guard(&target.root, &exe, guard_ttl, policy)?;
-            }
-        }
-        if opts.codex_git_writes {
-            println!(
-                "Codex guard markers staged. Dispatch supplies the hook per invocation. Enforcement is unverified."
-            );
-        } else if let Some(msg) = adapter.guard_armed_message() {
-            println!("{msg}");
-        }
+        guard::stage(ctx, opts, r, staged, &targets)?;
     }
 
     // No-stage runs can't arm the guard at all — say so in the summary, whether

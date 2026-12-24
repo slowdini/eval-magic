@@ -222,7 +222,12 @@ pub fn command_dispatch(
     if envelope.codex_git_writes || envelope.tasks.iter().any(|t| t.codex_git_dir.is_some()) {
         super::codex_git::check_plan(&envelope)?;
     }
-    if !selected.is_empty() && envelope.guard && adapter.descriptor().label == "codex" {
+    if envelope.guard
+        && adapter.descriptor().label == "codex"
+        && selected
+            .iter()
+            .any(|&i| envelope.tasks[i].interaction.is_none())
+    {
         eprintln!(
             "⚠ This Codex plan was prepared with the write guard. Hook loading and enforcement are unverified. An empty guard denial log is inconclusive. See `eval-magic docs guard`."
         );

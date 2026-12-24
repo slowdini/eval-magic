@@ -264,12 +264,12 @@ label = "{label}"
 
 ## -------------------------------------------------------------------------------------------
 ## [interaction] — questions and plan approvals in the middle of a session, for evals that declare
-## `interaction`. host names the program that answers them. "claude-permission-tool" is the only
-## one: an MCP server for Claude Code's --permission-prompt-tool, so this table is for harnesses
-## that start Claude Code. launch_args is spliced at {interaction_args}, and <interaction_config>
+## `interaction`. host names the program that answers them. "codex-app-server" selects the built-in
+## Codex subject client without launch_args. "claude-permission-tool" starts an MCP server for
+## Claude Code's --permission-prompt-tool. Its launch_args fill {interaction_args}. <interaction_config>
 ## inside it stands for the MCP configuration generated for the round. Put another flag after it,
 ## because --mcp-config takes every value up to the next flag.
-## `eval-magic run` refuses an interactive eval unless the agent's first-round template and
+## `eval-magic run` refuses an interactive Claude eval unless the agent's first-round template and
 ## [conversation].resume_exec_template carry {interaction_args} and [plan_mode].act_args names the
 ## --permission-mode an approved plan continues in. See `eval-magic harness show claude-code` for a
 ## working table and `eval-magic docs conversations` for the eval side.

@@ -14,6 +14,8 @@ pub(crate) mod app_capture;
 pub(crate) mod app_server;
 pub(crate) mod guard;
 pub(crate) mod observations;
+pub(crate) mod profile;
+pub(crate) mod questions;
 pub mod skill_shadow;
 pub mod transcript;
 

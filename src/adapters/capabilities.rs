@@ -32,6 +32,8 @@ use super::{PermissionDenial, TranscriptSummary};
 pub enum InteractionHost {
     /// `eval-magic permission-host`, started by Claude Code as its permission prompt tool.
     ClaudePermissionTool,
+    /// Private stdio driver for the Codex subject.
+    CodexAppServer,
 }
 
 /// An opt-in reader for auxiliary transcript observations.

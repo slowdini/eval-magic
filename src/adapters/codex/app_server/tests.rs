@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use super::*;
 
 mod guarded;
+mod steering;
 
 /// Exchange a line of client input for each scripted group of server messages.
 /// No Codex binary, network, credentials, user config or shell involved.
@@ -74,6 +75,8 @@ impl Server {
             session_id: (round > 1).then(|| "thread".into()),
             deadline_ms: None,
             guard_policy: None,
+            interaction: None,
+            disable_plugins: false,
         };
         let script = vec![
             vec![json!({"id":1,"result":{}})],

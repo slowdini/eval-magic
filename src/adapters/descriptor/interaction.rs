@@ -16,6 +16,7 @@ pub struct InteractionSection {
     /// What answers the agent's requests, and so which files each round needs.
     pub host: InteractionHost,
     /// Arguments spliced at `{interaction_args}` for the agent's rounds, leading space included.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub launch_args: String,
 }
 
@@ -34,6 +35,13 @@ impl HarnessDescriptor {
         let Some(interaction) = &self.interaction else {
             return Err("its descriptor declares no [interaction] table".into());
         };
+        if interaction.host == InteractionHost::CodexAppServer {
+            crate::adapters::capture_capabilities::codex_interaction_support(self)?;
+            return Ok(InteractionSupport {
+                host: interaction.host,
+                act_mode: "default",
+            });
+        }
         let (initial_field, initial) = match &self.dispatch.initial_subject {
             Some(initial) => (
                 "dispatch.initial_subject.exec_template",

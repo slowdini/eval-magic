@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 const MAX_EARLY_EVENTS: usize = 64;
 const POLL: Duration = Duration::from_millis(50);
-const RPC_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const RPC_TIMEOUT: Duration = Duration::from_secs(60);
 static INTERRUPTED: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 
 /// Installed only by the single-round entry point. The server remains in
@@ -170,10 +170,15 @@ impl Client {
         }
     }
 
+    pub(super) fn reserve_id(&mut self) -> u64 {
+        self.id += 1;
+        self.id
+    }
+
     /// One outstanding RPC. Turn notifications can precede its reply. Bound
     /// their number and total size, then deliver them before subsequent reads.
     pub(super) fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
-        self.id += 1;
+        self.reserve_id();
         let deadline = self.deadline.min(Instant::now() + RPC_TIMEOUT);
         self.send(json!({"method":method,"id":self.id,"params":params}))?;
         let mut size = 0;
