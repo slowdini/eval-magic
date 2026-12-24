@@ -13,14 +13,14 @@ and the private round driver.
 | File | What's in it |
 |------|--------------|
 | `harnesses/codex.toml` | the descriptor — every declarative value + capability references |
+| `guard.rs` | marker-only staging, launch checks and the per-invocation Codex hook |
 | `app_server.rs` | single-turn app-server client, scoped transport and capture projection |
 | `transcript.rs` | `codex-items` compatibility/reference summary parser + paired-stderr denial reader |
 | `skill_shadow.rs` | repo/user/admin/plugin skill collision scan (`codex-skills`) + reporting |
 
-The write guard has no per-harness code: the descriptor's `[guard]` block (hook file, matcher,
-hook-entry and `{"decision": "block"}` verdict templates) is rendered by the generic engine in
-`src/adapters/guard.rs`; the hidden `guard-codex` subcommand is its frozen hook entry-point
-alias.
+The generic guard engine in `src/adapters/guard.rs` renders the project hook and verdict
+from the descriptor's `[guard]` block. The per-invocation hook uses the same matcher and
+command handler. Both call the hidden `guard-codex` subcommand, a stable on-disk alias.
 
 ## Dispatch (`codex exec`)
 
@@ -64,6 +64,17 @@ The driver verifies the returned workspace, model when requested, `never` approv
 workspace-write sandbox before sending the prompt. Both start and resume supply a thread-local
 `untrusted` project override. This keeps task-local configuration inactive and prevents Codex
 from adding the checkout to the operator's trusted projects when enabling workspace writes.
+
+A guarded round also carries the prepared `guard_policy`. The driver checks its marker and
+denial log before launching and again before sending the prompt. It reserves the process-group
+shutdown grace period before marker expiry, even when the task deadline allows more time.
+
+On Codex 0.177.4 the driver supplies a single inline `PreToolUse` hook from the embedded
+descriptor and runner paths. Before start or resume, `hooks/list` for the workspace must show
+the exact enabled session handler. The driver sets `trusted_hash` for that key in the thread
+configuration, then checks the loaded thread for the same definition, digest and trusted status.
+A missing, conflicting, disabled or changed handler stops the round. This path grants no
+extra Git writes and leaves operator hook trust settings alone.
 
 Resume uses `excludeTurns`. Codex 0.177.4
 can still emit the previous turn's usage at resume. Only the current turn's counters enter the

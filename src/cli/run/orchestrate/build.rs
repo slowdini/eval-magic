@@ -500,7 +500,7 @@ pub(super) fn post_build(
                 .get(&target.root)
                 .expect("every staged task environment has a guard policy");
             if opts.codex_git_writes {
-                codex_git::stage_marker(&target.root, guard_ttl, policy)?;
+                crate::adapters::codex::guard::stage_marker(&target.root, guard_ttl, policy)?;
             } else {
                 adapter.install_guard(&target.root, &exe, guard_ttl, policy)?;
             }

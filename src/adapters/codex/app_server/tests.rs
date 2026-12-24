@@ -7,6 +7,8 @@ use tempfile::TempDir;
 
 use super::*;
 
+mod guarded;
+
 /// Exchange a line of client input for each scripted group of server messages.
 /// No Codex binary, network, credentials, user config or shell involved.
 struct Server {
@@ -71,6 +73,7 @@ impl Server {
             round,
             session_id: (round > 1).then(|| "thread".into()),
             deadline_ms: None,
+            guard_policy: None,
         };
         let script = vec![
             vec![json!({"id":1,"result":{}})],

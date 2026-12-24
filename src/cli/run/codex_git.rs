@@ -3,22 +3,18 @@
 
 mod checkout;
 
-use std::fs;
 use std::path::Path;
-use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::{Context, ensure};
 use serde_json::Value;
 
 use super::{RunError, dispatch::DispatchTask, drive::DispatchEnvelope};
+use crate::adapters::codex::{BUILTIN, guard};
 use crate::adapters::{cli_command::shell_quote_arg, registry};
-use crate::core::{GuardPolicyConfig, Harness, STOP_GRACE, fs::checked_path};
-use crate::sandbox::{self, GUARD_MARKER};
+use crate::core::Harness;
 
 pub(super) use checkout::{Identity, identity, privatize_objects};
-
-const SKILLS: &str = ".agents/skills";
 
 const SLOT: &str = "{codex_git_args}";
 const LAUNCH_FIELDS: [&str; 5] = [
@@ -28,11 +24,6 @@ const LAUNCH_FIELDS: [&str; 5] = [
     "/dispatch/initial_subject",
     "/conversation/resume_exec_template",
 ];
-
-static BUILTIN: LazyLock<Value> = LazyLock::new(|| {
-    toml::from_str(include_str!("../../../harnesses/codex.toml"))
-        .expect("built-in Codex descriptor")
-});
 
 pub(super) fn check_support(harness: Harness, guarded: bool) -> Result<(), RunError> {
     if harness.name() != "codex" || !guarded {
@@ -88,26 +79,6 @@ pub(super) fn check_plan(plan: &DispatchEnvelope) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Only the marker lives in the task. A second hook in .codex/hooks.json
-/// would double-log denials when Codex trusts the project.
-pub(super) fn stage_marker(
-    root: &Path,
-    ttl: Option<Duration>,
-    policy: &GuardPolicyConfig,
-) -> Result<(), RunError> {
-    let skills = root.join(SKILLS);
-    fs::create_dir_all(&skills)?;
-    sandbox::install::write_marker(&skills.join(GUARD_MARKER), root, ttl, policy, &[])?;
-    Ok(())
-}
-
-/// When to stop a turn so that the agent never runs without a live guard: a harness can take
-/// [`STOP_GRACE`] to exit, so the turn has to end that long before the guard expires.
-fn turn_deadline(deadline: Option<Instant>, expiry: Instant) -> Option<Instant> {
-    let last_stop = expiry.checked_sub(STOP_GRACE).unwrap_or(expiry);
-    Some(deadline.map_or(last_stop, |end| end.min(last_stop)))
-}
-
 /// Apply permissions last so neither template rendering nor prompt substitution
 /// can interpret paths or hook text inside the permission arguments.
 pub(super) fn launch(
@@ -129,43 +100,12 @@ pub(super) fn launch(
             .context("missing Codex task root")?,
     );
     checkout::verify(iteration, task, root, expected).context("cannot grant Codex Git writes")?;
-    let marker_path = root.join(SKILLS).join(GUARD_MARKER);
-    let log = root
-        .join(sandbox::GUARD_DENIALS_DIR)
-        .join(sandbox::GUARD_DENIALS_LOG);
-    ensure!(
-        checked_path(root, &marker_path, false)? && checked_path(root, &log, false)?,
-        "missing Codex guard marker or denial log"
-    );
-    let marker = sandbox::read_marker(&marker_path).context("invalid Codex guard marker")?;
-    let expires = marker
-        .expires_at
-        .as_deref()
-        .context("missing guard expiry")?;
-    let expiry_ms = chrono::DateTime::parse_from_rfc3339(expires)
-        .map_err(|e| anyhow::anyhow!("invalid guard expiry: {e}"))?
-        .timestamp_millis();
-    let now = Instant::now();
-    let remaining_ms = expiry_ms - sandbox::now_ms();
-    ensure!(
-        marker.active == Some(true)
-            && remaining_ms > 0
-            && marker.allowed_roots.as_deref() == Some(&[root.to_string_lossy().into_owned()][..])
-            && marker.guard_policy.as_ref() == Some(&task.guard_policy)
-            && marker.denial_log_path.as_deref().map(Path::new) == Some(&log),
-        "Codex guard is inactive, expired or inconsistent with the prepared task. Prepare a fresh iteration"
-    );
-    let expiry = now
-        .checked_add(Duration::from_millis(remaining_ms as u64))
-        .context("invalid guard expiry")?;
-    let args = profile_args(root, &marker_path, &std::env::current_exe()?)?;
-    Ok((
-        command.replacen(SLOT, &args, 1),
-        turn_deadline(deadline, expiry),
-    ))
+    let deadline = guard::turn_deadline(root, &task.guard_policy, deadline)?;
+    let args = profile_args(root, &std::env::current_exe()?)?;
+    Ok((command.replacen(SLOT, &args, 1), Some(deadline)))
 }
 
-fn profile_args(root: &Path, marker: &Path, exe: &Path) -> anyhow::Result<String> {
+fn profile_args(root: &Path, exe: &Path) -> anyhow::Result<String> {
     // Keep runner configuration and measurement refs read-only inside the
     // writable Git directory. All names are literal absolute task paths.
     let git = root.join(".git");
@@ -199,18 +139,6 @@ fn profile_args(root: &Path, marker: &Path, exe: &Path) -> anyhow::Result<String
         rule(&root.join(path), "read")?;
     }
 
-    // Build the command from runner paths. Never import commands from
-    // project-local hook files into trusted per-invocation configuration.
-    let guard = &BUILTIN["guard"];
-    let mut entry: Value = serde_json::from_str(guard["hook_entry"].as_str().unwrap())?;
-    entry["matcher"] = guard["matcher"].clone();
-    entry["hooks"][0]["command"] = format!(
-        "{} guard-codex {}",
-        shell_quote_arg(exe.to_str().context("non-UTF-8 runner path")?),
-        shell_quote_arg(marker.to_str().context("non-UTF-8 guard path")?)
-    )
-    .into();
-    let hook = toml::Value::try_from(vec![entry])?;
     let mut args = String::from("--strict-config");
     for setting in [
         r#"approval_policy="never""#.to_owned(),
@@ -221,7 +149,7 @@ fn profile_args(root: &Path, marker: &Path, exe: &Path) -> anyhow::Result<String
             "permissions.eval-magic-git.filesystem={}",
             toml::Value::Table(files)
         ),
-        format!("hooks.PreToolUse={hook}"),
+        guard::hook_setting(&guard::hook_entry(root, exe)?)?,
     ] {
         args.push_str(" -c ");
         args.push_str(&shell_quote_arg(&setting));
@@ -236,12 +164,7 @@ mod tests {
     #[test]
     fn codex_git_profile_adds_one_writable_path_and_keeps_network_off() {
         let root = Path::new("/tmp/agent repo");
-        let args = profile_args(
-            root,
-            &root.join(".agents/skills/.write-guard.json"),
-            Path::new("/bin/eval-magic"),
-        )
-        .unwrap();
+        let args = profile_args(root, Path::new("/bin/eval-magic")).unwrap();
         assert_eq!(args.matches("\"write\"").count(), 1, "{args}");
         assert!(
             args.contains("\"/tmp/agent repo/.git\" = \"write\""),
@@ -265,24 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_git_turn_is_over_by_guard_expiry_even_without_a_timeout() {
-        let now = std::time::Instant::now();
-        let expiry = now + Duration::from_secs(10);
-        let last_stop = expiry - STOP_GRACE;
-        assert_eq!(turn_deadline(None, expiry), Some(last_stop));
-        assert_eq!(turn_deadline(Some(now), expiry), Some(now));
-        assert_eq!(turn_deadline(Some(expiry), expiry), Some(last_stop));
-    }
-
-    #[test]
     fn codex_git_profile_refuses_patterns_in_task_paths() {
-        assert!(
-            profile_args(
-                Path::new("/tmp/env*"),
-                Path::new("/marker"),
-                Path::new("/exe")
-            )
-            .is_err()
-        );
+        assert!(profile_args(Path::new("/tmp/env*"), Path::new("/exe")).is_err());
     }
 }
