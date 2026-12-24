@@ -12,10 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::PermissionHostError;
-use super::consult::ResponderNote;
-use super::policy::{
-    Decision, DecisionReason, History, Outcome, PLAN_TOOL, PermissionRequest, users_words,
-};
+use super::policy::{PLAN_TOOL, PermissionRequest, users_words};
+use crate::adapters::interaction::{Decision, DecisionReason, History, Outcome, ResponderNote};
 use crate::sandbox::now_ms;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,11 +177,11 @@ impl DecisionLog {
         request: &PermissionRequest,
         decision: &Decision,
     ) -> Result<(), PermissionHostError> {
-        let (behavior, message) = match &decision.outcome {
-            Outcome::Answer(reply) => (Behavior::Allow, Some(reply.clone())),
-            Outcome::Approve => (Behavior::Allow, None),
-            Outcome::Deny(message) => (Behavior::Deny, Some(message.clone())),
+        let behavior = match &decision.outcome {
+            Outcome::Answer(_) | Outcome::Approve => Behavior::Allow,
+            Outcome::Revise(_) | Outcome::Decline => Behavior::Deny,
         };
+        let message = request.message(&decision.outcome);
         self.append(&LogRecord::Decision {
             timestamp: now_ms(),
             round,
@@ -197,7 +195,7 @@ impl DecisionLog {
             round,
             request.tool_use_id.as_deref(),
             decision.reason,
-            message.as_deref(),
+            users_words(decision.reason, message.as_deref()),
             decision.responder.is_some(),
         );
         Ok(())
@@ -295,7 +293,7 @@ fn replay(exchanges: &[Exchange]) -> History {
                 exchange.round,
                 exchange.tool_use_id.as_deref(),
                 decision.reason,
-                decision.message.as_deref(),
+                decision.users_words(),
                 decision.responder.is_some(),
             );
         }
@@ -308,8 +306,9 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::super::policy::{HostPolicy, Step, decide};
+    use super::super::policy::{HostPolicy, decide};
     use super::*;
+    use crate::adapters::interaction::{Ask, Step};
     use crate::core::ResponderStopCause;
 
     fn revise_once() -> HostPolicy {
@@ -464,6 +463,29 @@ mod tests {
         assert_eq!(lines(&path).len(), 10, "the first host's lines are kept");
     }
 
+    #[test]
+    fn replay_of_a_saved_revision_keeps_only_the_feedback_in_the_responder_prompt() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("decisions.jsonl");
+        let request = json!({
+            "event": "request", "timestamp": "2026-01-01T00:00:00Z", "round": 1,
+            "tool_use_id": "p1", "tool": "ExitPlanMode",
+            "input_keys": ["plan"], "input": {"plan": "Write a greeting."}
+        });
+        let decision = json!({
+            "event": "decision", "timestamp": "2026-01-01T00:00:01Z", "round": 1,
+            "tool_use_id": "p1", "behavior": "deny", "reason": "plan_revision_requested",
+            "message": "The user has not approved this plan and asked for a revision:   Add tests.",
+            "responder": {"capture": "turn-1-request-1"}
+        });
+        fs::write(&path, format!("{request}\n{decision}\n")).unwrap();
+
+        let log = DecisionLog::open(&path).unwrap();
+        let next = log.history().consult(1, Ask::Plan("Add a test.".into()));
+        assert_eq!(next.said_this_round, ["Add tests."]);
+        assert_eq!(next.capture, "turn-1-request-2");
+    }
+
     /// A host that stopped before deciding leaves the request open, which is how a lost decision
     /// is found later. The request is not decided, so the same ID can still be answered.
     #[test]
@@ -551,7 +573,7 @@ mod tests {
             },
             Decision {
                 reason: DecisionReason::ResponderCannotAnswer,
-                outcome: Outcome::Deny("Declined.".into()),
+                outcome: Outcome::Decline,
                 responder: Some(note("turn-2-request-2", Some(ResponderStopCause::Declined))),
             },
         ];
@@ -578,13 +600,16 @@ mod tests {
         );
 
         let reopened = DecisionLog::open(&path).unwrap();
-        assert_eq!(reopened.history().replies, [(2, "French.".to_string())]);
-        assert_eq!(reopened.history().consultations, 2);
+        let next = reopened
+            .history()
+            .consult(2, Ask::Question("Another?".into()));
+        assert_eq!(next.said_this_round, ["French."]);
+        assert_eq!(next.capture, "turn-2-request-3");
         assert_eq!(
             decide(&revise_once(), reopened.history(), &question("q3")),
             Step::Decided(Decision {
                 reason: DecisionReason::ResponderCannotAnswer,
-                outcome: Outcome::Deny("The user declined to answer this question.".into()),
+                outcome: Outcome::Decline,
                 responder: None,
             })
         );

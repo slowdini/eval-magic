@@ -50,7 +50,9 @@ preconditions, handoffs, and recovery commands.
   modules return data and warnings; the CLI decides what to print.
 - `src/pipeline/` owns campaign phases and artifact assembly.
 - `src/adapters/` loads harness descriptors and implements the shared adapter boundary plus the
-  few named capabilities that require harness-specific code.
+  few named capabilities that require harness-specific code. `src/adapters/interaction.rs` decides
+  how to answer questions and review plans across a task. Each harness translates its own requests,
+  delivers decisions and decodes its log for replay. The runner dispatches the responder.
 - `src/sandbox/`, `src/workspace/`, and `src/validation/` own task isolation, filesystem/workspace
   mechanics, and configuration checks.
 - `src/source/` resolves a declared source — a git URL and ref, or a local directory — to a commit,

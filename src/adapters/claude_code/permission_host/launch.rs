@@ -17,8 +17,8 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::SERVER;
-use super::consult::CONSULT_TIMEOUT;
 use super::policy::HostPolicy;
+use crate::adapters::interaction::CONSULT_TIMEOUT;
 use crate::core::fs::write_json;
 
 /// How long Claude Code waits for a scripted decision. The host needs milliseconds, so a longer
