@@ -22,6 +22,7 @@ pub(super) struct Deliveries {
     confirmations: BTreeSet<String>,
     missed: Vec<String>,
     blocking: Blocking,
+    active: Option<(String, i64)>,
 }
 
 impl Deliveries {
@@ -36,6 +37,29 @@ impl Deliveries {
             }
         }
         (waited, overlap)
+    }
+
+    // The worker consults one responder at a time. Queued questions do not count.
+    fn start(&mut self, p: &Value, requests: &BTreeSet<String>) -> Option<()> {
+        let id = text(&p["itemId"])?;
+        let started = p["startedAtMs"].as_i64().filter(|&ms| ms >= 0)?;
+        if self.active.is_some()
+            || !requests.contains(id)
+            || self.decisions.iter().any(|(r, _)| r.id == id)
+        {
+            return None;
+        }
+        self.active = Some((id.into(), started));
+        Some(())
+    }
+
+    /// Only a cutoff needs a wall-clock estimate. A settled decision already
+    /// carries the worker's monotonic measurement, even if steering failed.
+    pub(super) fn open_time(&self, ended_ms: i64) -> Duration {
+        let Some((_, started)) = self.active else {
+            return Duration::ZERO;
+        };
+        super::elapsed(started, ended_ms)
     }
 
     fn decision(&mut self, p: &Value, requests: &BTreeSet<String>, round: u32) -> Result<()> {
@@ -74,6 +98,13 @@ impl Deliveries {
                 .is_some_and(|id| self.echoes.contains_key(id)),
             "echo before decision"
         );
+        if let Some((id, _)) = &self.active {
+            ensure!(
+                record.id == *id && record.responder.is_some(),
+                "wrong responder decision"
+            );
+            self.active = None;
+        }
         self.decisions.push((record, client));
         Ok(())
     }
@@ -139,6 +170,10 @@ impl Projection {
                     self.questions(line, item, &p["questions"], Some(rpc), None)?;
                 }
             }
+            "evalMagic/responderStarted" => self
+                .deliveries
+                .start(p, &self.requests)
+                .ok_or(Uncorrelated)?,
             "evalMagic/decision" => self
                 .deliveries
                 .decision(

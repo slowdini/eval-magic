@@ -17,9 +17,10 @@ pub(crate) struct Review {
 }
 
 impl Projection {
-    pub(super) fn review_plan(
+    pub(super) fn review_plan<'a>(
         &mut self,
-        review: Option<&PositionedRecord>,
+        start: Option<&'a PositionedRecord>,
+        review: Option<&'a PositionedRecord>,
     ) -> Result<(), CoverageGapReason> {
         let mut plans = self
             .extra
@@ -39,18 +40,14 @@ impl Projection {
         });
         // The client emits no review when there is no unique native proposal.
         // Once there is one, a missing review would silently lose a policy decision.
-        let (plan, row) = match (candidate, review) {
-            (None, None) => return Ok(()),
-            (Some(plan), Some(row)) => (plan, row),
+        let plan = match candidate {
+            None if start.is_none() && review.is_none() => return Ok(()),
+            Some(plan) => plan,
             _ => return Err(Uncorrelated),
         };
         self.validate_deliveries(plan.round)
             .map_err(|_| Uncorrelated)?;
-        let line = row.line;
-        let p = row.object.get("params").ok_or(Malformed)?;
-        if self.thread.as_deref() != text(&p["threadId"])
-            || self.turn.as_deref() != text(&p["turnId"])
-            || self.extra.gaps.contains_key(&ModeChange)
+        if self.extra.gaps.contains_key(&ModeChange)
             || self
                 .extra
                 .events
@@ -59,9 +56,35 @@ impl Projection {
         {
             return Err(Uncorrelated);
         }
+        let params = |row: &'a PositionedRecord| {
+            let p = row.object.get("params").ok_or(Malformed)?;
+            if self.thread.as_deref() != text(&p["threadId"])
+                || self.turn.as_deref() != text(&p["turnId"])
+            {
+                return Err(Uncorrelated);
+            }
+            Ok(p)
+        };
+        if let Some(start) = start {
+            let p = params(start)?;
+            let id = text(&p["itemId"]).ok_or(Malformed)?;
+            if plan.plan_id.as_deref() != Some(id) || self.requests.contains(id) {
+                return Err(Uncorrelated);
+            }
+            self.review_started_ms = Some(
+                p["startedAtMs"]
+                    .as_i64()
+                    .filter(|&ms| ms >= 0)
+                    .ok_or(Malformed)?,
+            );
+        }
+        let row = review.ok_or(Uncorrelated)?;
+        let line = row.line;
+        let p = params(row)?;
         let record: Record = serde_json::from_value(p["record"].clone()).map_err(|_| Malformed)?;
         if plan.plan_id.as_ref() != Some(&record.id)
             || plan.round != record.round
+            || (start.is_some() && record.responder.is_none())
             || self.requests.contains(&record.id)
         {
             return Err(Uncorrelated);
@@ -147,6 +170,39 @@ mod tests {
             assert_ne!(final_text.as_deref(), Some("Test first"));
             assert!(projected.gaps.contains_key(&PlanApproved), "{rows:?}");
         }
+    }
+
+    #[test]
+    fn timeout_during_review_counts_only_the_matching_wait_and_never_grants_approval() {
+        use std::time::Duration;
+        let mut rows = reviewed();
+        let mut record = rows.pop().unwrap();
+        rows.push(json!({"method":"evalMagic/responderStarted","params":{
+            "threadId":"t","turnId":"v","itemId":"p","startedAtMs":80}}));
+        let elapsed = |rows: &[Value]| {
+            super::super::partial_responder_time(capture(rows).path(), "attempt", 1, 100)
+        };
+        check(&rows, false);
+        assert_eq!(elapsed(&rows), (Duration::from_millis(20), Duration::ZERO));
+        for (index, field, value) in [
+            (0, "/params/mode", json!("default")),
+            (3, "/params/turn/status", json!("interrupted")),
+            (4, "/params/itemId", json!("other")),
+            (4, "/params/turnId", json!("other")),
+            (4, "/params/threadId", json!("other")),
+            (4, "/params/startedAtMs", json!(101)),
+        ] {
+            let mut bad = rows.clone();
+            *bad[index].pointer_mut(field).unwrap() = value;
+            assert_eq!(elapsed(&bad), (Duration::ZERO, Duration::ZERO));
+        }
+        rows.push(record.clone());
+        check(&rows, false);
+        record["params"]["record"]["responder"] = json!({"capture":"turn-1-request-1"});
+        record["params"]["record"]["responder_ms"] = json!(7);
+        *rows.last_mut().unwrap() = record;
+        assert!(audit(capture(&rows).path(), "attempt", 1).is_ok());
+        assert_eq!(elapsed(&rows), (Duration::from_millis(7), Duration::ZERO));
     }
 
     #[test]

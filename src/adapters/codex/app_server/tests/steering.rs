@@ -1,4 +1,4 @@
-//! Wire-level cases for delivery in an active Default turn.
+//! Wire-level cases for async delivery and responder consultations.
 
 use crate::adapters::codex::questions::Session;
 use crate::core::{InteractionAnswer, InteractionPolicy};
@@ -199,6 +199,46 @@ fn consulting(delay_ms: u64) -> Server {
 }
 
 #[test]
+fn review_consultation_starts_after_the_terminal_and_settles_once() {
+    use crate::adapters::codex::app_capture;
+    let mut server = consulting(10);
+    server.config.plan = true;
+    server.config.interaction.as_mut().unwrap().policy.plan =
+        crate::core::PlanPolicy::AskResponder {};
+    server.script[3].pop();
+    server.script[3].extend([
+        event(
+            "item/completed",
+            json!({"type":"plan","id":"proposal","text":"Test first"}),
+        ),
+        turn("turn/completed", "completed"),
+    ]);
+    server.replay().unwrap();
+    let events = lines(&server.output);
+    assert_eq!(
+        &methods(&events)[4..],
+        [
+            "turn/completed",
+            "evalMagic/responderStarted",
+            "evalMagic/planReview"
+        ]
+    );
+    let start = &events[5]["params"];
+    assert_eq!(start["itemId"], "proposal");
+    let end = start["startedAtMs"].as_i64().unwrap() + 9999;
+    let path = server.dir.path().join("events.jsonl");
+    fs::write(&path, &server.output).unwrap();
+    let audit = app_capture::audit(&path, "attempt", 1).unwrap();
+    let review = audit.review.unwrap().record;
+    assert_eq!(review.reply.as_deref(), Some("No"));
+    assert!(review.responder_ms >= 10);
+    assert_eq!(
+        app_capture::partial_responder_time(&path, "attempt", 1, end),
+        (Duration::from_millis(review.responder_ms), Duration::ZERO)
+    );
+}
+
+#[test]
 fn consultation_does_not_block_interleaved_items_or_need_another_frame_to_wake() {
     let mut server = consulting(50);
     server.script[3].push(event(
@@ -212,9 +252,14 @@ fn consultation_does_not_block_interleaved_items_or_need_another_frame_to_wake()
     ]);
     server.replay().unwrap();
     let events = lines(&server.output);
-    assert_eq!(events[4]["params"]["item"]["type"], "sleep");
-    assert_eq!(events[5]["params"]["record"]["reason"], "responder_answer");
-    assert_eq!(events[7]["method"], "evalMagic/delivered");
+    assert_eq!(events[4]["method"], "evalMagic/responderStarted");
+    assert_eq!(events[5]["params"]["item"]["type"], "sleep");
+    assert_eq!(events[6]["params"]["record"]["reason"], "responder_answer");
+    assert_eq!(events[8]["method"], "evalMagic/delivered");
+    let path = server.dir.path().join("events.jsonl");
+    fs::write(&path, &server.output).unwrap();
+    let audit = crate::adapters::codex::app_capture::audit(&path, "attempt", 1).unwrap();
+    assert!(audit.records[0].responder_ms >= 50);
 }
 
 #[test]
@@ -232,11 +277,32 @@ fn turn_ending_with_a_running_and_queued_responder_records_both_misses() {
     assert!(now.elapsed() < Duration::from_secs(5));
     let events = lines(&server.output);
     assert_eq!(
-        &methods(&events)[5..],
-        ["evalMagic/missed", "evalMagic/missed", "turn/completed"]
+        &methods(&events)[4..],
+        [
+            "evalMagic/responderStarted",
+            "item/completed",
+            "evalMagic/missed",
+            "evalMagic/missed",
+            "turn/completed"
+        ]
     );
-    assert_eq!(events[5]["params"]["itemId"], "q");
-    assert_eq!(events[6]["params"]["itemId"], "another");
+    let start = &events[4]["params"];
+    assert_eq!(start["itemId"], "q");
+    assert_eq!(start["threadId"], "thread");
+    assert_eq!(start["turnId"], "turn");
+    let started_ms = start["startedAtMs"].as_i64().unwrap();
+    assert!(started_ms > 0);
+    let path = server.dir.path().join("events.jsonl");
+    fs::write(&path, &server.output).unwrap();
+    let elapsed = crate::adapters::codex::app_capture::partial_responder_time(
+        &path,
+        "attempt",
+        1,
+        started_ms + 25,
+    );
+    assert_eq!(elapsed, (Duration::ZERO, Duration::from_millis(25)));
+    assert_eq!(events[6]["params"]["itemId"], "q");
+    assert_eq!(events[7]["params"]["itemId"], "another");
     assert_eq!(server.requests().len(), 4);
 }
 

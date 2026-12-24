@@ -150,7 +150,7 @@ fn only_completed_blocking_consultations_subtract_time_from_the_agent() {
     decision["responder_ms"] = json!(19);
     let unconfirmed = capture(&rows[..3]);
     assert_eq!(
-        partial_responder_time(unconfirmed.path(), "a", 2),
+        partial_responder_time(unconfirmed.path(), "a", 2, 100),
         (Duration::ZERO, Duration::from_millis(19))
     );
     rows.pop();
@@ -173,11 +173,11 @@ fn only_completed_blocking_consultations_subtract_time_from_the_agent() {
     assert_eq!(audit.waited, Duration::from_millis(19));
     assert_eq!(audit.overlap, Duration::from_millis(11));
     assert_eq!(
-        partial_responder_time(file.path(), "a", 2),
+        partial_responder_time(file.path(), "a", 2, 100),
         (audit.waited, audit.overlap)
     );
     assert_eq!(
-        partial_responder_time(file.path(), "wrong", 2),
+        partial_responder_time(file.path(), "wrong", 2, 100),
         (Duration::ZERO, Duration::ZERO)
     );
 }

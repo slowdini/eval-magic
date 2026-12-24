@@ -321,9 +321,13 @@ command that fails writes no completion artifact.
 A task with a `responder` also records `responder_ms`, the time its consultations took. When a
 consultation blocks the agent, eval-magic subtracts that wait from `duration_ms`. Codex can
 continue working during an async consultation. That time is included in both measurements,
-so adding them can overstate elapsed time. An agent can send several requests together. They are
-answered one at a time, and no wait is counted twice. The answers of a script take no measurable
-time, so a task without a `responder` has no `responder_ms`. `benchmark.json` reports
+so adding them can overstate elapsed time. If a task times out during a Codex consultation,
+the runner counts the time from the start of that consultation until the round ends.
+A review after a completed Plan turn counts as waiting. For a blocking question during
+a turn, only a confirmed delivery reduces agent time. An unfinished consultation still
+counts toward `responder_ms`. Requests are answered one at a time, and no wait is counted twice.
+Scripted answers take no measurable time, so a task without a `responder` has no `responder_ms`.
+`benchmark.json` reports
 `responder_ms` per condition beside `duration_ms`, and the delta compares `duration_ms` alone.
 
 During `ingest`, `timing.json` becomes the canonical location for both measurements. New timing

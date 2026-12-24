@@ -159,9 +159,10 @@ impl Host {
         Ok(requests)
     }
 
-    pub(super) fn cut_off(&self, round: u32, path: &Path) -> RoundRequests {
+    pub(super) fn cut_off(&self, round: u32, ended_ms: i64, path: &Path) -> RoundRequests {
         self.config.take();
-        let (waited, overlap) = app_capture::partial_responder_time(path, &self.attempt, round);
+        let (waited, overlap) =
+            app_capture::partial_responder_time(path, &self.attempt, round, ended_ms);
         RoundRequests {
             waited,
             overlap,

@@ -45,6 +45,7 @@ pub(crate) fn partial_responder_time(
     path: &Path,
     attempt: &str,
     round: u32,
+    ended_ms: i64,
 ) -> (std::time::Duration, std::time::Duration) {
     let Ok(capture) = Projection::load(path) else {
         return Default::default();
@@ -52,7 +53,22 @@ pub(crate) fn partial_responder_time(
     if capture.extra.capture_identity != Some((attempt.into(), round)) {
         return Default::default();
     }
-    capture.deliveries.timing()
+    let (waited, overlap) = capture.deliveries.timing();
+    // A proposal review starts after Codex has ended its turn. The entire
+    // consultation is a wait, even when dispatch stops before the verdict.
+    let review = match (capture.review, capture.review_started_ms) {
+        (Some(review), _) => std::time::Duration::from_millis(review.record.responder_ms),
+        (None, Some(started)) => elapsed(started, ended_ms),
+        (None, None) => std::time::Duration::ZERO,
+    };
+    (
+        waited.saturating_add(review),
+        overlap.saturating_add(capture.deliveries.open_time(ended_ms)),
+    )
+}
+
+fn elapsed(started: i64, ended_ms: i64) -> std::time::Duration {
+    std::time::Duration::from_millis(u64::try_from(ended_ms.saturating_sub(started)).unwrap_or(0))
 }
 
 const KINDS: &[ObservationKind] = &[
@@ -190,6 +206,7 @@ struct Projection {
     ended: bool,
     planning: bool,
     review: Option<review::Review>,
+    review_started_ms: Option<i64>,
     interrupted: bool,
     requests: BTreeSet<String>,
     deliveries: delivery::Deliveries,
@@ -229,6 +246,7 @@ impl Projection {
             ended: false,
             planning: false,
             review: None,
+            review_started_ms: None,
             interrupted: false,
             requests: BTreeSet::new(),
             deliveries: delivery::Deliveries::default(),
@@ -243,6 +261,22 @@ impl Projection {
             }
             _ => (input.records.as_slice(), None),
         };
+        // A responder start immediately after the terminal belongs to
+        // proposal review. In-turn starts belong to questions.
+        let (events, start) = match events.split_last() {
+            Some((last, preceding))
+                if last.object.get("method").and_then(text)
+                    == Some("evalMagic/responderStarted")
+                    && preceding
+                        .last()
+                        .and_then(|r| r.object.get("method"))
+                        .and_then(text)
+                        == Some("turn/completed") =>
+            {
+                (preceding, Some(last))
+            }
+            _ => (events, None),
+        };
         for row in events {
             if let Err(reason) = capture.consume(row, round) {
                 capture.gap(KINDS, reason, row.line);
@@ -250,8 +284,10 @@ impl Projection {
             }
         }
         capture.finish_deliveries();
-        if let Err(reason) = capture.review_plan(review) {
-            let line = review.map_or_else(|| input.next_line.unwrap_or(1), |r| r.line);
+        if let Err(reason) = capture.review_plan(start, review) {
+            let line = review
+                .or(start)
+                .map_or_else(|| input.next_line.unwrap_or(1), |r| r.line);
             capture.gap(KINDS, reason, line);
         }
         capture

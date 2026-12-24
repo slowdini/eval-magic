@@ -13,6 +13,15 @@ use crate::adapters::codex::questions::Worker;
 
 const MAX_PENDING: usize = 64;
 
+fn responder_started(output: &mut impl Write, thread: &str, turn: &str, id: &str) -> Result<()> {
+    capture(
+        output,
+        &json!({"method":"evalMagic/responderStarted","params":{
+            "threadId":thread,"turnId":turn,"itemId":id,
+            "startedAtMs":crate::sandbox::now_ms()}}),
+    )
+}
+
 struct Pending {
     item: String,
     client_id: String,
@@ -69,7 +78,9 @@ impl<'a> Steering<'a> {
         worker.enqueue_plan(item)?;
         let record = loop {
             super::transport::check(deadline)?;
-            if let Some(decision) = worker.poll()? {
+            if let Some(decision) =
+                worker.poll(|id| responder_started(output, self.thread, self.turn, id))?
+            {
                 break decision;
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
@@ -161,7 +172,9 @@ impl<'a> Steering<'a> {
                 .all(|s| s.accepted || Instant::now() < s.deadline),
             "Codex steering acknowledgement timed out"
         );
-        let Some(record) = worker.poll()? else {
+        let Some(record) =
+            worker.poll(|id| responder_started(output, self.thread, self.turn, id))?
+        else {
             return Ok(());
         };
         self.config.check_attempt()?;
