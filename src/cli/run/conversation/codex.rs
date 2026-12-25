@@ -1,6 +1,6 @@
 //! Run the Codex subject under the conversation driver's process group and budget.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -8,7 +8,7 @@ use anyhow::{Result, ensure};
 use tempfile::NamedTempFile;
 
 use super::{
-    DispatchSettings, DispatchTask,
+    DispatchSettings, DispatchTask, PlanDecision, PresentedPlan,
     interaction::{RoundRequests, Turn},
 };
 use crate::adapters::{
@@ -20,7 +20,10 @@ use crate::adapters::{
     },
     interaction::DecisionReason,
 };
-use crate::core::{GuardPolicyConfig, ResponderEnding, ResponderOutcome};
+use crate::core::{
+    ConversationStopReason, GuardPolicyConfig, PlanSignal, ResponderEnding, ResponderKind,
+    ResponderOutcome, TurnOrigin,
+};
 use crate::sandbox::now_ms;
 
 pub(super) struct Host {
@@ -30,6 +33,7 @@ pub(super) struct Host {
     cwd: PathBuf,
     model: Option<String>,
     initial: String,
+    planning: Cell<bool>,
     guard: Option<GuardPolicyConfig>,
     deadline: Option<Instant>,
     disable_plugins: bool,
@@ -60,9 +64,8 @@ impl Host {
             attempt: launch.attempt.into(),
             cwd,
             model: launch.settings.agent_model.map(str::to_owned),
-            initial: format!(
-                "Read the file at {path} and follow its instructions exactly. When you finish, make your final response your closing summary."
-            ),
+            initial: format!("Read the file at {path} and follow its instructions exactly."),
+            planning: Cell::new(false),
             guard: launch.settings.guard.then(|| task.guard_policy.clone()),
             deadline: launch.deadline,
             disable_plugins,
@@ -81,14 +84,24 @@ impl Host {
                     .unwrap_or(i64::MAX),
             )
         });
+        let prior_plan = self.planning.replace(turn.plan);
         let config = RoundConfig {
+            plan: turn.plan,
+            reset_to_default: prior_plan && !turn.plan,
             cell: self.cell.clone(),
             attempt_id: self.attempt.clone(),
             round: turn.number,
             cwd: self.cwd.clone(),
             model: self.model.clone(),
             session_id: turn.session.map(str::to_owned),
-            prompt: turn.prompt.unwrap_or(&self.initial).to_owned(),
+            prompt: match turn.prompt {
+                Some(text) => text.into(),
+                None if turn.plan => self.initial.clone(),
+                None => format!(
+                    "{} When you finish, make your final response your closing summary.",
+                    self.initial
+                ),
+            },
             deadline_ms,
             guard_policy: self.guard.clone(),
             interaction: Some(session),
@@ -107,17 +120,52 @@ impl Host {
 
     pub(super) fn finish(&self, round: u32, path: &Path) -> Result<RoundRequests> {
         self.config.take();
-        let records = app_capture::audit(path, &self.attempt, round)?;
-        let requests = Self::requests(&records);
-        self.session.borrow_mut().prior.extend(records);
+        let audit = app_capture::audit(path, &self.attempt, round)?;
+        let mut requests = Self::requests(&audit.records);
+        requests.waited = audit.waited;
+        requests.overlap = audit.overlap;
+        let mut session = self.session.borrow_mut();
+        session.prior.extend(audit.records);
+        if let Some(review) = audit.review {
+            ensure!(
+                self.planning.get(),
+                "unexpected plan review outside Codex Plan mode"
+            );
+            let record = review.record;
+            requests.waited += Duration::from_millis(record.responder_ms);
+            requests.native_plan = Some(match record.reason {
+                DecisionReason::PlanApproved => PlanDecision::Approve(PresentedPlan {
+                    signal: PlanSignal::CodexPlan,
+                    text: review.proposal,
+                }),
+                DecisionReason::PlanRevisionRequested => PlanDecision::Answer {
+                    text: record.reply.clone().expect("validated revision feedback"),
+                    origin: record.responder.as_ref().map(|note| TurnOrigin::Responder {
+                        responder: ResponderKind::Llm,
+                        rationale: note.rationale.clone(),
+                    }),
+                },
+                DecisionReason::ResponderCannotAnswer => PlanDecision::Stop {
+                    reason: ConversationStopReason::ResponderCannotAnswer,
+                    responder: Self::requests(std::slice::from_ref(&record)).stopped,
+                },
+                _ => PlanDecision::Stop {
+                    reason: ConversationStopReason::PlanNotApproved,
+                    responder: None,
+                },
+            });
+            session.prior.push(record);
+        }
         Ok(requests)
     }
 
     pub(super) fn cut_off(&self, round: u32, ended_ms: i64, path: &Path) -> RoundRequests {
         self.config.take();
-        let elapsed = app_capture::partial_responder_time(path, &self.attempt, round, ended_ms);
+        let (waited, overlap) =
+            app_capture::partial_responder_time(path, &self.attempt, round, ended_ms);
         RoundRequests {
-            overlap: elapsed,
+            waited,
+            overlap,
             ..Default::default()
         }
     }
@@ -128,7 +176,6 @@ impl Host {
             if let Some(answer) = &record.reply {
                 requests.replies.push(answer.clone());
             }
-            requests.overlap += Duration::from_millis(record.responder_ms);
             if record.reason == DecisionReason::ResponderCannotAnswer && requests.stopped.is_none()
             {
                 requests.stopped = Some(ResponderOutcome {

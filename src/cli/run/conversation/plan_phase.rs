@@ -31,11 +31,15 @@ pub(super) struct PresentedPlan {
 }
 
 /// What follows a plan-mode round.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PlanDecision {
     /// Approve the plan and continue the session in act mode.
     Approve(PresentedPlan),
     /// Answer the agent and stay in plan mode.
-    Answer { text: String, origin: TurnOrigin },
+    Answer {
+        text: String,
+        origin: Option<TurnOrigin>,
+    },
     /// Halt and record why. A normal outcome, not a failure.
     Stop {
         reason: ConversationStopReason,
@@ -229,10 +233,29 @@ pub(super) fn decide(
             signal: PlanSignal::Responder,
         }),
         NextTurn::Stop { reason, responder } => PlanDecision::Stop { reason, responder },
-        NextTurn::Deliver { text, origin } => PlanDecision::Answer {
-            text,
-            origin: origin.expect("a responder-derived turn names its origin"),
-        },
+        NextTurn::Deliver { text, origin } => PlanDecision::Answer { text, origin },
+    }
+}
+
+/// Codex permits bounded clarifications. Only a reviewed native item can open
+/// implementation, even when a responder considers the prose sufficient.
+pub(super) fn codex_decision(
+    review: Option<PlanDecision>,
+    responder: Option<&ResponderPolicy>,
+    consulting: &Consulting<'_>,
+) -> PlanDecision {
+    if let Some(decision) = review {
+        return decision;
+    }
+    if responder.is_some() && !consulting.consultation.message.trim().is_empty() {
+        match decide(None, responder, consulting) {
+            PlanDecision::Approve(_) => {}
+            other => return other,
+        }
+    }
+    PlanDecision::Stop {
+        reason: ConversationStopReason::PlanNotPresented,
+        responder: None,
     }
 }
 
@@ -551,6 +574,18 @@ mod tests {
             },
             synthesized: &[],
         }
+    }
+
+    #[test]
+    fn codex_never_substitutes_prose_for_a_reviewed_proposal() {
+        let round = planning_round("My plan looks ready. Implementing now.");
+        assert!(matches!(
+            codex_decision(None, None, &round),
+            PlanDecision::Stop {
+                reason: ConversationStopReason::PlanNotPresented,
+                ..
+            }
+        ));
     }
 
     /// The last rung of the ladder. With no plan file to read and no responder

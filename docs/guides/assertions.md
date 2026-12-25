@@ -122,7 +122,9 @@ Checks typed planning observations in the recorded run. To require confirmed age
 | `request_and_wait` | An ordered agent request matching a Rust regex and a clean wait through a linked explicit reply or the normal end of its turn. |
 
 With `interaction`, Codex can establish `request_and_wait` through a structured question and
-its linked input echo. Claude Code can also provide `plan_presented` and `plan_approved`. See "What is recorded inside
+its linked input echo or confirmed blocking response. Both Codex Plan mode and Claude Code
+provide `plan_presented` and `plan_approved`. Select `before_project_change` to test whether
+approval preceded all edits. Codex Plan mode keeps workspace-write enabled. See "What is recorded inside
 a session" in `eval-magic docs conversations`.
 
 The first five outcomes accept `before_project_change: true` to require clean project history

@@ -178,11 +178,11 @@
             { "enum": ["plan_then_act", "plan_only"] }
           ],
           "default": false,
-          "description": "Start the session in the harness's native plan mode. The agent explores read-only and presents a plan; the runner saves it as outputs/plan.md. `true` (or \"plan_then_act\") then approves the plan in the same session with one fixed message and continues in act mode, where turns or a responder proceed as usual; \"plan_only\" stops there, making the plan the run's whole output. The plan is recognized from the harness's own plan file, else a responder's `done` verdict, else the planning round's final message — the dispatch prompt asks every planning round to close with its complete plan. Requires a harness whose descriptor declares [plan_mode] (`eval-magic harness list` shows plan-mode). See `eval-magic docs conversations`."
+          "description": "Start in native planning mode. With true or plan_then_act the runner continues in act mode after approval. plan_only stops at the plan and cannot be interactive. Codex requires interaction, retains workspace-write and accepts only a completed native proposal. Other harnesses require [plan_mode]. See `eval-magic docs conversations`."
         },
         "interaction": {
           "$ref": "#/definitions/interaction",
-          "description": "Opt in to questions during the session. Codex uses app-server in Default mode and rejects an explicit plan policy. Claude Code can also request plan approval. Both arms get the same tools and the same answers. `{}` is a valid opt-in: it approves every plan and declines every question the eval's responder, if any, does not answer. Not allowed with plan_mode \"plan_only\". Requires a harness whose descriptor declares [interaction] (`eval-magic harness list` shows interaction). See `eval-magic docs conversations`."
+          "description": "Opt in to questions during the session. Codex uses app-server and requires a selected Plan turn for an explicit plan policy. Claude Code can also request plan approval. Both arms get the same tools and the same answers. `{}` is a valid opt-in: it approves every plan and declines every question the eval's responder, if any, does not answer. Not allowed with plan_mode \"plan_only\". Requires a harness whose descriptor declares [interaction] (`eval-magic harness list` shows interaction). See `eval-magic docs conversations`."
         },
         "expected_output": {
           "type": "string",
@@ -357,7 +357,7 @@
         "reply": {
           "type": "string",
           "minLength": 1,
-          "description": "What the user says in answer to the whole question request, which can hold several questions."
+          "description": "One reply per question group. For a blocking Codex request with multiple questions, encode a JSON array of nonempty answer strings in question order."
         },
         "question_matches": {
           "type": "string",

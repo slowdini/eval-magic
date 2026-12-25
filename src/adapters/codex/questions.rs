@@ -1,4 +1,4 @@
-//! Answers to completed async questions in a Codex turn.
+//! Answers to completed async and blocking questions in a Codex turn.
 //!
 //! The app-server reader must keep consuming events while the responder runs. Poll one
 //! decision at a time in item order so later questions see the replies already spent.
@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::adapters::interaction::{
     Consult, Consulted, DecisionReason, History, Request, ResponderConfig, ResponderNote, Step,
@@ -97,15 +97,38 @@ impl Worker {
                 && item["text"].is_string(),
             "expected a Codex async agent message"
         );
-        let id = item["id"]
+        self.queue_request(&item["id"], normalize(&item["questions"])?)
+    }
+
+    /// Return the wire IDs separately. The same policy makes one decision
+    /// for the whole group and never needs to interpret those identifiers.
+    pub(crate) fn enqueue_blocking(&mut self, params: &Value) -> Result<Vec<String>> {
+        ensure!(
+            params["isBlocking"] == true,
+            "unsupported nonblocking Codex request"
+        );
+        let (request, ids) = blocking_questions(&params["questions"])?;
+        self.queue_request(&params["itemId"], request)?;
+        Ok(ids)
+    }
+
+    pub(crate) fn enqueue_plan(&mut self, item: &Value) -> Result<()> {
+        let text = item["text"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .context("missing plan")?;
+        self.queue_request(&item["id"], Request::Plan(text.into()))
+    }
+
+    fn queue_request(&mut self, item: &Value, request: Request) -> Result<()> {
+        let id = item
             .as_str()
             .filter(|id| !id.trim().is_empty())
-            .context("Codex question has no item ID")?;
+            .context("Codex request has no item ID")?;
         ensure!(
             !self.history.has_decided(id) && !self.pending_ids().any(|pending| pending == id),
-            "duplicate Codex question ID {id:?}"
+            "duplicate Codex request ID {id:?}"
         );
-        let request = normalize(&item["questions"])?;
         self.queue.push_back((id.to_owned(), request));
         Ok(())
     }
@@ -237,6 +260,84 @@ fn normalize(questions: &Value) -> Result<Request> {
         text: titles.join("\n"),
         prompt: lines.join("\n"),
     })
+}
+
+/// The driver and ingestion validate the same wire groups. Preserve native
+/// ID order so multi-answer policy replies have a single interpretation.
+pub(super) fn blocking_questions(raw: &Value) -> Result<(Request, Vec<String>)> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Choice {
+        label: String,
+        description: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Question {
+        id: String,
+        header: String,
+        question: String,
+        #[serde(default)]
+        is_secret: bool,
+        #[serde(default, rename = "isOther")]
+        _is_other: bool,
+        options: Option<Vec<Choice>>,
+    }
+    let questions =
+        Vec::<Question>::deserialize(raw).context("invalid blocking Codex questions")?;
+    ensure!(!questions.is_empty(), "empty blocking Codex question group");
+    let mut ids = Vec::new();
+    let mut titles = Vec::new();
+    let mut lines = Vec::new();
+    let mut unique = std::collections::HashSet::new();
+    for (index, q) in questions.into_iter().enumerate() {
+        ensure!(!q.is_secret, "secret Codex input is unsupported");
+        ensure!(
+            !q.id.trim().is_empty() && unique.insert(q.id.clone()),
+            "missing or duplicate blocking question ID"
+        );
+        ensure!(!q.question.trim().is_empty(), "blank blocking question");
+        lines.push(format!(
+            "{}. {} {}",
+            index + 1,
+            q.header.trim(),
+            q.question.trim()
+        ));
+        for option in q.options.unwrap_or_default() {
+            ensure!(!option.label.trim().is_empty(), "blank blocking option");
+            lines.push(format!("   - {} ({})", option.label, option.description));
+        }
+        ids.push(q.id);
+        titles.push(q.question);
+    }
+    if ids.len() > 1 {
+        lines.push(format!("Put a JSON array of {} nonempty strings in the reply field, one answer per question in order.",ids.len()));
+    }
+    Ok((
+        Request::Question {
+            text: titles.join("\n"),
+            prompt: lines.join("\n"),
+        },
+        ids,
+    ))
+}
+
+/// Map a plain answer or a complete array to validated question IDs.
+pub(super) fn blocking_answers(ids: &[String], reply: &str) -> Result<Value> {
+    let values: Vec<String> = if ids.len() == 1 {
+        vec![reply.to_owned()]
+    } else {
+        serde_json::from_str(reply).context("expected a JSON array of Codex answers")?
+    };
+    ensure!(
+        values.len() == ids.len() && values.iter().all(|v| !v.trim().is_empty()),
+        "expected one nonempty answer per Codex question"
+    );
+    let mut answers = json!({});
+    for (id, value) in ids.iter().zip(values) {
+        answers[id] = json!({"answers":[value]});
+    }
+    Ok(answers)
 }
 
 #[cfg(test)]

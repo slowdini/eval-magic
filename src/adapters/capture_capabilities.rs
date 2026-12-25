@@ -248,7 +248,7 @@ impl LaunchCapabilities {
             }
         };
         let available = template.is_some();
-        let plan_mode = available && descriptor.plan_mode.is_some();
+        let plan_mode = available && (codex || descriptor.plan_mode.is_some());
         let runner_modes = if plan_mode {
             vec![SessionMode::Act, SessionMode::Plan]
         } else if available {
@@ -499,7 +499,13 @@ fn native_conditions(kind: ObservationKind, source: &str, flat_tools: bool) -> &
         ModeChange => "requires an observed mode change and correlation to attribute it",
         Question => "requires a structured question record",
         Reply if source == "codex-app-server" => {
-            "requires a recorded decision, successful steer and matching client echo"
+            "requires a decision and either a successful steer with a matching echo or a blocking answer with a matching resolution"
+        }
+        PlanPresented if source == "codex-app-server" => {
+            "requires a completed native plan item in a Plan turn"
+        }
+        PlanApproved if source == "codex-app-server" => {
+            "requires policy approval of a specific native proposal in a Plan turn"
         }
         PlanDraft | PlanRevision if source == "claude-stream-json" => {
             "requires a verified write or revision under the declared plan-file root"

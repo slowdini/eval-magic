@@ -136,8 +136,8 @@
         },
         "signal": {
           "type": "string",
-          "enum": ["plan_file", "responder", "final_message", "exit_plan_mode"],
-          "description": "What marked the plan as presented, in the order they are tried: the harness wrote its declared plan file (plan_file), the responder judged the agent finished planning (responder), or neither was available and the planning round's final message was taken as the plan (final_message). exit_plan_mode is apart from that order: the agent presented the plan inside its session and an interaction policy approved it there."
+          "enum": ["plan_file", "responder", "final_message", "exit_plan_mode", "codex_plan"],
+          "description": "What marked the plan as presented, in the order they are tried: the harness wrote its declared plan file (plan_file), the responder judged the agent finished planning (responder), or neither was available and the planning round's final message was taken as the plan (final_message). exit_plan_mode is apart from that order: the agent presented the plan inside its session and an interaction policy approved it there. codex_plan marks a completed native Codex plan accepted by the review policy."
         },
         "artifact_path": {
           "type": "string",

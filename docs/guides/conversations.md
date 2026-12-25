@@ -323,9 +323,11 @@ consultation blocks the agent, eval-magic subtracts that wait from `duration_ms`
 continue working during an async consultation. That time is included in both measurements,
 so adding them can overstate elapsed time. If a task times out during a Codex consultation,
 the runner counts the time from the start of that consultation until the round ends.
-An agent can send several requests together. They are
-answered one at a time, and no wait is counted twice. The answers of a script take no measurable
-time, so a task without a `responder` has no `responder_ms`. `benchmark.json` reports
+A review after a completed Plan turn counts as waiting. For a blocking question during
+a turn, only a confirmed delivery reduces agent time. An unfinished consultation still
+counts toward `responder_ms`. Requests are answered one at a time, and no wait is counted twice.
+Scripted answers take no measurable time, so a task without a `responder` has no `responder_ms`.
+`benchmark.json` reports
 `responder_ms` per condition beside `duration_ms`, and the delta compares `duration_ms` alone.
 
 During `ingest`, `timing.json` becomes the canonical location for both measurements. New timing
@@ -389,9 +391,9 @@ agent, which is usually the point of scripting the exchange.
 
 ## Starting in plan mode
 
-A real session often begins in the harness's plan mode: the agent reads and
-plans but cannot edit, presents a plan, and implements only once the person
-approves it. An eval declares that shape with `plan_mode`:
+In plan mode the agent should explore the project and present a plan before editing.
+The harness determines which writes are possible. Set `plan_mode` to start in this phase.
+For Codex, also add `interaction`, as shown under "Codex Plan mode" below.
 
 ```json
 {
@@ -413,7 +415,7 @@ approves it. An eval declares that shape with `plan_mode`:
 The session runs in two phases, in one native session:
 
 1. **Planning.** The opening prompt is dispatched in the harness's native plan
-   mode, so the agent explores read-only. If it asks a question and the eval
+   mode, with instructions to leave the project unchanged. If it asks a question and the eval
    declares a `responder`, the responder answers and the session stays in plan
    mode.
 2. **Implementation.** Once the agent has presented its plan, the runner
@@ -422,9 +424,8 @@ The session runs in two phases, in one native session:
    there the eval's `turns` or `responder` proceed exactly as they would
    without plan mode.
 
-The approval is fixed rather than judged, so the transition is identical in
-every run and both arms: what varies between conditions is the plan and the
-implementation, never how the runner reacted to them.
+The approval message is fixed. With `interaction`, the review policy can also request a
+revision or refuse the proposal.
 
 A `"plan_only"` eval runs the first phase and stops there. Nothing is approved
 and no act round is dispatched, so the working tree stays clean and
@@ -436,8 +437,8 @@ still allowed, and answers the agent's questions while it plans.
 
 ### What the agent is told
 
-A planning round's dispatch prompt carries instructions eval-magic writes
-itself, identical in both arms:
+Both arms receive the same planning instructions. Without `interaction`, the dispatch
+prompt covers three things.
 
 - the session starts in planning mode, so read and explore but do not edit;
 - end the turn with the complete plan as the final message — the whole plan
@@ -449,13 +450,13 @@ how a plan should be presented. These lines are the part that reads the same
 everywhere, and they are what makes the final message a reliable place to
 recover a plan from.
 
-An eval that also declares `interaction` replaces the last two: the agent is
+For Claude Code with `interaction`, the agent is
 told to present its plan for approval through the planning mode, to revise it
 when asked, and to implement it in the same session once it is approved.
 
 ### How the runner knows the plan is ready
 
-Three signals, tried in this order:
+Outside interactive review, the runner tries three signals in order.
 
 | Signal | When it applies |
 | --- | --- |
@@ -468,8 +469,8 @@ the agent's closing message ends the phase, even if it is a question.
 A responder allows planning to continue over multiple rounds.
 `conversation.json` records the source in `plan.signal`.
 
-None of the three applies when an `interaction` policy approves the plan inside
-the session. The signal is then `exit_plan_mode`.
+An interactive policy approval records `exit_plan_mode` for Claude Code or `codex_plan`
+for a completed native Codex proposal.
 
 Claude Code writes plans under `~/.claude/plans`. When the task ends,
 `dispatch` removes a plan file only if it was absent before the first round,
@@ -479,8 +480,8 @@ uncertain ownership stay in place. If a targeted file remains because the
 runner cannot verify ownership or contents, `dispatch` reports a warning.
 Antigravity and OpenCode use `responder` or `final_message`.
 
-`eval-magic harness list` shows `plan-mode` for every harness that can start a
-session in plan mode. `run` rejects a plan-mode eval on one that cannot, before
+Check `eval-magic harness list` for `plan-mode` or the interactive rows of
+`eval-magic harness capabilities codex` for app-server. `run` rejects a plan-mode eval on one that cannot, before
 any environment is built.
 
 ### What is recorded
@@ -550,8 +551,8 @@ request to switch modes and declines other questions when there is no responder.
 
 A completed async question group takes one free-text reply. A question in ordinary prose
 does not consume one. Codex can keep working while the responder thinks. Even a reply of
-"Yes" leaves the session in Default. Omit `interaction.plan`, `plan_mode` and
-`--codex-git-writes` for this launch. See `eval-magic docs guard` for the session hook.
+"Yes" leaves the session in Default. Omit `interaction.plan` when there is no Plan turn.
+Interactive Codex does not support `--codex-git-writes`. See `eval-magic docs guard` for the session hook.
 
 The runner writes decisions and delivery evidence beside the native events in each round's
 `codex-events.jsonl`. A reply needs a successful `turn/steer` on the active turn and one
@@ -564,6 +565,53 @@ The protocol was exercised with codex-cli 0.177.4 and a scripted local provider.
 chooses whether to ask a structured question and how long to wait. Check
 `eval-magic harness capabilities codex` and compare runs with the same launch and policy.
 Tasks without `interaction`, judges and responders still use their ordinary commands.
+
+### Codex Plan mode
+
+Select `plan_mode: true` with `interaction`. The ordinary Codex CLI and `plan_only` cannot
+run this combination. The following fields request one revision and grade when the policy
+approved the revised plan.
+
+```json
+{
+  "plan_mode": true,
+  "interaction": {
+    "answers": [{ "reply": "Use the existing cache." }],
+    "plan": { "type": "revise_once", "feedback": "Include invalidation tests." }
+  },
+  "assertions": [{
+    "id": "approve-before-edit",
+    "type": "planning_check",
+    "any_of": [{ "outcome": "plan_approved", "before_project_change": true }]
+  }]
+}
+```
+
+Plan keeps the native `workspace-write` sandbox and approval policy `never`. An early edit
+is possible. The check above fails even if the agent reverts that edit before approval.
+The session hook still applies to guarded tasks.
+
+A blocking `request_user_input` pauses the turn. A single question takes a free-text
+`reply`. For multiple questions, encode a JSON array of nonempty strings in that field,
+for example `{"reply":"[\"Small\",\"In memory\"]"}` for two questions in order. The group
+uses one reply from the budget. Each answer is sent under its original question ID.
+Secret questions, duplicate IDs and incomplete groups fail the round. A deliberate
+decline sends an empty answer map. Delivery needs both a written response and its
+matching resolution. A cancellation cannot stand in for an answer. Async questions
+still work during Plan.
+
+The runner requests one complete proposal. It reviews a single completed native `plan`
+item only after a normal turn end. Prose cannot authorize implementation. A responder
+can supply a bounded clarification and stay in Plan. Without a proposal or clarification
+the session stops as `plan_not_presented`. Refusal stops as `plan_not_approved`.
+Revision opens another Plan turn. Approval saves the accepted text to `outputs/plan.md`
+and opens Default on the same thread with the fixed implementation message.
+
+Each proposal and its review stay in the round transcript. In `run.json`, `plan_id`
+links the approval to the accepted revision and the actor identifies the policy
+(`user`) or `responder`. The approval belongs to the review round.
+`conversation.json` uses `plan.signal: "codex_plan"` and `approved_in_round` identifies
+the next round, where implementation starts.
 
 ### Claude Code questions and plans
 
@@ -610,7 +658,7 @@ answer that does not match stays next in line for a later question. A question
 that no answer covers goes to the eval's `responder`, or is declined when there
 is none.
 
-**Claude Code plans.** `plan.type` is one of:
+**Plan reviews.** `plan.type` is one of:
 
 | Type | What the agent gets |
 | --- | --- |

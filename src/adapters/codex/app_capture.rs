@@ -22,39 +22,53 @@ use serde_json::{Value, json};
 
 use super::{observations, transcript};
 
+mod blocking;
 mod delivery;
+mod review;
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn audit(
-    path: &Path,
-    attempt: &str,
-    round: u32,
-) -> anyhow::Result<Vec<super::questions::Record>> {
+#[derive(Debug, Default)]
+pub(crate) struct Audit {
+    pub review: Option<review::Review>,
+    pub records: Vec<super::questions::Record>,
+    pub waited: std::time::Duration,
+    pub overlap: std::time::Duration,
+}
+
+pub(crate) fn audit(path: &Path, attempt: &str, round: u32) -> anyhow::Result<Audit> {
     Projection::load(path)?.validate(attempt, round)
 }
 
+/// Return confirmed waiting time and overlapping work for this attempt only.
 pub(crate) fn partial_responder_time(
     path: &Path,
     attempt: &str,
     round: u32,
     ended_ms: i64,
-) -> std::time::Duration {
+) -> (std::time::Duration, std::time::Duration) {
     let Ok(capture) = Projection::load(path) else {
-        return std::time::Duration::ZERO;
+        return Default::default();
     };
     if capture.extra.capture_identity != Some((attempt.into(), round)) {
-        return std::time::Duration::ZERO;
+        return Default::default();
     }
-    capture
-        .deliveries
-        .decisions
-        .iter()
-        .map(|(r, _)| std::time::Duration::from_millis(r.responder_ms))
-        .fold(
-            capture.deliveries.open_time(ended_ms),
-            std::time::Duration::saturating_add,
-        )
+    let (waited, overlap) = capture.deliveries.timing();
+    // A proposal review starts after Codex has ended its turn. The entire
+    // consultation is a wait, even when dispatch stops before the verdict.
+    let review = match (capture.review, capture.review_started_ms) {
+        (Some(review), _) => std::time::Duration::from_millis(review.record.responder_ms),
+        (None, Some(started)) => elapsed(started, ended_ms),
+        (None, None) => std::time::Duration::ZERO,
+    };
+    (
+        waited.saturating_add(review),
+        overlap.saturating_add(capture.deliveries.open_time(ended_ms)),
+    )
+}
+
+fn elapsed(started: i64, ended_ms: i64) -> std::time::Duration {
+    std::time::Duration::from_millis(u64::try_from(ended_ms.saturating_sub(started)).unwrap_or(0))
 }
 
 const KINDS: &[ObservationKind] = &[
@@ -66,6 +80,7 @@ const KINDS: &[ObservationKind] = &[
     Reply,
     Wait,
     PlanPresented,
+    PlanApproved,
     ModeChange,
 ];
 
@@ -93,6 +108,9 @@ pub(crate) fn summary(path: &Path) -> io::Result<TranscriptSummary> {
     // Thread totals are cumulative. The last snapshot survives a failed or truncated turn.
     let mut summary = transcript::summarize(&records, capture.usage.as_ref());
     summary.duration_ms = capture.duration_ms;
+    if let Some(review) = capture.review {
+        summary.final_text = Some(review.proposal);
+    }
     Ok(summary)
 }
 
@@ -186,6 +204,9 @@ struct Projection {
     usage: Option<Value>,
     duration_ms: Option<i64>,
     ended: bool,
+    planning: bool,
+    review: Option<review::Review>,
+    review_started_ms: Option<i64>,
     interrupted: bool,
     requests: BTreeSet<String>,
     deliveries: delivery::Deliveries,
@@ -223,17 +244,52 @@ impl Projection {
             usage: None,
             duration_ms: None,
             ended: false,
+            planning: false,
+            review: None,
+            review_started_ms: None,
             interrupted: false,
             requests: BTreeSet::new(),
             deliveries: delivery::Deliveries::default(),
         };
-        for row in &input.records {
+        // A review can only be the last record. Finalize question delivery
+        // before deciding whether the review can authorize implementation.
+        let (events, review) = match input.records.split_last() {
+            Some((last, events))
+                if last.object.get("method").and_then(text) == Some("evalMagic/planReview") =>
+            {
+                (events, Some(last))
+            }
+            _ => (input.records.as_slice(), None),
+        };
+        // A responder start immediately after the terminal belongs to
+        // proposal review. In-turn starts belong to questions.
+        let (events, start) = match events.split_last() {
+            Some((last, preceding))
+                if last.object.get("method").and_then(text)
+                    == Some("evalMagic/responderStarted")
+                    && preceding
+                        .last()
+                        .and_then(|r| r.object.get("method"))
+                        .and_then(text)
+                        == Some("turn/completed") =>
+            {
+                (preceding, Some(last))
+            }
+            _ => (events, None),
+        };
+        for row in events {
             if let Err(reason) = capture.consume(row, round) {
                 capture.gap(KINDS, reason, row.line);
                 break;
             }
         }
         capture.finish_deliveries();
+        if let Err(reason) = capture.review_plan(start, review) {
+            let line = review
+                .or(start)
+                .map_or_else(|| input.next_line.unwrap_or(1), |r| r.line);
+            capture.gap(KINDS, reason, line);
+        }
         capture
     }
 
@@ -308,6 +364,7 @@ impl Projection {
             if method != "thread/started" || expected.is_some_and(|r| r != round) {
                 return Err(Uncorrelated);
             }
+            self.planning = p["mode"] == "plan";
             self.thread = Some(text(&p["thread"]["id"]).ok_or(Malformed)?.into());
             self.thread_cwd = text(&p["thread"]["cwd"])
                 .filter(|cwd| Path::new(cwd).is_absolute())
@@ -315,7 +372,10 @@ impl Projection {
             self.project(line, json!({"type":"thread.started"}));
             return Ok(());
         }
-        if self.ended || self.thread.as_deref() != text(&p["threadId"]) {
+        if self.thread.as_deref() != text(&p["threadId"]) {
+            return Err(Uncorrelated);
+        }
+        if self.ended {
             return Err(Uncorrelated);
         }
         if method == "turn/started" {
@@ -380,42 +440,9 @@ impl Projection {
             "item/started" | "item/completed" => {
                 self.item(line, &p["item"], method == "item/completed")?
             }
-            "item/tool/requestUserInput" => {
-                let id = text(&p["itemId"]).ok_or(Malformed)?;
-                let rpc = row
-                    .object
-                    .get("id")
-                    .filter(|v| v.is_number() || text(v).is_some())
-                    .ok_or(Malformed)?;
-                self.questions(line, id, &p["questions"], Some(rpc), None);
-            }
-            "evalMagic/responderStarted" => self
-                .deliveries
-                .start(p, &self.requests)
-                .ok_or(Uncorrelated)?,
-            "evalMagic/decision" => self
-                .deliveries
-                .decision(
-                    p,
-                    &self.requests,
-                    self.extra.capture_identity.as_ref().ok_or(Uncorrelated)?.1,
-                )
-                .map_err(|_| Uncorrelated)?,
-            "evalMagic/delivered" => self.deliveries.confirm(p).ok_or(Uncorrelated)?,
-            "evalMagic/missed" => {
-                self.deliveries
-                    .missed
-                    .push(text(&p["itemId"]).ok_or(Malformed)?.into());
-                self.gap(&[Reply], Uncorrelated, line);
-            }
             "hook/completed" => self.hook(&p["run"]),
-            "hook/started"
-            | "serverRequest/resolved"
-            | "evalMagic/serverReplySent"
-            | "item/commandExecution/requestApproval"
-            | "item/fileChange/requestApproval"
-            | "item/permissions/requestApproval" => {}
-            _ => return Err(Malformed),
+            "hook/started" => {}
+            _ => self.delivery(row, method, p)?,
         }
         Ok(())
     }
@@ -447,14 +474,13 @@ impl Projection {
         questions: &Value,
         rpc: Option<&Value>,
         phase: Option<&str>,
-    ) {
+    ) -> Result<(), CoverageGapReason> {
         let Some(group) = questions.as_array().filter(|v| !v.is_empty()) else {
             self.gap(&[Question], Malformed, line);
-            return;
+            return Ok(());
         };
         if !self.requests.insert(id.into()) {
-            self.gap(&[Question], Uncorrelated, line);
-            return;
+            return Err(Uncorrelated);
         }
         for question in group {
             let key = if rpc.is_some() { "question" } else { "title" };
@@ -472,6 +498,7 @@ impl Projection {
                 event.source_id = text(&question["id"]).map(str::to_owned);
             }
         }
+        Ok(())
     }
 
     fn item(&mut self, line: u32, item: &Value, completed: bool) -> Result<(), CoverageGapReason> {
@@ -494,7 +521,7 @@ impl Projection {
                     && !item["questions"].is_null()
                     && item["questions"] != json!([])
                 {
-                    self.questions(line, id, &item["questions"], None, text(&item["phase"]));
+                    self.questions(line, id, &item["questions"], None, text(&item["phase"]))?;
                 }
                 "agent_message"
             }

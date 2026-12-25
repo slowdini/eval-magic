@@ -218,11 +218,12 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
             }
             // InteractionPolicy defaults to approving proposals. Only an explicit
             // review policy asks this launch to review a plan.
-            if value["evals"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|raw| raw["id"] == eval.id && raw["interaction"].get("plan").is_some())
+            if !eval.plan_mode.implements_the_plan()
+                && value["evals"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|raw| raw["id"] == eval.id && raw["interaction"].get("plan").is_some())
             {
                 return Err(RunError::msg(format!(
                     "eval '{}': interaction.plan requires a Codex Plan turn",

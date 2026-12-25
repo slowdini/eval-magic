@@ -3,6 +3,8 @@ use crate::core::{ObservationKind::*, ObservationOutcome::*};
 use serde_json::{Value, json};
 use std::{io::Write, path::Path};
 
+mod blocking;
+
 fn parser() -> TranscriptParser {
     serde_json::from_str(r#""codex-app-server""#).unwrap()
 }
@@ -133,7 +135,7 @@ fn app_capture_distinguishes_questions_from_progress_and_cancellation_from_deliv
             "completed",
             json!({"type":"agentMessage","id":"message","text":"<proposed_plan>prose</proposed_plan>","delivery":"async","questions":[]}),
         ),
-        json!({"method":"item/tool/requestUserInput","id":0,"params":{"threadId":"t","turnId":"v","itemId":"tool","questions":[{"id":"scope","question":"Small?"}]}}),
+        json!({"method":"item/tool/requestUserInput","id":0,"params":{"threadId":"t","turnId":"v","itemId":"tool","isBlocking":true,"questions":[{"id":"scope","header":"Scope","question":"Small?"}]}}),
         json!({"method":"serverRequest/resolved","params":{"threadId":"t","requestId":0}}),
         item("completed", json!({"type":"plan","text":"Plan","id":"p"})),
         end("interrupted"),
@@ -399,7 +401,9 @@ fn timeout_counts_only_started_consultations_and_uses_decisions_once() {
     };
     let elapsed = |rows: &[Value]| {
         let file = capture(rows);
-        super::partial_responder_time(file.path(), "a", 2, 100).as_millis()
+        super::partial_responder_time(file.path(), "a", 2, 100)
+            .1
+            .as_millis()
     };
     let mut rows = vec![question("q1")];
     assert_eq!(elapsed(&rows), 0);
@@ -416,11 +420,15 @@ fn timeout_counts_only_started_consultations_and_uses_decisions_once() {
     assert_eq!(elapsed(&rows), 17);
     let file = capture(&rows);
     assert_eq!(
-        super::partial_responder_time(file.path(), "other", 2, 100).as_millis(),
+        super::partial_responder_time(file.path(), "other", 2, 100)
+            .1
+            .as_millis(),
         0
     );
     assert_eq!(
-        super::partial_responder_time(file.path(), "a", 1, 100).as_millis(),
+        super::partial_responder_time(file.path(), "a", 1, 100)
+            .1
+            .as_millis(),
         0
     );
     assert_eq!(elapsed(&[question("q"), started("other", 75)]), 0);

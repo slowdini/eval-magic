@@ -1165,6 +1165,8 @@ pub enum PlanSignal {
     /// The agent presented the plan inside its session and an `interaction`
     /// policy approved it there, so no runner message opened the act phase.
     ExitPlanMode,
+    /// An interactive Codex policy accepted a completed native plan item.
+    CodexPlan,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

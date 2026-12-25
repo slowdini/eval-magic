@@ -300,7 +300,7 @@ fn run_rounds(
         attempt.ensure_current()?;
         previous.clear_previous_draft(Path::new(eval_root), base_outputs)?;
     }
-    // Plan mode starts the session read-only and the approval resumes it, so
+    // Plan mode starts a planning phase and the approval resumes it, so
     // a plan-mode task needs the resume template even when it is otherwise
     // one-shot. Other one-shot tasks never resume, and a harness may support
     // them without declaring `[conversation]` at all (cline does).
@@ -459,6 +459,7 @@ fn run_rounds(
         Some(interaction) => interaction.prepare(
             Turn {
                 number: 1,
+                plan: mode == SessionMode::Plan,
                 said: &[],
                 session: None,
                 prompt: None,
@@ -559,7 +560,12 @@ fn run_rounds(
         home.as_deref(),
         Path::new(eval_root),
     );
-    let mut preceding_assistant = round_text(1, &first_summary, presented.as_ref())?;
+    let mut preceding_assistant = round_text(
+        1,
+        &first_summary,
+        presented.as_ref(),
+        app_reader.is_some() && mode == SessionMode::Plan,
+    )?;
     let mut final_message = preceding_assistant.clone();
     let mut last_round = 1_u32;
 
@@ -633,7 +639,12 @@ fn run_rounds(
                 TurnPlan::Responder(policy) => Some(*policy),
                 TurnPlan::OneShot | TurnPlan::Scripted(_) => None,
             };
-            match plan_phase::decide(presented.take(), responder, &consulting) {
+            let decision = if app_reader.is_some() {
+                plan_phase::codex_decision(requests.native_plan.take(), responder, &consulting)
+            } else {
+                plan_phase::decide(presented.take(), responder, &consulting)
+            };
+            match decision {
                 PlanDecision::Approve(approved) => {
                     let plan_path = base_outputs.join("plan.md");
                     write_atomic(&plan_path, approved.text.clone())?;
@@ -658,9 +669,11 @@ fn run_rounds(
                     )
                 }
                 PlanDecision::Answer { text, origin } => {
-                    responder_replies.push(text.clone());
+                    if origin.is_some() {
+                        responder_replies.push(text.clone());
+                    }
                     said.push(text.clone());
-                    (text, Some(origin), SessionMode::Plan)
+                    (text, origin, SessionMode::Plan)
                 }
                 PlanDecision::Stop { reason, responder } => {
                     stop_reason = Some(reason);
@@ -725,6 +738,7 @@ fn run_rounds(
             Some(interaction) => interaction.prepare(
                 Turn {
                     number: round,
+                    plan: mode == SessionMode::Plan,
                     said: &said,
                     session: session_id.as_deref(),
                     prompt: Some(&prompt),
@@ -807,7 +821,12 @@ fn run_rounds(
             home.as_deref(),
             Path::new(eval_root),
         );
-        preceding_assistant = round_text(round, &summary, presented.as_ref())?;
+        preceding_assistant = round_text(
+            round,
+            &summary,
+            presented.as_ref(),
+            app_reader.is_some() && mode == SessionMode::Plan,
+        )?;
         final_message = preceding_assistant.clone();
         last_round = round;
     }
@@ -871,9 +890,11 @@ fn round_text(
     round: u32,
     summary: &TranscriptSummary,
     presented: Option<&PresentedPlan>,
+    native_planning: bool,
 ) -> anyhow::Result<String> {
     match final_text_for_round(round, summary) {
         Ok(text) => Ok(text),
+        Err(_) if native_planning => Ok(String::new()),
         Err(error) => presented.map(|plan| plan.text.clone()).ok_or(error),
     }
 }

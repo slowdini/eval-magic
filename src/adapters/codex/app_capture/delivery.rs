@@ -1,31 +1,46 @@
-//! Compare the recorded decision, the client's successful steer confirmation,
-//! and the user input Codex actually echoed. Only the echo locates the reply.
+//! Confirm each reply against its original request. Async replies are located
+//! at Codex's user echo, blocking replies at the successful RPC response write.
 
-use super::{Projection, text};
-use crate::adapters::codex::questions::Record;
+use super::{Audit, PositionedRecord, Projection, blocking::Blocking, text};
+use crate::adapters::{codex::questions::Record, interaction::DecisionReason};
 use crate::core::{
-    CoverageGapReason::Uncorrelated,
+    CoverageGapReason::{self, Malformed, Uncorrelated},
     ObservationActor,
     ObservationKind::{Question, Reply, UserMessage},
     ObservationOutcome,
 };
 use anyhow::{Result, ensure};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 
 #[derive(Default)]
 pub(super) struct Deliveries {
-    pub(super) decisions: Vec<(Record, Option<String>)>,
+    decisions: Vec<(Record, Option<String>)>,
+    request_ids: HashSet<Value>,
     echoes: BTreeMap<String, Vec<(u32, String, String)>>,
     confirmations: BTreeSet<String>,
-    pub(super) missed: Vec<String>,
+    missed: Vec<String>,
+    blocking: Blocking,
     active: Option<(String, i64)>,
 }
 
 impl Deliveries {
+    pub(super) fn timing(&self) -> (Duration, Duration) {
+        let (mut waited, mut overlap) = (Duration::ZERO, Duration::ZERO);
+        for (record, _) in &self.decisions {
+            let elapsed = Duration::from_millis(record.responder_ms);
+            if self.blocking.finished(&record.id) && !self.missed.contains(&record.id) {
+                waited = waited.saturating_add(elapsed);
+            } else {
+                overlap = overlap.saturating_add(elapsed);
+            }
+        }
+        (waited, overlap)
+    }
+
     // The worker consults one responder at a time. Queued questions do not count.
-    pub(super) fn start(&mut self, p: &Value, requests: &BTreeSet<String>) -> Option<()> {
+    fn start(&mut self, p: &Value, requests: &BTreeSet<String>) -> Option<()> {
         let id = text(&p["itemId"])?;
         let started = p["startedAtMs"].as_i64().filter(|&ms| ms >= 0)?;
         if self.active.is_some()
@@ -44,25 +59,32 @@ impl Deliveries {
         let Some((_, started)) = self.active else {
             return Duration::ZERO;
         };
-        Duration::from_millis(u64::try_from(ended_ms.saturating_sub(started)).unwrap_or(0))
+        super::elapsed(started, ended_ms)
     }
 
-    pub(super) fn decision(
-        &mut self,
-        p: &Value,
-        requests: &BTreeSet<String>,
-        round: u32,
-    ) -> Result<()> {
+    fn decision(&mut self, p: &Value, requests: &BTreeSet<String>, round: u32) -> Result<()> {
         let record: Record = serde_json::from_value(p["record"].clone())?;
         let client = text(&p["clientUserMessageId"]).map(str::to_owned);
         ensure!(
             record.round == round && requests.contains(&record.id),
             "no request for decision"
         );
-        ensure!(
-            record.reply.is_some() == client.is_some(),
-            "inconsistent reply identity"
-        );
+        let consistent = match record.reason {
+            DecisionReason::ScriptedAnswer => record.reply.is_some() && record.responder.is_none(),
+            DecisionReason::ResponderAnswer => record.reply.is_some() && record.responder.is_some(),
+            DecisionReason::NoScriptedAnswer
+            | DecisionReason::QuestionMismatch
+            | DecisionReason::ReplyLimitReached
+            | DecisionReason::ResponderCannotAnswer => record.reply.is_none(),
+            _ => false,
+        };
+        ensure!(consistent, "contradictory Codex question decision");
+        if !self.blocking.decision(p, &record.id)? {
+            ensure!(
+                record.reply.is_some() == client.is_some(),
+                "inconsistent reply identity"
+            );
+        }
         ensure!(
             !self
                 .decisions
@@ -103,7 +125,10 @@ impl Deliveries {
         Some(())
     }
 
-    pub(super) fn confirm(&mut self, p: &Value) -> Option<()> {
+    fn confirm(&mut self, p: &Value) -> Option<()> {
+        if p.get("requestId").is_some() {
+            return self.blocking.confirm(p);
+        }
         let client = text(&p["clientUserMessageId"])?;
         let question = text(&p["itemId"])?;
         let (_, _, words) = self.echoes.get(client)?.first()?;
@@ -115,8 +140,83 @@ impl Deliveries {
 }
 
 impl Projection {
+    pub(super) fn delivery(
+        &mut self,
+        row: &PositionedRecord,
+        method: &str,
+        p: &Value,
+    ) -> Result<(), CoverageGapReason> {
+        let line = row.line;
+        match method {
+            "item/tool/requestUserInput"
+            | "item/commandExecution/requestApproval"
+            | "item/fileChange/requestApproval"
+            | "item/permissions/requestApproval" => {
+                let rpc = row
+                    .object
+                    .get("id")
+                    .filter(|id| id.is_i64() || text(id).is_some_and(|s| s.len() <= 256))
+                    .ok_or(Malformed)?;
+                // Approval and question resolutions share a typed request ID namespace.
+                if !self.deliveries.request_ids.insert(rpc.clone()) {
+                    return Err(Uncorrelated);
+                }
+                if method == "item/tool/requestUserInput" {
+                    let item = text(&p["itemId"]).ok_or(Malformed)?;
+                    if self.requests.contains(item) {
+                        return Err(Uncorrelated);
+                    }
+                    self.deliveries.blocking.request(line, item, rpc, p)?;
+                    self.questions(line, item, &p["questions"], Some(rpc), None)?;
+                }
+            }
+            "evalMagic/responderStarted" => self
+                .deliveries
+                .start(p, &self.requests)
+                .ok_or(Uncorrelated)?,
+            "evalMagic/decision" => self
+                .deliveries
+                .decision(
+                    p,
+                    &self.requests,
+                    self.extra.capture_identity.as_ref().ok_or(Uncorrelated)?.1,
+                )
+                .map_err(|_| Uncorrelated)?,
+            "evalMagic/serverReplySent" => {
+                self.deliveries
+                    .blocking
+                    .sent(line, p, &self.deliveries.decisions)?
+            }
+            "serverRequest/resolved" => self.deliveries.blocking.resolve(p)?,
+            "evalMagic/delivered" => self.deliveries.confirm(p).ok_or(Uncorrelated)?,
+            "evalMagic/missed" => {
+                self.deliveries
+                    .missed
+                    .push(text(&p["itemId"]).ok_or(Malformed)?.into());
+                self.gap(&[Reply], Uncorrelated, line);
+            }
+            _ => return Err(Malformed),
+        }
+        Ok(())
+    }
+
+    pub(super) fn reply(&mut self, line: u32, id: &str, record: &Record) {
+        let event = self.event(line, Reply, Some(id));
+        event.text = record.reply.clone();
+        event.interaction_id = Some(record.id.clone());
+        event.outcome = Some(ObservationOutcome::Completed);
+        event.actor = if record.responder.is_some() {
+            ObservationActor::Responder
+        } else {
+            ObservationActor::User
+        };
+    }
+
     pub(super) fn finish_deliveries(&mut self) {
         let deliveries = std::mem::take(&mut self.deliveries);
+        deliveries
+            .blocking
+            .project(self, &deliveries.decisions, &deliveries.missed);
         for (client, echoes) in &deliveries.echoes {
             let linked = deliveries
                 .decisions
@@ -127,15 +227,7 @@ impl Projection {
                     && echoes.len() == 1
                     && deliveries.confirmations.contains(client)
                 {
-                    let event = self.event(*line, Reply, Some(id));
-                    event.text = Some(words.clone());
-                    event.interaction_id = Some(record.id.clone());
-                    event.outcome = Some(ObservationOutcome::Completed);
-                    event.actor = if record.responder.is_some() {
-                        ObservationActor::Responder
-                    } else {
-                        ObservationActor::User
-                    };
+                    self.reply(*line, id, record);
                 } else {
                     let event = self.event(*line, UserMessage, Some(id));
                     event.text = Some(words.clone());
@@ -147,11 +239,7 @@ impl Projection {
         self.deliveries = deliveries;
     }
 
-    pub(super) fn validate(self, attempt: &str, round: u32) -> Result<Vec<Record>> {
-        ensure!(
-            self.extra.capture_identity == Some((attempt.to_owned(), round)),
-            "stale Codex transcript"
-        );
+    pub(super) fn validate_deliveries(&self, round: u32) -> Result<()> {
         ensure!(
             self.deliveries.missed.is_empty(),
             "Codex round {round} missed delivery for {}",
@@ -172,7 +260,7 @@ impl Projection {
                 && !self.extra.gaps.contains_key(&Reply),
             "incomplete Codex interaction evidence"
         );
-        let deliveries = self.deliveries;
+        let deliveries = &self.deliveries;
         ensure!(
             self.requests.len() == deliveries.decisions.len(),
             "missing Codex decision or missed delivery"
@@ -186,10 +274,26 @@ impl Projection {
                 );
             }
         }
-        Ok(deliveries
-            .decisions
-            .into_iter()
-            .map(|(record, _)| record)
-            .collect())
+        Ok(())
+    }
+
+    pub(super) fn validate(self, attempt: &str, round: u32) -> Result<Audit> {
+        ensure!(
+            self.extra.capture_identity == Some((attempt.to_owned(), round)),
+            "stale Codex transcript"
+        );
+        self.validate_deliveries(round)?;
+        let deliveries = self.deliveries;
+        let (waited, overlap) = deliveries.timing();
+        Ok(Audit {
+            review: self.review,
+            records: deliveries
+                .decisions
+                .into_iter()
+                .map(|(record, _)| record)
+                .collect(),
+            waited,
+            overlap,
+        })
     }
 }
