@@ -35,7 +35,11 @@ const ARG_OMIT_KEYS: [&str; 7] = [
     "error",
 ];
 
-fn permission_denial(tool: &str, reason: &str, command: Option<&str>) -> PermissionDenial {
+pub(super) fn permission_denial(
+    tool: &str,
+    reason: &str,
+    command: Option<&str>,
+) -> PermissionDenial {
     PermissionDenial {
         call_id: None,
         tool: tool.into(),
@@ -54,7 +58,7 @@ fn exec_command_text(line: &str) -> Option<&str> {
     Some(command)
 }
 
-fn parse_permission_denial_line(line: &str) -> Option<PermissionDenial> {
+pub(super) fn parse_permission_denial_line(line: &str) -> Option<PermissionDenial> {
     if !line.contains(" ERROR codex_core::tools::router: error=") {
         return None;
     }
@@ -175,6 +179,13 @@ pub fn parse_codex_events(jsonl_path: &Path) -> io::Result<Vec<ToolInvocation>> 
 
 /// Parse permission denials from the stderr capture beside a Codex event stream.
 pub fn parse_codex_permission_denials(jsonl_path: &Path) -> io::Result<Vec<PermissionDenial>> {
+    read_denials(jsonl_path, parse_permission_denial_line)
+}
+
+pub(super) fn read_denials(
+    jsonl_path: &Path,
+    parse: impl Fn(&str) -> Option<PermissionDenial>,
+) -> io::Result<Vec<PermissionDenial>> {
     let Some(filename) = jsonl_path.file_name().and_then(|name| name.to_str()) else {
         return Ok(Vec::new());
     };
@@ -188,10 +199,7 @@ pub fn parse_codex_permission_denials(jsonl_path: &Path) -> io::Result<Vec<Permi
         Err(error) => return Err(error),
     };
 
-    Ok(stderr
-        .lines()
-        .filter_map(parse_permission_denial_line)
-        .collect())
+    Ok(stderr.lines().filter_map(parse).collect())
 }
 
 fn parse_millis(s: &str) -> Option<i64> {
@@ -203,7 +211,19 @@ fn parse_millis(s: &str) -> Option<i64> {
 /// Parse a Codex event stream into a full [`TranscriptSummary`].
 pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummary> {
     let records = read_jsonl::<Value>(jsonl_path)?;
+    let usage = records
+        .iter()
+        .filter(|record| record["type"] == "turn.completed")
+        .filter_map(|record| record.get("usage"));
+    Ok(summarize(&records, usage))
+}
 
+/// The CLI reports usage per completed turn. App-server reports cumulative thread snapshots.
+/// Each reader selects the figures to count before applying the same token accounting.
+pub(super) fn summarize<'a>(
+    records: &[Value],
+    snapshots: impl IntoIterator<Item = &'a Value>,
+) -> TranscriptSummary {
     let mut first_ts: Option<i64> = None;
     let mut last_ts: Option<i64> = None;
     let mut timestamp_count = 0usize;
@@ -217,7 +237,7 @@ pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
             .map(str::to_string)
     });
 
-    for record in &records {
+    for record in records {
         if let Some(ts_str) = record.get("timestamp").and_then(Value::as_str)
             && let Some(ts) = parse_millis(ts_str)
         {
@@ -237,11 +257,10 @@ pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
         {
             final_text = Some(text.to_string());
         }
+    }
 
-        if rtype == Some("turn.completed")
-            && let Some(usage) = record.get("usage").and_then(Value::as_object)
-            && (usage.contains_key("input_tokens") || usage.contains_key("output_tokens"))
-        {
+    for usage in snapshots.into_iter().filter_map(Value::as_object) {
+        if usage.contains_key("input_tokens") || usage.contains_key("output_tokens") {
             let get = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
             let blended = get("input_tokens")
                 .saturating_add(get("output_tokens"))
@@ -250,20 +269,16 @@ pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
             total_tokens = Some(total_tokens.unwrap_or(0) + blended);
         }
 
-        if rtype == Some("turn.completed")
-            && let Some(usage) = record.get("usage").and_then(Value::as_object)
-        {
-            let figure = |key: &str| usage.get(key).and_then(Value::as_i64);
-            let cached = figure("cached_input_tokens");
-            // Codex reports `input_tokens` with the cached tokens inside it.
-            usage_total.add(&UsageTotals {
-                input_tokens: figure("input_tokens")
-                    .map(|input| input.saturating_sub(cached.unwrap_or(0)).max(0)),
-                cache_read_tokens: cached,
-                output_tokens: figure("output_tokens"),
-                ..Default::default()
-            });
-        }
+        let figure = |key: &str| usage.get(key).and_then(Value::as_i64);
+        let cached = figure("cached_input_tokens");
+        // Codex reports `input_tokens` with the cached tokens inside it.
+        usage_total.add(&UsageTotals {
+            input_tokens: figure("input_tokens")
+                .map(|input| input.saturating_sub(cached.unwrap_or(0)).max(0)),
+            cache_read_tokens: cached,
+            output_tokens: figure("output_tokens"),
+            ..Default::default()
+        });
     }
 
     let duration_ms = match (first_ts, last_ts) {
@@ -271,17 +286,17 @@ pub fn parse_codex_events_full(jsonl_path: &Path) -> io::Result<TranscriptSummar
         _ => None,
     };
 
-    Ok(TranscriptSummary {
+    TranscriptSummary {
         tool_outcomes: Default::default(),
         tool_result_boundaries: Default::default(),
-        tool_invocations: extract_invocations(&records),
-        events: extract_events(&records),
+        tool_invocations: extract_invocations(records),
+        events: extract_events(records),
         session_id,
         total_tokens,
         usage: usage_total.non_empty(),
         duration_ms,
         final_text,
-    })
+    }
 }
 
 #[cfg(test)]

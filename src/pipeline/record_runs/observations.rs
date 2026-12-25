@@ -102,6 +102,15 @@ impl ObservedRound {
         }
     }
 
+    pub(super) fn matches_capture(&self, expected: Option<&str>) -> bool {
+        self.native
+            .capture_identity
+            .as_ref()
+            .is_none_or(|(attempt, round)| {
+                *round == self.round && expected.is_none_or(|id| id == attempt)
+            })
+    }
+
     pub(super) fn matches_session(&self, expected: &str) -> bool {
         self.native
             .session_ids
@@ -177,9 +186,10 @@ impl ObservedRound {
             |kind| read.coverage(kind),
         );
         if let Some(reader) = read.support.project_action_reader(effects.roles) {
+            let actions = read.native.action_input.take();
             project_effects::append(
                 &mut read.native,
-                &input,
+                actions.as_ref().unwrap_or(&input),
                 reader,
                 effects,
                 plan_round,

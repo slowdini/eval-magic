@@ -50,6 +50,7 @@ struct RoundInput<'a> {
     source: RoundSource,
     bounded: bool,
     expected_session: Option<&'a str>,
+    expected_attempt: Option<&'a str>,
     stderr: Option<Vec<u8>>,
 }
 
@@ -86,6 +87,7 @@ pub(super) fn evidence_for_task(
             }).collect(),
             source,
             bounded: completion.timed_out_in_round != Some(number),
+            expected_attempt: attempt.map(|attempt| attempt.attempt_id.as_str()),
             expected_session: entered.and_then(|round| round.expected_session.as_deref()),
             stderr: stderr.and_then(|source| captured_stderr(task, entered?, source.filename)),
         }
@@ -125,6 +127,7 @@ pub(super) fn evidence_for_partial(
             user_turns: vec![&entered.opening],
             source: captured_source(task, Some(entered), &attempt.events_filename, false),
             bounded: entered.completed,
+            expected_attempt: Some(&attempt.attempt_id),
             expected_session: entered.expected_session.as_deref(),
             stderr: stderr.and_then(|source| captured_stderr(task, entered, source.filename)),
         })
@@ -231,7 +234,7 @@ impl RoundInput<'_> {
         } else {
             None
         };
-        let denials = denials
+        let mut denials = denials
             .ok()
             .flatten()
             .or_else(|| {
@@ -243,6 +246,16 @@ impl RoundInput<'_> {
                     .ok()
             })
             .unwrap_or_default();
+        if adapter.permission_denials_parser()
+            == Some(crate::adapters::capabilities::TranscriptParser::CodexAppServer)
+            && let RoundSource::Captured { original, .. } = &self.source
+            && self.bounded
+            && !recover
+        {
+            // Snapshot names have no stderr sibling. Keep the same freshness boundary
+            // as the CLI sidecar and preserve hook evidence if stderr is unavailable.
+            let _ = crate::adapters::codex::app_capture::reconcile(&mut denials, original);
+        }
         let summary = summary.ok().or_else(|| {
             adapter
                 .parse_cli_events_full(repaired.as_ref().filter(|_| recover)?.path())
@@ -257,6 +270,9 @@ impl RoundInput<'_> {
             plan_round,
             denials,
         );
+        if !observed.matches_capture(self.expected_attempt) {
+            return (missing(CoverageGapReason::Uncorrelated), None);
+        }
         if let Some(expected) = self.expected_session
             && (!observed.matches_session(expected)
                 || summary
@@ -511,4 +527,58 @@ fn tool_invocations(events: &[ConversationEvent]) -> Vec<ToolInvocation> {
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::{descriptor::load_descriptor, descriptor_adapter::DescriptorAdapter};
+
+    #[test]
+    fn app_capture_from_previous_attempt_cannot_supply_the_current_summary() {
+        let descriptor = load_descriptor(
+            r#"
+label = "offline"
+[tools]
+shell = ["command_execution"]
+write = ["file_change"]
+[transcript]
+events_filename = "codex-events.jsonl"
+parser = "codex-app-server"
+[dispatch]
+exec_template = "offline <dispatch_prompt_path> > <outputs_dir>/codex-events.jsonl"
+"#,
+            "fixture",
+        )
+        .unwrap();
+        let adapter = DescriptorAdapter::from_descriptor(descriptor);
+        let roles = adapter.tool_vocabulary();
+        let context = EffectContext {
+            root: None,
+            roles: &roles,
+            codex_patch_cwd: None,
+        };
+        let bytes=br#"{"method":"thread/started","params":{"thread":{"id":"t"},"attemptId":"prior","round":1}}
+{"method":"turn/started","params":{"threadId":"t","turn":{"id":"u"}}}
+{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        for recover in [false, true] {
+            let mut input = RoundInput {
+                source: RoundSource::Captured {
+                    bytes: bytes.to_vec(),
+                    original: dir.path().join("codex-events.jsonl"),
+                },
+                number: 1,
+                bounded: true,
+                expected_session: Some("t"),
+                expected_attempt: Some("current"),
+                user_turns: vec![],
+                stderr: None,
+            };
+            assert!(input.read(&adapter, recover, &context, None).1.is_none());
+            input.expected_attempt = Some("prior");
+            assert!(input.read(&adapter, recover, &context, None).1.is_some());
+        }
+    }
 }

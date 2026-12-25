@@ -2,15 +2,15 @@
 //!
 //! The declarative half of this harness lives in `harnesses/codex.toml`
 //! (including the write-guard data rendered by the generic engine in
-//! [`crate::adapters::guard`]); this module tree also handles the private turn driver
-//! ([`app_server`]), `item.completed` event-stream and
-//! paired-stderr denial parsing ([`transcript`]), plus live-skill shadow
-//! detection ([`skill_shadow`]).
+//! [`crate::adapters::guard`]). This module owns the private turn driver ([`app_server`]),
+//! its filtered transcript reader ([`app_capture`]), CLI transcript and stderr denial
+//! parsing ([`transcript`]), and live-skill shadow detection ([`skill_shadow`]).
 
 use std::sync::LazyLock;
 
 use serde_json::Value;
 
+pub(crate) mod app_capture;
 pub(crate) mod app_server;
 pub(crate) mod guard;
 pub(crate) mod observations;

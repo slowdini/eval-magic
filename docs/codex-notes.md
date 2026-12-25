@@ -16,11 +16,22 @@ and the private round driver.
 | `guard.rs` | marker-only staging, launch checks and the per-invocation Codex hook |
 | `app_server.rs` | single-turn app-server client, scoped transport and capture projection |
 | `transcript.rs` | `codex-items` compatibility/reference summary parser + paired-stderr denial reader |
+| `app_capture.rs` | `codex-app-server` parser for one filtered turn, with native questions and action intervals |
 | `skill_shadow.rs` | repo/user/admin/plugin skill collision scan (`codex-skills`) + reporting |
 
 The generic guard engine in `src/adapters/guard.rs` renders the project hook and verdict
 from the descriptor's `[guard]` block. The per-invocation hook uses the same matcher and
 command handler. Both call the hidden `guard-codex` subcommand, a stable on-disk alias.
+
+## Filtered app-server evidence
+
+`tests/fixtures/codex/app-server-0.177.4.jsonl` records a real macOS client against a
+scripted loopback Responses provider. The thread ID, turn ID and cwd are placeholders.
+Two identical questions surround a write. The reads on lines 6 and 7 start in the same
+millisecond and finish in reverse order. The reader joins by item ID and keeps line
+order. It projects only the message and tool records needed by the CLI summary and
+project-effect classifier. Native questions, waits and plan proposals retain their own
+positions. Each turn contributes its final cumulative usage snapshot.
 
 ## Dispatch (`codex exec`)
 
