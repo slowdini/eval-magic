@@ -40,9 +40,13 @@ fn nonblocking(pipe: &impl AsRawFd) -> io::Result<()> {
     Ok(())
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("Codex app-server deadline exceeded")]
+pub(super) struct DeadlineExceeded(pub(super) Instant);
+
 fn wait(pipe: &impl AsRawFd, events: libc::c_short, deadline: Instant) -> Result<()> {
     let remaining = deadline.saturating_duration_since(Instant::now());
-    ensure!(!remaining.is_zero(), "Codex app-server deadline exceeded");
+    ensure!(!remaining.is_zero(), DeadlineExceeded(deadline));
     let mut pollfd = libc::pollfd {
         fd: pipe.as_raw_fd(),
         events,
@@ -240,10 +244,7 @@ impl Client {
 }
 
 fn check(deadline: Instant) -> Result<()> {
-    ensure!(
-        Instant::now() < deadline,
-        "Codex app-server deadline exceeded"
-    );
+    ensure!(Instant::now() < deadline, DeadlineExceeded(deadline));
     ensure!(
         !INTERRUPTED
             .get()
@@ -267,5 +268,24 @@ impl Drop for Client {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::codex::app_server::RoundEnd;
+
+    #[test]
+    fn shorter_rpc_or_guard_deadlines_are_not_dispatch_timeouts() {
+        let expired = Instant::now();
+        let later = expired + Duration::from_secs(10);
+        assert!(matches!(
+            RoundEnd::classify(check(expired), Some(expired)),
+            Ok(RoundEnd::TimedOut)
+        ));
+        assert!(RoundEnd::classify(check(expired), Some(later)).is_err());
+        assert!(RoundEnd::classify(check(expired), None).is_err());
+        assert!(RoundEnd::classify(Err(anyhow::anyhow!("stale launch")), Some(expired)).is_err());
     }
 }

@@ -140,7 +140,33 @@ impl RoundConfig {
     }
 }
 
-pub(crate) fn run(config: &RoundConfig, output: impl Write) -> Result<()> {
+/// Private exit status passed from `codex-round` to its dispatch monitor.
+pub(crate) const TIMEOUT_EXIT: i32 = 124;
+
+pub(crate) enum RoundEnd {
+    Completed,
+    TimedOut,
+}
+
+impl RoundEnd {
+    // An RPC or guard can expire earlier. Compare the exact deadline that
+    // stopped the operation, not the wall clock after shutdown and reaping.
+    fn classify(result: Result<()>, dispatch: Option<Instant>) -> Result<Self> {
+        match result {
+            Ok(()) => Ok(Self::Completed),
+            Err(error)
+                if error
+                    .downcast_ref::<transport::DeadlineExceeded>()
+                    .is_some_and(|timer| Some(timer.0) == dispatch) =>
+            {
+                Ok(Self::TimedOut)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+pub(crate) fn run(config: &RoundConfig, output: impl Write) -> Result<RoundEnd> {
     transport::watch_shutdown()?;
     let budget = config.deadline_ms.map_or(1_800_000, |end| {
         end.saturating_sub(crate::sandbox::now_ms())
@@ -148,7 +174,8 @@ pub(crate) fn run(config: &RoundConfig, output: impl Write) -> Result<()> {
     let deadline = Instant::now()
         .checked_add(Duration::from_millis(budget.max(0) as u64))
         .context("invalid Codex round deadline")?;
-    execute(config, config.server_command()?, deadline, output)
+    let result = execute(config, config.server_command()?, deadline, output);
+    RoundEnd::classify(result, config.deadline_ms.map(|_| deadline))
 }
 
 fn execute(
