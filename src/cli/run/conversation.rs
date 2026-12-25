@@ -306,6 +306,8 @@ fn run_rounds(
     // them without declaring `[conversation]` at all (cline does).
     let plan_mode = task.plan_mode;
     let starts_planning = plan_mode.starts_in_plan_mode();
+    let scripted_plan = plan.selects_plan();
+    let has_planning_phase = starts_planning || scripted_plan;
     let mut mode = if starts_planning {
         SessionMode::Plan
     } else {
@@ -330,7 +332,7 @@ fn run_rounds(
                     agent_env,
                 )
                 .ok_or_else(|| anyhow!("harness declares no native conversation resume command"))?,
-            plan: starts_planning
+            plan: has_planning_phase
                 .then(|| {
                     adapter
                         .resume_subject_command(
@@ -438,7 +440,7 @@ fn run_rounds(
         round: 1,
         text: task.user_prompt.clone(),
         origin: None,
-        mode: starts_planning.then_some(mode),
+        mode: has_planning_phase.then_some(mode),
     }];
     let initial_stdin = adapter
         .initial_subject_stdin()
@@ -648,7 +650,7 @@ fn run_rounds(
                 PlanDecision::Approve(approved) => {
                     let plan_path = base_outputs.join("plan.md");
                     write_atomic(&plan_path, approved.text.clone())?;
-                    let implements = plan_mode.implements_the_plan();
+                    let implements = scripted_plan || plan_mode.implements_the_plan();
                     plan_record = Some(PlanRecord {
                         presented_in_round: last_round,
                         approved_in_round: implements.then(|| last_round.saturating_add(1)),
@@ -699,12 +701,12 @@ fn run_rounds(
                     responder_outcome = responder;
                     break;
                 }
-                NextTurn::Deliver { text, origin } => {
+                NextTurn::Deliver { text, origin, mode } => {
                     if origin.is_some() {
                         responder_replies.push(text.clone());
                         said.push(text.clone());
                     }
-                    (text, origin, SessionMode::Act)
+                    (text, origin, mode)
                 }
             }
         };
@@ -719,7 +721,7 @@ fn run_rounds(
             round,
             text: prompt.clone(),
             origin,
-            mode: starts_planning.then_some(mode),
+            mode: has_planning_phase.then_some(mode),
         });
         delivered_followups = delivered_followups.saturating_add(1);
 

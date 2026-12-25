@@ -129,3 +129,116 @@ fn codex_preflight_requires_a_plan_turn_and_excludes_agent_switches() {
         assert!(!iteration_dir(&cwd).join("dispatch.json").exists());
     }
 }
+
+#[test]
+fn a_scripted_plan_turn_keeps_the_initial_codex_prompt_in_default() {
+    let tmp = TempDir::new().unwrap();
+    let turns = json!([
+        {"prompt":"Yes, please plan.", "deliver_when":"agent_asks",
+         "agent_response_matches":"(?i)plan", "mode":"plan"},
+        {"prompt":"Run tests.", "deliver_when":"always"}
+    ]);
+    let (skill, cwd) = setup(
+        tmp.path(),
+        &suite(json!({
+            "turns": turns,
+            "interaction": {"plan":{"type":"refuse"}},
+            "assertions": [
+                {"id":"proposal","type":"planning_check","any_of":[{"outcome":"plan_presented"}]},
+                {"id":"approval","type":"planning_check","expect":"absent","any_of":[{"outcome":"plan_approved"}]}
+            ]
+        })),
+    );
+    run_command(&skill, &cwd, "codex")
+        .assert()
+        .success()
+        .stderr(contains("planning_check").not())
+        .stdout(contains("1 eval(s) can enter Plan on a scripted follow-up"));
+    let dispatch = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    for task in dispatch["tasks"].as_array().unwrap() {
+        assert_eq!(task["turns"], turns);
+        assert!(task.get("plan_mode").is_none());
+        assert_eq!(task["interaction"]["plan"]["type"], "refuse");
+        let prompt = read_str(Path::new(task["dispatch_prompt_path"].as_str().unwrap()));
+        assert!(prompt.contains("Work normally"), "{prompt}");
+        assert!(!prompt.contains("<proposed_plan>"), "{prompt}");
+        assert!(!prompt.contains("Yes, please plan."), "{prompt}");
+    }
+}
+
+#[test]
+fn a_scripted_plan_turn_requires_codex_only_when_selected() {
+    let tmp = TempDir::new().unwrap();
+    let config = json!({
+        "skill_name":"mr-review",
+        "evals":[
+            {"id":"plain","prompt":"Read.","expected_output":"Text."},
+            {"id":"later","prompt":"Read.","expected_output":"Plan.","interaction":{},
+             "turns":[{"prompt":"Please plan.", "deliver_when":"always", "mode":"plan"}]}
+        ]
+    });
+    let (skill, cwd) = setup(tmp.path(), &config.to_string());
+    for harness in ["claude-code", "opencode"] {
+        run_command(&skill, &cwd, harness)
+            .arg("--dry-run")
+            .assert()
+            .failure()
+            .stderr(
+                contains("later")
+                    .and(contains("mode"))
+                    .and(contains("Codex")),
+            );
+    }
+    assert!(!iteration_dir(&cwd).join("dispatch.json").exists());
+    run_command(&skill, &cwd, "claude-code")
+        .args(["--only", "plain", "--dry-run"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn dispatch_rechecks_the_frozen_scripted_plan_turn_before_launch() {
+    let tmp = TempDir::new().unwrap();
+    let (skill, cwd) = setup(tmp.path(), &suite(json!({"interaction":{}})));
+    run_command(&skill, &cwd, "codex").assert().success();
+    let path = iteration_dir(&cwd).join("dispatch.json");
+    let original = read_json(&path);
+    let plan = json!({"prompt":"Plan.", "deliver_when":"always", "mode":"plan"});
+    for extra in [
+        json!({"interaction":null}),
+        json!({"plan_mode":true}),
+        json!({"plan_source":"plan.md"}),
+        json!({"turns":[plan, plan]}),
+        json!({"responder":{"type":"llm"}}),
+    ] {
+        let mut frozen = original.clone();
+        let task = &mut frozen["tasks"][0];
+        task["turns"] = json!([plan]);
+        task.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        fs::write(&path, frozen.to_string()).unwrap();
+        skill_eval()
+            .current_dir(&cwd)
+            .args(["dispatch", "--skill-dir"])
+            .arg(&skill)
+            .args([
+                "--skill",
+                "mr-review",
+                "--iteration",
+                "1",
+                "--harness",
+                "codex",
+                "--task-index",
+                "0",
+            ])
+            .assert()
+            .failure()
+            .stderr(contains("greeting").and(contains("scripted Plan")));
+        assert!(
+            !resolve_task_path(&cwd, &frozen["tasks"][0]["outputs_dir"])
+                .join("turn-1")
+                .exists()
+        );
+    }
+}

@@ -8,6 +8,7 @@ fn manifest_names_one_dispatch_command_for_scripted_and_one_shot_alike() {
         prompt: "Use US timezones.".into(),
         deliver_when: crate::core::DeliverWhen::AgentAsks,
         agent_response_matches: None,
+        mode: None,
     }];
     let scripted = build_dispatch_task(&DispatchTaskOpts {
         turns: Some(&turns),

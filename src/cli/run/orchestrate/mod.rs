@@ -293,17 +293,18 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
     let unsupported: Vec<_> = resolved
         .selected_evals
         .iter()
-        .filter(|eval| eval.plan_mode.starts_in_plan_mode())
         .filter(|eval| {
-            !capture
-                .capabilities
-                .for_task(eval.interaction.is_some())
-                .is_some_and(|launches| {
-                    launches
-                        .for_phase(false)
-                        .runner_modes
-                        .contains(&SessionMode::Plan)
-                })
+            let scripted = eval.has_scripted_plan();
+            (eval.plan_mode.starts_in_plan_mode() || scripted)
+                && !capture
+                    .capabilities
+                    .for_task(eval.interaction.is_some())
+                    .is_some_and(|launches| {
+                        launches
+                            .for_phase(scripted)
+                            .runner_modes
+                            .contains(&SessionMode::Plan)
+                    })
         })
         .map(|eval| eval.id.as_str())
         .collect();

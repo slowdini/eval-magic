@@ -586,6 +586,31 @@ fn validate_plan_declarations(config: &Value, source: &str) -> Result<(), Valida
             Some(Value::String(_)) => true,
             _ => false,
         };
+        // The conversation records one plan. Draft 7 cannot limit the number
+        // of turns that select it, and the schema cannot name a conflicting turn.
+        let mut selections = eval
+            .get("turns")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(|(_, turn)| turn.get("mode").is_some_and(|mode| mode == "plan"));
+        if let Some((turn, _)) = selections.next() {
+            let label = format!("eval '{}', turns[{turn}].mode", id());
+            if let Some((other, _)) = selections.next() {
+                return Err(invalid(format!(
+                    "{label} and turns[{other}].mode both select Plan. Only one scripted turn may select it"
+                )));
+            }
+            if starts_in_plan_mode || eval.get("plan_source").is_some() {
+                return Err(invalid(format!(
+                    "{label} requires a Default start without plan_mode enabled or a plan_source"
+                )));
+            }
+            if eval.get("interaction").is_none() {
+                return Err(invalid(format!("{label} requires interaction on Codex")));
+            }
+        }
         if starts_in_plan_mode && eval.get("plan_source").is_some() {
             return Err(invalid(format!(
                 "eval '{}': declares both 'plan_mode' and 'plan_source'; a run either writes its \

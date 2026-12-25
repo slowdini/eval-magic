@@ -233,7 +233,7 @@ pub(super) fn decide(
             signal: PlanSignal::Responder,
         }),
         NextTurn::Stop { reason, responder } => PlanDecision::Stop { reason, responder },
-        NextTurn::Deliver { text, origin } => PlanDecision::Answer { text, origin },
+        NextTurn::Deliver { text, origin, .. } => PlanDecision::Answer { text, origin },
     }
 }
 

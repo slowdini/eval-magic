@@ -208,6 +208,14 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
         })
         .collect::<Vec<_>>();
     let total_evals = config.evals.len();
+    if ctx.harness.name() != "codex"
+        && let Some(eval) = selected_evals.iter().find(|eval| eval.has_scripted_plan())
+    {
+        return Err(RunError::msg(format!(
+            "eval '{}': turns[].mode requires interactive Codex",
+            eval.id
+        )));
+    }
     if ctx.harness.name() == "codex" {
         for eval in selected_evals.iter().filter(|e| e.interaction.is_some()) {
             if opts.codex_git_writes {
@@ -219,6 +227,7 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
             // InteractionPolicy defaults to approving proposals. Only an explicit
             // review policy asks this launch to review a plan.
             if !eval.plan_mode.implements_the_plan()
+                && !eval.has_scripted_plan()
                 && value["evals"]
                     .as_array()
                     .into_iter()

@@ -62,6 +62,7 @@ pub(super) fn planning_preflight(
 ) -> Result<Vec<String>, RunError> {
     let mut warnings = Vec::new();
     for eval in evals {
+        let scripted_plan = eval.has_scripted_plan();
         let may_resume = eval.plan_mode.implements_the_plan()
             || eval.responder.is_some()
             || eval.turns.as_ref().is_some_and(|turns| !turns.is_empty());
@@ -90,11 +91,11 @@ pub(super) fn planning_preflight(
                                 (
                                     "runner plan record" | "codex-app-server",
                                     ObservationKind::PlanApproved,
-                                ) => !eval.plan_mode.implements_the_plan(),
+                                ) => !scripted_plan && !eval.plan_mode.implements_the_plan(),
                                 (
                                     "runner plan record" | "codex-app-server",
                                     ObservationKind::PlanPresented,
-                                ) => !eval.plan_mode.starts_in_plan_mode(),
+                                ) => !scripted_plan && !eval.plan_mode.starts_in_plan_mode(),
                                 _ => false,
                             })
                         {

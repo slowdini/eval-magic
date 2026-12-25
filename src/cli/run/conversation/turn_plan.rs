@@ -10,7 +10,7 @@ use regex::Regex;
 use crate::cli::run::dispatch::DispatchTask;
 use crate::core::{
     ConversationStopReason, DeliverWhen, ResponderEnding, ResponderKind, ResponderOutcome,
-    ResponderPolicy, ResponderStopCause, ScriptedTurn, TurnOrigin,
+    ResponderPolicy, ResponderStopCause, ScriptedMode, ScriptedTurn, SessionMode, TurnOrigin,
 };
 
 use super::{TurnSource, responder};
@@ -69,6 +69,7 @@ pub(super) enum NextTurn {
     Deliver {
         text: String,
         origin: Option<TurnOrigin>,
+        mode: SessionMode,
     },
 }
 
@@ -90,6 +91,10 @@ impl<'a> TurnPlan<'a> {
         !matches!(self, Self::OneShot)
     }
 
+    pub(super) fn selects_plan(&self) -> bool {
+        matches!(self, Self::Scripted(turns) if turns.iter().any(|turn| turn.mode == Some(ScriptedMode::Plan)))
+    }
+
     pub(super) fn source(&self) -> TurnSource {
         match self {
             Self::Responder(_) => TurnSource::Responder,
@@ -101,22 +106,19 @@ impl<'a> TurnPlan<'a> {
 
     /// Decide what follows an act-mode round.
     ///
-    /// `act_delivered` counts the follow-ups delivered in act mode, which is
-    /// what indexes a script; a plan-mode session's approval turn is not one of
-    /// them. `preceding_assistant` is every assistant message of the round
-    /// joined, which is what a scripted gate has always been evaluated against.
-    /// The consultation carries just the round's last message — the one a user
-    /// would actually be answering.
+    /// `scripted_delivered` indexes authored turns, including a turn that selected Plan.
+    /// Revision feedback and the runner's approval leave this index unchanged.
+    /// Scripted gates test the preceding round's closing response.
     pub(super) fn next_turn(
         &self,
-        act_delivered: u32,
+        scripted_delivered: u32,
         preceding_assistant: &str,
         consulting: &Consulting<'_>,
     ) -> anyhow::Result<NextTurn> {
         match self {
             Self::OneShot => Ok(NextTurn::Done { responder: None }),
             Self::Scripted(turns) => {
-                let Some(turn) = turns.get(act_delivered as usize) else {
+                let Some(turn) = turns.get(scripted_delivered as usize) else {
                     return Ok(NextTurn::Done { responder: None });
                 };
                 if let Some(reason) = unmet_gate(turn, preceding_assistant)? {
@@ -128,6 +130,10 @@ impl<'a> TurnPlan<'a> {
                 Ok(NextTurn::Deliver {
                     text: turn.prompt.clone(),
                     origin: None,
+                    mode: match turn.mode {
+                        Some(ScriptedMode::Plan) => SessionMode::Plan,
+                        None => SessionMode::Act,
+                    },
                 })
             }
             Self::Responder(policy) => {
@@ -179,6 +185,7 @@ pub(super) fn next_from_verdict(
             }
             NextTurn::Deliver {
                 text: reply,
+                mode: SessionMode::Act,
                 origin: Some(TurnOrigin::Responder {
                     responder: ResponderKind::Llm,
                     rationale,
@@ -223,7 +230,7 @@ fn unmet_gate(
 
 #[cfg(test)]
 mod tests {
-    use super::{NextTurn, next_from_verdict, unmet_gate};
+    use super::{NextTurn, ScriptedMode, SessionMode, next_from_verdict, unmet_gate};
     use crate::cli::run::conversation::responder::Verdict;
     use crate::core::{
         ConversationStopReason, DeliverWhen, ResponderEnding, ResponderKind, ResponderPolicy,
@@ -246,8 +253,11 @@ mod tests {
 
     #[test]
     fn an_answer_below_the_bound_is_delivered_with_its_origin() {
-        let NextTurn::Deliver { text, origin } =
-            next_from_verdict(&policy(8), 0, Ok(answer("Use the LRU.")))
+        let NextTurn::Deliver {
+            text,
+            origin,
+            mode: SessionMode::Act,
+        } = next_from_verdict(&policy(8), 0, Ok(answer("Use the LRU.")))
         else {
             panic!("an answer under the bound is delivered");
         };
@@ -333,10 +343,66 @@ mod tests {
 
     fn conditional(pattern: Option<&str>) -> ScriptedTurn {
         ScriptedTurn {
+            mode: None,
             prompt: "follow up".into(),
             deliver_when: DeliverWhen::AgentAsks,
             agent_response_matches: pattern.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn only_a_delivered_scripted_turn_selects_plan() {
+        use super::{
+            Consulting, TurnPlan,
+            responder::{Consultation, Moment},
+        };
+        let mut request = conditional(Some("plan"));
+        request.mode = Some(ScriptedMode::Plan);
+        let turns = [request, conditional(None)];
+        let plan = TurnPlan::Scripted(&turns);
+        assert!(plan.selects_plan());
+        let consulting = Consulting {
+            runtime: None,
+            followup: 1,
+            consultation: Consultation {
+                task_prompt: "Read.",
+                prior_replies: &["Yes".to_string()],
+                message: "Ready.",
+                moment: Moment::Turn,
+            },
+            synthesized: &[],
+        };
+        let next = |index, response| plan.next_turn(index, response, &consulting).unwrap();
+        assert!(matches!(
+            next(0, "I can plan."),
+            NextTurn::Stop {
+                reason: ConversationStopReason::AgentDidNotAsk,
+                ..
+            }
+        ));
+        assert!(matches!(
+            next(0, "Which scope?"),
+            NextTurn::Stop {
+                reason: ConversationStopReason::AgentResponseMismatch,
+                ..
+            }
+        ));
+        assert!(matches!(
+            next(0, "Should I plan?"),
+            NextTurn::Deliver {
+                mode: SessionMode::Plan,
+                origin: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            next(1, "Should I plan?"),
+            NextTurn::Deliver {
+                mode: SessionMode::Act,
+                origin: None,
+                ..
+            }
+        ));
     }
 
     #[test]

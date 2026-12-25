@@ -207,7 +207,9 @@ pub(crate) enum Commands {
     /// Codex supports `plan_mode: true` only with `interaction` through app-server. A `plan_source` case costs one ordinary
     /// act-mode round and needs no capability. An `interaction` case lets the agent
     /// ask questions inside its session and present plans for policy review.
-    /// Codex stays in Default unless the suite selects Plan. Both modes keep
+    /// Interactive Codex can also start in Default and select Plan once on
+    /// a scripted turn with `mode: "plan"`. Omit `plan_source` and leave
+    /// `plan_mode` off for that shape. Both modes keep
     /// workspace-write. Use a planning check to catch edits before approval.
     /// Omit `--codex-git-writes` and `plan_only` for interactive Codex. Each request
     /// left to a `responder` adds one small responder dispatch. The setting gives the
@@ -313,6 +315,11 @@ pub(crate) enum Commands {
     /// task fails. A completed or normally stopped conversation records
     /// `delivered_followups`; a harness failure commits no artifact, so a rerun
     /// picks it up.
+    ///
+    /// In interactive Codex, a scripted follow-up with `mode: "plan"` changes
+    /// mode only when `deliver_when` and `agent_response_matches` allow delivery.
+    /// Text answers leave the mode unchanged. Plan revisions and approval do
+    /// not consume the next scripted turn.
     ///
     /// After each round, a responder task consults `run --responder-model` through
     /// `responder_exec_template` or, by default, `exec_template`. Each consultation

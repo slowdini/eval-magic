@@ -210,3 +210,75 @@ fn rejects_an_empty_scripted_turns_array() {
         .to_string();
     assert!(error.contains("turns"), "{error}");
 }
+
+#[test]
+fn scripted_plan_mode_preserves_only_the_authored_selection() {
+    let mut config = base();
+    let eval = &mut config["evals"][0];
+    eval["interaction"] = json!({});
+    eval["plan_mode"] = json!(false);
+    eval["turns"] = json!([
+        {"prompt":"First clarify the scope.", "deliver_when":"always"},
+        {"prompt":"Yes, please plan.", "deliver_when":"agent_asks",
+         "agent_response_matches":"(?i)plan", "mode":"plan"}
+    ]);
+    let parsed = validate_evals_config(&config, "evals.json").unwrap();
+    let turns = serde_json::to_value(&parsed.evals[0].turns).unwrap();
+    assert_eq!(turns, config["evals"][0]["turns"]);
+}
+
+#[test]
+fn scripted_plan_mode_requires_one_interactive_planning_phase() {
+    let plan = json!({"prompt":"Please plan.", "deliver_when":"always", "mode":"plan"});
+    for (extra, expected) in [
+        (json!({}), "interaction"),
+        (json!({"interaction":{}, "plan_mode":true}), "plan_mode"),
+        (
+            json!({"interaction":{}, "plan_mode":"plan_then_act"}),
+            "plan_mode",
+        ),
+        (
+            json!({"interaction":{}, "plan_mode":"plan_only"}),
+            "plan_mode",
+        ),
+        (
+            json!({"interaction":{}, "plan_source":"plan.md"}),
+            "plan_source",
+        ),
+        (json!({"interaction":{}, "turns":[plan, plan]}), "turns[1]"),
+    ] {
+        let mut config = base();
+        let eval = &mut config["evals"][0];
+        eval["turns"] = json!([plan]);
+        eval.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let err = validate_evals_config(&config, "evals.json")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("e1") && err.contains(expected),
+            "{expected}: {err}"
+        );
+    }
+}
+
+#[test]
+fn scripted_plan_mode_rejects_unknown_modes_including_default() {
+    for mode in [
+        json!("default"),
+        json!("act"),
+        json!("Plan"),
+        json!(null),
+        json!(true),
+    ] {
+        let mut config = base();
+        let eval = &mut config["evals"][0];
+        eval["interaction"] = json!({});
+        eval["turns"] = json!([{"prompt":"Go.", "deliver_when":"always", "mode":mode}]);
+        let err = validate_evals_config(&config, "evals.json")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("mode"), "{mode}: {err}");
+    }
+}

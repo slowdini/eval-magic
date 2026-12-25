@@ -129,7 +129,7 @@ dispatch call for different fixes.
 | `completed` | The responder judged the agent finished. The run stops rather than burning its remaining turns. |
 | `stopped`, `responder_cannot_answer` | The responder produced no usable reply. `responder_outcome.cause` says why. |
 | `stopped`, `max_turns_reached` | The agent was still asking at the bound. |
-| `stopped`, `plan_not_approved` | A `plan_mode` eval's `interaction` policy did not approve the agent's last plan. |
+| `stopped`, `plan_not_approved` | The eval's `interaction` policy did not approve the agent's last plan. |
 | `timed_out` | The task outran `dispatch --timeout`. |
 
 A `stopped` conversation is recorded, not failed: `dispatch` exits zero and
@@ -389,6 +389,47 @@ also match. A turn whose gate is unmet stops the conversation and is recorded as
 `agent_did_not_ask` or `agent_response_mismatch` — a real result about the
 agent, which is usually the point of scripting the exchange.
 
+### Entering Codex Plan on a scripted follow-up
+
+Start in Default and put `"mode": "plan"` on the one scripted turn that should start Plan.
+In this example, the closing response must contain both a question mark and the word "plan".
+
+```json
+{
+  "id": "offer-a-plan",
+  "prompt": "Can you simplify this import pipeline?",
+  "expected_output": "A reviewed plan followed by a working change.",
+  "interaction": {
+    "answers": [{ "reply": "Yes", "question_matches": "(?i)plan" }],
+    "plan": { "type": "revise_once", "feedback": "Cover the migration too." }
+  },
+  "turns": [
+    {
+      "prompt": "Please make the plan now.",
+      "deliver_when": "agent_asks",
+      "agent_response_matches": "(?i)\\bplan\\b",
+      "mode": "plan"
+    },
+    { "prompt": "Verify the migration.", "deliver_when": "always" }
+  ]
+}
+```
+
+The async reply "Yes" leaves Codex in Default. The runner checks the scripted gates against
+the closing response. A failed gate ends the task in Default. A delivered turn selects
+Plan on the existing thread. To enter Plan regardless of the preceding response, use
+`deliver_when: "always"` and omit the regex. The switch is a client action. It provides
+no evidence that the agent itself requested or entered Plan.
+
+A revision stays in Plan. Approval opens Default for implementation, then the next
+authored turn runs. Neither the revision nor the approval consumes a scripted turn.
+`conversation.json` records Default as `act`. Only delivered Plan turns contribute to
+planning warnings in `aggregate`. An intentional refusal stops before implementation.
+
+Only interactive Codex supports this field. Use one planning phase per eval. Leave
+`plan_mode` off and omit `plan_source` and `responder` for a scripted switch.
+Omitting `mode` on a follow-up preserves ordinary delivery.
+
 ## Starting in plan mode
 
 In plan mode the agent should explore the project and present a plan before editing.
@@ -568,7 +609,7 @@ Tasks without `interaction`, judges and responders still use their ordinary comm
 
 ### Codex Plan mode
 
-Select `plan_mode: true` with `interaction`. The ordinary Codex CLI and `plan_only` cannot
+Select `plan_mode: true` with `interaction` to begin in Plan, or use the scripted switch above. The ordinary Codex CLI and `plan_only` cannot
 run this combination. The following fields request one revision and grade when the policy
 approved the revised plan.
 

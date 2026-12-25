@@ -539,6 +539,16 @@ pub struct ScriptedTurn {
     pub deliver_when: DeliverWhen,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_response_matches: Option<String>,
+    /// Select a mode only if this follow-up passes its delivery gates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<ScriptedMode>,
+}
+
+/// A mode the suite can select on a scripted user turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptedMode {
+    Plan,
 }
 
 /// Gate controlling whether a scripted user follow-up is delivered.
@@ -770,6 +780,14 @@ impl PartialEq<&str> for SkillNames {
 }
 
 impl Eval {
+    /// The eval can enter Plan after a Default start if a scripted turn is delivered.
+    pub fn has_scripted_plan(&self) -> bool {
+        self.turns
+            .iter()
+            .flatten()
+            .any(|turn| turn.mode == Some(ScriptedMode::Plan))
+    }
+
     /// The eval's invocation expectation, with an absent key read as expected.
     pub fn skill_trigger(&self) -> SkillTrigger {
         self.skill_should_trigger.unwrap_or(SkillTrigger::Expected)
@@ -1136,8 +1154,8 @@ pub struct ConversationRecord {
 pub struct PlanRecord {
     /// The plan-phase round whose output was taken as the plan.
     pub presented_in_round: u32,
-    /// The first round that worked in act mode: the one the runner's fixed
-    /// approval opened, or the presenting round itself when the plan was
+    /// The first implementation round after planning. The runner's fixed
+    /// approval opens it, or it is the presenting round itself when the plan was
     /// approved inside the session. Absent on a plan-only run, which presents
     /// its plan and stops without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
