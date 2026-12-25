@@ -271,6 +271,32 @@ fn eof_even_with_exit_zero_and_bad_frames_keep_the_current_prefix() {
 }
 
 #[test]
+fn codex_round_reports_expired_task_budget_separately_from_a_stale_launch() {
+    let mut server = Server::new(1);
+    server.config.deadline_ms = Some(0);
+    let config = server.dir.path().join("round.json");
+    for stale in [false, true] {
+        if stale {
+            server.config.attempt_id = "stale".into();
+        }
+        fs::write(&config, serde_json::to_vec(&server.config).unwrap()).unwrap();
+        let mut command = Command::new(test_binary_path());
+        crate::core::clear_git_environment(&mut command);
+        let output = command
+            .arg("codex-round")
+            .arg("--config")
+            .arg(&config)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(if stale { 1 } else { 124 }),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
 fn deadline_reaps_a_hung_server() {
     let mut server = Server::new(1);
     let mut command = server.command();
