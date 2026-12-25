@@ -35,12 +35,13 @@ use crate::validation::{SchemaName, validate_against_schema};
 
 use super::dispatch::DispatchTask;
 pub(crate) use host_responder::consult_in_session;
-use interaction::{Interaction, PlanReview, agent_time, host_responder, settle_round};
+use interaction::{Interaction, PlanReview, Turn, agent_time, host_responder, settle_round};
 use plan_files::{CreatedPlanFiles, capture_plan_round};
 use plan_phase::{PLAN_APPROVAL_PROMPT, PlanDecision, PresentedPlan};
 use responder::{Consultation, Moment, ResponderRuntime};
 use turn_plan::{Consulting, NextTurn, TurnPlan};
 
+mod codex;
 mod draft;
 mod host_responder;
 mod interaction;
@@ -413,10 +414,24 @@ fn run_rounds(
                 .as_ref()
                 .map(|runtime| host_responder(runtime, &task.user_prompt))
                 .transpose()?;
-            Interaction::start(adapter, policy, cell, responder)
+            Interaction::start(
+                adapter,
+                policy,
+                cell,
+                responder,
+                codex::Launch {
+                    task,
+                    settings,
+                    deadline,
+                    attempt: &attempt.attempt_id,
+                },
+            )
         })
         .transpose()?;
 
+    let app_reader = matches!(interaction, Some(Interaction::Codex(_)))
+        .then(|| adapter.descriptor().app_adapter());
+    let adapter = app_reader.as_ref().unwrap_or(adapter);
     let mut agent_duration = Duration::ZERO;
     let mut events = vec![ConversationEvent::UserMessage {
         ordinal: 0,
@@ -441,7 +456,15 @@ fn run_rounds(
         .map(|source| (source.filename, source.marker));
     let first_outputs = base_outputs.join("turn-1");
     let initial_template = match &interaction {
-        Some(interaction) => interaction.prepare(1, &[], &initial_template)?,
+        Some(interaction) => interaction.prepare(
+            Turn {
+                number: 1,
+                said: &[],
+                session: None,
+                prompt: None,
+            },
+            &initial_template,
+        )?,
         None => initial_template,
     };
     let initial_command = render_command(
@@ -463,13 +486,16 @@ fn run_rounds(
         stderr_evidence,
     )?;
     let first_execution = execute_round(
-        &initial_command,
+        RoundCommand {
+            text: &initial_command,
+            stdin: initial_stdin,
+            codex_driver: app_reader.is_some(),
+        },
         Path::new(eval_root),
         &first_outputs,
         agent_env,
         1,
         turn_deadline,
-        initial_stdin,
     );
     capture_plan_round(
         plan_files,
@@ -696,7 +722,15 @@ fn run_rounds(
                 .expect("a plan-mode task resolved its plan-mode resume template above"),
         };
         let resume_template = match &interaction {
-            Some(interaction) => interaction.prepare(round, &said, resume_template)?,
+            Some(interaction) => interaction.prepare(
+                Turn {
+                    number: round,
+                    said: &said,
+                    session: session_id.as_deref(),
+                    prompt: Some(&prompt),
+                },
+                resume_template,
+            )?,
             None => resume_template.to_string(),
         };
         let command = render_command(
@@ -722,13 +756,16 @@ fn run_rounds(
             stderr_evidence,
         )?;
         let execution = execute_round(
-            &command,
+            RoundCommand {
+                text: &command,
+                stdin: None,
+                codex_driver: app_reader.is_some(),
+            },
             Path::new(eval_root),
             &round_outputs,
             agent_env,
             round,
             turn_deadline,
-            None,
         );
         capture_plan_round(
             plan_files,
@@ -977,20 +1014,25 @@ fn prepare_subject_stdin(path: &Path, encoding: InitialSubjectStdin) -> anyhow::
     Ok(input)
 }
 
+struct RoundCommand<'a> {
+    text: &'a str,
+    stdin: Option<File>,
+    codex_driver: bool,
+}
+
 /// Run one round's harness command. `deadline` is the whole task's, not this
 /// round's: a scripted conversation is one dispatch from the operator's point
 /// of view, so its budget spans every turn it delivers.
 ///
-/// A round that outruns the deadline returns `Ok(RoundOutcome::TimedOut)`. That
-/// is a recorded result, unlike a nonzero exit, which is a failure.
+/// Both the process monitor and the private Codex driver can report a task
+/// timeout. Any other nonzero exit is a harness failure.
 fn execute_round(
-    command: &str,
+    command: RoundCommand<'_>,
     eval_root: &Path,
     outputs_dir: &Path,
     agent_env: &BTreeMap<String, String>,
     round: u32,
     deadline: Option<Instant>,
-    stdin: Option<File>,
 ) -> anyhow::Result<RoundExecution> {
     fs::create_dir_all(outputs_dir)
         .with_context(|| format!("failed to create turn {round} outputs"))?;
@@ -999,25 +1041,31 @@ fn execute_round(
     let remaining = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
     let started = Instant::now();
     let shell_result =
-        run_in_posix_shell_with_stdin(command, eval_root, agent_env, remaining, stdin);
+        run_in_posix_shell_with_stdin(command.text, eval_root, agent_env, remaining, command.stdin);
     let duration = started.elapsed();
     let ended_ms = now_ms();
     let outcome = shell_result.map_err(|message| anyhow!("turn {round}: {message}"))?;
-    match outcome {
-        ShellOutcome::Exited(status) if status.success() => Ok(RoundExecution {
-            outcome: RoundOutcome::Completed,
-            duration,
-            ended_ms,
-        }),
+    let outcome = match outcome {
+        ShellOutcome::Exited(status) if status.success() => RoundOutcome::Completed,
+        ShellOutcome::TimedOut => RoundOutcome::TimedOut,
+        // The helper can observe the dispatch deadline and exit before
+        // the outer monitor polls. Ordinary harnesses own their exit codes.
+        ShellOutcome::Exited(status)
+            if command.codex_driver
+                && deadline.is_some()
+                && status.code() == Some(crate::adapters::codex::app_server::TIMEOUT_EXIT) =>
+        {
+            RoundOutcome::TimedOut
+        }
         ShellOutcome::Exited(status) => {
             bail!("harness command for turn {round} exited with {status}")
         }
-        ShellOutcome::TimedOut => Ok(RoundExecution {
-            outcome: RoundOutcome::TimedOut,
-            duration,
-            ended_ms,
-        }),
-    }
+    };
+    Ok(RoundExecution {
+        outcome,
+        duration,
+        ended_ms,
+    })
 }
 
 /// One harness subprocess result plus the time spent waiting for that process.
@@ -1062,10 +1110,40 @@ fn write_atomic(path: &Path, body: String) -> anyhow::Result<()> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{TaskOutcome, TurnSource, execute_round, final_text_for_round};
+    use super::{RoundCommand, TaskOutcome, TurnSource, execute_round, final_text_for_round};
     use crate::adapters::TranscriptSummary;
     use crate::adapters::cli_command::shell_quote_arg;
     use crate::core::ConversationStopReason;
+
+    #[test]
+    fn only_a_managed_codex_round_can_report_task_timeout_as_an_exit_code() {
+        use crate::core::runtime::test_binary_path;
+        use std::time::{Duration, Instant};
+        let tmp = tempfile::TempDir::new().unwrap();
+        for (code, codex, timed_out) in [(124, true, true), (124, false, false), (1, true, false)] {
+            let command = format!(
+                "{} __fixture --exit {code}",
+                shell_quote_arg(&test_binary_path().to_string_lossy())
+            );
+            let result = execute_round(
+                RoundCommand {
+                    text: &command,
+                    stdin: None,
+                    codex_driver: codex,
+                },
+                tmp.path(),
+                tmp.path(),
+                &BTreeMap::new(),
+                1,
+                Some(Instant::now() + Duration::from_secs(5)),
+            );
+            if timed_out {
+                assert_eq!(result.unwrap().outcome, super::RoundOutcome::TimedOut);
+            } else {
+                assert!(result.is_err(), "code={code} codex={codex}");
+            }
+        }
+    }
 
     #[test]
     fn execute_round_creates_the_round_output_directory_before_shell_redirection() {
@@ -1078,12 +1156,15 @@ mod tests {
         );
 
         execute_round(
-            &command,
+            RoundCommand {
+                text: &command,
+                stdin: None,
+                codex_driver: false,
+            },
             tmp.path(),
             &outputs,
             &BTreeMap::new(),
             1,
-            None,
             None,
         )
         .unwrap();

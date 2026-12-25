@@ -208,6 +208,29 @@ pub(super) fn resolve_request(ctx: &RunContext, opts: &RunOptions) -> Result<Res
         })
         .collect::<Vec<_>>();
     let total_evals = config.evals.len();
+    if ctx.harness.name() == "codex" {
+        for eval in selected_evals.iter().filter(|e| e.interaction.is_some()) {
+            if opts.codex_git_writes {
+                return Err(RunError::msg(format!(
+                    "eval '{}': interactive Codex does not support --codex-git-writes",
+                    eval.id
+                )));
+            }
+            // InteractionPolicy defaults to approving proposals. Only an explicit
+            // review policy asks this launch to review a plan.
+            if value["evals"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|raw| raw["id"] == eval.id && raw["interaction"].get("plan").is_some())
+            {
+                return Err(RunError::msg(format!(
+                    "eval '{}': interaction.plan requires a Codex Plan turn",
+                    eval.id
+                )));
+            }
+        }
+    }
 
     // Resolve declared codebases here, while the run has still created nothing:
     // an unreachable repository or a ref that does not exist has to fail before

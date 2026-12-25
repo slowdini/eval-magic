@@ -304,8 +304,11 @@ pub fn record_runs(
     let adapter = adapter_for(harness);
     let detects_denials = adapter.surfaces_permission_denials();
     let reports_surface = adapter.surfaces_session_surface();
-    let observation_reader = observations::reader_info(iteration_dir, harness);
-    let support = adapter.observation_support();
+    let current_reader = observations::reader_info(iteration_dir, harness);
+    let app = frozen
+        .as_ref()
+        .filter(|descriptor| descriptor.codex_interactive())
+        .map(HarnessDescriptor::app_adapter);
     let mut denial_tasks: Vec<TaskPermissionDenials> = Vec::new();
     let mut surface_tasks: Vec<TaskSessionSurface> = Vec::new();
     let mut mcp_server_names = BTreeSet::new();
@@ -330,6 +333,21 @@ pub fn record_runs(
             .capture_capabilities
             .as_ref()
             .and_then(|capabilities| capabilities.for_task(task.interaction.is_some()));
+        let interactive = task.interaction.is_some().then_some(app.as_ref()).flatten();
+        let adapter: &dyn crate::adapters::HarnessAdapter = match interactive {
+            Some(host) => host,
+            None => adapter,
+        };
+        let support = adapter.observation_support();
+        let mut observation_reader = current_reader.clone();
+        if interactive.is_some()
+            && let Some(reader) = observation_reader.as_mut()
+        {
+            reader.primary = "codex-app-server".into();
+            reader.mapping_digest = None;
+            reader.observation_reader = None;
+            reader.events_filename = adapter.cli_events_filename().unwrap_or_default();
+        }
         let partial = PartialCapture {
             cell,
             attempt: attempt.as_ref(),
@@ -389,7 +407,9 @@ pub fn record_runs(
             let mut callable = surface
                 .callable_mcp_servers()
                 .filter(|server| {
-                    task.interaction.is_none() || server.name != permission_host::SERVER
+                    task.interaction.is_none()
+                        || interactive.is_some()
+                        || server.name != permission_host::SERVER
                 })
                 .peekable();
             if callable.peek().is_some() {

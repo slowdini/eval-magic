@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 
-use super::responder::ResponderRuntime;
 use super::{RoundExecution, RoundOutcome};
+use super::{codex, responder::ResponderRuntime};
 use crate::adapters::capabilities::InteractionHost;
 use crate::adapters::claude_code::permission_host::{
     Exchange, HostFiles, HostPolicy, HostResponder, audit_round, read_log,
 };
 use crate::adapters::cli_command::shell_quote_arg;
+use crate::adapters::codex::questions::Session;
 use crate::adapters::descriptor::interaction::CONFIG_PLACEHOLDER;
 use crate::adapters::descriptor_adapter::DescriptorAdapter;
 use crate::adapters::interaction::DecisionReason;
@@ -23,7 +24,19 @@ use crate::core::{InteractionPolicy, ResponderEnding, ResponderOutcome};
 const CLAUDE_ENV: &str = "CLAUDE";
 
 /// What every interactive round of one task shares.
-pub(super) struct Interaction<'a> {
+pub(super) enum Interaction<'a> {
+    Claude(Box<Claude<'a>>),
+    Codex(Box<codex::Host>),
+}
+
+pub(super) struct Turn<'a> {
+    pub number: u32,
+    pub said: &'a [String],
+    pub session: Option<&'a str>,
+    pub prompt: Option<&'a str>,
+}
+
+pub(super) struct Claude<'a> {
     files: HostFiles,
     program: PathBuf,
     policy: &'a InteractionPolicy,
@@ -38,23 +51,60 @@ impl<'a> Interaction<'a> {
         policy: &'a InteractionPolicy,
         cell: &Path,
         responder: Option<HostResponder>,
+        launch: codex::Launch<'_>,
     ) -> anyhow::Result<Self> {
         let support = adapter
             .descriptor()
             .interaction_support()
             .map_err(|reason| anyhow!("the harness cannot run an interactive eval: {reason}"))?;
-        let InteractionHost::ClaudePermissionTool = support.host;
+        if support.host == InteractionHost::CodexAppServer {
+            let session = Session {
+                policy: policy.clone(),
+                responder: responder.map(|r| r.config),
+                prior: Vec::new(),
+            };
+            let disabled = crate::adapters::capture_capabilities::codex_interaction_support(
+                adapter.descriptor(),
+            )
+            .map_err(anyhow::Error::msg)?;
+            return Ok(Self::Codex(Box::new(codex::Host::start(
+                session, cell, launch, disabled,
+            )?)));
+        }
         // Claude Code starts the host in the agent's directory, so every path has to be absolute.
         let cell = std::path::absolute(cell)?;
-        Ok(Self {
+        Ok(Self::Claude(Box::new(Claude {
             files: HostFiles::start(&cell).context("could not prepare the permission host")?,
             program: std::env::current_exe()?,
             policy,
             act_mode: support.act_mode.to_string(),
             responder,
-        })
+        })))
     }
 
+    pub(super) fn prepare(&self, turn: Turn<'_>, template: &str) -> anyhow::Result<String> {
+        match self {
+            Self::Claude(host) => host.prepare(turn.number, turn.said, template),
+            Self::Codex(host) => host.prepare(turn),
+        }
+    }
+
+    fn finish(&self, round: u32, transcript: &Path) -> anyhow::Result<RoundRequests> {
+        match self {
+            Self::Claude(host) => host.finish(round, transcript),
+            Self::Codex(host) => host.finish(round, transcript),
+        }
+    }
+
+    fn cut_off(&self, round: u32, ended_ms: i64, transcript: &Path) -> RoundRequests {
+        match self {
+            Self::Claude(host) => host.cut_off(round, ended_ms),
+            Self::Codex(host) => host.cut_off(round, ended_ms, transcript),
+        }
+    }
+}
+
+impl Claude<'_> {
     /// Write the host's files for `round` and name them in its command `template`. `said` is
     /// everything the user has said so far.
     pub(super) fn prepare(
@@ -115,7 +165,9 @@ pub(super) struct RoundRequests {
     /// How the last plan the agent presented was received.
     pub(super) plan: Option<PlanReview>,
     /// How long the agent waited for the responder.
-    waited: Duration,
+    pub(super) waited: Duration,
+    /// Asynchronous consultations run alongside the agent.
+    pub(super) overlap: Duration,
 }
 
 /// The part of a round that the agent worked. The rest, which it spent waiting for the responder,
@@ -126,7 +178,7 @@ pub(super) fn agent_time(
     responder: Option<&ResponderRuntime<'_>>,
 ) -> Duration {
     if let Some(responder) = responder {
-        responder.add_time(requests.waited);
+        responder.add_time(requests.waited.saturating_add(requests.overlap));
     }
     execution.duration.saturating_sub(requests.waited)
 }
@@ -279,7 +331,7 @@ pub(super) fn settle_round(
         }
     };
     if execution.outcome == RoundOutcome::TimedOut {
-        let requests = interaction.cut_off(round, execution.ended_ms);
+        let requests = interaction.cut_off(round, execution.ended_ms, transcript);
         return Ok((execution, requests));
     }
     Ok((execution, interaction.finish(round, transcript)?))

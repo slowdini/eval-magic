@@ -32,6 +32,7 @@ fn array(value: &Value, map: impl Fn(&Value) -> Value) -> Value {
 fn item(raw: &Value) -> Result<Option<Value>> {
     id(&raw["id"])?;
     let names: &[&str] = match id(&raw["type"])? {
+        "userMessage" if raw["clientId"].is_string() => &["clientId"],
         "userMessage" => return Ok(None),
         "agentMessage" => &["phase", "delivery", "text"],
         "plan" => &["text"],
@@ -61,6 +62,9 @@ fn item(raw: &Value) -> Result<Option<Value>> {
             result["options"] = array(&q["options"], |s| json!(s.as_str()));
             result
         });
+    }
+    if raw["type"] == "userMessage" {
+        out["content"] = array(&raw["content"], |part| fields(part, &["type", "text"]));
     }
     if raw["type"] == "fileChange" {
         out["changes"] = array(&raw["changes"], |change| {

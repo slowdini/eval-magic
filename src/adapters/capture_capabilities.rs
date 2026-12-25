@@ -83,6 +83,7 @@ pub enum LaunchProfile {
     BuiltIn,
     ClaudeStdioPermission,
     ClaudePermissionHost,
+    CodexAppServer,
     UnverifiedOverride,
     Custom,
     Unavailable,
@@ -189,7 +190,9 @@ impl LaunchCapabilities {
         } else {
             (None, PromptDelivery::Unknown)
         };
+        let codex = interactive && descriptor.codex_interactive();
         let profile = match (template, baseline) {
+            _ if codex => LaunchProfile::CodexAppServer,
             (None, _) => LaunchProfile::Unavailable,
             (Some(_), None) => LaunchProfile::Custom,
             (Some(template_text), Some(base))
@@ -199,6 +202,7 @@ impl LaunchCapabilities {
             {
                 match descriptor.interaction.as_ref().filter(|_| interactive) {
                     Some(interaction) => match interaction.host {
+                        InteractionHost::CodexAppServer => LaunchProfile::CodexAppServer,
                         InteractionHost::ClaudePermissionTool => {
                             LaunchProfile::ClaudePermissionHost
                         }
@@ -252,7 +256,9 @@ impl LaunchCapabilities {
         } else {
             Vec::new()
         };
-        let subject_switch = if claude_roster
+        let subject_switch = if codex {
+            SubjectSwitch::UserOnly
+        } else if claude_roster
             .as_ref()
             .is_some_and(|roster| roster.enter_plan_mode_offered)
         {
@@ -260,6 +266,8 @@ impl LaunchCapabilities {
         } else {
             SubjectSwitch::Unknown
         };
+        let projected = codex.then(|| descriptor.app_reader());
+        let descriptor = projected.as_ref().unwrap_or(descriptor);
         let reader = descriptor.transcript.as_ref();
         let support = descriptor.observation_support();
         let claude_drafts = support.kinds.contains(&ObservationKind::PlanDraft)
@@ -327,7 +335,7 @@ impl LaunchCapabilities {
                         )
                     }
                 } else {
-                    fallback_signal(kind, &summary, plan_mode, resumed, interactive)
+                    fallback_signal(kind, &summary, plan_mode, resumed, interactive && !codex)
                 };
                 (kind, row)
             })
@@ -361,6 +369,10 @@ impl LaunchCapabilities {
             plan_artifact,
         }
     }
+}
+
+pub(crate) fn codex_interaction_support(descriptor: &HarnessDescriptor) -> Result<bool, String> {
+    super::codex::profile::check(descriptor, &BUILT_INS["codex"])
 }
 
 /// A frozen stock Codex launch sets the native patch tool's working directory.
@@ -486,6 +498,9 @@ fn native_conditions(kind: ObservationKind, source: &str, flat_tools: bool) -> &
         TransitionOutcome => "requires an explicit outcome linked to the attempt",
         ModeChange => "requires an observed mode change and correlation to attribute it",
         Question => "requires a structured question record",
+        Reply if source == "codex-app-server" => {
+            "requires a recorded decision, successful steer and matching client echo"
+        }
         PlanDraft | PlanRevision if source == "claude-stream-json" => {
             "requires a verified write or revision under the declared plan-file root"
         }

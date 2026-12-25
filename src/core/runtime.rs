@@ -12,6 +12,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::process_group::run_in_process_group;
@@ -212,6 +213,19 @@ pub(crate) fn run_in_posix_shell_with_stdin(
     timeout: Option<Duration>,
     stdin: Option<File>,
 ) -> Result<ShellOutcome, String> {
+    run_in_posix_shell_until(command, cwd, env, timeout, stdin, None)
+}
+
+/// Like [`run_in_posix_shell_with_stdin`], with an optional signal to stop a running
+/// process group early when the caller no longer needs the result.
+pub(crate) fn run_in_posix_shell_until(
+    command: &str,
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    timeout: Option<Duration>,
+    stdin: Option<File>,
+    cancelled: Option<&AtomicBool>,
+) -> Result<ShellOutcome, String> {
     let shell = posix_shell().map_err(str::to_string)?;
     let mut process = Command::new(shell);
     process.arg("-c").arg(command).current_dir(cwd);
@@ -223,7 +237,7 @@ pub(crate) fn run_in_posix_shell_with_stdin(
         .stdin(stdin.map_or_else(Stdio::null, Stdio::from))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    run_in_process_group(&mut process, timeout)
+    run_in_process_group(&mut process, timeout, cancelled)
 }
 
 /// What a captured run produced: how it ended and everything it wrote to either stream.
@@ -275,7 +289,7 @@ pub(crate) fn run_captured_command(
         .stdin(Stdio::null())
         .stdout(Stdio::from(duplicate(&stdout_file)?))
         .stderr(Stdio::from(duplicate(&stderr_file)?));
-    let outcome = run_in_process_group(process, timeout)?;
+    let outcome = run_in_process_group(process, timeout, None)?;
 
     let read_back = |file: &mut std::fs::File, what: &str| {
         let mut bytes = Vec::new();

@@ -38,6 +38,15 @@ pub(super) fn validate(d: &HarnessDescriptor) -> Result<(), String> {
         }
         return Ok(());
     };
+    if interaction.host == crate::adapters::capabilities::InteractionHost::CodexAppServer {
+        if d.label != "codex" || !interaction.launch_args.is_empty() {
+            return Err(
+                "codex-app-server requires the Codex harness and takes no interaction.launch_args"
+                    .into(),
+            );
+        }
+        return Ok(());
+    }
     // `--mcp-config` takes every value up to the next flag, and what follows the slot is often
     // the prompt.
     let followed_by_a_flag = interaction

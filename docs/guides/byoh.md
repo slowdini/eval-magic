@@ -410,7 +410,13 @@ Subsequent subject turns use the base descriptor's native resume command. Run
 ## Answer questions inside a session
 
 An eval that declares `interaction` needs a program that answers the agent while its session
-runs. The `[interaction]` table names that program and the arguments that connect it:
+runs. The built-in Codex descriptor declares `host = "codex-app-server"` under
+`[interaction]` with no launch arguments. This host uses the built-in subject profile only.
+The initial and resume templates can both add `--disable plugins` immediately after `codex`.
+Other custom subject commands cannot run interactive Codex tasks. Role templates for judges
+and responders are independent.
+
+For Claude Code, declare the host and its connection arguments together.
 
 ```toml
 [interaction]
@@ -418,13 +424,13 @@ host = "claude-permission-tool"
 launch_args = " --mcp-config <interaction_config> --permission-prompt-tool mcp__eval-magic__decide --allow-dangerously-skip-permissions"
 ```
 
-`claude-permission-tool` is the only host. It serves Claude Code's `--permission-prompt-tool`, so the
+`claude-permission-tool` serves Claude Code's `--permission-prompt-tool`, so the
 table is for descriptors that start Claude Code. For each round of an interactive eval, eval-magic
 writes an MCP configuration, puts its path in place of `<interaction_config>`, and puts the
 arguments in the template's `{interaction_args}` slot. The slot is empty for every other eval, and
 judges and responders never get it.
 
-`run` accepts an interactive eval when all of these hold:
+`run` accepts an interactive Claude Code eval when all of these hold:
 
 - The first-round template and `[conversation].resume_exec_template` have the `{interaction_args}`
   slot. An overlay that replaces either template has to keep it.

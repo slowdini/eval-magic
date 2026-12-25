@@ -33,6 +33,19 @@ order. It projects only the message and tool records needed by the CLI summary a
 project-effect classifier. Native questions, waits and plan proposals retain their own
 positions. Each turn contributes its final cumulative usage snapshot.
 
+## Interactive subjects
+
+An eval's frozen interaction policy selects the app-server client for both arms. The
+ordinary descriptor still runs other tasks and responders. The client records a decision
+before steering and confirms the expected turn and the exact input echo. The reader
+checks both records and orders a reply at the echo. On a missed delivery the worker
+cancels the responder and the driver preserves the failed attempt.
+
+A loopback check with codex-cli 0.177.4 exercised identical replies over a resume,
+session hooks, responder delivery during a wait and an answer that missed turn end.
+These tests control the model's calls and timing. They cannot establish how often
+a live model asks a question or waits long enough.
+
 ## Dispatch (`codex exec`)
 
 - The approval policy must come **before** `exec`: `codex --ask-for-approval never exec …`

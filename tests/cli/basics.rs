@@ -273,7 +273,8 @@ fn dispatch_help_documents_conversation_verification() {
         .stdout(contains("delivered_followups"))
         .stdout(contains("same native session ID"))
         .stdout(contains("duration_ms"))
-        .stdout(contains("responder consultations, judges, queueing"))
+        .stdout(contains("waits for a responder, judges, queueing"))
+        .stdout(contains("overlap Codex"))
         .stdout(contains("timed_out"))
         // Both plan-mode shapes and where the plan comes from.
         .stdout(contains("outputs/plan.md"))

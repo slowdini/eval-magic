@@ -158,7 +158,7 @@ fn declared_commands(eval: &Eval) -> Vec<(&'static Slot, &EnvCommand)> {
 }
 
 /// The eval an environment belongs to. An environment holds exactly one.
-fn eval_for<'a>(r: &'a Resolved, target: &EnvTarget) -> Result<&'a Eval, RunError> {
+pub(super) fn eval_for<'a>(r: &'a Resolved, target: &EnvTarget) -> Result<&'a Eval, RunError> {
     let [eval_id] = target.eval_ids.as_slice() else {
         return Err(RunError::msg(format!(
             "private task environment must contain exactly one eval, found: {}",

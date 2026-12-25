@@ -20,7 +20,7 @@ It runs `--jobs` tasks at a time, each in its own private environment, and write
 
 Harness dispatch (Codex):
 
-`eval-magic dispatch` runs one fresh `codex --ask-for-approval never exec --json` per task. Detach stdin with `</dev/null` so piped task data cannot become extra prompt context; capture stdout as `outputs/turn-<n>/codex-events.jsonl` and stderr as `outputs/turn-<n>/codex-stderr.log`.
+For tasks with `interaction`, `eval-magic dispatch` uses Codex app-server and resumes the same thread. The command below applies to ordinary tasks, which start with `codex --ask-for-approval never exec --json`. Detach stdin with `</dev/null` so piped task data cannot become extra prompt context; capture stdout as `outputs/turn-<n>/codex-events.jsonl` and stderr as `outputs/turn-<n>/codex-stderr.log`.
 
 ```bash
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_CEILING_DIRECTORIES GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_PREFIX GIT_REPLACE_REF_BASE GIT_SHALLOW_FILE

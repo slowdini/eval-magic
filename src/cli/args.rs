@@ -206,8 +206,10 @@ pub(crate) enum Commands {
     /// instead, costing one round. Both need the `plan-mode` capability
     /// (`eval-magic harness list`). A `plan_source` case costs one ordinary
     /// act-mode round and needs no capability. An `interaction` case lets the agent
-    /// ask questions and present plans inside its session and answers them there,
-    /// with no extra round. It needs the `interaction` capability, and each request
+    /// ask questions inside its session. Claude Code can also present plans.
+    /// Interactive Codex uses app-server in Default mode with workspace-write.
+    /// Its async answers never change mode. Leave out `interaction.plan` and
+    /// `--codex-git-writes` for this launch. Each request
     /// left to a `responder` adds one small responder dispatch. The setting gives the
     /// agent tools it otherwise lacks, so do not compare its results with those of
     /// one-shot runs. Each `llm_judge` or
@@ -289,9 +291,9 @@ pub(crate) enum Commands {
     /// Reads `dispatch.json`, executes each task in its own private environment,
     /// and writes the task's `conversation.json` completion artifact. Its
     /// `duration_ms` is time inside eval-agent harness subprocesses, summed across
-    /// resumed rounds; responder consultations, judges, queueing, and runner
-    /// bookkeeping are excluded. The consultations, including those an agent waits
-    /// for inside its session, are `responder_ms`. A task that already has an artifact
+    /// resumed rounds. It excludes waits for a responder, judges, queueing and
+    /// runner bookkeeping. `responder_ms` counts all consultations, including
+    /// those that overlap Codex's work on an async question. A task that already has an artifact
     /// is skipped, so rerunning after a failure retries only what did not finish;
     /// `--overwrite` redispatches regardless, deleting the old artifact first.
     ///
@@ -320,10 +322,11 @@ pub(crate) enum Commands {
     /// gives no usable reply or hits `max_turns`, check the warning and last assistant
     /// message before trusting the result. See `eval-magic docs conversations`.
     ///
-    /// A task whose eval declares `interaction` gets answers to its questions and
-    /// plans while a round runs. Every request and decision is recorded in the run's
-    /// `interaction/decisions.jsonl`. A round with a request that was never decided
-    /// fails the task, and a rerun starts it over. `ingest` adds the replies and plan
+    /// A task whose eval declares `interaction` gets answers during the session.
+    /// Claude Code records them in `interaction/decisions.jsonl`. Codex records
+    /// them in `codex-events.jsonl` and links each reply to the input echoed in
+    /// the same turn. An undecided request or missed delivery fails the task.
+    /// A rerun starts it over. `ingest` adds the replies and plan
     /// reviews to the run record. See `eval-magic docs conversations`.
     ///
     /// Subject prompt delivery comes from the preparation snapshot. The default
@@ -737,7 +740,8 @@ pub(crate) enum Commands {
     /// Source-mixing warnings are evaluated separately for token and duration
     /// metrics, so consistently split provenance is not treated as a mismatch.
     /// `responder_ms`, present when runs had a `responder`, is the time spent on it,
-    /// which `duration_ms` and its delta leave out.
+    /// including time that overlaps an async Codex turn. Only blocking waits
+    /// reduce `duration_ms` and its delta.
     ///
     /// Compare the results of an eval that declares `interaction` only with runs that
     /// had the same setting, never with one-shot runs. A run that its `refuse` policy

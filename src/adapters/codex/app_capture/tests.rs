@@ -336,3 +336,93 @@ fn app_capture_reconciles_colored_router_diagnostics_without_a_command_suffix() 
         assert_eq!(denials[0].tool, "Bash");
     }
 }
+
+#[test]
+fn only_an_echo_with_a_matching_decision_and_confirmation_stops_the_wait() {
+    let decision = json!({"method":"evalMagic/decision","params":{"threadId":"t","turnId":"v","clientUserMessageId":"c",
+        "record":{"id":"q","round":2,"reason":"scripted_answer","reply":"Yes","responder":null,"responder_ms":0}}});
+    let echo = |id: &str| {
+        item(
+            "completed",
+            json!({"id":"user","type":"userMessage","clientId":id,"content":[{"type":"text","text":"Yes"}]}),
+        )
+    };
+    let delivered = json!({"method":"evalMagic/delivered","params":{"threadId":"t","turnId":"v","clientUserMessageId":"c","itemId":"q"}});
+    for (rows, expected) in [
+        (vec![decision.clone(), echo("c"), delivered.clone()], true),
+        (
+            vec![decision.clone(), echo("wrong"), delivered.clone()],
+            false,
+        ),
+        (vec![decision.clone(), echo("c")], false),
+        (
+            vec![decision.clone(), echo("c"), echo("c"), delivered.clone()],
+            false,
+        ),
+        (vec![decision, delivered], false),
+    ] {
+        let file = capture(&[vec![question("q")], rows, vec![end("completed")]].concat());
+        let native = read(file.path());
+        let reply = native.events.iter().find(|e| e.event.kind == Reply);
+        assert_eq!(reply.is_some(), expected, "{native:?}");
+        if let Some(reply) = reply {
+            assert_eq!(reply.event.line, Some(5));
+            assert_eq!(reply.event.interaction_id.as_deref(), Some("q"));
+            assert_eq!(reply.event.outcome, Some(Completed));
+        }
+    }
+}
+
+#[test]
+fn a_missed_answer_names_the_round_and_question_and_invalidates_the_attempt() {
+    let file = capture(&[
+        question("q1"),
+        json!({"method":"evalMagic/missed","params":{"threadId":"t","turnId":"v","itemId":"q1"}}),
+        end("completed"),
+    ]);
+    let error = super::audit(file.path(), "a", 2).unwrap_err().to_string();
+    assert!(error.contains("round 2") && error.contains("q1"), "{error}");
+    assert!(
+        read(file.path())
+            .events
+            .iter()
+            .all(|e| e.event.kind != Reply)
+    );
+    assert!(super::audit(file.path(), "old", 2).is_err());
+}
+
+#[test]
+fn timeout_counts_only_started_consultations_and_uses_decisions_once() {
+    let started = |id: &str, at: i64| {
+        json!({"method":"evalMagic/responderStarted","params":{
+            "threadId":"t","turnId":"v","itemId":id,"startedAtMs":at}})
+    };
+    let elapsed = |rows: &[Value]| {
+        let file = capture(rows);
+        super::partial_responder_time(file.path(), "a", 2, 100).as_millis()
+    };
+    let mut rows = vec![question("q1")];
+    assert_eq!(elapsed(&rows), 0);
+    rows.extend([started("q1", 75), question("q2")]);
+    assert_eq!(elapsed(&rows), 25);
+    rows.push(
+        json!({"method":"evalMagic/decision","params":{"threadId":"t","turnId":"v",
+        "clientUserMessageId":"c","record":{"id":"q1","round":2,
+            "reason":"responder_answer","reply":"Yes","responder":{"capture":"turn-2-request-1"},
+            "responder_ms":7}}}),
+    );
+    assert_eq!(elapsed(&rows), 7);
+    rows.push(started("q2", 90));
+    assert_eq!(elapsed(&rows), 17);
+    let file = capture(&rows);
+    assert_eq!(
+        super::partial_responder_time(file.path(), "other", 2, 100).as_millis(),
+        0
+    );
+    assert_eq!(
+        super::partial_responder_time(file.path(), "a", 1, 100).as_millis(),
+        0
+    );
+    assert_eq!(elapsed(&[question("q"), started("other", 75)]), 0);
+    assert_eq!(elapsed(&[question("q"), started("q", 101)]), 0);
+}

@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use super::*;
 
 mod guarded;
+mod steering;
 
 /// Exchange a line of client input for each scripted group of server messages.
 /// No Codex binary, network, credentials, user config or shell involved.
@@ -74,6 +75,8 @@ impl Server {
             session_id: (round > 1).then(|| "thread".into()),
             deadline_ms: None,
             guard_policy: None,
+            interaction: None,
+            disable_plugins: false,
         };
         let script = vec![
             vec![json!({"id":1,"result":{}})],
@@ -260,6 +263,32 @@ fn eof_even_with_exit_zero_and_bad_frames_keep_the_current_prefix() {
         assert_eq!(
             lines(&server.output).last().unwrap(),
             &turn("turn/completed", status)
+        );
+    }
+}
+
+#[test]
+fn codex_round_reports_expired_task_budget_separately_from_a_stale_launch() {
+    let mut server = Server::new(1);
+    server.config.deadline_ms = Some(0);
+    let config = server.dir.path().join("round.json");
+    for stale in [false, true] {
+        if stale {
+            server.config.attempt_id = "stale".into();
+        }
+        fs::write(&config, serde_json::to_vec(&server.config).unwrap()).unwrap();
+        let mut command = Command::new(test_binary_path());
+        crate::core::clear_git_environment(&mut command);
+        let output = command
+            .arg("codex-round")
+            .arg("--config")
+            .arg(&config)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(if stale { 1 } else { 124 }),
+            "{output:?}"
         );
     }
 }

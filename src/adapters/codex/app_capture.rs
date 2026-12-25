@@ -22,8 +22,40 @@ use serde_json::{Value, json};
 
 use super::{observations, transcript};
 
+mod delivery;
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn audit(
+    path: &Path,
+    attempt: &str,
+    round: u32,
+) -> anyhow::Result<Vec<super::questions::Record>> {
+    Projection::load(path)?.validate(attempt, round)
+}
+
+pub(crate) fn partial_responder_time(
+    path: &Path,
+    attempt: &str,
+    round: u32,
+    ended_ms: i64,
+) -> std::time::Duration {
+    let Ok(capture) = Projection::load(path) else {
+        return std::time::Duration::ZERO;
+    };
+    if capture.extra.capture_identity != Some((attempt.into(), round)) {
+        return std::time::Duration::ZERO;
+    }
+    capture
+        .deliveries
+        .decisions
+        .iter()
+        .map(|(r, _)| std::time::Duration::from_millis(r.responder_ms))
+        .fold(
+            capture.deliveries.open_time(ended_ms),
+            std::time::Duration::saturating_add,
+        )
+}
 
 const KINDS: &[ObservationKind] = &[
     AssistantMessage,
@@ -31,6 +63,7 @@ const KINDS: &[ObservationKind] = &[
     ToolResult,
     TurnEnd,
     Question,
+    Reply,
     Wait,
     PlanPresented,
     ModeChange,
@@ -155,6 +188,7 @@ struct Projection {
     ended: bool,
     interrupted: bool,
     requests: BTreeSet<String>,
+    deliveries: delivery::Deliveries,
 }
 
 fn text(value: &Value) -> Option<&str> {
@@ -191,6 +225,7 @@ impl Projection {
             ended: false,
             interrupted: false,
             requests: BTreeSet::new(),
+            deliveries: delivery::Deliveries::default(),
         };
         for row in &input.records {
             if let Err(reason) = capture.consume(row, round) {
@@ -198,6 +233,7 @@ impl Projection {
                 break;
             }
         }
+        capture.finish_deliveries();
         capture
     }
 
@@ -353,6 +389,25 @@ impl Projection {
                     .ok_or(Malformed)?;
                 self.questions(line, id, &p["questions"], Some(rpc), None);
             }
+            "evalMagic/responderStarted" => self
+                .deliveries
+                .start(p, &self.requests)
+                .ok_or(Uncorrelated)?,
+            "evalMagic/decision" => self
+                .deliveries
+                .decision(
+                    p,
+                    &self.requests,
+                    self.extra.capture_identity.as_ref().ok_or(Uncorrelated)?.1,
+                )
+                .map_err(|_| Uncorrelated)?,
+            "evalMagic/delivered" => self.deliveries.confirm(p).ok_or(Uncorrelated)?,
+            "evalMagic/missed" => {
+                self.deliveries
+                    .missed
+                    .push(text(&p["itemId"]).ok_or(Malformed)?.into());
+                self.gap(&[Reply], Uncorrelated, line);
+            }
             "hook/completed" => self.hook(&p["run"]),
             "hook/started"
             | "serverRequest/resolved"
@@ -428,6 +483,12 @@ impl Projection {
             "item.started"
         };
         let name = match kind {
+            "userMessage" if completed => {
+                if self.deliveries.echo(line, item).is_none() {
+                    self.gap(&[Reply], Uncorrelated, line);
+                }
+                return Ok(());
+            }
             "agentMessage" if completed => {
                 if item["delivery"] == "async"
                     && !item["questions"].is_null()

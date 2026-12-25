@@ -14,6 +14,8 @@ use tempfile::TempDir;
 
 use crate::helpers::*;
 
+mod codex;
+mod codex_guard;
 mod project_history;
 mod records;
 
@@ -829,12 +831,12 @@ fn an_interactive_eval_is_refused_on_a_harness_without_a_host() {
     let tmp = TempDir::new().unwrap();
     let (skill_dir, cwd) = setup(tmp.path(), &suite(json!({"interaction": {}})));
 
-    run_command(&skill_dir, &cwd, "codex")
+    run_command(&skill_dir, &cwd, "opencode")
         .assert()
         .failure()
         .stderr(
             contains("greeting")
-                .and(contains("codex"))
+                .and(contains("opencode"))
                 .and(contains("[interaction]")),
         );
     assert!(!iteration_dir(&cwd).join("dispatch.json").exists());

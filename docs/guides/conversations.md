@@ -312,15 +312,18 @@ timed-out `conversation.json` file. This is a runner-owned monotonic measurement
 inside the eval-agent harness subprocess. For a multi-turn task, it is the sum of the initial
 dispatch and every resumed round.
 
-The measurement excludes responder consultations, judge dispatches, time waiting in the task queue,
+The measurement excludes waits for a responder, judge dispatches, time waiting in the task queue,
 and runner bookkeeping. The token and cost usage of every consultation and judge is totalled
 separately by `aggregate` (see `eval-magic docs judging`). A timeout retains the elapsed time spent
 waiting for the harness process, including the up to 5 seconds it takes to stop, while a harness
 command that fails writes no completion artifact.
 
-A task with a `responder` also records `responder_ms`, the time its consultations took. During a
-consultation inside a session the harness process waits, so eval-magic takes that wait out of
-`duration_ms` and adds it to `responder_ms`. An agent can send several requests together. They are
+A task with a `responder` also records `responder_ms`, the time its consultations took. When a
+consultation blocks the agent, eval-magic subtracts that wait from `duration_ms`. Codex can
+continue working during an async consultation. That time is included in both measurements,
+so adding them can overstate elapsed time. If a task times out during a Codex consultation,
+the runner counts the time from the start of that consultation until the round ends.
+An agent can send several requests together. They are
 answered one at a time, and no wait is counted twice. The answers of a script take no measurable
 time, so a task without a `responder` has no `responder_ms`. `benchmark.json` reports
 `responder_ms` per condition beside `duration_ms`, and the delta compares `duration_ms` alone.
@@ -531,6 +534,39 @@ files. The saved copy comes from replayed transcript evidence.
 
 ## Questions and plan approvals inside a session
 
+### Codex questions in Default mode
+
+Add `interaction` to use Codex app-server for both arms. For example, this policy answers a
+request to switch modes and declines other questions when there is no responder.
+
+```json
+{
+  "interaction": {
+    "answers": [{ "question_matches": "(?i)switch", "reply": "No" }],
+    "max_replies": 1
+  }
+}
+```
+
+A completed async question group takes one free-text reply. A question in ordinary prose
+does not consume one. Codex can keep working while the responder thinks. Even a reply of
+"Yes" leaves the session in Default. Omit `interaction.plan`, `plan_mode` and
+`--codex-git-writes` for this launch. See `eval-magic docs guard` for the session hook.
+
+The runner writes decisions and delivery evidence beside the native events in each round's
+`codex-events.jsonl`. A reply needs a successful `turn/steer` on the active turn and one
+matching input echo with the assigned message ID and exact text. The echo sets the reply's
+position for `request_and_wait`. An earlier edit still counts. A decline sends nothing.
+If the turn ends before an intended answer arrives, dispatch records the miss and fails
+the task. It never starts a follow-up to deliver the late answer.
+
+The protocol was exercised with codex-cli 0.177.4 and a scripted local provider. The model
+chooses whether to ask a structured question and how long to wait. Check
+`eval-magic harness capabilities codex` and compare runs with the same launch and policy.
+Tasks without `interaction`, judges and responders still use their ordinary commands.
+
+### Claude Code questions and plans
+
 Claude Code can stop in the middle of a turn to ask a question
 (`AskUserQuestion`) or to present a plan (`ExitPlanMode`). A headless session has
 nobody to answer, so Claude Code does not offer it those tools. An eval that
@@ -550,6 +586,8 @@ declares `interaction` gets them, together with a policy that answers:
   }
 }
 ```
+
+### Shared answer policy
 
 `"interaction": {}` is enough to opt in. Both arms get the same tools and the
 same policy.
@@ -572,7 +610,7 @@ answer that does not match stays next in line for a later question. A question
 that no answer covers goes to the eval's `responder`, or is declined when there
 is none.
 
-**Plans.** `plan.type` is one of:
+**Claude Code plans.** `plan.type` is one of:
 
 | Type | What the agent gets |
 | --- | --- |
@@ -585,7 +623,7 @@ Approvals and refusals do not count toward `max_replies`. At the limit,
 questions are declined, and a plan that would be sent back is refused. A
 responder's `max_turns` counts only the follow-ups between rounds.
 
-`interaction` works with or without `plan_mode`, because an agent can also enter
+In Claude Code, `interaction` works with or without `plan_mode`, because an agent can also enter
 plan mode by itself. With `plan_mode: true`:
 
 - An approved plan is saved as `outputs/plan.md`, and the eval's `turns` or
@@ -604,7 +642,7 @@ A `planning_check` can grade the exchange: `plan_presented`, `plan_approved` and
 `request_and_wait` read the events described in "What is recorded inside a
 session". See `eval-magic docs assertions`.
 
-### Refusing every plan
+### Refusing every Claude Code plan
 
 With `plan_mode: true` and `refuse`, a run is meant to end at the refusal, so
 `aggregate` does not report it as a run that never reached implementation. An
@@ -634,6 +672,8 @@ names the round and the request. No `conversation.json` is written, so the next
 
 ### What is recorded inside a session
 
+For Codex, see "Codex questions in Default mode" above. Claude Code records the following files.
+
 - The run's `interaction/decisions.jsonl` has every request and its decision, with
   the reason and the round.
 - `interaction/turn-<n>/` has the policy and the MCP configuration of each round.
@@ -656,7 +696,7 @@ names the round and the request. No `conversation.json` is written, so the next
   leave them out. The warnings still count a hook's denial of the same tools, and
   the policy's own denial of any other tool that asks for permission.
 
-### Limits inside a session
+### Limits inside a Claude Code session
 
 - The policy answers questions and plans only. It denies every other request for
   permission, and an approved plan continues without asking for any.

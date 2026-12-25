@@ -130,7 +130,7 @@ codex --ask-for-approval never exec --skip-git-repo-check --cd <eval-root> --san
 manifest_template = '''
 Harness dispatch (Codex):
 
-`eval-magic dispatch` runs one fresh `codex --ask-for-approval never exec --json` per task. Detach stdin with `</dev/null` so piped task data cannot become extra prompt context; capture stdout as `outputs/turn-<n>/codex-events.jsonl` and stderr as `outputs/turn-<n>/codex-stderr.log`.
+For tasks with `interaction`, `eval-magic dispatch` uses Codex app-server and resumes the same thread. The command below applies to ordinary tasks, which start with `codex --ask-for-approval never exec --json`. Detach stdin with `</dev/null` so piped task data cannot become extra prompt context; capture stdout as `outputs/turn-<n>/codex-events.jsonl` and stderr as `outputs/turn-<n>/codex-stderr.log`.
 
 ```bash
 {exec_command}
@@ -147,3 +147,6 @@ cd <eval-root> && codex --ask-for-approval never exec resume{guard_args}{model_a
   </dev/null \
   > <outputs_dir>/codex-events.jsonl \
   2> <outputs_dir>/codex-stderr.log'''
+
+[interaction]
+host = "codex-app-server"

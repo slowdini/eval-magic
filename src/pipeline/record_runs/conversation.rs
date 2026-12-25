@@ -327,6 +327,7 @@ fn assemble<'a>(
     let interaction = task
         .interaction
         .as_ref()
+        .filter(|_| !frozen.is_some_and(|d| d.codex_interactive()))
         .and_then(|_| Path::new(&task.run_record_path).parent())
         .map(InteractionLog::of_cell);
 
@@ -372,7 +373,10 @@ fn assemble<'a>(
             root,
             roles: &roles,
             codex_patch_cwd: root.filter(|_| {
-                frozen.is_some_and(|descriptor| codex_patch_uses_task_root(descriptor, round > 1))
+                frozen.is_some_and(|descriptor| {
+                    (task.interaction.is_some() && descriptor.codex_interactive())
+                        || codex_patch_uses_task_root(descriptor, round > 1)
+                })
             }),
         };
         let (mut observed, summary) =
