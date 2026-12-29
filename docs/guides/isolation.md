@@ -7,6 +7,20 @@ Several boundaries shape an eval dispatch. Use this guide to distinguish inherit
 operator restrictions from task protections and skill-source isolation, then follow the relevant
 harness section for troubleshooting or live-source remedies.
 
+## What should stay the same?
+
+Keep the context in which you expect to use the skill. If a project's instructions already
+ask for a review, keep them in both conditions when testing a review skill. The difference
+then measures what the skill adds to that workflow. Removing the instructions to get a larger
+difference answers a different question. A second copy of the subject skill in the control
+would invalidate the comparison.
+
+Hold the task, model, harness, mode and settings fixed within a comparison. Check the prepared
+prompts and the model actually used on the first dispatch. If you want to cover another model
+or harness, run both conditions there and report that comparison separately. Otherwise a
+difference between models could look like an effect of the skill. See `eval-magic docs evaluation`
+for choosing a comparison and interpreting the result.
+
 ## Understand the boundaries
 
 - **Operator sandbox**: the environment around the process launching `eval-magic dispatch`.

@@ -29,6 +29,24 @@ harness's own question tool, or presents a plan for approval, waits for the
 answer in the middle of a turn. `interaction` covers that; see "Questions and
 plan approvals inside a session" below.
 
+## Start cold or supply a history?
+
+Use a fresh request to see what the agent does from the start. To test whether it questions
+an earlier assistant's confident claim, you can also put a short exchange in the opening
+`prompt`. Give both conditions the same exchange. Keep the user requirements and starting files
+the same as in the fresh case if you want to isolate the effect of that history.
+See `eval-magic docs evaluation` for an example.
+
+Text simulates the earlier exchange. It cannot recreate earlier tool calls, edits or the state
+of a long session. Use `starting_state` for unfinished work (`eval-magic docs codebase`), or
+let the agent do the earlier work in the session and follow up with `turns` or a `responder`.
+Record which parts you simulated and what remains untested.
+
+Choose the mode for the work the user requested. If the goal is to review a draft in native
+plan mode and stop with a plan, include the draft in the prompt and use `plan_mode: "plan_only"`
+where supported. `plan_source` instead hands over an approved plan for implementation. Switching
+to that task would leave the review question unanswered.
+
 ## The responder
 
 ```json

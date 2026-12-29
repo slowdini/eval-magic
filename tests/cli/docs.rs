@@ -505,6 +505,24 @@ fn docs_unknown_topic_lists_every_available_guide() {
 }
 
 #[test]
+fn evaluation_guide_is_discoverable_before_a_run_and_when_reading_results() {
+    for args in [
+        "--help",
+        "docs --help",
+        "init --help",
+        "run --help",
+        "finalize --help",
+        "aggregate --help",
+    ] {
+        skill_eval()
+            .args(args.split_whitespace())
+            .assert()
+            .success()
+            .stdout(contains("eval-magic docs evaluation"));
+    }
+}
+
+#[test]
 fn harness_authoring_help_points_at_the_byoh_guide() {
     for args in ["--help", "harness init --help"] {
         skill_eval()
@@ -652,6 +670,7 @@ fn readme_is_a_concise_first_run_path() {
         "eval-magic snapshot --label baseline --ref HEAD",
         "RUNBOOK.md",
         "eval-magic teardown",
+        "eval-magic docs evaluation",
         "eval-magic docs byoh",
         "eval-magic docs isolation",
         "docs/developer_overview.md",

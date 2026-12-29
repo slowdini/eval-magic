@@ -6,8 +6,15 @@ Every eval runs against a project codebase. Declare a `codebase` in `evals.json`
 `(eval, condition, run)` environment is built from a checkout of it — with history, on a branch,
 ready for the agent under test to work in.
 
-This matters for anything you cannot judge from a toy problem. Whether a skill makes an agent's
-code *better* is not answerable when the task is small enough that any model succeeds.
+Before choosing a project, name a plausible failure or quality difference and find the part
+of the project that could expose it. For example, if a skill helps agents check callers before
+changing an API, look for a caller outside the library's own tests. Confirm that the agent
+can find it and that the available tools can run the relevant check.
+
+If one obvious lookup settles the task, both conditions may already perform as well as the
+check can measure. Keep the case if it protects against a regression. To explore a harder
+decision, choose a project where the extra work matters. See `eval-magic docs evaluation`
+for a worked example.
 
 ## Choose a source during `init`
 

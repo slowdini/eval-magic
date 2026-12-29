@@ -23,12 +23,16 @@ conditions first, then use their paired evidence to discover behavior worth meas
 
 3. Give the printed Markdown path to the driving agent. Ask open questions about the code,
    completion behavior, tool use, or moments of confusion in the two conditions.
-4. Turn concrete observations into `rubric_judge`, `llm_judge`, `transcript_check`, `planning_check`,
-   `command_check`, `mutation_check`, or `diff_scope` assertions in the skill's own
-   `evals/evals.json` — the live file, not the copy the iteration froze.
-5. Re-run `eval-magic grade --iteration N`, or the `ingest` command that ends in it, to grade what
-   you just wrote. Repeated agent runs or judge samples are what turn one observation into a
-   measurement.
+4. Turn concrete observations into assertions in the live `evals/evals.json` or
+   `<evals-dir>/evals.json`. See `eval-magic docs assertions` to choose the checks.
+5. Re-run `eval-magic grade --iteration N`, or the `ingest` command that ends in it, to test
+   those assertions on the saved runs. Follow the runbook through judge dispatch and
+   finalization. Compare the verdicts with your own reading of the work.
+
+Treat outputs used to design the checks as calibration examples. More judgments of those
+outputs tell you about judge consistency. To measure agent behavior independently, freeze
+the prompts, starting state and assertions, then run fresh sessions in both conditions.
+See `eval-magic docs evaluation` for deciding how much evidence you need.
 
 `compare` is not a grade and does not choose a better condition. One paired report is exploratory
 evidence for drafting hypotheses, not a statistically reliable result. It includes every matching
@@ -452,6 +456,23 @@ the pass^k interpretation in the broader agent-evaluation context. Correlated ju
 `p^N` is a consistency score rather than a calibrated probability, so retain and inspect the
 individual verdicts.
 
+### Agent retries and consistency
+
+For a binary task with independent attempts and the same success probability `p` each time,
+two different questions arise over `k` attempts.
+
+| Question | Measure | At `p = 0.8` and `k = 3` |
+|---|---|---|
+| Will at least one attempt succeed if retries are allowed? | `pass@k = 1 - (1 - p)^k` | 99.2% |
+| Will all attempts succeed if consistency matters? | `pass^k = p^k` | 51.2% |
+
+These examples assume a known per-attempt probability. Correlated failures and few runs
+limit what you can infer in practice. Define task success and count fresh agent executions
+(`--runs`) if you want to study retries. The sampled assertion's `pass_power_k` above uses
+judge votes on one execution. Neither agent probability is reported by that field.
+
+### Sample files and summaries
+
 Multi-sample prompts and responses add `__sample-N` to the assertion id in their filenames, and
 `judge-tasks.json` records `sample_index` and `sample_count`. `dispatch --judges` skips every
 nonempty response independently, so rerunning fills only missing samples. During `finalize`, a
@@ -499,10 +520,29 @@ different lengths can be averaged together. Two levels worth 0 and 1 reproduce p
 and `samples` behave as they do for `llm_judge`, including `run --judge-samples`.
 To test a rubric's lower levels against hand-written outputs, see `eval-magic docs calibration`.
 
-Write each level as something observable in the evidence, and make neighbouring levels differ by
-one thing a reader can check. The judge prompt lists the levels from highest to lowest, asks for
-exactly one, and tells the judge to pick the higher of two neighbouring levels only when the
-evidence meets all of its criteria. The verdict file it writes is:
+### Write levels a judge can distinguish
+
+Ask one question per rubric. Combining review depth and scope on the same scale forces the
+judge to decide how much of one compensates for the other. Give full credit to any sound
+approach that meets the goal. Anchor the bottom level in a demonstrated failure and the
+middle levels in partial results from exploration. Add a level only when you can name
+something observable that distinguishes it from its neighbors.
+
+Trace each requirement to the request or a verified project constraint. In the example above,
+requiring a failing input makes sense if the task calls for a reproduction. For a request to
+locate the defect, a precise explanation may already deserve full credit. Check each prompt
+separately. A prior assistant's suggestion in a simulated conversation does not create a user
+requirement. If reasonable readings of the request lead to different scores, accept valid
+alternatives or clarify the task before measuring again.
+
+Check for a ceiling. If both conditions already reach the top level, look for meaningful
+differences in the evidence. If a difference matters to the goal, revise the levels to
+capture it and calibrate again. If both answers fully meet the goal, keep the tie. Tightening
+the grader just to separate the conditions would change the question.
+
+The judge prompt lists the levels from highest to lowest, asks for exactly one, and tells the
+judge to pick the higher of two neighboring levels only when the evidence meets all of its
+criteria. The verdict file it writes is:
 
 ```json
 { "points": 2, "evidence": "direct quote or reference supporting the level", "confidence": 0.8 }

@@ -17,12 +17,13 @@ pub(crate) use super::workspace_args::{PromoteBaselineArgs, SnapshotArgs, Teardo
 
 /// Run skill evals — measure whether an agent skill actually shifts behavior.
 ///
-/// An eval dispatches a fresh subagent twice per test case — once with the skill
-/// loaded, once without (or old version vs. new) — and grades both outputs against
-/// assertions. The pass-rate delta tells you whether the skill is worth shipping.
-/// This CLI builds the workspace, stages skills for discovery, dispatches every
-/// subagent through your chosen harness CLI, assembles run records from the
-/// transcripts, grades, and aggregates.
+/// Compare the same task with and without a skill, or with two revisions.
+/// Each run starts a fresh agent session in an isolated workspace. The CLI
+/// stages skills for discovery, dispatches sessions through your chosen
+/// harness, and grades both conditions against the same assertions.
+///
+/// Read `eval-magic docs evaluation` to decide when to run an eval, what to
+/// measure and which conclusions the results support.
 ///
 /// The run loop is one canonical workflow in both modes:
 ///
@@ -195,6 +196,9 @@ pub(crate) enum Commands {
     /// `eval-magic dispatch` does. After setup, read `RUNBOOK.md` end to end; that
     /// generated file is the authority for the dispatch, ingest, judge, finalize,
     /// and teardown commands for the selected harness.
+    ///
+    /// See `eval-magic docs evaluation` to choose a comparison, budget for
+    /// agent and judge sessions, and decide when to stop.
     ///
     /// A case with effective run count `R` creates `2R` native agent sessions: one
     /// per condition and repetition. Scripted follow-ups add up to `2R × F` model
@@ -487,6 +491,9 @@ pub(crate) enum Commands {
     #[command(about = super::calibrate_args::ABOUT, long_about = super::calibrate_args::LONG_ABOUT)]
     Calibrate(super::calibrate_args::CalibrateArgs),
     /// Finalize grading after judge responses are in.
+    ///
+    /// See `eval-magic docs evaluation` to check whether the runs are comparable
+    /// and interpret the results against your goals.
     ///
     /// Fixed-order chain: grade `--finalize` → aggregate. Merges judge verdicts,
     /// runner-owned `command_check` and `mutation_check` results, and deterministic
@@ -797,8 +804,9 @@ pub(crate) enum Commands {
     /// but their verified per-skill results count in `skill_invocations`. See
     /// `eval-magic docs judging`.
     ///
-    /// Read `validity_warnings` before trusting the delta. Raw `diff_scope` entries
-    /// are diagnostic context rather than an optimization target: smaller is not
+    /// Read `validity_warnings` before trusting the delta. See `eval-magic docs evaluation`
+    /// for how to interpret a tie, a regression or an inconclusive result.
+    /// When reading raw `diff_scope` entries, remember that smaller is not
     /// necessarily better. In rendered JSON, `n: 0` means unavailable, never a
     /// measured zero.
     ///
@@ -820,6 +828,9 @@ pub(crate) enum Commands {
     /// interactively for any missing seed fields, and refuses to overwrite an
     /// existing eval file unless `--force` is passed. This is scaffold-only: it
     /// does not run agents, ingest transcripts, finalize, or promote results.
+    ///
+    /// Before writing the first prompt, see `eval-magic docs evaluation`
+    /// for how to turn a goal into realistic cases and observable checks.
     ///
     /// With no codebase option, the scaffold uses eval-magic's default example
     /// codebase at a pinned commit. Choose an explicit remote with
@@ -880,14 +891,13 @@ pub(crate) enum Commands {
     /// descriptor, `capabilities` inspects subject launches and evidence
     /// offline, and `lint` validates a descriptor file or registered name.
     Harness(HarnessArgs),
-    /// Print an embedded reference doc, or list the available topics.
+    /// Print an embedded guide, or list the available topics.
     ///
-    /// Every Markdown file directly under `docs/guides/` ships inside the binary,
-    /// version-matched to the installed release and readable offline. `byoh`
-    /// covers adapting an unknown harness; `isolation` covers sandbox boundaries,
-    /// nested Codex dispatches, and excluding live skill sources after a shadow
-    /// warning. Bare `docs` lists the discovered topics. Contributor documentation
-    /// stays unembedded in the repository's `docs/` root.
+    /// Run `eval-magic docs` to list the offline guides for this version.
+    /// Start with `eval-magic docs evaluation` to design a suite or read a
+    /// benchmark. See `eval-magic docs byoh` to adapt a harness and
+    /// `eval-magic docs isolation` for sandbox boundaries, nested Codex
+    /// dispatches and excluding live skill sources.
     Docs {
         /// Topic to print (bare `docs` lists the available topics).
         topic: Option<String>,
