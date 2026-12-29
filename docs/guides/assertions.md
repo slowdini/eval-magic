@@ -19,6 +19,19 @@ so a misspelled optional field never passes silently.
 Each section below is self-contained. `id` is a string in every type; keep it unique within the
 eval. `eval-magic docs judging` covers the evidence the judge types read.
 
+## Choosing checks for a goal
+
+Prefer a runner check when it can establish the fact you need. For example, a held-out
+`command_check` can build a caller against a changed API. A transcript showing that the agent
+ran a build answers a different question. Require a particular action only when the process
+itself matters, and allow other valid ways to accomplish the task.
+
+Keep each essential pass/fail requirement separate from qualities that vary. A broken build
+can fail a binary check while a rubric grades how clearly the handoff explains the remaining
+work. Leave the build failure out of the rubric's levels to avoid scoring it twice. If a
+failure rules out accepting the work, inspect that check directly. A weight alone cannot
+require every run to pass it. See `eval-magic docs evaluation` for reporting such results.
+
 ## How results count
 
 Every pass/fail result carries a weight, and a run's `pass_rate` is the weighted mean of those

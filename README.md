@@ -34,6 +34,7 @@ Claude Code, Cline, Codex, OpenCode, or a descriptor-backed harness of your own.
 
 The installed CLI is the primary manual. Start with `eval-magic --help`, and use
 `eval-magic <command> --help` whenever you reach a new phase.
+Read `eval-magic docs evaluation` to decide when to run, design cases and interpret results.
 
 ## Install
 

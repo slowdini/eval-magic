@@ -177,6 +177,10 @@ implementation evidence in an internal note.
   evidence and maintenance details.
 - [Releases](../RELEASE.md) describes how a version reaches users: the release pull request, the
   draft release, the tag, and the workflows that publish the binaries and the crate.
+- [Designing and interpreting evaluations](guides/evaluation.md) is the starting point for
+  eval authors. `eval-magic docs evaluation` covers what to measure, when to run and how to
+  read the results. Keep field definitions and command details in the linked reference guides
+  and CLI help.
 - [Shipped harness-authoring guide](guides/byoh.md) is the repository source for
   `eval-magic docs byoh`.
 - [Shipped assertions guide](guides/assertions.md) is the repository source for

@@ -9,6 +9,19 @@ without waiting for such a run. A fixture is a record you write by hand plus the
 should award it. `calibrate` judges each record as `grade` would judge a run and compares every
 verdict with that level. It is repeatable, so run it again after every rubric edit.
 
+## Choose examples that separate levels
+
+Score a few examples by hand before asking the judge. Include a valid solution that takes
+an unexpected approach, a clear failure and partial work on either side of a difficult
+boundary. For example, a review might locate a defect but give no failing input. Write down
+which detail earns the next level, then vary just that detail in another fixture.
+
+If the judge disagrees with you or its samples split, read the cited evidence. Check that
+the fixture contains the decisive detail, that the task really requires it and that the
+levels distinguish it. Repair the fixture, expected score or criteria where the discrepancy
+arose. A match checks the judge on the supplied example. To measure agent behavior, run
+fresh sessions on the frozen suite as described in `eval-magic docs evaluation`.
+
 ## The fixture file
 
 Each fixture is one JSON file in `<skill>/evals/calibration/`, or in `<evals-dir>/calibration/` for
@@ -16,7 +29,7 @@ a suite given by `--evals-dir`. Every `*.json` file directly in that directory i
 file name without `.json` is its id, and anything else there is ignored. A `*.json` symlink is
 followed when it resolves inside that directory; one that resolves outside it is reported as a
 fixture problem. The directory itself may be a link. This fixture, saved as `level-1-vague.json`,
-expects the `finds-defect` rubric above to award level 1:
+expects the `finds-defect` rubric in `eval-magic docs judging` to award level 1:
 
 ```json
 {

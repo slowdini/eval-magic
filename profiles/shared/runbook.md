@@ -53,10 +53,10 @@ comparison is exploratory evidence, not a grade or a statistically reliable resu
 The commands cover every eval selected for this iteration. They require no authored assertions,
 judge dispatches, or finalized benchmark.
 
-Turn what you find into assertions in the skill's own `evals/evals.json` — the live file, not the
-copy this iteration froze — then re-run the `ingest` command above to grade them. `grade` reads
-assertions from that file and prints the path it read them from; everything the run was defined by
-still comes from the copy. See `eval-magic docs judging`.
+Write assertions in the live suite (`evals/evals.json` or `<evals-dir>/evals.json`), then
+re-run the `ingest` command above to test them on the saved evidence. `grade` prints the path
+it read them from. Treat these runs as calibration examples. For independent measurement,
+freeze the suite and run fresh sessions in both conditions. See `eval-magic docs judging`.
 
 ## 3. Dispatch the judge agents, then finalize
 
@@ -81,7 +81,10 @@ Then merge the verdicts and aggregate:
 {{BENCHMARK_PATH}}
 ```
 
-Read it for the per-condition pass rates and the `{{COND_A}}` − `{{COND_B}}` deltas.
+Read `validity_warnings` first. Check missing runs, denials and skill access before
+interpreting the `{{COND_A}}` − `{{COND_B}}` deltas. Review critical checks and rubric
+levels alongside each condition's pass rate. See `eval-magic docs evaluation` for what
+the comparison supports and when to keep a baseline.
 
 ## 5. Tear down
 
