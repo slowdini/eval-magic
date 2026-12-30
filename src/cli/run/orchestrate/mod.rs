@@ -37,6 +37,7 @@ mod shell;
 mod skill;
 mod stage;
 mod start_state;
+mod storage;
 
 use report::{print_dry_run_summary, print_next_steps, print_run_plan};
 use skill::{RunSkill, TreatmentSkill};
@@ -349,10 +350,26 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
     let staging = stage::plan(ctx, opts, &resolved)?;
     print_run_plan(ctx, opts, &resolved);
     if opts.dry_run {
+        if opts.codex_git_writes
+            && let Err(err) = storage::Budget::plan(&resolved, None)
+        {
+            eprintln!("⚠ Private Git storage is unknown until checkout ({err:#}).");
+        }
         print_dry_run_summary(opts, &resolved);
         return Ok(());
     }
-    let staged = stage::stage_conditions(ctx, opts, &resolved, staging)?;
+    let staged = match stage::stage_conditions(ctx, opts, &resolved, staging) {
+        Err(RunError::Io(err))
+            if opts.codex_git_writes
+                && matches!(err.raw_os_error(), Some(libc::ENOSPC | libc::EDQUOT)) =>
+        {
+            return Err(RunError::msg(format!(
+                "storage allocation failed while staging private Git tasks ({err}). \
+                 Leave room for skills and overlays, move the workspace or reduce the run count."
+            )));
+        }
+        result => result?,
+    };
     for warning in &staged.warnings {
         eprintln!("⚠ {warning}");
     }

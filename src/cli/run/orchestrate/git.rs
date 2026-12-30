@@ -239,8 +239,7 @@ fn initialize_task_repository(plan: &TaskRepository) -> Result<(), String> {
     remove_reflogs(root)
 }
 
-/// Write the five settings the runner owns into the environment's local config: the committer
-/// identity, no commit or tag signing, and an empty hooks directory.
+/// Configure the committer, signing, hooks and automatic maintenance locally in each task.
 ///
 /// A command that runs after the repository is established can undo them. `npm ci` runs the
 /// project's `prepare` script, and husky sets `core.hooksPath`, which would re-enable the
@@ -257,6 +256,10 @@ pub(super) fn reassert_runner_git_config(root: &Path, git: &IsolatedGit) -> Resu
         ("commit.gpgSign", "false"),
         ("tag.gpgSign", "false"),
         ("core.hooksPath", hooks_path.as_str()),
+        // A baseline commit can launch a detached repack in any task with
+        // loose history. It races both metadata validation and teardown.
+        ("maintenance.auto", "false"),
+        ("gc.auto", "0"),
     ] {
         run_checked(git, root, &["config", "--local", name, value], &[])?;
     }
@@ -477,7 +480,12 @@ mod tests {
         .unwrap();
         // What a project's `prepare` script does: husky points hooks at its own
         // directory and a tool may rename the committer.
-        for (name, value) in [("core.hooksPath", ".husky"), ("user.name", "husky")] {
+        for (name, value) in [
+            ("core.hooksPath", ".husky"),
+            ("user.name", "husky"),
+            ("maintenance.auto", "true"),
+            ("gc.auto", "1"),
+        ] {
             run_checked(&git, root, &["config", "--local", name, value], &[]).unwrap();
         }
 
@@ -492,6 +500,8 @@ mod tests {
         assert_eq!(config_value(&git, root, "user.email"), BASELINE_EMAIL);
         assert_eq!(config_value(&git, root, "commit.gpgSign"), "false");
         assert_eq!(config_value(&git, root, "tag.gpgSign"), "false");
+        assert_eq!(config_value(&git, root, "maintenance.auto"), "false");
+        assert_eq!(config_value(&git, root, "gc.auto"), "0");
         assert!(hooks_dir.is_dir());
 
         fs::remove_dir_all(&hooks_dir).unwrap();

@@ -21,6 +21,7 @@ use super::super::staging::{
     stage_skill_for_harness, validate_entry_name,
 };
 use super::envs::{EnvLayoutInput, env_targets};
+use super::storage::{Budget, PendingCopies};
 use super::{Resolved, RunOptions, Staged, StagedTreatmentSkill, skills_copy_root};
 
 pub(super) struct StagingPlan {
@@ -101,7 +102,12 @@ pub(super) fn stage_conditions(
     r: &Resolved,
     plan: StagingPlan,
 ) -> Result<Staged, RunError> {
-    fs::create_dir_all(&r.iteration_dir)?;
+    let mut pending = PendingCopies::default();
+    if opts.codex_git_writes {
+        pending.start_iteration(&r.iteration_dir)?;
+    } else {
+        fs::create_dir_all(&r.iteration_dir)?;
+    }
     // Before anything reads a skill: the copy every condition stages from. Made
     // even under `--no-stage`, where the dispatch prompt inlines the skill body
     // by reading the same path.
@@ -175,9 +181,24 @@ pub(super) fn stage_conditions(
     } = plan;
     let cond_a_slug = subject_slug(&cond_a_skills);
     let cond_b_slug = subject_slug(&cond_b_skills);
-    // Distinct codebases materialized so far this iteration, by key. Every
-    // environment sharing a codebase is provisioned from one materialization.
+    // Private copies need the combined budget for all selected sources
+    // before the first task. Other runs still materialize on first use.
     let mut materialized: HashMap<String, PathBuf> = HashMap::new();
+    let mut budget = if opts.codex_git_writes {
+        for codebase in &r.codebases {
+            materialize_codebase(
+                &r.iteration_dir,
+                codebase,
+                &mut materialized,
+                Some(&mut pending),
+            )?;
+        }
+        let plan = Budget::plan(r, Some(&materialized))
+            .map_err(|err| RunError::msg(format!("cannot budget private Git storage: {err:#}")))?;
+        Some(plan)
+    } else {
+        None
+    };
     let mut guard_policies = HashMap::new();
     let mut private_git = HashMap::new();
     let mut codebase_shadow_sources = HashMap::new();
@@ -196,12 +217,17 @@ pub(super) fn stage_conditions(
         .collect::<Vec<_>>();
 
     for target in &targets {
+        let codebase = r.codebase_for(&target.eval_ids)?;
+        if let Some(budget) = &mut budget {
+            budget
+                .before_copy(&codebase.key)
+                .map_err(|err| RunError::msg(format!("{err:#}")))?;
+        }
         // Disarm a prior run's guard before re-staging, so a crashed run can't leave
         // the write-blocking hook armed across runs. Created unconditionally — even
         // under --no-stage, each env's overlays still land here.
         teardown_guard(&target.root);
 
-        let codebase = r.codebase_for(&target.eval_ids)?;
         if target.root.exists() && adapter_for(ctx.harness).skills_dir(&target.root).is_some() {
             // Undo only runner-owned staging/exclusion from the reused environment
             // before it is reused or replaced. Never run this legacy cleanup
@@ -219,7 +245,12 @@ pub(super) fn stage_conditions(
         // both applied *on top* of it. Every environment is provisioned from the
         // iteration's single cached materialization. Only agents with write
         // access to Git metadata need private copies of hard-linked objects.
-        let source_tree = materialize_codebase(&r.iteration_dir, codebase, &mut materialized)?;
+        let source_tree = if opts.codex_git_writes {
+            pending.track(&target.root);
+            materialized[&codebase.key].clone()
+        } else {
+            materialize_codebase(&r.iteration_dir, codebase, &mut materialized, None)?
+        };
         crate::source::provision_env(&codebase.source, &source_tree, &target.root)
             .map_err(|error| RunError::msg(error.to_string()))?;
         if opts.codex_git_writes {
@@ -311,6 +342,12 @@ pub(super) fn stage_conditions(
         guard_policies.insert(target.root.clone(), policy);
     }
 
+    if let Some(budget) = budget {
+        budget
+            .check_remaining()
+            .map_err(|err| RunError::msg(format!("{err:#}")))?;
+    }
+    pending.keep();
     Ok(Staged {
         cond_a_slug,
         cond_b_slug,
@@ -427,6 +464,7 @@ fn materialize_codebase(
     iteration_dir: &Path,
     codebase: &super::RunCodebase,
     materialized: &mut HashMap<String, PathBuf>,
+    pending: Option<&mut PendingCopies>,
 ) -> Result<PathBuf, RunError> {
     if let Some(existing) = materialized.get(&codebase.key) {
         return Ok(existing.clone());
@@ -434,6 +472,9 @@ fn materialize_codebase(
     let tree = iteration_dir.join(".codebase").join(&codebase.key);
     if tree.exists() {
         fs::remove_dir_all(&tree)?;
+    }
+    if let Some(copies) = pending {
+        copies.track(&tree);
     }
     crate::source::materialize(&codebase.source, &tree)
         .map_err(|error| RunError::msg(error.to_string()))?;

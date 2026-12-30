@@ -439,8 +439,8 @@ Files the codebase's `.gitignore` or `.git/info/exclude` ignore are in neither t
 measurement, as build output never counts toward a run's touched files. The exception is a path an
 eval names in `uncommitted_files`: it is in the snapshot even when the codebase ignores it.
 
-Git settings a command changes are put back: the committer identity, signing, and the empty hooks
-directory are rewritten after the last step, because a project's `prepare` script can point
+The runner restores the committer identity, signing settings, automatic maintenance settings
+and empty hooks directory after the last step. A project's `prepare` script can point
 `core.hooksPath` at the project's own hooks. The reflog is removed afterwards, because a command
 such as `git checkout -b`, or a `starting_state` branch, writes to it.
 
@@ -640,7 +640,12 @@ files before setup. On filesystems that support copy-on-write these may share st
 initially. Otherwise each environment can cost a full copy of the history. Setup must
 preserve the private `.git` directory and its `commondir` file. Preparation records
 the baseline commit after applying the suite's setup and starting state.
-See `eval-magic docs isolation` for when to use this option.
+See `eval-magic docs isolation` for the storage estimate and capacity checks.
+
+Before the baseline commit, the runner sets `maintenance.auto=false` and `gc.auto=0`
+in every task repository. This keeps background Git repacking from racing preparation
+or teardown on repositories with many loose objects. Loose objects can occupy more
+space until teardown. The source and the operator's Git configuration stay unchanged.
 
 Shared objects are content-addressed and immutable — Git never rewrites an object once written —
 so each environment is still an independent working tree with an independent history. Commits,
