@@ -76,6 +76,7 @@ impl Server {
             session_id: (round > 1).then(|| "thread".into()),
             deadline_ms: None,
             guard_policy: None,
+            private_git: None,
             interaction: None,
             disable_plugins: false,
             plan: false,

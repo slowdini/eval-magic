@@ -69,7 +69,10 @@ impl<'a> Interaction<'a> {
             )
             .map_err(anyhow::Error::msg)?;
             return Ok(Self::Codex(Box::new(codex::Host::start(
-                session, cell, launch, disabled,
+                Some(session),
+                cell,
+                launch,
+                disabled,
             )?)));
         }
         // Claude Code starts the host in the agent's directory, so every path has to be absolute.

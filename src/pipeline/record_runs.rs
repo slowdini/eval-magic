@@ -102,9 +102,30 @@ struct DispatchTask {
     #[serde(default)]
     codebase: Option<CodebaseRecord>,
     skill_source: Option<SkillSource>,
-    /// The eval's `interaction` setting. Its presence says how the task was launched.
+    #[serde(default)]
+    codex_git_dir: Option<crate::adapters::codex::checkout::Checkout>,
+    /// The eval's `interaction` setting.
     #[serde(default)]
     interaction: Option<InteractionPolicy>,
+}
+
+impl DispatchTask {
+    fn private_app_server(&self) -> bool {
+        self.codex_git_dir
+            .as_ref()
+            .is_some_and(|checkout| checkout.app_server().is_some())
+    }
+}
+
+/// Both conditions share the frozen transport. Keep legacy exec iterations
+/// readable without requiring receipts that their driver never produced.
+pub(crate) fn private_app_server(iteration: &Path) -> Result<bool, PipelineError> {
+    let plan: DispatchFile = serde_json::from_slice(&fs::read(iteration.join("dispatch.json"))?)?;
+    Ok(plan
+        .tasks
+        .iter()
+        .flatten()
+        .any(DispatchTask::private_app_server))
 }
 
 /// Subject output roots from the prepared dispatch, keyed by the exact run record path.
@@ -333,14 +354,22 @@ pub fn record_runs(
             .capture_capabilities
             .as_ref()
             .and_then(|capabilities| capabilities.for_task(task.interaction.is_some()));
-        let interactive = task.interaction.is_some().then_some(app.as_ref()).flatten();
-        let adapter: &dyn crate::adapters::HarnessAdapter = match interactive {
+        let private_git = task.private_app_server();
+        let app_host = (private_git || task.interaction.is_some())
+            .then_some(app.as_ref())
+            .flatten();
+        if private_git && app_host.is_none() {
+            return Err(PipelineError::Message(
+                "missing frozen Codex app-server descriptor".into(),
+            ));
+        }
+        let adapter: &dyn crate::adapters::HarnessAdapter = match app_host {
             Some(host) => host,
             None => adapter,
         };
         let support = adapter.observation_support();
         let mut observation_reader = current_reader.clone();
-        if interactive.is_some()
+        if app_host.is_some()
             && let Some(reader) = observation_reader.as_mut()
         {
             reader.primary = "codex-app-server".into();
@@ -365,6 +394,10 @@ pub fn record_runs(
         let Some(completion) = completion.filter(|_| bound) else {
             result.skipped_incomplete_conversation += 1;
             retained_run(run_record_path, attempt.as_ref(), &mut result)?;
+            if private_git {
+                // An interrupted guard check must never be graded as partial planning evidence.
+                continue;
+            }
             let denials =
                 partial.record(adapter, task, PartialReason::MissingCompletion, &mut result)?;
             collect_denials(task, denials, &mut denial_tasks, &mut result);
@@ -377,6 +410,20 @@ pub fn record_runs(
             attempt.as_ref(),
             partial.frozen,
         );
+        if private_git
+            && (!evidence.transcripts_complete
+                || attempt.as_ref().is_none_or(|a| {
+                    a.rounds.len() != completion.delivered_followups as usize + 1
+                        || a.rounds.iter().any(|round| !round.completed)
+                }))
+        {
+            result.skipped_incomplete_conversation += 1;
+            result.warnings.push(format!(
+                "{}/{}: incomplete or stale Codex private Git capture. Check codex-stderr.log and re-dispatch before scoring.",
+                task.eval_id, task.condition
+            ));
+            continue;
+        }
         let summary = evidence.summary.as_ref();
         if summary.is_none() || !evidence.transcripts_complete {
             result.missing_transcript += 1;
@@ -408,7 +455,7 @@ pub fn record_runs(
                 .callable_mcp_servers()
                 .filter(|server| {
                     task.interaction.is_none()
-                        || interactive.is_some()
+                        || app_host.is_some()
                         || server.name != permission_host::SERVER
                 })
                 .peekable();

@@ -133,8 +133,17 @@ eval-magic run --harness codex --codex-git-writes
 
 Follow the generated runbook for dispatch and ingest. The choice applies to both arms and
 every agent turn, including resumes. Judges and responders keep their usual permissions.
-The flag requires staging, the write guard and the built-in Codex agent launch templates.
-Each environment gets private Git objects before setup.
+The flag is off by default. It requires staging, the write guard and the built-in Codex
+agent launch and transcript settings. Omit `interaction` for these tasks. Each environment
+gets private Git objects before setup.
+
+Fresh private tasks use Codex app-server for the initial prompt and native resumes.
+They keep the ordinary file-reference instruction and any scripted follow-ups.
+The runner asks Codex to treat the task project as untrusted, so its local configuration
+stays inactive even if you normally trust the checkout. The runner grants trust only
+to its generated session hook. Untrusted user hooks stay inactive. Review any hooks
+you already trust. Older private plans continue to use `codex exec` and its
+`--dangerously-bypass-hook-trust` flag. Prepare a new iteration to use the pilot.
 
 Use `--dry-run` to preview the storage budget for local codebases. For example, two
 arms and `--runs 2` on one eval need four copies. A remote or unreadable source has
@@ -156,8 +165,7 @@ Dispatch supplies a Codex profile based on `:workspace`, with network access dis
 one additional writable directory, the task's own `.git`. Git configuration, hooks, object
 store redirects and the runner's baseline refs stay read-only. The runner passes its
 `PreToolUse` hook directly to Codex. The hook checks remote Git operations such as fetch
-and push. As in other guarded Codex runs, agents use `--dangerously-bypass-hook-trust`.
-Review the hooks in your environment before dispatch. See `eval-magic docs guard` for limits.
+and push. See `eval-magic docs guard` for limits.
 
 In fresh iterations, `.git/commondir` points to the task's own `.git` directory.
 The agent profile keeps this file read-only. On Linux the sandbox can present a
@@ -172,6 +180,17 @@ the commit recorded as the baseline after setup. The agent can still switch bran
 Linked worktrees, redirected Git directories and symlinks in Git metadata fail these
 checks. The guard expiry also limits the agent's runtime. If a check fails, inspect setup
 and prepare a fresh iteration. Use a workspace path without glob characters.
+
+On each fresh private turn, dispatch compares the configured filesystem rules, checks
+that the named profile is allowed and inspects the actual thread's profile, workspace,
+writable roots, network access and trusted hook. It rechecks Git and the guard marker
+after startup. A disabled or changed hook, a conflicting profile or an unavailable RPC
+stops the task before that prompt. There is no automatic fallback to the CLI.
+The first event of each `codex-events.jsonl` carries the thread, attempt, round and
+`privateGit` verification details. The remaining events use the filtered app-server
+format. Ingest requires a completed, attributable capture for every turn. A timeout
+or failed resume cannot earn a score from an earlier answer. Aggregate excludes a
+grade from a previous dispatch attempt.
 
 The profile and inline hook were tested with Codex CLI 0.177.4 and 0.180.0 on Linux
 and 0.180.0 on macOS. Dispatch uses

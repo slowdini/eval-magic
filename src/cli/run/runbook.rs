@@ -91,7 +91,7 @@ pub(crate) fn build_runbook(ctx: &RunbookContext) -> String {
     }
     if label == "codex" {
         let sandbox = if ctx.codex_git_writes {
-            "`--codex-git-writes` workspace profile"
+            "`--codex-git-writes` app-server workspace profile"
         } else {
             "`--sandbox workspace-write`"
         };

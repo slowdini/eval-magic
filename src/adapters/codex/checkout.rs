@@ -9,8 +9,7 @@ use std::path::Path;
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::cli::run::dispatch::DispatchTask;
-use crate::core::{BASELINE_REF, IsolatedGit, layout};
+use crate::core::{BASELINE_REF, IsolatedGit};
 
 // Codex on Linux can expose an absent read-only path as an empty file.
 // Git treats an empty commondir as a fatal error. Point back to the private
@@ -21,14 +20,20 @@ const PRIVATE_COMMONDIR: &[u8] = b".\n";
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Checkout {
     Preparing,
-    V1 {
-        #[serde(flatten)]
-        private: PrivateDir,
-        baseline: String,
-    },
+    // Both variants pin the same layout. The tag freezes which driver
+    // verifies the checkout and which transcript format ingest must read.
+    AppServer(Frozen),
+    V1(Frozen),
     // Plans written before the self-reference had only the directory ID.
     #[serde(untagged)]
     Legacy(Identity),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Frozen {
+    #[serde(flatten)]
+    private: PrivateDir,
+    baseline: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,44 +123,43 @@ impl PrivateDir {
 
     pub(crate) fn freeze(&self, root: &Path) -> anyhow::Result<Checkout> {
         let git = check_layout(root, &self.directory, Some(&self.commondir))?;
-        Ok(Checkout::V1 {
+        Ok(Checkout::AppServer(Frozen {
             private: self.clone(),
             baseline: check_repository(root, git)?,
-        })
+        }))
     }
 }
 
-pub(super) fn verify(
-    iteration: &Path,
-    task: &DispatchTask,
-    root: &Path,
-    expected: &Checkout,
-) -> anyhow::Result<()> {
-    let group = task.group.as_deref().unwrap_or("g1");
-    let planned = layout::env_dir(iteration, group, &task.condition, task.run_index);
-    ensure!(
-        group
-            .strip_prefix('g')
-            .is_some_and(|n| n.parse::<u32>().is_ok())
-            && root == planned,
-        "unexpected or redirected task root {}",
-        root.display()
-    );
-    match expected {
-        Checkout::Preparing => anyhow::bail!("unfinished private Git preparation"),
-        Checkout::V1 { private, baseline } => {
-            let git = check_layout(root, &private.directory, Some(&private.commondir))?;
-            ensure!(
-                check_repository(root, git)? == *baseline,
-                "task baseline changed"
-            );
-        }
-        Checkout::Legacy(directory) => {
-            let git = check_layout(root, directory, None)?;
-            check_repository(root, git)?;
+impl Frozen {
+    pub(crate) fn verify(&self, root: &Path) -> anyhow::Result<()> {
+        let git = check_layout(root, &self.private.directory, Some(&self.private.commondir))?;
+        ensure!(
+            check_repository(root, git)? == self.baseline,
+            "task baseline changed"
+        );
+        Ok(())
+    }
+}
+
+impl Checkout {
+    pub(crate) fn app_server(&self) -> Option<&Frozen> {
+        match self {
+            Self::AppServer(frozen) => Some(frozen),
+            _ => None,
         }
     }
-    Ok(())
+
+    pub(crate) fn verify(&self, root: &Path) -> anyhow::Result<()> {
+        match self {
+            Self::Preparing => anyhow::bail!("unfinished private Git preparation"),
+            Self::AppServer(frozen) | Self::V1(frozen) => frozen.verify(root),
+            Self::Legacy(directory) => {
+                let git = check_layout(root, directory, None)?;
+                check_repository(root, git)?;
+                Ok(())
+            }
+        }
+    }
 }
 
 fn check_layout(

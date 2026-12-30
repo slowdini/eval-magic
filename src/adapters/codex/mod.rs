@@ -12,6 +12,8 @@ use serde_json::Value;
 
 pub(crate) mod app_capture;
 pub(crate) mod app_server;
+pub(crate) mod checkout;
+pub(crate) mod git_profile;
 pub(crate) mod guard;
 pub(crate) mod observations;
 pub(crate) mod profile;

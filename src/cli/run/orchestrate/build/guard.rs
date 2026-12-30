@@ -38,7 +38,7 @@ pub(super) fn stage(
 
     if opts.codex_git_writes {
         println!(
-            "Codex guard markers staged. Dispatch supplies the hook per invocation. Enforcement is unverified."
+            "Codex guard markers staged. Dispatch checks the app-server profile and session hook before each prompt."
         );
     } else if inline > 0 {
         println!(

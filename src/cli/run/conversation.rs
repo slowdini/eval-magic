@@ -408,28 +408,34 @@ fn run_rounds(
         }),
         None => None,
     };
-    let interaction = task
-        .interaction
+    let launch = codex::Launch {
+        task,
+        settings,
+        deadline,
+        attempt: &attempt.attempt_id,
+    };
+    let interaction = if let Some(policy) = &task.interaction {
+        let responder = responder_runtime
+            .as_ref()
+            .map(|runtime| host_responder(runtime, &task.user_prompt))
+            .transpose()?;
+        Some(Interaction::start(
+            adapter, policy, cell, responder, launch,
+        )?)
+    } else if task
+        .codex_git_dir
         .as_ref()
-        .map(|policy| {
-            let responder = responder_runtime
-                .as_ref()
-                .map(|runtime| host_responder(runtime, &task.user_prompt))
-                .transpose()?;
-            Interaction::start(
-                adapter,
-                policy,
-                cell,
-                responder,
-                codex::Launch {
-                    task,
-                    settings,
-                    deadline,
-                    attempt: &attempt.attempt_id,
-                },
-            )
-        })
-        .transpose()?;
+        .and_then(|checkout| checkout.app_server())
+        .is_some()
+    {
+        // Reuse the turn driver and capture audit without creating a question
+        // policy, enabling Plan mode or changing the scripted follow-ups.
+        Some(Interaction::Codex(Box::new(codex::Host::start(
+            None, cell, launch, false,
+        )?)))
+    } else {
+        None
+    };
 
     let app_reader = matches!(interaction, Some(Interaction::Codex(_)))
         .then(|| adapter.descriptor().app_adapter());

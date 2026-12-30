@@ -187,6 +187,21 @@ fn captured_stderr(task: &DispatchTask, round: &CaptureRound, filename: &str) ->
 }
 
 impl RoundInput<'_> {
+    fn verified_git(&self, root: Option<&str>) -> bool {
+        let (RoundSource::Captured { bytes, .. }, Some(attempt), Some(root)) =
+            (&self.source, self.expected_attempt, root)
+        else {
+            return false;
+        };
+        crate::adapters::codex::git_profile::verified_header(
+            bytes,
+            root,
+            attempt,
+            self.number,
+            self.expected_session,
+        )
+    }
+
     fn read(
         &self,
         adapter: &dyn HarnessAdapter,
@@ -374,11 +389,16 @@ fn assemble<'a>(
             roles: &roles,
             codex_patch_cwd: root.filter(|_| {
                 frozen.is_some_and(|descriptor| {
-                    (task.interaction.is_some() && descriptor.codex_interactive())
+                    ((task.interaction.is_some() || task.private_app_server())
+                        && descriptor.codex_interactive())
                         || codex_patch_uses_task_root(descriptor, round > 1)
                 })
             }),
         };
+        if task.private_app_server() && !input.verified_git(task.eval_root.as_deref()) {
+            complete = false;
+            continue;
+        }
         let (mut observed, summary) =
             input.read(adapter, partial, &effects, captured.map(|(round, _)| round));
         observed.attach_draft(captured);

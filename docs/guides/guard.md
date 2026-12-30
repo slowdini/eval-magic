@@ -326,11 +326,17 @@ For interactive Codex tasks, preparation stages a marker. Dispatch checks the ma
 session hook before each turn, including resumed turns. It uses workspace-write with approvals
 set to never and leaves project hook files in place. `--no-guard` omits this hook.
 
-For ordinary tasks, Codex must load project-local configuration and hook review must permit the hook.
-The generated argument addresses hook review. With `run --codex-git-writes`, the runner
-stages the marker and supplies its hook directly on each agent launch. It leaves any existing
-`.codex/hooks.json` in place. See `eval-magic docs isolation` for a verification procedure.
-Dispatch warns once for a selected guarded
+Fresh `run --codex-git-writes` tasks also use app-server. Dispatch checks the configured
+Git permissions, the active thread profile and the exact enabled, trusted session hook
+before sending each prompt. This leaves existing project hook files alone and grants
+no trust to unrelated hooks. Managed-only policies or disabled hooks can prevent launch.
+Check the turn's `codex-stderr.log` for the reason. A loaded hook alone cannot establish
+that the host allowed a commit or the hook blocked a fetch. Run the separate control
+in `eval-magic docs isolation` before scoring.
+
+Ordinary CLI tasks require project-local configuration and hook review. The generated
+trust bypass applies to those guarded tasks and to previously prepared private CLI
+plans. Dispatch warns once for a selected guarded
 Codex CLI batch because hook loading and enforcement are unverified. An empty denial log
 records no guard denial and is inconclusive about enforcement. An operating-system sandbox
 refusal is separate from a guard denial. A missing transcript item can leave the cause unknown.

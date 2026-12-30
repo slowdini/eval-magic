@@ -80,8 +80,16 @@ fn only_opted_in_codex_agents_get_private_git_on_open_and_resume() {
     let resume = desc["conversation"]["resume_exec_template"]
         .as_str()
         .unwrap();
-    assert!(exec.contains("{codex_git_args}"), "{exec}");
-    assert!(resume.contains("exec {codex_git_args} resume"), "{resume}");
+    assert!(!exec.contains("{codex_git_args}") && !resume.contains("{codex_git_args}"));
+    for phase in ["initial", "resume"] {
+        let launch = &dispatch["capture_capabilities"][phase];
+        assert_eq!(launch["profile"], "codex-app-server");
+        assert_eq!(launch["runner_modes"], serde_json::json!(["act"]));
+    }
+    for task in dispatch["tasks"].as_array().unwrap() {
+        assert!(task["codex_git_dir"]["app_server"]["baseline"].is_string());
+        assert!(task["interaction"].is_null());
+    }
     for role in ["judge_exec_template", "responder_exec_template"] {
         let text = desc["dispatch"][role].as_str().unwrap();
         assert!(
@@ -305,7 +313,7 @@ fn codex_git_pins_the_post_setup_baseline_and_rejects_a_different_commit() {
     let baseline = git(&root, &["rev-parse", BASELINE_REF]);
     assert_ne!(baseline, git(&root, &["rev-parse", "HEAD"]));
     assert_eq!(
-        plan["tasks"][0]["codex_git_dir"]["v1"]["baseline"],
+        plan["tasks"][0]["codex_git_dir"]["app_server"]["baseline"],
         baseline
     );
     assert_eq!(
@@ -355,6 +363,32 @@ fn codex_git_legacy_plans_still_require_an_absent_commondir() {
             .failure()
             .stderr(contains(reason));
     };
+    // Old exec plans pin the CLI profile slot in both commands.
+    let desc = &mut plan["harness_descriptor"];
+    let command = &mut desc["dispatch"]["exec_template"];
+    *command = command
+        .as_str()
+        .unwrap()
+        .replace("--sandbox workspace-write", "{codex_git_args}")
+        .into();
+    let resume = &mut desc["conversation"]["resume_exec_template"];
+    *resume = resume
+        .as_str()
+        .unwrap()
+        .replace("exec resume", "exec {codex_git_args} resume")
+        .into();
+    fs::write(&path, plan.to_string()).unwrap();
+    reject("incomplete --codex-git-writes plan");
+    for task in plan["tasks"].as_array_mut().unwrap() {
+        let frozen = task["codex_git_dir"]["app_server"].take();
+        task["codex_git_dir"] = serde_json::json!({"v1": frozen});
+    }
+    fs::write(&path, plan.to_string()).unwrap();
+    let marker = root.join(".agents/skills/.write-guard.json");
+    let mut policy = read_json(&marker);
+    policy["expiresAt"] = "2000-01-01T00:00:00Z".into();
+    fs::write(&marker, policy.to_string()).unwrap();
+    reject("expired");
     let legacy = |task: &mut serde_json::Value| {
         task["codex_git_dir"] = task["codex_git_dir"]["v1"]["directory"].take();
         assert!(task["codex_git_dir"]["device"].is_u64());
@@ -364,10 +398,6 @@ fn codex_git_legacy_plans_still_require_an_absent_commondir() {
     reject("incomplete --codex-git-writes plan");
     legacy(&mut plan["tasks"][1]);
     fs::write(&path, plan.to_string()).unwrap();
-    let marker = root.join(".agents/skills/.write-guard.json");
-    let mut policy = read_json(&marker);
-    policy["expiresAt"] = "2000-01-01T00:00:00Z".into();
-    fs::write(marker, policy.to_string()).unwrap();
     reject("commondir");
     let common = root.join(".git/commondir");
     fs::remove_file(&common).unwrap();
@@ -482,4 +512,26 @@ fn codex_git_writes_rejects_an_alternate_subject_command() {
         .assert()
         .failure()
         .stderr(contains("incomplete --codex-git-writes plan"));
+}
+
+#[test]
+fn codex_git_failed_pilot_cannot_turn_into_a_grade() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (skill, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let root = prepare(&cwd, &skill);
+    let plan = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let cell = Path::new(plan["tasks"][0]["run_record_path"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    fs::remove_file(root.join(".agents/skills/.write-guard.json")).unwrap();
+    cli(&cwd, &skill, "dispatch")
+        .args(["--task-index", "0"])
+        .assert()
+        .failure()
+        .stderr(contains("guard marker"));
+    cli(&cwd, &skill, "grade")
+        .arg("--finalize")
+        .assert()
+        .success();
+    assert!(!cell.join("grading.json").exists());
 }

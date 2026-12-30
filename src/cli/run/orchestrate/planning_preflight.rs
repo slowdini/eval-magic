@@ -37,10 +37,16 @@ impl PreparedCapture {
         }
         let mut effective: HarnessDescriptor = serde_json::from_value(frozen.clone())?;
         effective.dispatch.env.clone_from(&opts.agent_env);
-        let mut capabilities = CaptureCapabilities::resolve_effective(&info, &effective);
-        if !interactive {
-            capabilities = capabilities.without_interactive();
-        }
+        let capabilities = if opts.codex_git_writes {
+            CaptureCapabilities::private_codex(&effective)
+        } else {
+            let ordinary = CaptureCapabilities::resolve_effective(&info, &effective);
+            if interactive {
+                ordinary
+            } else {
+                ordinary.without_interactive()
+            }
+        };
         let selector_gaps = effective
             .transcript
             .iter()

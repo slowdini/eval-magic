@@ -485,7 +485,8 @@ pub fn build_manifest(
     if tasks.iter().any(|task| task.codex_git_dir.is_some()) {
         header.push(
             "This run uses `--codex-git-writes`. Use `eval-magic dispatch` to verify each private \
-             repository and supply its workspace permissions and guard hook on every turn. \
+             repository and check its permission profile and guard hook through Codex app-server \
+             before each prompt. Test a disposable commit and denial before scoring. \
              See `eval-magic docs isolation`.\n"
                 .into(),
         );

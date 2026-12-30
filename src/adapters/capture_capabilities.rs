@@ -130,6 +130,13 @@ impl SignalCapability {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SubjectLaunch {
+    Ordinary,
+    Interactive,
+    PrivateCodex,
+}
+
 impl CaptureCapabilities {
     pub fn resolve(info: &HarnessInfo) -> Self {
         Self::resolve_effective(info, info.descriptor)
@@ -142,17 +149,29 @@ impl CaptureCapabilities {
             .any(|(layer, _)| *layer == Layer::Embedded)
             .then(|| BUILT_INS.get(info.label))
             .flatten();
-        let phases = |interactive| Self {
-            initial: LaunchCapabilities::resolve(descriptor, baseline, false, interactive),
-            resume: LaunchCapabilities::resolve(descriptor, baseline, true, interactive),
+        let phases = |launch| Self {
+            initial: LaunchCapabilities::resolve(descriptor, baseline, false, launch),
+            resume: LaunchCapabilities::resolve(descriptor, baseline, true, launch),
             interactive: None,
         };
         Self {
             interactive: descriptor
                 .interaction_support()
                 .is_ok()
-                .then(|| Box::new(phases(true))),
-            ..phases(false)
+                .then(|| Box::new(phases(SubjectLaunch::Interactive))),
+            ..phases(SubjectLaunch::Ordinary)
+        }
+    }
+
+    /// Private Git uses the app-server capture in Act mode only.
+    pub(crate) fn private_codex(descriptor: &HarnessDescriptor) -> Self {
+        let phase = |resumed| {
+            LaunchCapabilities::resolve(descriptor, None, resumed, SubjectLaunch::PrivateCodex)
+        };
+        Self {
+            initial: phase(false),
+            resume: phase(true),
+            interactive: None,
         }
     }
 
@@ -183,14 +202,16 @@ impl LaunchCapabilities {
         descriptor: &HarnessDescriptor,
         baseline: Option<&HarnessDescriptor>,
         resumed: bool,
-        interactive: bool,
+        launch: SubjectLaunch,
     ) -> Self {
+        let interactive = matches!(launch, SubjectLaunch::Interactive);
         let (template, delivery) = if descriptor.transcript.is_some() {
             phase_template(descriptor, resumed)
         } else {
             (None, PromptDelivery::Unknown)
         };
-        let codex = interactive && descriptor.codex_interactive();
+        let codex = matches!(launch, SubjectLaunch::PrivateCodex)
+            || (interactive && descriptor.codex_interactive());
         let profile = match (template, baseline) {
             _ if codex => LaunchProfile::CodexAppServer,
             (None, _) => LaunchProfile::Unavailable,
@@ -248,7 +269,7 @@ impl LaunchCapabilities {
             }
         };
         let available = template.is_some();
-        let plan_mode = available && (codex || descriptor.plan_mode.is_some());
+        let plan_mode = available && ((codex && interactive) || descriptor.plan_mode.is_some());
         let runner_modes = if plan_mode {
             vec![SessionMode::Act, SessionMode::Plan]
         } else if available {
