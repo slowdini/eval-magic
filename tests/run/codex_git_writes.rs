@@ -64,6 +64,7 @@ fn only_opted_in_codex_agents_get_private_git_on_open_and_resume() {
         .args(["--codex-git-writes", "--dry-run"])
         .assert()
         .success()
+        .stderr(contains("full-copy budget for 2 task environments"))
         .stdout(contains("--codex-git-writes"));
     assert!(!iteration_dir(&cwd).exists());
     prepare(&cwd, &skill);
@@ -97,6 +98,11 @@ fn only_opted_in_codex_agents_get_private_git_on_open_and_resume() {
         let object = root.join(".git/objects").join(&id[..2]).join(&id[2..]);
         assert_eq!(fs::metadata(object).unwrap().nlink(), 1);
         assert_eq!(git(root, &["remote"]), "");
+        assert_eq!(
+            git(root, &["config", "--local", "maintenance.auto"]),
+            "false"
+        );
+        assert_eq!(git(root, &["config", "--local", "gc.auto"]), "0");
         assert_eq!(fs::read(root.join(".git/commondir")).unwrap(), b".\n");
         assert_eq!(
             git(
@@ -123,6 +129,73 @@ fn only_opted_in_codex_agents_get_private_git_on_open_and_resume() {
                 .exists()
         );
     }
+}
+
+#[test]
+fn private_storage_counts_both_arms_and_repeats_before_copying_and_tears_down_immediately() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (skill, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let run = |dry: bool| {
+        let mut cmd = cli(&cwd, &skill, "run");
+        cmd.args(["--codex-git-writes", "--runs", "2"]);
+        if dry {
+            cmd.arg("--dry-run");
+        }
+        cmd.assert()
+            .success()
+            .stderr(contains("full-copy budget for 4 task environments"))
+            .stderr(contains("inodes"))
+            .stderr(contains("MiB"));
+    };
+    run(true);
+    assert!(!iteration_dir(&cwd).exists());
+    run(false);
+    let plan = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let tasks = plan["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 4);
+    for task in tasks {
+        let root = Path::new(task["eval_root"].as_str().unwrap());
+        assert_eq!(
+            git(root, &["config", "--local", "maintenance.auto"]),
+            "false"
+        );
+        assert_eq!(git(root, &["config", "--local", "gc.auto"]), "0");
+    }
+    cli(&cwd, &skill, "teardown").assert().success();
+    assert!(
+        tasks
+            .iter()
+            .all(|task| !Path::new(task["eval_root"].as_str().unwrap()).exists())
+    );
+}
+
+#[test]
+fn private_storage_preview_counts_per_eval_overrides_and_distinct_codebases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let second = tmp.path().join("second");
+    fs::create_dir(&second).unwrap();
+    fs::write(second.join("large"), vec![0; 1024 * 1024]).unwrap();
+    let mut suite: serde_json::Value = serde_json::from_str(DEFAULT_EVALS).unwrap();
+    suite["evals"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "e2", "prompt": "read", "expected_output": "contents", "runs": 2,
+            "codebase": {"path": second}
+        }));
+    let (skill, cwd) = setup(tmp.path(), &suite.to_string());
+    let result = cli(&cwd, &skill, "run")
+        .args(["--codex-git-writes", "--dry-run", "--runs", "3"])
+        .assert()
+        .success();
+    let warning = String::from_utf8_lossy(&result.get_output().stderr);
+    let (_, budget) = warning
+        .split_once("full-copy budget for 10 task environments is ")
+        .unwrap();
+    // Four copies and four baseline reserves for the second codebase
+    // alone cost 8 MiB, before allocation rounding and the first codebase.
+    assert!(budget.split_once(" MiB").unwrap().0.parse::<u64>().unwrap() > 8);
+    assert!(!iteration_dir(&cwd).exists());
 }
 
 #[test]
@@ -335,9 +408,18 @@ fn codex_git_requires_the_runner_launch_templates_and_guard_arguments() {
 fn codex_git_default_keeps_the_project_hook_and_workspace_sandbox() {
     let tmp = tempfile::tempdir().unwrap();
     let (skill, cwd) = setup(tmp.path(), DEFAULT_EVALS);
-    cli(&cwd, &skill, "run").assert().success();
+    use predicates::prelude::PredicateBooleanExt;
+    cli(&cwd, &skill, "run")
+        .assert()
+        .success()
+        .stderr(contains("full-copy budget").not());
     let plan = read_json(&iteration_dir(&cwd).join("dispatch.json"));
     let task = &plan["tasks"][0];
+    let root = Path::new(task["eval_root"].as_str().unwrap());
+    assert_eq!(
+        git(root, &["config", "--local", "maintenance.auto"]),
+        "false"
+    );
     assert!(plan.get("codex_git_writes").is_none() && task.get("codex_git_dir").is_none());
     assert!(
         plan["harness_descriptor"]["dispatch"]["exec_template"]

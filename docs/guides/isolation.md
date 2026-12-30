@@ -134,8 +134,23 @@ eval-magic run --harness codex --codex-git-writes
 Follow the generated runbook for dispatch and ingest. The choice applies to both arms and
 every agent turn, including resumes. Judges and responders keep their usual permissions.
 The flag requires staging, the write guard and the built-in Codex agent launch templates.
-Each environment gets private Git objects before setup. Budget for a copy of the history
-per environment on filesystems without copy-on-write support.
+Each environment gets private Git objects before setup.
+
+Use `--dry-run` to preview the storage budget for local codebases. For example, two
+arms and `--runs 2` on one eval need four copies. A remote or unreadable source has
+no estimate until checkout. Preparation measures each cached checkout and checks
+the task volume before each copy. The warning assumes full copies even on a
+copy-on-write volume. It counts Git metadata and a working tree for each task,
+plus another working tree's worth of space for the baseline and temporary Git files.
+Each file is rounded up to the destination's allocation unit.
+
+Preparation stops if the remaining budget exceeds available space or the free
+inode count where the filesystem reports it. Move the workspace, free space or
+reduce `--runs`. The budget covers the task copies only. Allow extra room for
+the cache, skills, overlays, setup, agent edits and outputs. If copying fails,
+the runner removes the new task and cache copies from that staging attempt. It
+also removes an iteration directory it just created. Existing iteration directories
+are kept. Once setup begins, use `eval-magic teardown` for cleanup.
 
 Dispatch supplies a Codex profile based on `:workspace`, with network access disabled and
 one additional writable directory, the task's own `.git`. Git configuration, hooks, object

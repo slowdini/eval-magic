@@ -63,7 +63,9 @@ pub(crate) struct RunArgs {
     /// baseline exactly as `run` does, then prints the conditions, sources,
     /// dispatch count and statistical floor. No iteration, task environment or
     /// artifact is created, so a dry run needs no `teardown` and repeating it
-    /// reports the same iteration number. What only a built environment can
+    /// reports the same iteration number. With --codex-git-writes, preview the
+    /// full-copy storage budget for inspectable local sources. Remote sources
+    /// are measured during preparation. What only a built environment can
     /// check does not run: the plugin-shadow preflight, ignore-file detection,
     /// task-environment setup, the codebase checkout, and each eval's
     /// `starting_state`, `setup` and `baseline_check`. `run` spends no model
@@ -200,7 +202,10 @@ pub(crate) struct RunArgs {
     ///
     /// Requires the built-in Codex launch templates, staging and the write guard.
     /// Both arms receive private Git objects, which can cost a copy of the history
-    /// per task. Prepare a fresh iteration for the Linux-compatible Git layout.
+    /// per task. Use --dry-run to estimate local storage. Preparation checks space
+    /// and available inodes for the remaining copies and baseline files before
+    /// each task. Move the workspace or reduce --runs if the budget exceeds capacity.
+    /// Prepare a fresh iteration for the Linux-compatible Git layout.
     /// Dispatch checks the private repository, post-setup baseline and guard before
     /// each launch and resume. It supplies a workspace profile and the runner hook
     /// directly to Codex. Judges and responders keep their usual permissions.
