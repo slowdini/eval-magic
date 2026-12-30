@@ -202,9 +202,25 @@ struct Staged {
     warnings: Vec<String>,
     bootstrap_content: Option<String>,
     guard_policies: std::collections::HashMap<PathBuf, GuardPolicyConfig>,
+    /// Captured at provisioning, before overlays and any suite commands.
+    private_git: std::collections::HashMap<PathBuf, super::codex_git::PrivateDir>,
     /// Matching project skill sources inventoried from each sourced codebase
     /// before exclusion or staging changes its discovery roots.
     codebase_shadow_sources: std::collections::HashMap<PathBuf, Vec<ShadowSource>>,
+}
+
+impl Staged {
+    fn check_private_git(&self, root: &Path) -> Result<(), RunError> {
+        if let Some(private) = self.private_git.get(root) {
+            private.check(root).map_err(|err| {
+                RunError::msg(format!(
+                    "invalid private Git checkout at {}: {err:#}",
+                    root.display()
+                ))
+            })?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone)]
@@ -341,7 +357,6 @@ pub fn command_run(ctx: &RunContext, opts: &RunOptions) -> Result<(), RunError> 
         eprintln!("⚠ {warning}");
     }
     let num_tasks = build::write_dispatch(ctx, opts, &resolved, &staged, capture)?;
-    build::post_build(ctx, opts, &resolved, &staged)?;
     print_next_steps(ctx, opts, &resolved, num_tasks);
     Ok(())
 }

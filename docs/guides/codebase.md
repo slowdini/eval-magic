@@ -637,7 +637,9 @@ its history per environment.
 
 With `run --codex-git-writes`, preparation replaces hard-linked Git objects with private
 files before setup. On filesystems that support copy-on-write these may share storage
-initially. Otherwise each environment can cost a full copy of the history.
+initially. Otherwise each environment can cost a full copy of the history. Setup must
+preserve the private `.git` directory and its `commondir` file. Preparation records
+the baseline commit after applying the suite's setup and starting state.
 See `eval-magic docs isolation` for when to use this option.
 
 Shared objects are content-addressed and immutable — Git never rewrites an object once written —

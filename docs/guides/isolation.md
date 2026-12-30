@@ -144,14 +144,23 @@ store redirects and the runner's baseline refs stay read-only. The runner passes
 and push. As in other guarded Codex runs, agents use `--dangerously-bypass-hook-trust`.
 Review the hooks in your environment before dispatch. See `eval-magic docs guard` for limits.
 
-Before each launch, dispatch checks the prepared directory's identity and ownership,
-the Git paths, the absence of remotes and shared metadata, and the active guard marker.
+In fresh iterations, `.git/commondir` points to the task's own `.git` directory.
+The agent profile keeps this file read-only. On Linux the sandbox can present a
+missing protected path as an empty file, which breaks Git discovery. Dispatch
+preserves older plans. If Git reports
+that it cannot read `.git/commondir`, prepare a fresh iteration with the updated runner.
+
+Before each launch and resume, dispatch checks the prepared directory's identity and
+ownership, the Git paths, the absence of remotes and shared metadata, and the active
+guard marker. For fresh iterations it also checks the original `commondir` file and
+the commit recorded as the baseline after setup. The agent can still switch branches and commit.
 Linked worktrees, redirected Git directories and symlinks in Git metadata fail these
 checks. The guard expiry also limits the agent's runtime. If a check fails, inspect setup
 and prepare a fresh iteration. Use a workspace path without glob characters.
 
-The profile and inline hook were tested with Codex CLI 0.177.4 on macOS. Dispatch uses
-`--strict-config`. Check the turn's `codex-stderr.log` for configuration errors. Other
+The profile and inline hook were tested with Codex CLI 0.177.4 and 0.180.0 on Linux
+and 0.180.0 on macOS. Dispatch uses
+`--strict-config`. Check the turn's `codex-stderr.log` for configuration errors. CLI
 versions, host policies and outer sandboxes can change the result. Before scoring a batch, try a
 disposable task under the same configuration. Check that a local commit lands and that
 `git fetch --dry-run` in the remote-free task produces a denial in `guard-denials.json`

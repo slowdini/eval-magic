@@ -97,6 +97,20 @@ fn only_opted_in_codex_agents_get_private_git_on_open_and_resume() {
         let object = root.join(".git/objects").join(&id[..2]).join(&id[2..]);
         assert_eq!(fs::metadata(object).unwrap().nlink(), 1);
         assert_eq!(git(root, &["remote"]), "");
+        assert_eq!(fs::read(root.join(".git/commondir")).unwrap(), b".\n");
+        assert_eq!(
+            git(
+                root,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"]
+            ),
+            root.join(".git").to_str().unwrap()
+        );
+        let worktrees = git(root, &["worktree", "list", "--porcelain"]);
+        assert_eq!(
+            worktrees.lines().next().unwrap(),
+            format!("worktree {}", root.display())
+        );
+        assert_eq!(worktrees.matches("worktree ").count(), 1);
     }
     assert!(read_str(&dir.join("dispatch-manifest.md")).contains("--codex-git-writes"));
     let book = read_str(&dir.join("RUNBOOK.md"));
@@ -165,9 +179,18 @@ fn dispatch_rechecks_the_owned_git_dir_and_guard_before_launch() {
     git(&root, &["remote", "add", "origin", "file:///unused"]);
     reject("remotes");
     git(&root, &["remote", "remove", "origin"]);
-    fs::write(private.join("commondir"), "../outside").unwrap();
+    let common = private.join("commondir");
+    for bad in ["../outside", "", ".", "./\n", ".\n\n"] {
+        fs::write(&common, bad).unwrap();
+        reject("commondir");
+    }
+    fs::write(&common, ".\n").unwrap();
+    let original = tmp.path().join("original");
+    fs::rename(&common, &original).unwrap();
     reject("commondir");
-    fs::remove_file(private.join("commondir")).unwrap();
+    fs::write(&common, ".\n").unwrap();
+    reject("commondir");
+    fs::rename(&original, &common).unwrap();
     let linked = tmp.path().join("linked");
     git(
         &root,
@@ -194,6 +217,89 @@ fn dispatch_rechecks_the_owned_git_dir_and_guard_before_launch() {
     json["expiresAt"] = "2000-01-01T00:00:00Z".into();
     fs::write(marker, json.to_string()).unwrap();
     reject("expired");
+}
+
+#[test]
+fn codex_git_pins_the_post_setup_baseline_and_rejects_a_different_commit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut suite: serde_json::Value = serde_json::from_str(DEFAULT_EVALS).unwrap();
+    suite["evals"][0]["setup"] = serde_json::json!({
+        "command": fixture(&["--write", "prepared", "--text", "ready"]),
+    });
+    let (skill, cwd) = setup(tmp.path(), &suite.to_string());
+    let root = prepare(&cwd, &skill);
+    let plan = read_json(&iteration_dir(&cwd).join("dispatch.json"));
+    let baseline = git(&root, &["rev-parse", BASELINE_REF]);
+    assert_ne!(baseline, git(&root, &["rev-parse", "HEAD"]));
+    assert_eq!(
+        plan["tasks"][0]["codex_git_dir"]["v1"]["baseline"],
+        baseline
+    );
+    assert_eq!(
+        git(&root, &["show", &format!("{BASELINE_REF}:prepared")]),
+        "ready"
+    );
+    git(&root, &["update-ref", BASELINE_REF, "HEAD"]);
+    cli(&cwd, &skill, "dispatch")
+        .args(["--task-index", "0"])
+        .assert()
+        .failure()
+        .stderr(contains("baseline changed"));
+}
+
+#[test]
+fn codex_git_setup_cannot_redirect_the_runner_or_leave_a_launchable_plan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut suite: serde_json::Value = serde_json::from_str(DEFAULT_EVALS).unwrap();
+    suite["evals"][0]["setup"] = serde_json::json!({
+        "command": fixture(&["--write", ".git/commondir", "--text", "../outside"]),
+    });
+    let (skill, cwd) = setup(tmp.path(), &suite.to_string());
+    cli(&cwd, &skill, "run")
+        .arg("--codex-git-writes")
+        .assert()
+        .failure()
+        .stderr(contains("commondir"));
+    cli(&cwd, &skill, "dispatch")
+        .args(["--task-index", "0"])
+        .assert()
+        .failure()
+        .stderr(contains("incomplete --codex-git-writes plan"));
+    cli(&cwd, &skill, "teardown").assert().success();
+}
+
+#[test]
+fn codex_git_legacy_plans_still_require_an_absent_commondir() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (skill, cwd) = setup(tmp.path(), DEFAULT_EVALS);
+    let root = prepare(&cwd, &skill);
+    let path = iteration_dir(&cwd).join("dispatch.json");
+    let mut plan = read_json(&path);
+    let reject = |reason: &str| {
+        cli(&cwd, &skill, "dispatch")
+            .args(["--task-index", "0"])
+            .assert()
+            .failure()
+            .stderr(contains(reason));
+    };
+    let legacy = |task: &mut serde_json::Value| {
+        task["codex_git_dir"] = task["codex_git_dir"]["v1"]["directory"].take();
+        assert!(task["codex_git_dir"]["device"].is_u64());
+    };
+    legacy(&mut plan["tasks"][0]);
+    fs::write(&path, plan.to_string()).unwrap();
+    reject("incomplete --codex-git-writes plan");
+    legacy(&mut plan["tasks"][1]);
+    fs::write(&path, plan.to_string()).unwrap();
+    let marker = root.join(".agents/skills/.write-guard.json");
+    let mut policy = read_json(&marker);
+    policy["expiresAt"] = "2000-01-01T00:00:00Z".into();
+    fs::write(marker, policy.to_string()).unwrap();
+    reject("commondir");
+    let common = root.join(".git/commondir");
+    fs::remove_file(&common).unwrap();
+    reject("expired");
+    assert!(!common.exists());
 }
 
 #[test]

@@ -219,6 +219,7 @@ pub(super) fn prepare_environments(
     ctx: &RunContext,
     r: &Resolved,
     targets: &[EnvTarget],
+    staged: &super::Staged,
 ) -> Result<EnvPrepOutcome, RunError> {
     remove_stale_record(&r.iteration_dir)?;
 
@@ -285,6 +286,7 @@ pub(super) fn prepare_environments(
                         return Err(RunError::msg(message));
                     }
                     store(&mut entry, slot, record);
+                    staged.check_private_git(&target.root)?;
                 }
                 Step::StartingState(state) => {
                     let copies = starting_state_file_pairs(eval, &ctx.evals_dir)
