@@ -166,11 +166,10 @@ pub(crate) struct RunArgs {
     /// `finalize` reminds you to run `teardown` before editing source (which disarms
     /// the cwd guard and every per-`(group, condition)` Cli env's guard). Requires
     /// staging — with `--no-stage` the guard stays off and the run is unguarded.
-    /// Hook loading and enforcement are unverified for Codex. The generated hook-review
-    /// argument addresses hook review. Project-local configuration must also load
-    /// unless --codex-git-writes supplies the runner hook directly.
-    /// Codex eval-agent dispatches include `--dangerously-bypass-hook-trust`;
-    /// judge dispatches omit it because judges run outside guarded task envs.
+    /// Hook loading and enforcement are unverified for ordinary Codex CLI tasks.
+    /// They require project-local configuration and use `--dangerously-bypass-hook-trust`.
+    /// Interactive Codex and fresh --codex-git-writes tasks check a session hook
+    /// through app-server. Judges and responders omit the trust bypass.
     /// Unguarded, stray writes are only *detected* after the fact by
     /// `detect-stray-writes`, never blocked.
     /// Under Claude Code the `PreToolUse` hook is staged in each env's
@@ -205,10 +204,13 @@ pub(crate) struct RunArgs {
     /// per task. Use --dry-run to estimate local storage. Preparation checks space
     /// and available inodes for the remaining copies and baseline files before
     /// each task. Move the workspace or reduce --runs if the budget exceeds capacity.
-    /// Prepare a fresh iteration for the Linux-compatible Git layout.
-    /// Dispatch checks the private repository, post-setup baseline and guard before
-    /// each launch and resume. It supplies a workspace profile and the runner hook
-    /// directly to Codex. Judges and responders keep their usual permissions.
+    /// Fresh iterations use Codex app-server for non-interactive agents. Before
+    /// each prompt, including resumes, dispatch checks the private checkout,
+    /// post-setup baseline, permission profile and trusted runner hook. A failed
+    /// check stops that task. Project configuration stays inactive and unrelated
+    /// hooks keep their own trust settings. Previously prepared CLI plans, judges
+    /// and responders keep their launch paths. Verify a disposable commit and a
+    /// guard denial on the host before scoring. The default stays off.
     /// See `eval-magic docs isolation` for compatibility and verification.
     #[arg(long, conflicts_with_all = ["no_guard", "no_stage"])]
     pub codex_git_writes: bool,

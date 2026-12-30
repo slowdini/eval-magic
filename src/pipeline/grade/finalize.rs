@@ -15,7 +15,7 @@ use std::fs;
 use serde::Deserialize;
 
 use crate::adapters::{adapter_for, all_tool_vocabulary};
-use crate::core::capture_attempt::CaptureTask;
+use crate::core::capture_attempt::{CaptureAttempt, CaptureTask};
 use crate::core::fs::write_json;
 use crate::core::layout;
 use crate::core::{
@@ -137,6 +137,8 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
         })
         .collect();
 
+    let private_git = ctx.conditions.codex_git_writes
+        && crate::pipeline::record_runs::private_app_server(ctx.iteration_dir)?;
     let mut summary = FinalizeSummary::default();
     // The run's own descriptor decides which role each native tool name plays;
     // the registry-wide union supplies the portable spellings of that role, so
@@ -166,6 +168,22 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                     .exists()
                     .then(|| read_run(&run_record_path))
                     .transpose()?;
+                let private_attempt = if private_git {
+                    let Some(attempt) = CaptureAttempt::read(&slot.dir)?.filter(|attempt| {
+                        run_record
+                            .as_ref()
+                            .is_some_and(|run| attempt.matches_run(run))
+                    }) else {
+                        summary.warnings.push(format!(
+                            "{}/{}: skipped grading without a current private Git run",
+                            ev.id, cond
+                        ));
+                        continue;
+                    };
+                    Some(attempt)
+                } else {
+                    None
+                };
                 let selected = if super::has_planning_check(assertions) {
                     select_observations(&slot.dir, run_record.as_ref())?
                 } else {
@@ -586,6 +604,9 @@ pub fn finalize(ctx: &GradeContext) -> Result<FinalizeSummary, PipelineError> {
                     &grading_path.to_string_lossy(),
                 )?;
                 write_json(&grading_path, &grading)?;
+                if let Some(mut attempt) = private_attempt {
+                    attempt.bind_grading(&grading_path)?;
+                }
             }
         }
     }

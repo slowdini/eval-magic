@@ -26,11 +26,7 @@ impl<'a> ScopedHook<'a> {
         );
         let digest = hook["currentHash"]
             .as_str()
-            .filter(|hash| {
-                hash.strip_prefix("sha256:").is_some_and(|hex| {
-                    hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
-                })
-            })
+            .filter(|hash| super::git_profile::valid_digest(hash))
             .context("invalid Codex session hook digest")?;
         Ok(Self {
             cwd,
@@ -45,6 +41,10 @@ impl<'a> ScopedHook<'a> {
             "PreToolUse":[self.entry],
             "state":{(KEY):{"trusted_hash":self.digest}}
         })
+    }
+
+    pub(super) fn digest(&self) -> &str {
+        &self.digest
     }
 
     pub(super) fn verify_loaded(&self, list: &Value) -> Result<()> {

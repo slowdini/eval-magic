@@ -373,12 +373,14 @@ pub(crate) enum Commands {
     /// generated sandbox and eval guard enabled. Codex uses `--sandbox workspace-write`
     /// by default. For a run prepared with `--codex-git-writes`, dispatch verifies
     /// each task repository and guard before starting or resuming Codex, then
-    /// supplies a workspace profile with private Git access. New plans also pin
-    /// the post-setup baseline. Dispatch preserves older layouts. An expired marker
+    /// supplies a workspace profile with private Git access. Fresh plans use
+    /// app-server to check the profile and loaded hook before every prompt.
+    /// A failed check stops the task. Inspect codex-stderr.log for details.
+    /// Older plans keep their original CLI commands and layouts. An expired marker
     /// requires a fresh run. The earlier of the task timeout and marker expiry
     /// limits each agent turn. See
     /// `eval-magic docs isolation` for diagnosis and limits on creating the inner sandbox.
-    /// For a prepared guarded Codex batch, dispatch warns that hook enforcement is unverified.
+    /// For guarded Codex CLI batches, dispatch warns that hook enforcement is unverified.
     /// See `eval-magic docs guard`.
     Dispatch(DispatchArgs),
     /// Snapshot a workspace baseline.

@@ -39,7 +39,7 @@ use self::rubric::{RubricRollup, RubricTest, RubricUnverifiable};
 use self::unverifiable::UnverifiableRollup;
 use crate::adapters::adapter_for;
 use crate::adapters::skill_shadow::PluginShadowArtifact;
-use crate::core::capture_attempt::CaptureTask;
+use crate::core::capture_attempt::{CaptureAttempt, CaptureTask};
 use crate::core::fs::write_json;
 use crate::core::layout;
 use crate::core::{
@@ -331,6 +331,8 @@ pub fn aggregate(
     // other is the threat to the comparison, not the raw total.
     let mut responder_stops: HashMap<String, Vec<&'static str>> = HashMap::new();
     let mut planning = PlanningRollup::for_iteration(iteration_dir);
+    let private_git =
+        conditions.codex_git_writes && super::record_runs::private_app_server(iteration_dir)?;
 
     for eval_dir in &eval_dirs {
         let eval_id = eval_dir.strip_prefix("eval-").unwrap_or(eval_dir);
@@ -344,6 +346,15 @@ pub fn aggregate(
                     ));
                 }
                 let grading_path = slot.dir.join("grading.json");
+                if private_git
+                    && !CaptureAttempt::read(&slot.dir)?.is_some_and(|attempt| {
+                        attempt.task == identity && attempt.matches_grading(&grading_path)
+                    })
+                {
+                    missing_gradings += 1;
+                    warnings.push(format!("{eval_dir}/{cond}: missing or stale private Git grading. Re-ingest and finalize a completed dispatch."));
+                    continue;
+                }
                 let grading: Option<GradingResult> = grading_path
                     .exists()
                     .then(|| -> Result<_, PipelineError> {

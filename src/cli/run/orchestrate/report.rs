@@ -258,7 +258,9 @@ pub(super) fn print_run_plan(ctx: &RunContext, opts: &RunOptions, r: &Resolved) 
         );
     }
     if opts.codex_git_writes {
-        println!("  --codex-git-writes: private Git objects and an inline guard for both arms");
+        println!(
+            "  --codex-git-writes: private Git objects and app-server hook checks for both arms"
+        );
     } else if opts.guard_armed() && ctx.harness.name() == "codex" {
         let state = if opts.dry_run {
             "would stage"

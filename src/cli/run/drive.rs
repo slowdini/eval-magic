@@ -243,7 +243,15 @@ pub fn command_dispatch(
     if envelope.codex_git_writes || envelope.tasks.iter().any(|t| t.codex_git_dir.is_some()) {
         super::codex_git::check_plan(&envelope)?;
     }
-    if envelope.guard
+    if envelope.tasks.iter().any(|t| {
+        t.codex_git_dir
+            .as_ref()
+            .is_some_and(|c| c.app_server().is_some())
+    }) {
+        eprintln!(
+            "⚠ Codex app-server checks the private Git profile and runner hook before each prompt. Verify a disposable commit and guard denial on this host before scoring. See `eval-magic docs isolation`."
+        );
+    } else if envelope.guard
         && adapter.descriptor().label == "codex"
         && selected
             .iter()

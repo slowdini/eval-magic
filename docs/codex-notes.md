@@ -36,6 +36,7 @@ positions. Each turn contributes its final cumulative usage snapshot.
 ## Interactive subjects
 
 An eval's frozen interaction policy selects the app-server client for both arms. The
+private Git pilot below uses the same driver without an interaction policy. The
 ordinary descriptor still runs other tasks and responders. The client records a decision
 before steering and confirms the expected turn and the exact input echo. The reader
 checks both records and orders a reply at the echo. On a missed delivery the worker
@@ -55,16 +56,17 @@ a live model asks a question or waits long enough.
   judge's working directory never is, and without the flag `codex exec` exits with "Not inside a
   trusted directory and --skip-git-repo-check was not specified". A task environment is always a
   Git repository, so the flag changes nothing for an agent.
-- The default agent uses `--sandbox workspace-write`. With `run --codex-git-writes`,
-  `src/cli/run/codex_git.rs` freezes a permission argument slot for agents in the dispatch
+- The default agent uses `--sandbox workspace-write`. For historical private plans,
+  `src/cli/run/codex_git.rs` recognizes a permission argument slot in the frozen
   descriptor. Dispatch fills it after validating the repository and marker on each turn.
   The profile extends `:workspace`. Resume takes the options before the `resume` subcommand.
   Linux can expose a missing protected path as an empty file, which breaks Git discovery
   for `.git/commondir`. Fresh private checkouts exclusively create this file with the two
   bytes `.\n` before setup and keep it read-only in the agent profile. In `dispatch.json`,
   `codex_git_dir` starts as `"preparing"` so teardown can find incomplete tasks. Once all
-  setup succeeds, `v1` records both original identities and the final baseline commit ID.
-  Older plans carry only the directory identity and still require an absent `commondir`.
+  setup succeeds, `app_server` records both original identities and the final baseline
+  commit ID. The `v1` tag keeps the same layout with CLI dispatch. Older plans carry
+  only the directory identity and still require an absent `commondir`.
 - `--json` streams events to stdout — captured as `outputs/codex-events.jsonl`; stderr goes to
   `codex-stderr.log` so progress/status text (e.g. stdin notices) stays out of the JSONL.
 - `--json` is the sole completion source; the configured transcript reader extracts the final
@@ -103,8 +105,20 @@ On Codex 0.177.4 the driver supplies a single inline `PreToolUse` hook from the 
 descriptor and runner paths. Before start or resume, `hooks/list` for the workspace must show
 the exact enabled session handler. The driver sets `trusted_hash` for that key in the thread
 configuration, then checks the loaded thread for the same definition, digest and trusted status.
-A missing, conflicting, disabled or changed handler stops the round. This path grants no
-extra Git writes and leaves operator hook trust settings alone.
+A missing, conflicting, disabled or changed handler stops the round. Interactive tasks
+grant no extra Git writes. Both paths leave operator hook trust settings alone.
+
+Fresh `--codex-git-writes` tasks select the driver through `codex_git_dir.app_server`
+without enabling questions or Plan mode. Both phases use the app-server reader.
+The CLI templates still describe the stock launch contract and the commands for
+judges and responders. The private agent supplies `permissions` in place of `sandbox`.
+Check the declared filesystem with `config/read` and availability with
+`permissionProfile/list`. The sandbox summary can hide a nested read-only rule even
+when the named profile and writable Git root match. Verify both the thread and the
+loaded handler before rechecking the checkout and marker. The synthetic opening event
+carries the profile and hook digest. Ingest requires every round of the current
+attempt. Finalization binds the resulting grade to that attempt and aggregation
+checks the receipt. Host capability still needs a separate disposable control.
 
 Resume uses `excludeTurns`. Codex 0.177.4
 can still emit the previous turn's usage at resume. Only the current turn's counters enter the
@@ -283,13 +297,13 @@ when Codex changes its stderr logging shape.
 
 By default a guarded run merges a
 `PreToolUse` hook into `.codex/hooks.json` (matcher:
-`^Bash$|^apply_patch$|^Edit$|^Write$`, with a 30s timeout and status message). Dispatches must pass
+`^Bash$|^apply_patch$|^Edit$|^Write$`, with a 30s timeout and status message). Guarded CLI agents pass
 `--dangerously-bypass-hook-trust` for hook review. The generated eval-agent recipes add it
 when the guard is staged during preparation. This mode depends on project-local configuration.
 With `--codex-git-writes`, preparation writes only the marker and log. Dispatch builds a
 per-invocation hook from the embedded descriptor and runner paths. Installing both hooks
 would duplicate denial records in trusted projects.
-Runtime hook loading and enforcement are unverified. Judge recipes never add the flag: judges
+CLI hook loading and enforcement are unverified. Judge recipes omit the flag because judges
 run in their own scratch directories outside the guarded task envs.
 
 Codex exposes the raw patch body as `tool_input.command` (the contract landed in

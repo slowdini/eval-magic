@@ -45,6 +45,9 @@ pub(crate) struct CaptureAttempt {
     pub rounds: Vec<CaptureRound>,
     #[serde(skip_serializing_if = "Option::is_none")]
     completion: Option<Fingerprint>,
+    /// A private Git grade is valid only for the dispatch that produced it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grading: Option<Fingerprint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     plan: Option<Fingerprint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,6 +68,7 @@ impl CaptureAttempt {
             events_filename,
             rounds: Vec::new(),
             completion: None,
+            grading: None,
             plan: None,
             draft: None,
         };
@@ -169,6 +173,25 @@ impl CaptureAttempt {
 
     pub(crate) fn matches_completion(&self, path: &Path) -> bool {
         self.completion.as_ref().is_some_and(|receipt| {
+            read_file(&self.cell, path)
+                .ok()
+                .flatten()
+                .is_some_and(|(_, current)| &current == receipt)
+        })
+    }
+
+    pub(crate) fn bind_grading(&mut self, path: &Path) -> io::Result<()> {
+        self.grading = Some(
+            read_file(&self.cell, path)?
+                .ok_or_else(|| io::Error::other("grading disappeared before it could be bound"))?
+                .1,
+        );
+        self.ensure_current()?;
+        self.save()
+    }
+
+    pub(crate) fn matches_grading(&self, path: &Path) -> bool {
+        self.grading.as_ref().is_some_and(|receipt| {
             read_file(&self.cell, path)
                 .ok()
                 .flatten()
@@ -322,6 +345,44 @@ fn read_file(root: &Path, path: &Path) -> io::Result<Option<(Vec<u8>, Fingerprin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_git_grading_must_match_the_current_attempt_and_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grading.json");
+        let start = |id: &str| {
+            CaptureAttempt::start(
+                dir.path(),
+                CaptureTask::new("eval", "arm", None),
+                id.into(),
+                "events.jsonl".into(),
+            )
+            .unwrap()
+        };
+        let mut first = start("first");
+        fs::write(&path, "{}").unwrap();
+        assert!(!first.matches_grading(&path));
+        first.bind_grading(&path).unwrap();
+        assert!(
+            CaptureAttempt::read(dir.path())
+                .unwrap()
+                .unwrap()
+                .matches_grading(&path)
+        );
+        fs::write(&path, "changed").unwrap();
+        assert!(!first.matches_grading(&path));
+        first.bind_grading(&path).unwrap();
+        let retry = start("retry");
+        assert!(!retry.matches_grading(&path));
+        assert!(first.bind_grading(&path).is_err());
+        assert_eq!(
+            CaptureAttempt::read(dir.path())
+                .unwrap()
+                .unwrap()
+                .attempt_id,
+            "retry"
+        );
+    }
 
     #[test]
     fn prior_stderr_marker_cannot_be_attributed_to_a_retry() {

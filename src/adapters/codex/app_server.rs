@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
-use super::guard;
+use super::{checkout::Frozen, git_profile, guard};
 use crate::core::{GuardPolicyConfig, capture_attempt::CaptureAttempt};
 
 mod blocking;
@@ -34,6 +34,8 @@ pub(crate) struct RoundConfig {
     pub prompt: String,
     pub deadline_ms: Option<i64>,
     pub guard_policy: Option<GuardPolicyConfig>,
+    #[serde(default)]
+    pub private_git: Option<Frozen>,
     #[serde(default)]
     pub interaction: Option<super::questions::Session>,
     #[serde(default)]
@@ -68,6 +70,19 @@ impl RoundConfig {
         if self.disable_plugins {
             command.args(["--disable", "plugins"]);
         }
+        if self.private_git.is_some() {
+            ensure!(
+                self.guard_policy.is_some()
+                    && self.interaction.is_none()
+                    && !self.plan
+                    && !self.reset_to_default,
+                "private Git requires a guarded, non-interactive Codex launch"
+            );
+            command.arg("--strict-config");
+            for setting in git_profile::settings(&self.cwd)? {
+                command.arg("-c").arg(setting);
+            }
+        }
         if self.guard_policy.is_some() {
             command.args(["-c", &guard::hook_setting(&self.guard_entry()?)?]);
         }
@@ -92,9 +107,16 @@ impl RoundConfig {
         let mut params = json!({
             "cwd":cwd,
             "approvalPolicy":"never",
-            "sandbox":"workspace-write",
             "config":{"projects":{(cwd):{"trust_level":"untrusted"}}}
         });
+        if self.private_git.is_some() {
+            let profiles = client.rpc("permissionProfile/list", json!({"cwd":cwd}))?;
+            let config = client.rpc("config/read", json!({"cwd":cwd}))?;
+            git_profile::verify_config(&workspace, &profiles, &config)?;
+            params["permissions"] = git_profile::NAME.into();
+        } else {
+            params["sandbox"] = "workspace-write".into();
+        }
         if let Some(model) = &self.model {
             params["model"] = json!(model);
         }
@@ -131,24 +153,29 @@ impl RoundConfig {
                 "unexpected Codex workspace"
             );
         }
-        let sandbox = &result["sandbox"];
-        ensure!(
-            result["approvalPolicy"] == "never"
-                && sandbox["type"] == "workspaceWrite"
-                && sandbox.get("networkAccess").is_none_or(|v| v == false)
-                && sandbox
-                    .get("writableRoots")
-                    .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty)),
-            "unexpected Codex sandbox or approval policy"
-        );
+        if self.private_git.is_some() {
+            git_profile::verify_thread(&workspace, &result)?;
+        } else {
+            let sandbox = &result["sandbox"];
+            ensure!(
+                result["approvalPolicy"] == "never"
+                    && sandbox["type"] == "workspaceWrite"
+                    && sandbox.get("networkAccess").is_none_or(|v| v == false)
+                    && sandbox
+                        .get("writableRoots")
+                        .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty)),
+                "unexpected Codex sandbox or approval policy"
+            );
+        }
+        let mut info = json!({"id":thread,"cwd":self.cwd,"model":model});
         if let Some(hook) = scoped_hook {
             let loaded = client.rpc("hooks/list", json!({"threadId":thread}))?;
             hook.verify_loaded(&loaded)?;
+            if self.private_git.is_some() {
+                info["privateGit"] = json!({"profile":git_profile::NAME, "hookHash":hook.digest()});
+            }
         }
-        Ok((
-            json!({"id":thread,"cwd":self.cwd,"model":model}),
-            result["reasoningEffort"].clone(),
-        ))
+        Ok((info, result["reasoningEffort"].clone()))
     }
 }
 
@@ -220,6 +247,11 @@ fn execute(
     client.send(json!({"method":"initialized","params":{}}))?;
     let (thread_info, effort) = config.thread(&mut client)?;
     let thread = events::id(&thread_info["id"])?;
+    if let Some(checkout) = &config.private_git {
+        checkout
+            .verify(&config.cwd)
+            .context("private Git checkout changed during Codex startup")?;
+    }
     if let Some(policy) = &config.guard_policy {
         // Startup may have run operator hooks. Recheck the marker before any prompt.
         client.cap_deadline(guard::turn_deadline(&config.cwd, policy, None)?);

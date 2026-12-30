@@ -16,6 +16,7 @@ use crate::adapters::{
     codex::{
         app_capture,
         app_server::RoundConfig,
+        checkout::Frozen,
         questions::{Record, Session},
     },
     interaction::DecisionReason,
@@ -27,7 +28,8 @@ use crate::core::{
 use crate::sandbox::now_ms;
 
 pub(super) struct Host {
-    session: RefCell<Session>,
+    session: RefCell<Option<Session>>,
+    private_git: Option<Frozen>,
     cell: PathBuf,
     attempt: String,
     cwd: PathBuf,
@@ -42,15 +44,21 @@ pub(super) struct Host {
 
 impl Host {
     pub(super) fn start(
-        session: Session,
+        session: Option<Session>,
         cell: &Path,
         launch: Launch<'_>,
         disable_plugins: bool,
     ) -> Result<Self> {
         let task = launch.task;
+        let private_git = task
+            .codex_git_dir
+            .as_ref()
+            .and_then(|checkout| checkout.app_server())
+            .cloned();
         ensure!(
-            task.codex_git_dir.is_none(),
-            "interactive Codex does not support --codex-git-writes"
+            (session.is_some() && task.codex_git_dir.is_none())
+                || (session.is_none() && private_git.is_some() && launch.settings.guard),
+            "invalid Codex app-server launch"
         );
         let cwd = std::path::absolute(
             task.eval_root
@@ -60,6 +68,7 @@ impl Host {
         let path = &task.dispatch_prompt_path;
         Ok(Self {
             session: RefCell::new(session),
+            private_git,
             cell: std::path::absolute(cell)?,
             attempt: launch.attempt.into(),
             cwd,
@@ -75,7 +84,7 @@ impl Host {
 
     pub(super) fn prepare(&self, turn: Turn<'_>) -> Result<String> {
         let mut session = self.session.borrow().clone();
-        if let Some(responder) = session.responder.as_mut() {
+        if let Some(responder) = session.as_mut().and_then(|s| s.responder.as_mut()) {
             responder.prior_replies = turn.said.to_vec();
         }
         let deadline_ms = self.deadline.map(|end| {
@@ -104,7 +113,8 @@ impl Host {
             },
             deadline_ms,
             guard_policy: self.guard.clone(),
-            interaction: Some(session),
+            interaction: session,
+            private_git: self.private_git.clone(),
             disable_plugins: self.disable_plugins,
         };
         let file = NamedTempFile::new()?;
@@ -125,6 +135,13 @@ impl Host {
         requests.waited = audit.waited;
         requests.overlap = audit.overlap;
         let mut session = self.session.borrow_mut();
+        let Some(session) = session.as_mut() else {
+            ensure!(
+                audit.records.is_empty() && audit.review.is_none(),
+                "unexpected interaction in private Git turn"
+            );
+            return Ok(requests);
+        };
         session.prior.extend(audit.records);
         if let Some(review) = audit.review {
             ensure!(
