@@ -59,6 +59,12 @@ a live model asks a question or waits long enough.
   `src/cli/run/codex_git.rs` freezes a permission argument slot for agents in the dispatch
   descriptor. Dispatch fills it after validating the repository and marker on each turn.
   The profile extends `:workspace`. Resume takes the options before the `resume` subcommand.
+  Linux can expose a missing protected path as an empty file, which breaks Git discovery
+  for `.git/commondir`. Fresh private checkouts exclusively create this file with the two
+  bytes `.\n` before setup and keep it read-only in the agent profile. In `dispatch.json`,
+  `codex_git_dir` starts as `"preparing"` so teardown can find incomplete tasks. Once all
+  setup succeeds, `v1` records both original identities and the final baseline commit ID.
+  Older plans carry only the directory identity and still require an absent `commondir`.
 - `--json` streams events to stdout — captured as `outputs/codex-events.jsonl`; stderr goes to
   `codex-stderr.log` so progress/status text (e.g. stdin notices) stays out of the JSONL.
 - `--json` is the sole completion source; the configured transcript reader extracts the final

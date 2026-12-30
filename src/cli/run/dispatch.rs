@@ -71,9 +71,9 @@ pub struct DispatchTask {
     /// recipe's `<eval-root>` placeholder resolves to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eval_root: Option<String>,
-    /// Device and inode of the runner-provisioned Git directory, before setup.
+    /// Private Git layout provisioned before setup and pinned after preparation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) codex_git_dir: Option<super::codex_git::Identity>,
+    pub(crate) codex_git_dir: Option<super::codex_git::Checkout>,
     /// The codebase this task's environment was built from. Carried here so the
     /// run record written at ingest names the tree the agent actually worked in.
     #[serde(default, skip_serializing_if = "Option::is_none")]

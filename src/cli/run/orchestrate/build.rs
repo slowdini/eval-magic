@@ -305,7 +305,7 @@ pub(super) fn write_dispatch(
                         .cloned()
                         .expect("every staged task environment has a guard policy");
                     if opts.codex_git_writes {
-                        task.codex_git_dir = Some(codex_git::identity(&env_root)?);
+                        task.codex_git_dir = Some(codex_git::Checkout::Preparing);
                     }
                     tasks.push(task);
                 }
@@ -459,6 +459,27 @@ pub(super) fn write_dispatch(
     });
     fs::write(r.iteration_dir.join("RUNBOOK.md"), runbook)?;
 
+    // Leave the plan available for teardown on failure, but don't authorize
+    // private launches until every setup and baseline snapshot has finished.
+    post_build(ctx, opts, r, staged)?;
+    if opts.codex_git_writes {
+        for task in &mut tasks {
+            let root = Path::new(task.eval_root.as_deref().expect("staged task root"));
+            let private = staged
+                .private_git
+                .get(root)
+                .expect("provisioned private Git");
+            task.codex_git_dir = Some(private.freeze(root).map_err(|err| {
+                RunError::msg(format!(
+                    "invalid private Git checkout at {}: {err:#}",
+                    root.display()
+                ))
+            })?);
+        }
+        dispatch_json["tasks"] = json!(tasks);
+        crate::core::fs::write_json_atomic(&dispatch_json_path, &dispatch_json)?;
+    }
+
     Ok(tasks.len())
 }
 
@@ -466,7 +487,7 @@ pub(super) fn write_dispatch(
 /// declares one; `--no-guard` opts out), initialize each private task Git
 /// repository, run the environment preparation commands the suite declared, and
 /// run the harness's shadow preflight.
-pub(super) fn post_build(
+fn post_build(
     ctx: &RunContext,
     opts: &RunOptions,
     r: &Resolved,
@@ -518,9 +539,12 @@ pub(super) fn post_build(
     // from. The preparation phase below may move it once per environment, to a
     // snapshot of what a declared command left behind; nothing after that writes
     // into an environment, so the ref stays exact.
+    for target in &targets {
+        staged.check_private_git(&target.root)?;
+    }
     super::git::initialize_task_repositories(ctx, r)?;
 
-    let prep = super::env_prep::prepare_environments(ctx, r, &targets)?;
+    let prep = super::env_prep::prepare_environments(ctx, r, &targets, staged)?;
     for warning in &prep.warnings {
         eprintln!("⚠ {warning}");
     }

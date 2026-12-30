@@ -179,6 +179,7 @@ pub(super) fn stage_conditions(
     // environment sharing a codebase is provisioned from one materialization.
     let mut materialized: HashMap<String, PathBuf> = HashMap::new();
     let mut guard_policies = HashMap::new();
+    let mut private_git = HashMap::new();
     let mut codebase_shadow_sources = HashMap::new();
     let evaluated_names = r
         .skill
@@ -222,7 +223,10 @@ pub(super) fn stage_conditions(
         crate::source::provision_env(&codebase.source, &source_tree, &target.root)
             .map_err(|error| RunError::msg(error.to_string()))?;
         if opts.codex_git_writes {
-            super::super::codex_git::privatize_objects(&target.root)?;
+            private_git.insert(
+                target.root.clone(),
+                super::super::codex_git::prepare(&target.root)?,
+            );
         }
         // The guard's denial message and the dispatch prompt both send the agent
         // here for temporary files, so it has to exist whether or not the run is
@@ -316,6 +320,7 @@ pub(super) fn stage_conditions(
         warnings,
         bootstrap_content,
         guard_policies,
+        private_git,
         codebase_shadow_sources,
     })
 }

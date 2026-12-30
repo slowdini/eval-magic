@@ -2,6 +2,7 @@
 //! setup and on every turn, including native resumes.
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -11,29 +12,69 @@ use serde::{Deserialize, Serialize};
 use crate::cli::run::dispatch::DispatchTask;
 use crate::core::{BASELINE_REF, IsolatedGit, layout};
 
+// Codex on Linux can expose an absent read-only path as an empty file.
+// Git treats an empty commondir as a fatal error. Point back to the private
+// directory itself so discovery works without making this path writable.
+const PRIVATE_COMMONDIR: &[u8] = b".\n";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Checkout {
+    Preparing,
+    V1 {
+        #[serde(flatten)]
+        private: PrivateDir,
+        baseline: String,
+    },
+    // Plans written before the self-reference had only the directory ID.
+    #[serde(untagged)]
+    Legacy(Identity),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PrivateDir {
+    directory: Identity,
+    commondir: Identity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Identity {
     device: u64,
     inode: u64,
 }
 
-pub(crate) fn identity(root: &Path) -> std::io::Result<Identity> {
+impl From<&fs::Metadata> for Identity {
+    fn from(meta: &fs::Metadata) -> Self {
+        Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+        }
+    }
+}
+
+fn identity(root: &Path) -> std::io::Result<Identity> {
     let meta = fs::symlink_metadata(root.join(".git"))?;
     if !meta.is_dir() {
         return Err(std::io::Error::other("expected a private .git directory"));
     }
-    Ok(Identity {
-        device: meta.dev(),
-        inode: meta.ino(),
-    })
+    Ok(Identity::from(&meta))
 }
 
 /// A local clone hard-links objects to the cache, sometimes all the way
 /// back to the operator's source. Copy to a fresh path to allow filesystem
 /// cloning where available. Never open a shared inode for writing.
-pub(crate) fn privatize_objects(root: &Path) -> std::io::Result<()> {
-    identity(root)?;
+pub(crate) fn prepare(root: &Path) -> std::io::Result<PrivateDir> {
+    let directory = identity(root)?;
     let dir = root.join(".git");
+    let mut file = fs::File::create_new(dir.join("commondir")).map_err(|err| {
+        std::io::Error::new(
+            err.kind(),
+            format!("could not create private .git/commondir: {err}"),
+        )
+    })?;
+    file.write_all(PRIVATE_COMMONDIR)?;
+    let commondir = Identity::from(&file.metadata()?);
     let scratch = tempfile::tempdir_in(&dir)?;
     let copy = scratch.path().join("object");
     visit(&dir.join("objects"), &|path, meta| {
@@ -42,6 +83,10 @@ pub(crate) fn privatize_objects(root: &Path) -> std::io::Result<()> {
             fs::rename(&copy, path)?;
         }
         Ok(())
+    })?;
+    Ok(PrivateDir {
+        directory,
+        commondir,
     })
 }
 
@@ -65,11 +110,26 @@ fn visit(
     Ok(())
 }
 
+impl PrivateDir {
+    /// Check again before the runner uses Git after a suite command.
+    pub(crate) fn check(&self, root: &Path) -> anyhow::Result<()> {
+        check_layout(root, &self.directory, Some(&self.commondir)).map(|_| ())
+    }
+
+    pub(crate) fn freeze(&self, root: &Path) -> anyhow::Result<Checkout> {
+        let git = check_layout(root, &self.directory, Some(&self.commondir))?;
+        Ok(Checkout::V1 {
+            private: self.clone(),
+            baseline: check_repository(root, git)?,
+        })
+    }
+}
+
 pub(super) fn verify(
     iteration: &Path,
     task: &DispatchTask,
     root: &Path,
-    expected: &Identity,
+    expected: &Checkout,
 ) -> anyhow::Result<()> {
     let group = task.group.as_deref().unwrap_or("g1");
     let planned = layout::env_dir(iteration, group, &task.condition, task.run_index);
@@ -77,9 +137,34 @@ pub(super) fn verify(
         group
             .strip_prefix('g')
             .is_some_and(|n| n.parse::<u32>().is_ok())
-            && root == planned
-            && root.is_absolute()
-            && root.canonicalize()? == root,
+            && root == planned,
+        "unexpected or redirected task root {}",
+        root.display()
+    );
+    match expected {
+        Checkout::Preparing => anyhow::bail!("unfinished private Git preparation"),
+        Checkout::V1 { private, baseline } => {
+            let git = check_layout(root, &private.directory, Some(&private.commondir))?;
+            ensure!(
+                check_repository(root, git)? == *baseline,
+                "task baseline changed"
+            );
+        }
+        Checkout::Legacy(directory) => {
+            let git = check_layout(root, directory, None)?;
+            check_repository(root, git)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_layout(
+    root: &Path,
+    expected: &Identity,
+    commondir: Option<&Identity>,
+) -> anyhow::Result<IsolatedGit> {
+    ensure!(
+        root.is_absolute() && root.canonicalize()? == root,
         "unexpected or redirected task root {}",
         root.display()
     );
@@ -100,8 +185,23 @@ pub(super) fn verify(
         }
         Ok(())
     })?;
+    let path = dir.join("commondir");
+    if let Some(id) = commondir {
+        let meta = path.symlink_metadata().context("missing .git/commondir")?;
+        ensure!(
+            meta.is_file()
+                && Identity::from(&meta) == *id
+                && meta.len() == PRIVATE_COMMONDIR.len() as u64
+                && fs::read(&path)? == PRIVATE_COMMONDIR,
+            "changed or redirected .git/commondir"
+        );
+    } else {
+        ensure!(
+            !path.try_exists()?,
+            "unexpected .git/commondir in legacy checkout"
+        );
+    }
     for path in [
-        "commondir",
         "worktrees",
         "objects/info/alternates",
         "objects/info/http-alternates",
@@ -111,48 +211,114 @@ pub(super) fn verify(
             "shared or redirected Git metadata at .git/{path}"
         );
     }
-    let query = |args: &[&str]| -> anyhow::Result<String> {
-        let result = git.run(root, args, &[]);
-        ensure!(
-            result.status == Some(0),
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&result.stderr)
-        );
-        Ok(String::from_utf8(result.stdout)?
-            .trim_end_matches('\n')
-            .to_owned())
-    };
-    let reported = query(&[
-        "rev-parse",
-        "--show-toplevel",
-        "--absolute-git-dir",
-        "--git-common-dir",
-    ])?;
+    // Only let Git discover the worktree after validating its metadata.
+    let reported = query(
+        &git,
+        root,
+        &[
+            "rev-parse",
+            "--show-toplevel",
+            "--absolute-git-dir",
+            "--git-common-dir",
+        ],
+    )?;
     let paths: Vec<_> = reported.lines().map(Path::new).collect();
     ensure!(
         matches!(paths.as_slice(), [top, git_dir, common] if *top == root && *git_dir == dir && root.join(common) == dir),
         "Git top level, directory or common directory differs from the prepared repository"
     );
-    ensure!(query(&["remote"])?.is_empty(), "repository has remotes");
-    let hooks = dir.join("eval-magic-disabled-hooks");
+    Ok(git)
+}
+
+fn query(git: &IsolatedGit, root: &Path, args: &[&str]) -> anyhow::Result<String> {
+    let result = git.run(root, args, &[]);
     ensure!(
-        Path::new(&query(&["config", "--local", "--get", "core.hooksPath"])?) == hooks
+        result.status == Some(0),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    Ok(String::from_utf8(result.stdout)?
+        .trim_end_matches('\n')
+        .to_owned())
+}
+
+fn check_repository(root: &Path, git: IsolatedGit) -> anyhow::Result<String> {
+    ensure!(
+        query(&git, root, &["remote"])?.is_empty(),
+        "repository has remotes"
+    );
+    let hooks = root.join(".git/eval-magic-disabled-hooks");
+    ensure!(
+        Path::new(&query(
+            &git,
+            root,
+            &["config", "--local", "--get", "core.hooksPath"]
+        )?) == hooks
             && fs::read_dir(hooks)?.next().is_none(),
         "expected the runner's empty hooks directory"
     );
-    query(&[
-        "rev-parse",
-        "--verify",
-        &format!("{BASELINE_REF}^{{commit}}"),
-    ])
-    .context("missing task baseline")?;
-    Ok(())
+    query(
+        &git,
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("{BASELINE_REF}^{{commit}}"),
+        ],
+    )
+    .context("missing task baseline")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_git_never_adopts_or_overwrites_a_preexisting_commondir() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join(".git/objects")).unwrap();
+        let common = tmp.path().join(".git/commondir");
+        for contents in [".\n", "../outside", ""] {
+            fs::write(&common, contents).unwrap();
+            let err = prepare(tmp.path()).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read_to_string(&common).unwrap(), contents);
+        }
+    }
+
+    #[test]
+    fn codex_git_rejects_a_linked_commondir_even_with_the_original_contents() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join(".git/objects")).unwrap();
+        let private = prepare(&root).unwrap();
+        let common = root.join(".git/commondir");
+        let other = root.join("outside");
+        fs::hard_link(&common, &other).unwrap();
+        assert!(
+            private
+                .check(&root)
+                .unwrap_err()
+                .to_string()
+                .contains("shared or foreign")
+        );
+        fs::remove_file(&common).unwrap();
+        if let Err(err) = std::os::unix::fs::symlink(&other, &common) {
+            crate::core::runtime::report_skip(
+                "codex_git_rejects_a_linked_commondir_even_with_the_original_contents",
+                &err.to_string(),
+            );
+            return;
+        }
+        assert!(
+            private
+                .check(&root)
+                .unwrap_err()
+                .to_string()
+                .contains("unexpected link")
+        );
+    }
 
     #[test]
     fn codex_git_rejects_a_redirected_git_directory_before_copying() {
@@ -166,7 +332,7 @@ mod tests {
             );
             return;
         }
-        assert!(privatize_objects(tmp.path()).is_err());
+        assert!(prepare(tmp.path()).is_err());
     }
 
     #[test]
@@ -182,7 +348,7 @@ mod tests {
             return;
         }
         assert!(
-            privatize_objects(tmp.path())
+            prepare(tmp.path())
                 .unwrap_err()
                 .to_string()
                 .contains("unexpected link")

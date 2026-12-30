@@ -200,8 +200,9 @@ pub(crate) struct RunArgs {
     ///
     /// Requires the built-in Codex launch templates, staging and the write guard.
     /// Both arms receive private Git objects, which can cost a copy of the history
-    /// per task. Dispatch checks the repository and guard before each launch and
-    /// resume. It supplies a workspace permission profile and the runner hook
+    /// per task. Prepare a fresh iteration for the Linux-compatible Git layout.
+    /// Dispatch checks the private repository, post-setup baseline and guard before
+    /// each launch and resume. It supplies a workspace profile and the runner hook
     /// directly to Codex. Judges and responders keep their usual permissions.
     /// See `eval-magic docs isolation` for compatibility and verification.
     #[arg(long, conflicts_with_all = ["no_guard", "no_stage"])]

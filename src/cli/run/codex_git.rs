@@ -14,7 +14,7 @@ use crate::adapters::codex::{BUILTIN, guard};
 use crate::adapters::{cli_command::shell_quote_arg, registry};
 use crate::core::Harness;
 
-pub(super) use checkout::{Identity, identity, privatize_objects};
+pub(super) use checkout::{Checkout, PrivateDir, prepare};
 
 const SLOT: &str = "{codex_git_args}";
 const LAUNCH_FIELDS: [&str; 5] = [
@@ -66,11 +66,16 @@ pub(super) fn check_plan(plan: &DispatchEnvelope) -> anyhow::Result<()> {
     let desc = &plan.harness_descriptor;
     let mut expected = BUILTIN.clone();
     configure_agents(&mut expected);
+    let layout = plan.tasks.first().and_then(|t| t.codex_git_dir.as_ref());
     ensure!(
         plan.codex_git_writes
             && plan.guard
             && desc["label"] == "codex"
-            && plan.tasks.iter().all(|t| t.codex_git_dir.is_some())
+            && plan.tasks.iter().all(|t| matches!(
+                (layout, &t.codex_git_dir),
+                (Some(Checkout::V1 { .. }), Some(Checkout::V1 { .. }))
+                    | (Some(Checkout::Legacy(_)), Some(Checkout::Legacy(_)))
+            ))
             && LAUNCH_FIELDS
                 .iter()
                 .all(|field| desc.pointer(field) == expected.pointer(field)),
