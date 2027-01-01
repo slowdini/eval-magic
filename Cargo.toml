@@ -39,7 +39,7 @@ globset = { version = "0.4.22", default-features = false }
 # default features pull in reqwest/rustls/tokio for remote $ref resolution; our
 # schemas are embedded (include_str!) and use only internal #/definitions refs,
 # so no resolver is needed at all.
-jsonschema = { version = "0.49.4", default-features = false }
+jsonschema = { version = "0.52.0", default-features = false }
 # Process-group signals (`killpg`) and reading whether a signal was ignored at startup.
 libc = "0.2.186"
 # Eval validation, transcript checks, dispatch parsing, and staging patterns.
